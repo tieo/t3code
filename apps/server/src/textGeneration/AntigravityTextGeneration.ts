@@ -1,4 +1,4 @@
-import { ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
+import { type ModelSelection, ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -6,9 +6,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
 import {
@@ -16,6 +18,10 @@ import {
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import {
+  type AntigravityAccessObservation,
+  watchAntigravityPromptOutcome,
+} from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -142,8 +148,16 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     Effect.provideService(Path.Path, path),
   );
 
-  const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
-    function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
+  /** Runs one prompt in a throwaway session that may not use tools; returns the reply text. */
+  const runHelperPrompt = Effect.fn("AntigravityTextGeneration.runHelperPrompt")(
+    function* (input: {
+      readonly operation: TextGenerationOperations.Operation;
+      readonly modelSelection?: Pick<ModelSelection, "model" | "options">;
+      readonly text: string;
+      readonly watchOutcome?: (
+        sessionId: string,
+      ) => Effect.Effect<(result: EffectAcpSchema.PromptResponse) => Effect.Effect<unknown>>;
+    }) {
       const { operation } = input;
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
@@ -255,7 +269,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             yield* runtime.setMode("default");
             yield* applyAntigravityAcpModelSelection({
               runtime,
-              model: input.modelSelection.model,
+              model: input.modelSelection?.model,
               defaultModel: yield* options.defaultModel ?? Effect.undefined,
               mapError: (cause) =>
                 new TextGenerationError({
@@ -264,7 +278,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                   cause,
                 }),
             });
-            const savedOptions = input.modelSelection.options;
+            const savedOptions = input.modelSelection?.options;
             if (savedOptions?.length) {
               const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
               const selected = savedOptions.find((option) => option.id === thinking?.id)?.value;
@@ -288,19 +302,11 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
-            const result = yield* runtime.prompt({
-              prompt: [
-                {
-                  type: "text",
-                  text: [
-                    "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
-                    "Return only the requested JSON object.",
-                    "",
-                    input.prompt,
-                  ].join("\n"),
-                },
-              ],
-            });
+            const checkOutcome = input.watchOutcome
+              ? yield* input.watchOutcome(sessionId)
+              : undefined;
+            const result = yield* runtime.prompt({ prompt: [{ type: "text", text: input.text }] });
+            if (checkOutcome) yield* checkOutcome(result);
             if (yield* Deferred.isDone(rejected)) {
               return yield* Deferred.await(rejected);
             }
@@ -331,7 +337,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             detail: "Antigravity returned empty text generation output.",
           });
         }
-        return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
+        return rawResult;
       }).pipe(
         Effect.scoped,
         Effect.timeoutOption(ANTIGRAVITY_TIMEOUT_MS),
@@ -372,8 +378,52 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
       ),
   );
 
-  return TextGenerationOperations.fromRunner(
-    "AntigravityTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Antigravity", runAntigravityJson),
-  );
+  const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(function* <
+    S extends Schema.Top,
+  >(input: TextGenerationOperations.Request<S>) {
+    const reply = yield* runHelperPrompt({
+      operation: input.operation,
+      modelSelection: input.modelSelection,
+      text: [
+        "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
+        "Return only the requested JSON object.",
+        "",
+        input.prompt,
+      ].join("\n"),
+    });
+    return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", reply);
+  });
+
+  /**
+   * Generation is the only call the service refuses for a disabled account; catalog and quota
+   * reads still succeed. The session log of a one-word reply tells served from refused.
+   */
+  const probeAccess = Effect.gen(function* () {
+    const observed = yield* Ref.make<AntigravityAccessObservation | undefined>(undefined);
+    const reply = yield* runHelperPrompt({
+      operation: "generateThreadTitle",
+      text: "Reply with the single word OK. Do not use tools.",
+      watchOutcome: (sessionId) =>
+        watchAntigravityPromptOutcome(options.profileDirectory, sessionId, undefined, (seen) =>
+          Ref.set(observed, seen),
+        ),
+    }).pipe(Effect.result);
+    const seen = yield* Ref.get(observed);
+    if (seen?._tag === "Denied") return seen;
+    if (seen?._tag === "Served" && Result.isSuccess(reply)) return seen;
+    return {
+      _tag: "Unknown" as const,
+      reason: Result.isFailure(reply)
+        ? reply.failure.detail
+        : "The session log showed no finished reply.",
+    };
+  });
+
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "AntigravityTextGeneration",
+      TextGenerationOperations.withoutInvestigation("Antigravity", runAntigravityJson),
+    ),
+    probeAccess,
+  };
 });

@@ -15,7 +15,7 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { modelUsageState, nextUsageChange, seatModelSlug } from "@t3tools/shared/usageLimits";
 import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { useClientSettings } from "~/hooks/useSettings";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -34,7 +34,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { BanIcon, ChevronRightIcon } from "lucide-react";
+import { BanIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -58,7 +58,8 @@ import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   modelPickerJumpCommandForIndex,
   modelPickerJumpIndexFromCommand,
@@ -146,7 +147,8 @@ function shouldOfferModelPickerSetup(
     entry.enabled &&
     entry.status !== "disabled" &&
     (entry.snapshot.accessRecovery !== undefined || hasProviderSetup(entry.snapshot)) &&
-    (!isProviderInstancePickerReady(entry) ||
+    (entry.snapshot.accessRecovery?.unknownSince !== undefined ||
+      !isProviderInstancePickerReady(entry) ||
       !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
       !options.some((option) => !option.isUnavailable))
@@ -213,12 +215,14 @@ function modelJumpLabelsByKey(
 }
 
 function ModelPickerProviderNotices({
+  environmentId,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  environmentId: EnvironmentId | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -232,6 +236,36 @@ function ModelPickerProviderNotices({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "Recheck provider access",
+  });
+  const accessState = (
+    provider: string,
+    recovery: NonNullable<ServerProvider["accessRecovery"]>,
+  ) => {
+    if (recovery.unknownSince !== undefined) {
+      const time = formatDayAwareTimestamp(recovery.unknownSince, timestampFormat);
+      return (
+        <>
+          <CircleHelpIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="text-foreground">{gt`${{ provider }} access unknown since ${{ time }}`}</span>
+        </>
+      );
+    }
+    return (
+      <>
+        <BanIcon className="size-3.5 shrink-0" aria-hidden />
+        <span>
+          {recovery.deniedAt === undefined
+            ? gt`${{ provider }} access refused`
+            : gt`${{ provider }} access refused, last seen ${{
+                time: formatDayAwareTimestamp(recovery.deniedAt, timestampFormat),
+              }}`}
+        </span>
+      </>
+    );
+  };
   return (
     <>
       {setupEntries.length > 0 ? (
@@ -240,8 +274,7 @@ function ModelPickerProviderNotices({
             <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
               {entry.snapshot.accessRecovery ? (
                 <p className="flex items-center gap-1.5 font-medium text-destructive-foreground">
-                  <BanIcon className="size-3.5 shrink-0" aria-hidden />
-                  {gt`${{ provider: entry.displayName }} is disabled for this account`}
+                  {accessState(entry.displayName, entry.snapshot.accessRecovery)}
                 </p>
               ) : null}
               <p className="line-clamp-3 text-muted-foreground">
@@ -253,6 +286,13 @@ function ModelPickerProviderNotices({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mt-1 inline-block underline"
+                  onClick={() => {
+                    if (environmentId === null) return;
+                    void refreshProviders({
+                      environmentId,
+                      input: { instanceId: entry.instanceId },
+                    });
+                  }}
                 >
                   {entry.snapshot.accessRecovery.label}
                 </a>
@@ -1311,6 +1351,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
+              environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={

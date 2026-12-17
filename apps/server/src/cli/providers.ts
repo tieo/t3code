@@ -83,7 +83,15 @@ const printText = (readout: ProvidersReadout) =>
     const recovery =
       provider.accessRecovery === undefined
         ? ""
-        : `\n  ${provider.accessRecovery.label}: ${provider.accessRecovery.url}`;
+        : [
+            provider.accessRecovery.deniedAt
+              ? `\n  access denied, last seen ${provider.accessRecovery.deniedAt}`
+              : "",
+            provider.accessRecovery.unknownSince
+              ? `\n  access unknown since ${provider.accessRecovery.unknownSince}: rechecks got no answer`
+              : "",
+            `\n  ${provider.accessRecovery.label}: ${provider.accessRecovery.url}`,
+          ].join("");
     return Console.log(
       `${provider.instanceId}  ${provider.driver}  ${provider.status}  ${provider.auth.status}  ${account}${reason}${recovery}\n  ${limitText}`,
     );

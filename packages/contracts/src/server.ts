@@ -337,6 +337,10 @@ export const ServerProvider = Schema.Struct({
     Schema.Struct({
       label: TrimmedNonEmptyString,
       url: Schema.Literal("https://antigravity.google.com/appeal"),
+      /** When the provider last refused the account; absent from servers that did not record it. */
+      deniedAt: Schema.optionalKey(IsoDateTime),
+      /** Set while rechecks since the last refusal could not tell whether access is back. */
+      unknownSince: Schema.optionalKey(IsoDateTime),
     }),
   ),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),

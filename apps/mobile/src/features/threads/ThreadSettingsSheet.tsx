@@ -1292,15 +1292,38 @@ function ThreadSettingsMainContent(props: {
       return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
     }
     if (item.kind === "accessNotice") {
-      const { name, message, recovery } = item.notice;
+      const { instanceId, name, message, recovery, access } = item.notice;
+      const formatTime = (iso: string) =>
+        new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(
+          new Date(iso),
+        );
       return (
         <View className="mx-4 my-2 gap-1 rounded-xl bg-grouped-card px-4 pt-3">
           <Text className="font-t3-medium text-foreground">{name}</Text>
+          <Text
+            className={
+              access.state === "unknown"
+                ? "text-sm text-foreground-muted"
+                : "text-sm font-t3-medium text-danger-foreground"
+            }
+          >
+            {access.state === "unknown"
+              ? gt`Access unknown since ${{ time: formatTime(access.since) }}`
+              : access.lastSeen === undefined
+                ? gt`Access refused`
+                : gt`Access refused, last seen ${{ time: formatTime(access.lastSeen) }}`}
+          </Text>
           {message ? <Text className="text-sm text-foreground-muted">{message}</Text> : null}
           <Pressable
             accessibilityRole="link"
             className="min-h-12 self-start justify-center"
             onPress={() => {
+              if (session.environmentId) {
+                void refreshProvidersCommand({
+                  environmentId: session.environmentId,
+                  input: { instanceId },
+                });
+              }
               void tryOpenWebLink(recovery.url).then((opened) => {
                 if (!opened) Dialog.alert(gt`Could not open link`, recovery.url);
               });

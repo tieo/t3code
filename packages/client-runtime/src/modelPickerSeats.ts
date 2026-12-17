@@ -27,7 +27,7 @@ export function modelPickerAccessNotices(
     const { instanceId, driver, accessRecovery, availability } = provider;
     if (
       !accessRecovery ||
-      availability !== "unavailable" ||
+      (availability !== "unavailable" && accessRecovery.unknownSince === undefined) ||
       (lockedInstanceId !== undefined && instanceId !== lockedInstanceId) ||
       (isProviderDriverKind(driver) && !isManagedDriverAllowed(config?.managedPolicy, driver)) ||
       !(config?.settings
@@ -43,6 +43,11 @@ export function modelPickerAccessNotices(
         name: resolveProviderInstanceDisplayName(provider),
         message: provider.unavailableReason ?? provider.message,
         recovery: accessRecovery,
+        // Rechecks that got no answer since the refusal leave the access unknown, not refused.
+        access:
+          accessRecovery.unknownSince !== undefined
+            ? ({ state: "unknown", since: accessRecovery.unknownSince } as const)
+            : ({ state: "refused", lastSeen: accessRecovery.deniedAt } as const),
       },
     ];
   });

@@ -8,7 +8,10 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  type AntigravityAccessObservation,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -186,17 +189,14 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
-      let blocked = 0;
-      let deniedWith: string | undefined;
+      const seen: Array<AntigravityAccessObservation> = [];
+      const record = (observation: AntigravityAccessObservation) =>
+        Effect.sync(() => void seen.push(observation));
       const checkAccess = yield* watchAntigravityPromptOutcome(
         profileDirectory,
         sessionId,
         undefined,
-        (message) =>
-          Effect.sync(() => {
-            blocked++;
-            deniedWith = message;
-          }),
+        record,
       );
       appendSteps([
         [USER_INPUT, input],
@@ -204,27 +204,37 @@ describe("watchAntigravityPromptOutcome", () => {
       ]);
       const disabled = failureOf(yield* checkAccess({ stopReason: "end_turn" }));
       assert.equal(disabled?.failure.class, "seat_unavailable");
-      assert.equal(blocked, 1);
-      assert.equal(
-        deniedWith,
-        "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
-      );
+      assert.deepEqual(seen, [
+        {
+          _tag: "Denied",
+          message:
+            "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+        },
+      ]);
       const checkOther = yield* watchAntigravityPromptOutcome(
         profileDirectory,
         sessionId,
         undefined,
-        (message) =>
-          Effect.sync(() => {
-            blocked++;
-            deniedWith = message;
-          }),
+        record,
       );
       appendSteps([
         [USER_INPUT, input],
         [ERROR_MESSAGE, other],
       ]);
       yield* checkOther({ stopReason: "end_turn" });
-      assert.equal(blocked, 1);
+      assert.equal(seen.length, 1);
+      const checkServed = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        record,
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      yield* checkServed({ stopReason: "end_turn" });
+      assert.deepEqual(seen.at(-1), { _tag: "Served" });
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],

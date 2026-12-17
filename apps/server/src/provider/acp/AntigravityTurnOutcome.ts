@@ -368,6 +368,11 @@ interface PromptBaseline {
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
+/** What a generation showed about the account's access. */
+export type AntigravityAccessObservation =
+  | { readonly _tag: "Served" }
+  | { readonly _tag: "Denied"; readonly message: string };
+
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the
@@ -378,7 +383,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
-  onAccessDenied?: (message: string) => Effect.Effect<void>,
+  onAccess?: (observation: AntigravityAccessObservation) => Effect.Effect<void>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -456,8 +461,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    if (!retired && failure?.failure.class === "seat_unavailable" && onAccessDenied)
-      yield* onAccessDenied(failure.failure.message);
+    if (!retired && onAccess) {
+      if (failure?.failure.class === "seat_unavailable") {
+        yield* onAccess({ _tag: "Denied", message: failure.failure.message });
+      } else if (failure === undefined && step !== undefined && result.stopReason === "end_turn") {
+        yield* onAccess({ _tag: "Served" });
+      }
+    }
     // The reply finished but session/prompt never answered.
     const finished = retired && failure === undefined && step?.plannerFinal === true;
     return finished ? ("completed" as const) : failure;

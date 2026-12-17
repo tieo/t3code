@@ -356,6 +356,7 @@ it("offers an appeal instead of a quota badge for disabled access", async () => 
   await expect
     .element(page.getByRole("link", { name: "Submit Appeal" }))
     .toHaveAttribute("href", "https://antigravity.google.com/appeal");
+  await expect.element(page.getByText(/access refused$/)).toBeInTheDocument();
   await expect.element(page.getByText(/^Limited/)).not.toBeInTheDocument();
   await expect.element(page.getByRole("option", { name: /Gemini 4 Neon/ })).not.toBeInTheDocument();
 });

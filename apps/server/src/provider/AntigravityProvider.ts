@@ -49,6 +49,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import type { AntigravityAccessObservation } from "./acp/AntigravityTurnOutcome.ts";
 import { type AntigravityUsageRead, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
@@ -221,14 +222,35 @@ function isMissingInstallation(
   );
 }
 
-const DISABLED_ACCESS_MESSAGE = "Antigravity access is disabled for this account.";
+export type { AntigravityAccessObservation };
+
+export type AntigravityAccessProbeResult =
+  | AntigravityAccessObservation
+  | { readonly _tag: "Unknown"; readonly reason: string };
+
+// A refused account is rechecked after each delay in turn; the last repeats.
+const ACCESS_RECHECK_DELAYS = [
+  "1 minute",
+  "5 minutes",
+  "15 minutes",
+  "30 minutes",
+  "1 hour",
+] as const;
+const ACCESS_PROBE_TIMEOUT = "2 minutes";
+
+interface AccessDenial {
+  /** The service's own words for the refused generation. */
+  readonly message: string;
+  readonly deniedAt: string | undefined;
+  /** Rechecks since `deniedAt` could not tell served from refused. */
+  readonly unknownSince: string | undefined;
+}
 
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly accountGeneration: number;
-  /** The service's own words for a generation it refused because the account is disabled. */
-  readonly accessDenied: string | undefined;
+  readonly accessDenied: AccessDenial | undefined;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -256,7 +278,14 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
-  readonly deniedAccount?: { readonly email: string; readonly message?: string };
+  /** A refusal saved before a restart, restored only while the same account is signed in. */
+  readonly deniedAccount?: {
+    readonly email: string;
+    readonly message: string;
+    readonly deniedAt?: string;
+  };
+  /** Sends the smallest generation that tells a served account from a refused one. */
+  readonly probeAccess?: Effect.Effect<AntigravityAccessProbeResult>;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -339,7 +368,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     accountGeneration: 0,
     accessDenied:
       initialEmail !== undefined && initialEmail === options.deniedAccount?.email
-        ? (options.deniedAccount.message ?? DISABLED_ACCESS_MESSAGE)
+        ? {
+            message: options.deniedAccount.message,
+            deniedAt: options.deniedAccount.deniedAt,
+            unknownSince: undefined,
+          }
         : undefined,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
@@ -382,8 +415,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const snapshotOf = (state: AntigravityProviderState) =>
     options.stampIdentity(state.draft).pipe(
       Effect.map((snapshot): ServerProvider => {
-        if (state.accessDenied === undefined) return snapshot;
-        const message = state.accessDenied;
+        const denial = state.accessDenied;
+        if (denial === undefined) return snapshot;
+        const { message, deniedAt, unknownSince } = denial;
+        const accessRecovery = {
+          label: "Submit Appeal",
+          url: "https://antigravity.google.com/appeal",
+          ...(deniedAt ? { deniedAt } : {}),
+          ...(unknownSince ? { unknownSince } : {}),
+        } as const;
+        // A recheck that got no answer shows neither refused nor ready.
+        if (unknownSince !== undefined) {
+          return {
+            ...snapshot,
+            status: snapshot.status === "error" ? "error" : "warning",
+            message,
+            accessRecovery,
+          };
+        }
         return {
           ...snapshot,
           status: "error",
@@ -391,7 +440,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           unavailableReason: message,
           message,
           supportsTextGeneration: false,
-          accessRecovery: { label: "Submit Appeal", url: "https://antigravity.google.com/appeal" },
+          accessRecovery,
         };
       }),
     );
@@ -409,6 +458,93 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   let pendingAccountClears = 0;
   // The last read's model names per window, so a later model list names its windows again.
   let usageModelNames: AntigravityUsageRead | undefined;
+
+  // One access recheck at a time; a recheck started for a previous account changes nothing.
+  const accessCheck = yield* FiberHandle.make<void, never>();
+  const accessRechecks = yield* FiberHandle.make<void, never>();
+  let failedAccessChecks = 0;
+  const observeAccess = Effect.fn("AntigravityProvider.observeAccess")(function* (
+    accountGeneration: number,
+    observation: AntigravityAccessProbeResult,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const denied = yield* SubscriptionRef.modify(metadata, (state) => {
+      if (state.accountGeneration !== accountGeneration) return [false, state] as const;
+      if (observation._tag === "Denied") {
+        const accessDenied = {
+          message: observation.message,
+          deniedAt: now,
+          unknownSince: undefined,
+        };
+        return [true, { ...state, accessDenied }] as const;
+      }
+      const denial = state.accessDenied;
+      if (denial === undefined) return [false, state] as const;
+      if (observation._tag === "Served")
+        return [false, { ...state, accessDenied: undefined }] as const;
+      return denial.unknownSince === undefined
+        ? ([true, { ...state, accessDenied: { ...denial, unknownSince: now } }] as const)
+        : ([true, state] as const);
+    });
+    if (denied) yield* scheduleAccessRechecks(false);
+  });
+  const probeAccessOnce = Effect.fn("AntigravityProvider.probeAccessOnce")(function* (
+    accountGeneration: number,
+    probe: Effect.Effect<AntigravityAccessProbeResult>,
+  ) {
+    const result = Option.getOrElse(
+      yield* probe.pipe(Effect.timeoutOption(ACCESS_PROBE_TIMEOUT)),
+      (): AntigravityAccessProbeResult => ({
+        _tag: "Unknown",
+        reason: `No answer within ${ACCESS_PROBE_TIMEOUT}.`,
+      }),
+    );
+    if (result._tag === "Unknown") {
+      failedAccessChecks += 1;
+      if (failedAccessChecks > 1) {
+        yield* Effect.logWarning("Antigravity access recheck failed again", {
+          failedAccessChecks,
+          reason: result.reason,
+        });
+      }
+    } else {
+      failedAccessChecks = 0;
+    }
+    yield* observeAccess(accountGeneration, result);
+  });
+  const checkAccess = Effect.gen(function* () {
+    const probe = options.probeAccess;
+    if (probe === undefined) return;
+    const { accountGeneration, accessDenied } = yield* SubscriptionRef.get(metadata);
+    if (accessDenied === undefined) return;
+    yield* FiberHandle.run(accessCheck, probeAccessOnce(accountGeneration, probe), {
+      onlyIfMissing: true,
+    });
+    yield* FiberHandle.awaitEmpty(accessCheck);
+  });
+  const recheckOnBackoff = Effect.gen(function* () {
+    for (let attempt = 0; ; attempt += 1) {
+      yield* Effect.sleep(
+        ACCESS_RECHECK_DELAYS[Math.min(attempt, ACCESS_RECHECK_DELAYS.length - 1)]!,
+      );
+      if ((yield* SubscriptionRef.get(metadata)).accessDenied === undefined) return;
+      yield* checkAccess;
+    }
+  });
+  function scheduleAccessRechecks(restart: boolean): Effect.Effect<void> {
+    return options.probeAccess === undefined
+      ? Effect.void
+      : FiberHandle.run(accessRechecks, recheckOnBackoff, { onlyIfMissing: !restart }).pipe(
+          Effect.asVoid,
+        );
+  }
+  // A user's refresh or return rechecks at once and starts the backoff over.
+  const recheckAccess = checkAccess.pipe(
+    Effect.andThen(SubscriptionRef.get(metadata)),
+    Effect.flatMap((state) =>
+      state.accessDenied === undefined ? Effect.void : scheduleAccessRechecks(true),
+    ),
+  );
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     const probeUsage = options.probeUsage;
     if (!probeUsage || (yield* PublishingUsage)) return;
@@ -571,13 +707,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       } satisfies AntigravityProviderState;
     };
     // This state is published as it changes, so a failure the managed provider discards stays out.
-    const deferFailure = errorMessage !== undefined && (yield* DeferringFailedCheck);
+    const deferring = yield* DeferringFailedCheck;
+    const deferFailure = errorMessage !== undefined && deferring;
     const next = yield* SubscriptionRef.modifySome(metadata, (state) => {
       const checked = applyCheck(state);
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized === undefined) return yield* snapshotOf(next);
+    if (!deferring) yield* recheckAccess;
+    if (initialized === undefined) return yield* deferring ? snapshotOf(next) : getSnapshot;
     yield* refreshUsage(!accountChanged);
     return yield* getSnapshot;
   });
@@ -883,17 +1021,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         ),
     } satisfies ManagedServerProvider,
-    captureAccessDenial: SubscriptionRef.get(metadata).pipe(
+    /** Records what a turn of the account signed in now showed about its access. */
+    captureAccess: SubscriptionRef.get(metadata).pipe(
       Effect.map(
         ({ accountGeneration }) =>
-          (message: string) =>
-            SubscriptionRef.update(metadata, (state) =>
-              state.accountGeneration === accountGeneration && state.accessDenied === undefined
-                ? { ...state, accessDenied: message }
-                : state,
-            ),
+          (observation: AntigravityAccessObservation) =>
+            observeAccess(accountGeneration, observation),
       ),
     ),
+    recheckAccess,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

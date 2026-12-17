@@ -91,6 +91,7 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  type AntigravityAccessProbeResult,
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
@@ -1166,14 +1167,23 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      ...(rememberedMetadata && cachedStatus?.accessRecovery && cachedStatus.auth.email
+      ...(rememberedMetadata &&
+      cachedStatus?.accessRecovery &&
+      cachedStatus.auth.email &&
+      cachedStatus.message
         ? {
             deniedAccount: {
               email: cachedStatus.auth.email,
-              ...(cachedStatus.message ? { message: cachedStatus.message } : {}),
+              message: cachedStatus.message,
+              ...(cachedStatus.accessRecovery.deniedAt
+                ? { deniedAt: cachedStatus.accessRecovery.deniedAt }
+                : {}),
             },
           }
         : {}),
+      probeAccess: Effect.suspend(
+        (): Effect.Effect<AntigravityAccessProbeResult> => textGeneration.probeAccess,
+      ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1200,7 +1210,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
-      captureAccessDenial: provider.captureAccessDenial,
+      captureAccess: provider.captureAccess,
       instanceId,
       selfInvocation,
       makeRuntime,

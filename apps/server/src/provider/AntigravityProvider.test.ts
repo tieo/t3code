@@ -29,6 +29,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProvider } from "@t3tools/contracts";
 import {
+  type AntigravityAccessProbeResult,
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
@@ -139,7 +140,13 @@ type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
-    readonly deniedAccount?: { readonly email: string; readonly message?: string };
+    readonly deniedAccount?: {
+      readonly email: string;
+      readonly message: string;
+      readonly deniedAt?: string;
+    };
+    /** Answers access rechecks; absent means the profile cannot run one. */
+    readonly probeAccess?: Effect.Effect<AntigravityAccessProbeResult>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly enabled?: boolean;
     readonly safe?: boolean;
@@ -158,6 +165,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     Deferred.await(initialProbe),
   );
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
+  const accessProbeCalls = yield* Ref.make(0);
+  const accessProbe = yield* Ref.make<Effect.Effect<AntigravityAccessProbeResult>>(
+    options.probeAccess ?? Effect.die("no access probe"),
+  );
   const { probeUsage } = options;
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
@@ -166,6 +177,14 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.deniedAccount ? { deniedAccount: options.deniedAccount } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
+      ...(options.probeAccess
+        ? {
+            probeAccess: Ref.update(accessProbeCalls, (count) => count + 1).pipe(
+              Effect.andThen(Ref.get(accessProbe)),
+              Effect.flatten,
+            ),
+          }
+        : {}),
       ...(probeUsage
         ? {
             probeUsage: probeUsage.pipe(
@@ -213,6 +232,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     initialize,
     nextPublish,
     savedRuntimeModes,
+    accessProbe,
+    accessProbeCalls,
   };
 });
 
@@ -352,13 +373,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         availability: "unavailable",
         message: DENIED,
       });
-      const old = yield* harness.provider.captureAccessDenial;
+      const old = yield* harness.provider.captureAccess;
       email = "bob@example.com";
       yield* harness.provider.snapshot.refresh;
-      yield* old(DENIED);
+      yield* old({ _tag: "Denied", message: DENIED });
       expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
       const different = yield* makeHarness({
-        deniedAccount: { email: "alice@example.com" },
+        deniedAccount: { email: "alice@example.com", message: DENIED },
         readAccountEmail: Effect.succeed(email),
       });
       yield* different.initialize;
@@ -373,7 +394,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const harness = yield* makeHarness();
         yield* harness.initialize;
         yield* harness.provider.onSessionStarted(started, "/workspace");
-        const deny = yield* harness.provider.captureAccessDenial;
+        const observe = yield* harness.provider.captureAccess;
+        const deny = (message: string) => observe({ _tag: "Denied", message });
         yield* deny(DENIED);
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.snapshot.refresh;
@@ -388,6 +410,105 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
       }),
   );
+  it.effect("rechecks a denial and goes ready once the service serves again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probeAccess: Effect.succeed({ _tag: "Denied", message: DENIED }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const observe = yield* harness.provider.captureAccess;
+      yield* observe({ _tag: "Denied", message: DENIED });
+      const denied = yield* harness.provider.snapshot.getSnapshot;
+      expect(denied).toMatchObject({ status: "error", message: DENIED });
+      expect(denied.accessRecovery?.deniedAt).toBeDefined();
+
+      yield* Ref.set(harness.accessProbe, Effect.succeed({ _tag: "Served" }));
+      yield* harness.provider.snapshot.refresh;
+
+      const served = yield* harness.provider.snapshot.getSnapshot;
+      expect(served.accessRecovery).toBeUndefined();
+      expect(served.status).toBe("ready");
+      expect(served.availability).not.toBe("unavailable");
+    }),
+  );
+
+  it.effect("keeps an unanswered recheck unknown instead of denied or ready", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probeAccess: Effect.succeed({ _tag: "Unknown", reason: "network" }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* (yield* harness.provider.captureAccess)({ _tag: "Denied", message: DENIED });
+      const deniedAt = (yield* harness.provider.snapshot.getSnapshot).accessRecovery?.deniedAt;
+
+      yield* harness.provider.snapshot.refresh;
+
+      const unknown = yield* harness.provider.snapshot.getSnapshot;
+      expect(unknown.status).toBe("warning");
+      expect(unknown.accessRecovery).toMatchObject({ deniedAt });
+      expect(unknown.accessRecovery?.unknownSince).toBeDefined();
+      expect(unknown.message).toBe(DENIED);
+
+      yield* Ref.set(harness.accessProbe, Effect.succeed({ _tag: "Denied", message: "Gone." }));
+      yield* harness.provider.snapshot.refresh;
+      const deniedAgain = yield* harness.provider.snapshot.getSnapshot;
+      expect(deniedAgain).toMatchObject({ status: "error", message: "Gone." });
+      expect(deniedAgain.accessRecovery?.unknownSince).toBeUndefined();
+    }),
+  );
+
+  it.effect("rechecks a denial on a backoff and never runs two rechecks at once", () =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<AntigravityAccessProbeResult>();
+      const harness = yield* makeHarness({
+        probeAccess: Effect.succeed({ _tag: "Denied", message: DENIED }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* (yield* harness.provider.captureAccess)({ _tag: "Denied", message: DENIED });
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(0);
+
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(1);
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(1);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(2);
+
+      yield* Ref.set(harness.accessProbe, Deferred.await(answer));
+      const first = yield* harness.provider.recheckAccess.pipe(Effect.forkChild);
+      const second = yield* harness.provider.recheckAccess.pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(3);
+      yield* Deferred.succeed(answer, { _tag: "Served" });
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
+
+      yield* TestClock.adjust("2 hours");
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(3);
+    }),
+  );
+
+  it.effect("clears a denial when a turn is served and restores its time across restarts", () =>
+    Effect.gen(function* () {
+      const deniedAt = "2026-12-17T16:31:00.000Z";
+      const harness = yield* makeHarness({
+        deniedAccount: { email: "alice@example.com", message: DENIED, deniedAt },
+        readAccountEmail: Effect.succeed("alice@example.com"),
+      });
+      yield* harness.initialize;
+      expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toMatchObject({
+        deniedAt,
+      });
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* (yield* harness.provider.captureAccess)({ _tag: "Served" });
+      expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
+    }),
+  );
+
   it.effect("offers Auto only while the signed-in session advertises agy's own Auto", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

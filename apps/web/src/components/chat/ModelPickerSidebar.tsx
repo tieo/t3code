@@ -116,6 +116,12 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           strokeWidth={2.5}
           className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-warning-foreground"
         />
+      ) : props.entry.snapshot.accessRecovery?.unknownSince !== undefined ? (
+        <CircleHelpIcon
+          aria-hidden
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-muted-foreground"
+        />
       ) : props.entry.snapshot.accessRecovery ? (
         <BanIcon
           aria-hidden

@@ -227,7 +227,9 @@ type MainRowMap = {
   empty: {
     readonly message: string;
   };
-  accessNotice: ReturnType<typeof modelPickerAccessNotices>[number];
+  accessNotice: ReturnType<typeof modelPickerAccessNotices>[number] & {
+    readonly environmentId: EnvironmentId | null;
+  };
   options: {
     readonly signature: string;
   };
@@ -652,10 +654,19 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   );
 }
 
-function AccessNoticeView({ name, message, recovery }: MainRowMap["accessNotice"]) {
+function AccessNoticeView({
+  environmentId,
+  instanceId,
+  name,
+  message,
+  recovery,
+  access,
+}: MainRowMap["accessNotice"]) {
   const theme = useTheme();
   const m = useMessages();
   const showLinkError = () => alert(m(msg("Could not open link")), recovery.url);
+  const formatTime = (iso: string) =>
+    new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
   return (
     <View
       layout={{ margin: 8, padding: 12, gap: 4 }}
@@ -663,6 +674,17 @@ function AccessNoticeView({ name, message, recovery }: MainRowMap["accessNotice"
     >
       <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
         {name}
+      </Text>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={access.state === "unknown" ? theme.secondary : theme.danger}
+      >
+        {access.state === "unknown"
+          ? m(msg`Access unknown since ${{ time: formatTime(access.since) }}`)
+          : access.lastSeen === undefined
+            ? m(msg("Access refused"))
+            : m(msg`Access refused, last seen ${{ time: formatTime(access.lastSeen) }}`)}
       </Text>
       {message ? (
         <Text fontSize={13} color={theme.secondary}>
@@ -672,6 +694,12 @@ function AccessNoticeView({ name, message, recovery }: MainRowMap["accessNotice"
       <Pressable
         layout={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
         onPress={() => {
+          if (environmentId !== null) {
+            void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+              environmentId,
+              input: { instanceId },
+            });
+          }
           void t3Platform()
             .openURL(recovery.url)
             .then((opened) => {
@@ -943,6 +971,9 @@ function ModelPickerContent() {
         accessNotice: (left, right) =>
           left.data.name === right.data.name &&
           left.data.message === right.data.message &&
+          left.data.recovery.deniedAt === right.data.recovery.deniedAt &&
+          left.data.recovery.unknownSince === right.data.recovery.unknownSince &&
+          left.data.environmentId === right.data.environmentId &&
           left.data.recovery.label === right.data.recovery.label &&
           left.data.recovery.url === right.data.recovery.url,
         options: (left, right) => left.data.signature === right.data.signature,
@@ -1044,7 +1075,11 @@ function ModelPickerContent() {
       : notice.instanceId === rail,
   );
   for (const notice of shownNotices) {
-    mainItems.push({ type: "accessNotice", key: `access:${notice.instanceId}`, data: notice });
+    mainItems.push({
+      type: "accessNotice",
+      key: `access:${notice.instanceId}`,
+      data: { ...notice, environmentId: target?.environmentId ?? null },
+    });
   }
 
   if (visible.length === 0 && !hasFoldedModels && shownNotices.length === 0) {
