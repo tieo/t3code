@@ -82,9 +82,6 @@ const HIDE_AFTER_DAYS = 7;
 /** Earlier runs of a key needed before T3 estimates how long the next one takes. */
 const DURATION_HISTORY_MIN = 2;
 
-/** The kinds that answer an open item. */
-type AboutKind = Exclude<InfoItemKind, "status" | "secret">;
-
 /** A session's one status lives under its own key, so a newer status replaces the older. */
 const statusKey = (threadId: ThreadId) => `status:${threadId}`;
 
@@ -489,15 +486,6 @@ const make = Effect.gen(function* () {
     )`,
     sql`CREATE TABLE IF NOT EXISTS info_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
-  // Waits that had passed before overdue alerts existed were never promised an alert: the first
-  // sweep after an upgrade must not wake every session for them at once.
-  const overdueBaseline = yield* Effect.gen(function* () {
-    yield* sql`INSERT INTO info_meta (key, value) VALUES ('overdue_baseline', ${yield* now})
-      ON CONFLICT(key) DO NOTHING`;
-    const [row] = yield* sql<{ readonly value: string }>`
-      SELECT value FROM info_meta WHERE key = 'overdue_baseline'`;
-    return row?.value ?? (yield* now);
-  }).pipe(Effect.mapError(storageError("record the overdue baseline of")));
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
   const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
   yield* Effect.all([
@@ -1416,8 +1404,6 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read turns in")),
   );
 
-  const openStatus = sql`(about_item_id IS NULL OR EXISTS
-    (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
   const recordLapsedSecret = Effect.fn("Notices.recordLapsedSecret")(
     function* (input: {
       readonly threadId: ThreadId;

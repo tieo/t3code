@@ -2,7 +2,6 @@
 // commands must observe the same wait, progress and resolution after each commit.
 import {
   AgendaRemoteBlocker,
-  type EnvironmentId,
   MessageId,
   OpenItemId,
   OpenItemKind,

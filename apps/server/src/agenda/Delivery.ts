@@ -5,7 +5,6 @@
 import {
   CommandId,
   type ChatAttachment,
-  type InfoItem,
   type InfoItemId,
   isListedThreadLineage,
   MessageId,

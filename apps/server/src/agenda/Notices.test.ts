@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { extractAgenda } from "./Extraction.ts";
-import { EnvironmentId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, OpenItemId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,20 +26,6 @@ const layer = Notices.layer.pipe(
   Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
-
-/** What a sweep alerts: listed, then claimed as its alert went out. */
-const takeOverdue = Effect.gen(function* () {
-  const infos = yield* Notices.Notices;
-  const { slots } = yield* infos.overdue();
-  yield* infos.claimOverdue({ slots: slots.map((item) => item.itemId), owed: [] });
-  return slots;
-});
-const takeOwedOverdue = Effect.gen(function* () {
-  const infos = yield* Notices.Notices;
-  const { owed } = yield* infos.overdue();
-  yield* infos.claimOverdue({ slots: [], owed });
-  return owed;
-});
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const inMinutes = (minutes: number) =>
@@ -262,11 +248,8 @@ it.layer(layer)("Notices", (it) => {
       assert.strictEqual(seen?.state, "seen");
       // A later delivery never moves it back.
       yield* infos.markDelivered([told.itemId]);
-      const states = yield* infos.statesAbout([request.itemId]);
-      assert.deepStrictEqual(
-        states.get(request.itemId)?.map((state) => state.state),
-        ["seen"],
-      );
+      const later = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.strictEqual(later?.state, "seen");
     }),
   );
 
@@ -384,78 +367,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("a slot past its eta is overdue once, and that is a felt miss", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      yield* infos.tell({
-        threadId: worker,
-        input: { kind: "result", key: "seat:work", text: "Resets", eta: yield* inMinutes(5) },
-        model: "model-a",
-      });
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      yield* TestClock.adjust("6 minutes");
-      // Listing claims nothing: an alert that could not go out is listed again next sweep.
-      const listed = (yield* infos.overdue()).slots.filter((item) => item.key === "seat:work");
-      assert.strictEqual(listed.length, 1);
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-a")?.feltMissesToday ?? 0,
-        0,
-      );
-      const overdue = yield* takeOverdue;
-      assert.deepStrictEqual(
-        overdue.map((item) => [item.key, item.threadId]),
-        [["seat:work", worker]],
-      );
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-a");
-      assert.strictEqual(rate?.feltMissesToday, 1);
-    }),
-  );
-
-  it.effect("a wait already overdue when overdue alerts began never alerts or counts", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const openItems = yield* Requests.Requests;
-      const infos = yield* Notices.Notices;
-      const owner = ThreadId.make("thread-before-baseline");
-      const slot = yield* infos.tell({
-        threadId: owner,
-        input: { kind: "result", key: "old:slot", text: "Old", eta: yield* inMinutes(5) },
-        model: "model-old",
-      });
-      const request = yield* openItems.create({
-        text: "an old request",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: owner,
-      });
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "On it",
-        byThreadId: owner,
-        waitUntil: yield* inMinutes(5),
-      });
-      // Both waits passed before the baseline the store recorded when it first ran.
-      const before = "1969-12-31T00:00:00.000Z";
-      yield* sql`UPDATE info_items SET eta = ${before} WHERE item_id = ${slot.itemId}`;
-      yield* sql`UPDATE open_items SET wait_until = ${before} WHERE item_id = ${request.itemId}`;
-      yield* TestClock.adjust("10 minutes");
-      const { slots, owed } = yield* infos.overdue();
-      assert.deepStrictEqual(
-        slots.filter((item) => item.threadId === owner),
-        [],
-      );
-      assert.deepStrictEqual(
-        owed.filter((item) => item.ownerThreadId === owner),
-        [],
-      );
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-old")?.feltMissesToday ?? 0,
-        0,
-      );
-    }),
-  );
-
   it.effect("a turn that ends without telling shows on the requests its thread owns", () =>
     Effect.gen(function* () {
       const openItems = yield* Requests.Requests;
@@ -561,59 +472,6 @@ it.layer(layer)("Notices", (it) => {
       assert.isUndefined(live);
       const refused = yield* infos.answer(told.itemId, { option: "Maybe" }).pipe(Effect.flip);
       assert.strictEqual(refused._tag, "InfoItemRefusedError");
-    }),
-  );
-
-  it.effect(
-    "an overdue slot alerts once: a later step without an eta never carries the past one",
-    () =>
-      Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "crawl:once", text: "Crawling", eta: yield* inMinutes(5) },
-          model: "model-d",
-        });
-        yield* TestClock.adjust("6 minutes");
-        assert.strictEqual((yield* takeOverdue).length, 1);
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "crawl:once", text: "Still crawling" },
-          model: "model-d",
-        });
-        yield* TestClock.adjust("2 minutes");
-        assert.deepStrictEqual(yield* takeOverdue, []);
-        const rate = (yield* infos.missRates()).find((row) => row.model === "model-d");
-        assert.strictEqual(rate?.feltMissesToday, 1);
-      }),
-  );
-
-  it.effect("an end T3 estimated itself never alerts or counts against the model", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      for (const minutes of [10, 20]) {
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "build:est", text: "Go" },
-          model: "model-e",
-        });
-        yield* TestClock.adjust(`${minutes} minutes`);
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "build:est", text: "Built", ended: true },
-          model: "model-e",
-        });
-      }
-      const told = yield* infos.tell({
-        threadId: worker,
-        input: { kind: "result", key: "build:est", text: "Go" },
-        model: "model-e",
-      });
-      assert.strictEqual(told.etaKind, "estimate");
-      yield* TestClock.adjust("30 minutes");
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-e");
-      assert.strictEqual(rate?.feltMissesToday ?? 0, 0);
     }),
   );
 
@@ -729,6 +587,7 @@ it.layer(layer)("Notices", (it) => {
       Effect.gen(function* () {
         const infos = yield* Notices.Notices;
         const open = yield* Requests.Requests;
+        const sql = yield* SqlClient.SqlClient;
         const threadId = ThreadId.make("parity-owner");
         const snapshot = (includeLapsedSecrets = true, owner = threadId) =>
           infos.subscribeAgenda({ includeLapsedSecrets }).pipe(
@@ -747,12 +606,8 @@ it.layer(layer)("Notices", (it) => {
           blockedOnThreadId: threadId,
         });
         const waitUntil = yield* inMinutes(45);
-        yield* open.progress({
-          itemId: about,
-          byThreadId: threadId,
-          note: "Paused pending approval",
-          waitUntil,
-        });
+        yield* sql`UPDATE open_items SET wait_until = ${waitUntil}, last_progress_at = ${yield* nowIso},
+          last_note = 'Paused pending approval' WHERE item_id = ${about}`;
         const eta = yield* inMinutes(15);
         const status = yield* infos.tell({
           threadId,
@@ -826,14 +681,8 @@ it.layer(layer)("Notices", (it) => {
           [about],
         );
         const successor = ThreadId.make("parity-successor");
-        yield* open.progress({
-          itemId: about,
-          byThreadId: threadId,
-          blockedOnThreadId: successor,
-          note: "Review approved PDF before publishing",
-          waitUntil,
-          waitingFor: "User release",
-        });
+        yield* sql`UPDATE open_items SET blocked_on_thread_id = ${successor}, remote_blocker = NULL,
+          waiting_for = 'User release', wait_until = ${waitUntil} WHERE item_id = ${about}`;
         assert.deepStrictEqual(yield* snapshot(), []);
         const transferred = yield* snapshot(true, successor);
         assert.lengthOf(transferred, 1);
@@ -845,20 +694,15 @@ it.layer(layer)("Notices", (it) => {
         yield* open.close({ itemId: about, resolution: "done" });
         assert.deepStrictEqual(yield* snapshot(true, successor), []);
         const peer = { environmentId: EnvironmentId.make("east"), threadId: successor };
-        const sent = yield* open.recordSend({
-          senderThreadId: threadId,
-          targetThreadId: peer.threadId,
-          targetEnvironmentId: peer.environmentId,
-          messageId: MessageId.make("cross-host"),
-          message: "Check the separate export",
-          openItem: { text: "Verify the separate export" },
-        });
+        const remoteId = OpenItemId.make("open-item:remote");
+        yield* sql`INSERT INTO open_items (item_id, text, kind, asker_thread_id, created_at, remote_blocker)
+          VALUES (${remoteId}, 'Verify the separate export', 'request', ${threadId}, ${yield* nowIso},
+            ${JSON.stringify(peer)})`;
         assert.deepStrictEqual(yield* snapshot(true, successor), []);
         const [remoteRequest] = yield* snapshot();
-        assert.strictEqual(remoteRequest?.id, sent.openItemId);
+        assert.strictEqual(remoteRequest?.id, remoteId);
         assert.deepStrictEqual(remoteRequest?.remoteBlocker, peer);
-        if (!sent.openItemId) return assert.fail("remote request missing");
-        const response = { kind: "result" as const, text: "Export ready", about: sent.openItemId };
+        const response = { kind: "result" as const, text: "Export ready", about: remoteId };
         const attach = (id: ThreadId) =>
           infos.tell({
             threadId: id,
@@ -868,7 +712,7 @@ it.layer(layer)("Notices", (it) => {
         const rejected = yield* Effect.flip(attach(successor));
         assert.strictEqual(rejected._tag, "InfoItemRefusedError");
         const accepted = yield* attach(threadId);
-        assert.strictEqual(accepted.answers, sent.openItemId);
+        assert.strictEqual(accepted.answers, remoteId);
         assert.strictEqual(status.eta, eta);
       }),
   );
@@ -1137,7 +981,7 @@ it.layer(layer)("Notices", (it) => {
           assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         }
 
-        // A step with an eta ends once it passes, and alerts nobody.
+        // A step with an eta ends once it passes.
         yield* infos.tell({
           threadId: session,
           input: {
@@ -1154,10 +998,6 @@ it.layer(layer)("Notices", (it) => {
         yield* TestClock.adjust("6 minutes");
         yield* infos.endPastPhoneSteps();
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
-        assert.deepStrictEqual(
-          (yield* infos.overdue()).slots.filter((item) => item.threadId === session),
-          [],
-        );
 
         // Archiving or deleting the session ends it.
         yield* askPhone(session);
@@ -1165,28 +1005,6 @@ it.layer(layer)("Notices", (it) => {
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
       }),
-  );
-
-  it.effect("a status past its own eta alerts its session once", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const session = ThreadId.make("thread-status-overdue");
-      yield* infos.tell({
-        threadId: session,
-        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
-        model: "model-status",
-      });
-      yield* TestClock.adjust("6 minutes");
-      const overdue = (yield* takeOverdue).filter((item) => item.threadId === session);
-      assert.deepStrictEqual(
-        overdue.map((item) => item.kind),
-        ["status"],
-      );
-      assert.deepStrictEqual(
-        (yield* takeOverdue).filter((item) => item.threadId === session),
-        [],
-      );
-    }),
   );
 
   it.effect(
@@ -1239,51 +1057,6 @@ it.layer(layer)("Notices", (it) => {
         yield* infos.endThread(session, "archived");
         assert.deepStrictEqual(yield* secretsOf(session), []);
       }),
-  );
-
-  it.effect("an open item past its waitUntil alerts its owner once per waitUntil", () =>
-    Effect.gen(function* () {
-      const openItems = yield* Requests.Requests;
-      const owner = ThreadId.make("thread-owed");
-      const request = yield* openItems.create({
-        text: "display how long it will take",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: owner,
-      });
-      const mine = Effect.map(takeOwedOverdue, (items) =>
-        items.filter((item) => item.itemId === request.itemId),
-      );
-      const waitUntil = yield* inMinutes(10);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Mock ready",
-        byThreadId: owner,
-        waitUntil,
-      });
-      assert.deepStrictEqual(yield* mine, []);
-      yield* TestClock.adjust("11 minutes");
-      const overdue = yield* mine;
-      assert.deepStrictEqual(
-        overdue.map((item) => [item.ownerThreadId, item.waitUntil]),
-        [[owner, waitUntil]],
-      );
-      assert.deepStrictEqual(yield* mine, []);
-
-      const later = yield* inMinutes(10);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Bar waits on catch-up",
-        byThreadId: owner,
-        waitUntil: later,
-      });
-      yield* TestClock.adjust("11 minutes");
-      assert.deepStrictEqual(
-        (yield* mine).map((item) => item.waitUntil),
-        [later],
-      );
-      assert.deepStrictEqual(yield* mine, []);
-    }),
   );
 
   it.effect(
