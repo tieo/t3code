@@ -324,6 +324,35 @@
         "many threads sidebar slow"
       ],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/10136"]
+    },
+    {
+      "id": "queued-send-removed-instance",
+      "summary": "A send that names no model falls back to the thread's selection when the queued run ahead of it names a removed provider instance",
+      "terms": [
+        "queued run removed provider instance",
+        "No orchestration provider adapter is registered",
+        "queue tail model selection"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/58616"]
+    },
+    {
+      "id": "thread-show-reads-from-end",
+      "summary": "t3 thread show and send --wait read a run's result newest first instead of paging the whole thread",
+      "terms": [
+        "thread show slow long thread",
+        "thread send wait reads whole thread",
+        "latestRunError"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/58625"]
+    },
+    {
+      "id": "speech-feed-before-release",
+      "summary": "A dropped dictation socket interrupts the in-flight feed before the speech stream is released; upstream #39267 carries the same fix, tested there",
+      "terms": [
+        "speech socket disconnect inference released",
+        "runSpeechSocket scoped"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/39267"]
     }
   ]
 }
