@@ -1234,7 +1234,8 @@ function releaseConnector(
     run(
       "remote-run",
       [
-        ...(host ? ["--host", host] : []),
+        // A host named for a release is a pin: its image cache, key and outputs live there.
+        ...(host ? ["--host", host, "--stay"] : []),
         "--mem",
         mem,
         "--cpu",
@@ -1480,6 +1481,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           [
             "--host",
             workerHost,
+            // Every step needs this host's image cache, Android SDK, signing key and outputs.
+            "--stay",
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", asks.archive)
