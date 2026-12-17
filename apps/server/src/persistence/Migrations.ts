@@ -160,6 +160,7 @@ import Migration0141 from "./Migrations/141_ScheduledTaskGateScript.ts";
 import Migration0142 from "./Migrations/142_SessionEditorPendingFiles.ts";
 import Migration0143 from "./Migrations/143_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0144 from "./Migrations/144_ProjectionProjectsNamedAtCreation.ts";
+import Migration0145 from "./Migrations/145_DropTellUserTurnCheck.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -307,6 +308,7 @@ const migrationEntries = [
   [142, "SessionEditorPendingFiles", Migration0142],
   [143, "DropUnusedNodeAndTurnItemIndexes", Migration0143],
   [144, "ProjectionProjectsNamedAtCreation", Migration0144],
+  [145, "DropTellUserTurnCheck", Migration0145],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

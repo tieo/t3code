@@ -306,10 +306,6 @@ const make = Effect.gen(function* () {
   ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
   yield* Effect.all(
     [
-      // The turn-end check of `tell_user` misses is gone with the tool.
-      sql`DROP TABLE IF EXISTS info_turns`,
-      sql`DROP TABLE IF EXISTS info_felt_misses`,
-      sql`DROP TABLE IF EXISTS info_models`,
       sql`CREATE INDEX IF NOT EXISTS info_items_live_idx ON info_items(replaced_by, created_at)`,
       // One live slot per key: older duplicates end before the index that forbids them.
       sql`UPDATE info_items SET ended_at = created_at
