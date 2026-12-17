@@ -24,7 +24,7 @@ export type AgendaDecisionMock =
       readonly thumbnailAttachmentId?: string;
     }
   | { readonly missing: boolean | string; readonly reason: string };
-export type AgendaEta = NonNullable<AgendaItem["eta"]>;
+export type AgendaEta = NonNullable<AgendaItem["etaState"]>;
 export type AgendaBlockedOn = NonNullable<AgendaItem["blockedOn"]>;
 /** A row as the server sends it, plus the per-option mocks once it sends them. */
 export type AgendaRowV3 = AgendaRow & {
@@ -214,8 +214,7 @@ export type AgendaRowViewV3 =
 
 function percentOf(certainty: number | null | undefined) {
   if (certainty == null || !Number.isFinite(certainty)) return null;
-  const percent = certainty >= 0 && certainty <= 1 ? certainty * 100 : certainty;
-  return Math.round(Math.min(100, Math.max(0, percent)));
+  return Math.round(Math.min(100, Math.max(0, certainty)));
 }
 function mockOf(row: AgendaRowV3, option: { id: string; mock?: unknown }): AgendaMockV3 {
   const found = row.decisionMocks?.[option.id];
@@ -297,7 +296,7 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
         owner: row.title,
         lastProgressAt: row.progressAt,
         state: row.state && row.state !== "done" ? row.state : null,
-        eta: row.eta ?? { at: null, status: "none", since: null, quote: null },
+        eta: row.etaState ?? { at: null, status: "none", since: null, quote: null },
         blockedOn: row.blockedOn ?? null,
         priority: row.priority ?? null,
         lines: row.lines ?? [],

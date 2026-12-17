@@ -271,11 +271,11 @@ describe("order", () => {
   it("passes the eta through as the server sent it and reads none when absent", () => {
     const stated = row({
       kind: "request",
-      eta: { at: at(-4), status: "stated", since: null, quote: null },
+      etaState: { at: at(-4), status: "stated", since: null, quote: null },
     });
     const late = row({
       kind: "request",
-      eta: { at: at(5), status: "overdue", since: at(5), quote: null },
+      etaState: { at: at(5), status: "overdue", since: at(5), quote: null },
     });
     const bare = row({ kind: "request" });
     const rows = list([stated, late, bare]).sections[1]!.rows;
