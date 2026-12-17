@@ -1885,11 +1885,23 @@ export const layer: Layer.Layer<
         manualResume,
         supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      // Job results the turn carries follow the message, each as the jobs service wrote it.
+      const carriedIds = run.carriedNotificationMessageIds ?? [];
+      const carried =
+        carriedIds.length === 0
+          ? new Map()
+          : yield* projectionStore.getMessagesById(run.threadId, carriedIds);
+      const carriedText = carriedIds.flatMap((id) => {
+        const text = carried.get(id)?.text;
+        return text === undefined ? [] : [text];
+      });
+      const messageText =
+        carriedText.length === 0 ? promptText : [promptText, ...carriedText].join("\n\n");
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? messageText
+          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

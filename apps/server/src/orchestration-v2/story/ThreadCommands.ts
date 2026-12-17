@@ -1,7 +1,7 @@
 import {
   type ChatAttachment,
-  type CommandId,
-  type MessageId,
+  CommandId,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2LinkedSender,
@@ -208,6 +208,31 @@ export const Thread = {
       Effect.succeed(
         dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
       ),
+  }),
+
+  /** A T3 job's result, as the jobs service sends it when the job ends. */
+  jobResult: (threadId: ThreadId, jobId: string, text: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `job result ${jobId}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`command:t3-job:${jobId}`),
+        threadId: tid,
+        messageId: MessageId.make(`message:t3-job:${jobId}`),
+        text,
+        attachments: [],
+        notification: {
+          source: { kind: "command" as const },
+          outcome: "completed" as const,
+          summary: `T3 job ${jobId} ended`,
+          detail: text,
+        },
+        dispatchMode: { type: "queue_after_active" as const },
+        createdBy: "agent" as const,
+        creationSource: "server" as const,
+      }),
   }),
 
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({

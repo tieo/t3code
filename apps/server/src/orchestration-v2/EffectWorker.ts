@@ -811,6 +811,17 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "queue.job-results-start":
+            return threads.startQueuedRuns(effect.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "queue.failure-retry":
             return threads.retryFailureHold(effect.threadId, effect.request.failedRunId).pipe(
               Effect.mapError(
