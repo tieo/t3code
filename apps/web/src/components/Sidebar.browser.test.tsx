@@ -701,7 +701,7 @@ describe("sidebar settle sweep", () => {
     );
     const rowAt = (index: number) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[index]}"]`)!;
-    await expect.element(page.elementLocator(rowAt(3))).toBeInTheDocument();
+    await mountedSidebarRow(screen.container, keys[3]!);
     const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
     const start = button.getBoundingClientRect();
     const outsideX = rowAt(0).getBoundingClientRect().right + 400;
