@@ -11,6 +11,9 @@ import {
   agendaQueueLater,
   agendaQueuePosition,
   agendaQueueStep,
+  agendaAction,
+  agendaEdgeOvershoot,
+  agendaScopeStep,
   agendaStageOrder,
   agendaThreadStateOf,
   agendaTrackIndex,
@@ -238,5 +241,63 @@ describe("track scrub", () => {
     expect(agendaTrackIndex(999, 300, 3)).toBe(2);
     expect(agendaTrackIndex(-5, 300, 3)).toBe(0);
     expect(agendaTrackIndex(10, 300, 0)).toBeNull();
+  });
+});
+
+describe("scope keys", () => {
+  const segments = [
+    { scope: "chat", disabled: true },
+    { scope: "project", disabled: false },
+    { scope: "all", disabled: false },
+  ] as const;
+  it("Left and Right move to the next enabled segment and stop at the ends", () => {
+    expect(agendaScopeStep(segments, "all", -1)).toBe("project");
+    expect(agendaScopeStep(segments, "project", -1)).toBeNull();
+    expect(agendaScopeStep(segments, "project", 1)).toBe("all");
+    expect(agendaScopeStep(segments, "all", 1)).toBeNull();
+  });
+});
+
+describe("edge overshoot", () => {
+  it("a page that fits counts the whole drag, either way", () => {
+    const fits = { startOffset: 0, endOffset: 0, maxOffset: 0 };
+    expect(agendaEdgeOvershoot({ ...fits, translationX: -90 })).toBe(90);
+    expect(agendaEdgeOvershoot({ ...fits, translationX: 90 })).toBe(-90);
+  });
+  it("a zoomed page pans first and counts only what the scroll did not consume", () => {
+    expect(
+      agendaEdgeOvershoot({ translationX: -200, startOffset: 100, endOffset: 300, maxOffset: 300 }),
+    ).toBe(0);
+    expect(
+      agendaEdgeOvershoot({ translationX: -300, startOffset: 100, endOffset: 300, maxOffset: 300 }),
+    ).toBe(100);
+    expect(
+      agendaEdgeOvershoot({ translationX: -300, startOffset: 0, endOffset: 150, maxOffset: 300 }),
+    ).toBe(0);
+    expect(
+      agendaEdgeOvershoot({ translationX: 120, startOffset: 80, endOffset: 0, maxOffset: 300 }),
+    ).toBe(-40);
+  });
+});
+
+describe("server action state", () => {
+  it("is pending at once, ignores a second tap, keeps the failure and retries once", () => {
+    const first = agendaAction<string>({ phase: "idle" }, { type: "start" });
+    expect(first).toEqual({ state: { phase: "pending" }, run: true });
+    expect(agendaAction(first.state, { type: "start" }).run).toBe(false);
+    const failed = agendaAction(first.state, { type: "failed", reason: "offline" }).state;
+    expect(failed).toEqual({ phase: "failed", reason: "offline" });
+    expect(agendaAction(failed, { type: "start" }).run).toBe(false);
+    const again = agendaAction(failed, { type: "retry" });
+    expect(again).toEqual({ state: { phase: "pending" }, run: true });
+    expect(agendaAction(again.state, { type: "done", result: "thread-1" }).state).toEqual({
+      phase: "done",
+      result: "thread-1",
+    });
+  });
+  it("an answer that arrives with nothing pending changes nothing", () => {
+    expect(agendaAction<string>({ phase: "idle" }, { type: "done", result: "x" }).state).toEqual({
+      phase: "idle",
+    });
   });
 });

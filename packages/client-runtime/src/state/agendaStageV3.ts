@@ -188,3 +188,72 @@ export function agendaTrackIndex(x: number, width: number, count: number) {
   if (count <= 0 || width <= 0) return null;
   return Math.min(count - 1, Math.max(0, Math.floor((x / width) * count)));
 }
+
+/** The scope a Left or Right key moves to: the next segment that is not disabled, none past either end. */
+export function agendaScopeStep<Scope extends string>(
+  segments: readonly { readonly scope: Scope; readonly disabled: boolean }[],
+  selected: Scope,
+  direction: 1 | -1,
+): Scope | null {
+  const from = segments.findIndex((segment) => segment.scope === selected);
+  for (let index = from + direction; index >= 0 && index < segments.length; index += direction) {
+    const segment = segments[index];
+    if (segment && !segment.disabled) return segment.scope;
+  }
+  return null;
+}
+
+/**
+ * How far a horizontal drag went past the page edge, in dp: positive toward the right edge,
+ * negative toward the left, zero while the page still scrolled or the drag was not at an edge.
+ * What the scroll view consumed is not overshoot, so a zoomed page pans first and an edge drag
+ * counts only once the page is at its limit.
+ */
+export function agendaEdgeOvershoot(drag: {
+  readonly translationX: number;
+  readonly startOffset: number;
+  readonly endOffset: number;
+  readonly maxOffset: number;
+}) {
+  const toward = -drag.translationX;
+  const over = toward - (drag.endOffset - drag.startOffset);
+  if (toward > 0 && drag.endOffset >= drag.maxOffset - 1) return Math.max(0, over);
+  if (toward < 0 && drag.endOffset <= 1) return Math.min(0, over);
+  return 0;
+}
+
+/** A server action started from a tap: it is pending at once, a second tap starts nothing, a failure keeps its words and Retry. */
+export type AgendaActionState<Result = string> =
+  | { readonly phase: "idle" }
+  | { readonly phase: "pending" }
+  | { readonly phase: "failed"; readonly reason: string }
+  | { readonly phase: "done"; readonly result: Result };
+export type AgendaActionEvent<Result = string> =
+  | { readonly type: "start" }
+  | { readonly type: "retry" }
+  | { readonly type: "done"; readonly result: Result }
+  | { readonly type: "failed"; readonly reason: string };
+
+export function agendaAction<Result = string>(
+  state: AgendaActionState<Result>,
+  event: AgendaActionEvent<Result>,
+): { state: AgendaActionState<Result>; run: boolean } {
+  switch (event.type) {
+    case "start":
+      return state.phase === "idle"
+        ? { state: { phase: "pending" }, run: true }
+        : { state, run: false };
+    case "retry":
+      return state.phase === "failed"
+        ? { state: { phase: "pending" }, run: true }
+        : { state, run: false };
+    case "done":
+      return state.phase === "pending"
+        ? { state: { phase: "done", result: event.result }, run: false }
+        : { state, run: false };
+    case "failed":
+      return state.phase === "pending"
+        ? { state: { phase: "failed", reason: event.reason }, run: false }
+        : { state, run: false };
+  }
+}
