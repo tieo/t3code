@@ -1,5 +1,6 @@
 // Delivery, acknowledgement and a verified request outcome are independent.
 // Compatibility clients and Agenda subscribe to the same committed evidence.
+import { assistantAgendaRows } from "./assistantAgenda.ts";
 import { mayAnswerAbout } from "./aboutAccess.ts";
 import { installAgendaSchema } from "./Schema.ts";
 import { makeCandidateReview } from "./Review.ts";
@@ -1019,12 +1020,10 @@ const make = Effect.gen(function* () {
           }
       >`
       WITH evidence AS (
-        SELECT item_id AS id, 'request' AS kind, text, COALESCE(last_progress_at,created_at) AS at,
-          COALESCE(blocked_on_thread_id,asker_thread_id) AS owner, item_id AS request, NULL AS context, NULL AS optionsJson, NULL AS url, NULL AS step
-        FROM open_items WHERE closed_at IS NULL ${filter}
-        UNION ALL
-        SELECT 'held:'||r.run_id,'held',t.title,COALESCE(json_extract(r.payload_json,'$.queueHeldAt'),r.requested_at),
-          r.thread_id,NULL,NULL,NULL,NULL,NULL
+        -- Requests, decisions, steps and answers come from the assistant's store (assistantAgenda).
+        SELECT 'held:'||r.run_id AS id,'held' AS kind,t.title AS text,
+          COALESCE(json_extract(r.payload_json,'$.queueHeldAt'),r.requested_at) AS at,
+          r.thread_id AS owner,NULL AS request,NULL AS context,NULL AS optionsJson,NULL AS url,NULL AS step
         FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_threads t ON t.thread_id=r.thread_id
         -- SQLite uses the partial recovery index only with its full status predicate.
         WHERE r.status='queued' AND r.status IN ('queued','preparing','starting','running','waiting')
@@ -1035,18 +1034,7 @@ const make = Effect.gen(function* () {
         FROM info_items WHERE ${availableCard} ${filter} AND is_end = 0 AND done_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM agenda_jobs job WHERE job.item_id=info_items.item_id)
           AND source != 'inferred' AND withdrawn_at IS NULL AND answer IS NULL
-          AND (kind IN ('decide','act','status','secret') OR (
-            kind IN ('result','failure') AND seen_at IS NULL
-            AND (about_item_id IS NOT NULL OR zen_context IS NOT NULL)
-            AND (thread_id IS NULL OR created_at > COALESCE((
-              SELECT json_extract(payload_json,'$.lastVisitedAt') FROM orchestration_v2_projection_threads
-              WHERE thread_id=info_items.thread_id),''))
-          ))
-        UNION ALL
-        SELECT item_id,CASE WHEN failures=0 THEN 'status' ELSE 'failure' END,text,done_at,
-         thread_id,about_item_id,NULL,NULL,NULL,NULL
-        FROM info_items JOIN (SELECT item_id,failures FROM info_answer_outbox) USING(item_id)
-        WHERE 1=1 ${filter}
+          AND kind='secret'
       )
       SELECT e.id,e.kind,substr(e.text,1,4001) AS text,e.at,e.owner AS "threadId",
         t.project_id AS "projectId",t.title,e.request AS "requestId",e.context,e.optionsJson,e.url,e.step,
@@ -1095,6 +1083,7 @@ const make = Effect.gen(function* () {
           options: options?._tag === "Some" ? options.value : null,
         });
       }
+      items.push(...(yield* assistantAgendaRows(sql, DateTime.formatIso(yield* DateTime.now))));
       return { items, changedIds, sequence };
     },
     sql.withTransaction,
