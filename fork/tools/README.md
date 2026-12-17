@@ -53,6 +53,26 @@ reported and left for the server.
 - `t3-install-preview-browser <browser> <state dir> <version>`: copies the preview browser from the
   store into the server's state, where T3 would otherwise download it.
 
+## Upstream overlap report
+
+`t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--commit] [--no-fetch]` lists
+every fork commit on `main` above its upstream release tag, one row each, with what upstream has for
+it and what to do with it:
+
+- Upstream match: the same patch on upstream `main` (`git cherry`), an upstream commit since our base
+  with a close title over the same files, or a pull request or issue on pingdotgg/t3code found by the
+  title's words and scored by title and the files the pull request touches.
+- Upstreamable: no when the commit only touches fork tooling, follows up a rebase, adds text naming a word of
+  the `--private` file (one per line: the owner's hosts, accounts, private tools), or changes files upstream does not have; otherwise a `fix`/`perf` is a
+  bug fix and a `feat` a general feature.
+- Action: drop ours (same patch or a merged match), keep (an open upstream pull request, or not
+  upstreamable), upstream as PR (a bug fix of at most 4 files and 150 lines), upstream as issue (a
+  larger fix), discussion (a feature, which upstream takes as an Ideas discussion first).
+- Draft: the section of a draft file in `--drafts` that names the commit, its old SHA, or a path it touches.
+
+The report also gives the fork's lag behind upstream `main`. Searches that fail are marked in their
+rows and the run exits 1; `--commit` commits and pushes the report in its own repository when it changed.
+
 ## t3-send
 
 Delivers automatic messages to sessions and lists them.
