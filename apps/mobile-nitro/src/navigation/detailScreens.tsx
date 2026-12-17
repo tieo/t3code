@@ -290,7 +290,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="ZenOverview"
         component={ZenOverviewScreen}
-        getId={() => "ZenOverview"}
+        getId={({ params }) => (params ? undefined : "ZenOverview")}
         options={{
           title: m(
             Platform.OS === "android"

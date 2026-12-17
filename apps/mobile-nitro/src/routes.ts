@@ -12,6 +12,7 @@ import type {
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
+  ScopedThreadRef,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -154,7 +155,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
   };
   /** Every session in the section its strongest item puts it in, opened from the thread list. */
-  ZenOverview: undefined;
+  ZenOverview: ScopedThreadRef | undefined;
   AgendaReview: AgendaReviewParams;
   AgendaSuggestions: AgendaSuggestionsParams;
   /** How one session's eta moved, opened from its row in the Zen overview. */
