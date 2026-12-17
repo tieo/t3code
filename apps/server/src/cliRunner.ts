@@ -5,6 +5,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
@@ -14,7 +15,12 @@ import { confirmCliInstall, inTerminalForeground, offerCliInstall } from "./cli/
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 import { CLI_LOCK_TIMEOUT_MESSAGE, isLockTimeout } from "./persistence/cliLockTimeout.ts";
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 
 /**
  * Runs a command tree's `Command.run` on this process's arguments, the same way for the full and

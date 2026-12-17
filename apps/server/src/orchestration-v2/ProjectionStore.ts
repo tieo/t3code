@@ -366,37 +366,34 @@ export type ProjectionSettlementCandidate = Pick<
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
 
-/** Match client effectiveSnoozed so agents and sidebar agree. */
+/**
+ * The client's effectiveSnoozed rule, so agents and the sidebar agree. `childAsks`: a subagent or
+ * side chat under the thread asks (pendingSubagentRequestsByThread). The snooze stays stored, so
+ * the thread hides again once the request is answered.
+ */
 export function isSnoozed(
   thread: Pick<
     ProjectionSettlementCandidate,
     | "snoozedUntil"
     | "snoozedAt"
-    | "latestRunCompletedAt"
-    | "status"
+    | "snoozeWakesOnRequest"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
+  childAsks = false,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (thread.snoozeWakesOnRequest === false) return true;
+  if (childAsks || (thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
-  if (
+  return !(
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
-  ) {
-    return false;
-  }
-  const completedAtMs = epochMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
-    thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  return !wokeOnError;
+  );
 }
 
 const ProjectionCheckpointContext = Schema.Struct({
