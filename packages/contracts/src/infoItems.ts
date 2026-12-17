@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderInstanceId,
   NonBlankString,
   ThreadId,
   TrimmedNonEmptyString,
@@ -525,6 +526,55 @@ export const AgendaSourceInput = Schema.Struct({
   messageId: MessageId,
 });
 export type AgendaSourceInput = typeof AgendaSourceInput.Type;
+
+/**
+ * Starts the one thread of a request. Its first message quotes the request's asks and the request
+ * is bound to it: the item's `ownerThreadId` is the new thread. A second call returns that thread.
+ */
+export const AgendaStartRequestThreadInput = Schema.Struct({
+  itemId: OpenItemId,
+  /** Default: the project of the thread where the request was asked. */
+  projectId: Schema.optional(ProjectId),
+  /** Default: the project's default provider instance. */
+  provider: Schema.optional(ProviderInstanceId),
+  /** Default: the project's default model. */
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type AgendaStartRequestThreadInput = typeof AgendaStartRequestThreadInput.Type;
+
+export const AgendaStartRequestThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  /** False when the request already had its thread. */
+  created: Schema.Boolean,
+});
+export type AgendaStartRequestThreadResult = typeof AgendaStartRequestThreadResult.Type;
+
+/** Reruns the mock ingest of one option of a decide entry, whose recorded link is read again. */
+export const AgendaRetryDecisionMockInput = Schema.Struct({
+  /** The decide entry's `id`. */
+  itemId: Schema.String,
+  optionId: Schema.String,
+});
+export type AgendaRetryDecisionMockInput = typeof AgendaRetryDecisionMockInput.Type;
+
+export const AgendaRetryDecisionMockResult = Schema.Struct({
+  itemId: Schema.String,
+  optionId: Schema.String,
+  /** Ready, or missing with the reason in the source's words. */
+  mock: DecisionMock,
+});
+export type AgendaRetryDecisionMockResult = typeof AgendaRetryDecisionMockResult.Type;
+
+/** The full text of the message that answers an `answer` row, which the page carries only as a quote. */
+export const AgendaAnswerTextInput = Schema.Struct({ threadId: ThreadId, messageId: MessageId });
+export type AgendaAnswerTextInput = typeof AgendaAnswerTextInput.Type;
+
+export const AgendaAnswerTextResult = Schema.Struct({
+  text: Schema.String,
+  /** True when the message was longer than the 20,000 characters returned. */
+  truncated: Schema.Boolean,
+});
+export type AgendaAnswerTextResult = typeof AgendaAnswerTextResult.Type;
 
 export const AgendaCandidateScope = Schema.Struct({
   environmentId: EnvironmentId,
