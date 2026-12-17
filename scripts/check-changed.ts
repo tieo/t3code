@@ -63,6 +63,67 @@ export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
 const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
 
+// Peak memory of a kind of step where this checkout has measured none yet, rounded up
+// from runs of small server and web changes.
+const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
+  "check (whole packages)": 7.5,
+  check: 2,
+  knip: 3.5,
+  test: 2.5,
+  "test (whole suites)": 6,
+  i18n: 1,
+};
+const OTHER_STEP_PEAK_GIB = 0.5;
+// check:changed itself and the processes between it and each step.
+const RUN_OVERHEAD_BYTES = 0.5 * GiB;
+const PEAK_HISTORY = 5;
+
+// The memory a run of these steps needs: a step that takes every slot runs alone, the
+// others up to one per slot side by side. Each kind counts at the highest of its recent
+// measured peaks, or its default before any.
+export const memoryNeed = (
+  steps: ReadonlyArray<{ readonly memoryKind?: string | undefined; readonly weight?: number }>,
+  peaks: Readonly<Record<string, ReadonlyArray<number>>>,
+  concurrency: number,
+) => {
+  const estimate = (kind: string | undefined) => {
+    const measured = kind ? peaks[kind] : undefined;
+    return measured && measured.length > 0
+      ? Math.max(...measured)
+      : (kind ? DEFAULT_STEP_PEAK_GIB[kind] : undefined) !== undefined
+        ? DEFAULT_STEP_PEAK_GIB[kind!]! * GiB
+        : OTHER_STEP_PEAK_GIB * GiB;
+  };
+  const alone = steps
+    .filter((step) => (step.weight ?? 1) >= concurrency)
+    .map((step) => estimate(step.memoryKind));
+  const sideBySide = steps
+    .filter((step) => (step.weight ?? 1) < concurrency)
+    .map((step) => estimate(step.memoryKind))
+    .sort((a, b) => b - a)
+    .slice(0, concurrency)
+    .reduce((sum, bytes) => sum + bytes, 0);
+  return Math.max(sideBySide, ...alone) + RUN_OVERHEAD_BYTES;
+};
+
+const onPath = Effect.fn("checkChanged.onPath")(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dirs = Option.getOrElse(yield* Config.option(Config.String("PATH")), () => "");
+  for (const dir of dirs.split(path.sep === "\\" ? ";" : ":")) {
+    if (dir && (yield* fs.exists(path.join(dir, name)).pipe(Effect.orElseSucceed(() => false)))) {
+      return true;
+    }
+  }
+  return false;
+});
+
+const PeakHistory = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Array(Schema.Number)),
+);
+const decodePeakHistory = Schema.decodeEffect(PeakHistory);
+const encodePeakHistory = Schema.encodeEffect(PeakHistory);
+
 export interface ProcessEntry {
   readonly parent: number;
   readonly bytes: number;
@@ -230,6 +291,8 @@ export interface Step<R> {
   >;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
+  // Groups the step's measured peak memory with earlier runs of the same kind of step.
+  readonly memoryKind?: string;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
 }
@@ -275,7 +338,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           }
         }
         const output = outcome === "FAIL" ? Option.getOrUndefined(result)?.output : undefined;
-        return { name: step.name, outcome, time, output };
+        return { name: step.name, outcome, time, output, peakBytes, memoryKind: step.memoryKind };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
       const limited = Effect.acquireUseRelease(
@@ -665,6 +728,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly skipTests: boolean;
   readonly skipReactCompiler: boolean;
   readonly resume: boolean;
+  readonly ignoreMemory: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -821,6 +885,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly outcome: Outcome;
     readonly time: string;
     readonly output?: string | undefined;
+    readonly peakBytes?: number | undefined;
+    readonly memoryKind?: string | undefined;
   }> = [];
   if (input.format) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
@@ -1098,14 +1164,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               ...checkPaths,
             ]),
             weight: concurrency,
+            memoryKind: checkSelection.why === undefined ? "check" : "check (whole packages)",
           },
         ]
       : []),
-    ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
+    ...(runKnip ? [{ ...command("knip", ["run", "knip:check"]), memoryKind: "knip" }] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    ...i18nApps.map((dir) => ({ name: `i18n (${dir})`, run: checkCatalogs(dir) })),
+    ...i18nApps.map((dir) => ({
+      name: `i18n (${dir})`,
+      run: checkCatalogs(dir),
+      memoryKind: "i18n",
+    })),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
@@ -1115,7 +1186,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           {
             ...command(vitestName, ["test", "run", "--passWithNoTests", ...vitest.filters]),
             // A whole suite starts as many workers as the machine has cores.
-            ...(vitest.suites.size > 0 ? { weight: concurrency } : {}),
+            ...(vitest.suites.size > 0
+              ? { weight: concurrency, memoryKind: "test (whole suites)" }
+              : { memoryKind: "test" }),
             serial: true,
           },
         ]
@@ -1177,6 +1250,40 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       return result;
     }),
   });
+  const peaksPath = inRoot("node_modules/.cache/check-changed/peaks.json");
+  // A missing or unreadable history means no measurements yet, so defaults apply.
+  const peaks = yield* fs.readFileString(peaksPath).pipe(
+    Effect.flatMap(decodePeakHistory),
+    Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
+  );
+  const need = memoryNeed(steps, peaks, concurrency);
+  const availableOverride = yield* Config.option(
+    Config.Number("CHECK_CHANGED_AVAILABLE_MEMORY_GIB"),
+  );
+  // Linux reports what the process may still use, its cgroup's limit included. macOS counts
+  // its file cache as used, so it has no figure to hold a run against.
+  const available = Option.isSome(availableOverride)
+    ? availableOverride.value * GiB
+    : platform === "linux"
+      ? process.availableMemory()
+      : undefined;
+  if (available !== undefined && available < need) {
+    const needGiB = Math.ceil(need / GiB);
+    if (Option.isNone(input.ignoreMemory)) {
+      return yield* Effect.fail(
+        `check:changed: this run needs about ${needGiB} GiB and this host has ` +
+          `${formatGiB(available)} available. Run it on a host with room` +
+          ((yield* onPath("heavy-queue"))
+            ? ` (heavy-queue run --mem ${needGiB} -- vp run check:changed)`
+            : "") +
+          ", or pass --ignore-memory <reason>.",
+      );
+    }
+    yield* Console.log(
+      `check:changed: needs about ${needGiB} GiB, ${formatGiB(available)} available; ` +
+        `running anyway: ${input.ignoreMemory.value}`,
+    );
+  }
   const results = [
     ...preResults,
     ...(yield* runSteps(input.resume ? steps.map(withCheckpoint) : steps, {
@@ -1186,6 +1293,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     })),
   ];
 
+  const measured: Record<string, Array<number>> = {};
+  for (const result of results) {
+    if (!result.memoryKind || result.peakBytes === undefined) continue;
+    measured[result.memoryKind] = [...(peaks[result.memoryKind] ?? []), result.peakBytes].slice(
+      -PEAK_HISTORY,
+    );
+  }
+  if (Object.keys(measured).length > 0) {
+    yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(peaksPath), { recursive: true });
+      const temp = `${peaksPath}.${process.pid}`;
+      yield* fs.writeFileString(temp, yield* encodePeakHistory({ ...peaks, ...measured }));
+      yield* fs.rename(temp, peaksPath);
+    }).pipe(Effect.catch((error) => Console.warn(`  could not keep step peaks: ${String(error)}`)));
+  }
   const summary = ["check:changed summary"];
   const logDir = inRoot("node_modules/.cache/check-changed/logs");
   for (const result of results) {
@@ -1319,6 +1441,12 @@ export const checkChangedCommand = Command.make(
         "Reuse completed checks from the same inputs after a failure or interruption.",
       ),
       Flag.withDefault(false),
+    ),
+    ignoreMemory: Flag.String("ignore-memory").pipe(
+      Flag.withDescription(
+        "Run even where less memory is available than the run needs; give the reason.",
+      ),
+      Flag.optional,
     ),
   },
   (input) =>

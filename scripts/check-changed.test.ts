@@ -15,6 +15,7 @@ import {
   compactStepOutput,
   dependentTests,
   exportSpecifiers,
+  memoryNeed,
   parseProcStatus,
   runSteps,
   splitTests,
@@ -283,6 +284,8 @@ function launcherFixture(files: Record<string, string> = {}) {
             TEMP: NodeOS.tmpdir(),
             RECORDS: records,
             FAIL_STEP: failStep,
+            // Fixture steps use no real memory; the gate has its own test.
+            CHECK_CHANGED_AVAILABLE_MEMORY_GIB: "1000",
             ...extraEnv,
           },
         },
@@ -465,6 +468,37 @@ it("names changed cache categories", () => {
     "generated files",
     "declarations",
   ]);
+});
+
+it("refuses to start where the host has less memory than the run needs", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const low = { CHECK_CHANGED_AVAILABLE_MEMORY_GIB: "0.5" };
+  const refused = project.run("", [], low);
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toMatch(
+    /this run needs about \d+ GiB and this host has 0\.5 GiB available/,
+  );
+  expect(project.calls()).toEqual([]);
+
+  const forced = project.run("", ["--ignore-memory", "measuring the gate"], low);
+  expect(forced.status, forced.stdout + forced.stderr).toBe(0);
+  expect(forced.stdout).toContain("running anyway: measuring the gate");
+});
+
+it("sizes a run by its heaviest lone step or its largest side by side steps", () => {
+  const steps = [
+    { memoryKind: "check", weight: 4 },
+    { memoryKind: "knip" },
+    { memoryKind: "test" },
+    { memoryKind: "i18n" },
+  ];
+  // check 2 GiB alone; knip 3.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
+  expect(memoryNeed(steps, {}, 4) / 1024 ** 3).toBe(7.5);
+  // One slot: the largest single step.
+  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(4);
+  // A measured peak replaces the default, the highest of the recent ones counting.
+  expect(memoryNeed(steps, { knip: [1024 ** 3, 2 * 1024 ** 3] }, 1) / 1024 ** 3).toBe(3);
 });
 
 it("sums a step's memory over its whole process tree and nothing outside it", () => {
