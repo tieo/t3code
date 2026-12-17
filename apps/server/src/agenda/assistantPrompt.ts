@@ -18,6 +18,24 @@ export const RECENTLY_CLOSED_LIMIT = 15;
 const LIKELY_ITEMS = 5;
 const MAX_PER_LIST = 16;
 const ETA_HORIZON_MS = 60 * 24 * 60 * 60 * 1000;
+const TURN_TEXT_LIMIT = 200_000;
+
+/**
+ * How many of a turn's messages, oldest first, one pass reads: up to TURN_TEXT_LIMIT characters,
+ * so a larger run is read in consecutive passes, always at least one message. One message counts
+ * at most what the prompt shows of it.
+ */
+export function turnSliceLength(messages: ReadonlyArray<StoredMessage>): number {
+  let total = 0;
+  let fit = 0;
+  while (
+    fit < messages.length &&
+    (total += Math.min(messages[fit]!.text.length, MESSAGE_LIMIT)) <= TURN_TEXT_LIMIT
+  ) {
+    fit += 1;
+  }
+  return Math.max(fit, Math.min(1, messages.length));
+}
 
 /** An ISO date-time the model wrote; one without a zone is UTC. Anything else is no time. */
 function isoTime(value: unknown): DateTime.Utc | null {
@@ -147,13 +165,24 @@ export function renderInput(
   out.push("", `THREAD ${input.thread.title}`.trimEnd());
   out.push("its open items, every line:");
   everyLine(input.items.filter((item) => item.here));
-  out.push("pending decisions:");
-  none(input.thread.decisions);
-  for (const decision of input.thread.decisions) {
+  const renderDecision = (decision: AgendaAssistantInput["thread"]["decisions"][number]) => {
     out.push(`${decision.id} · ${quote(decision.quote, LINE_LIMIT)}`);
     (decision.options ?? []).forEach((option, index) => {
       out.push(`  ${decision.id}.${index + 1} · ${quote(option.label, 200)}`);
     });
+  };
+  const own = input.thread.decisions.filter((decision) => decision.elsewhere === undefined);
+  const elsewhere = input.thread.decisions.filter((decision) => decision.elsewhere !== undefined);
+  out.push("pending decisions:");
+  none(own);
+  own.forEach(renderDecision);
+  // Only when there are any, so a call without them reads as the pack was calibrated on.
+  if (elsewhere.length > 0) {
+    out.push("pending decisions of other threads like the new text:");
+    for (const decision of elsewhere) {
+      renderDecision(decision);
+      out.push(`  in ${quote(decision.elsewhere ?? "", 120)}`);
+    }
   }
   out.push("answers waiting to be read:");
   none(input.thread.answers);
@@ -190,25 +219,31 @@ const wordsOf = (text: string) =>
   );
 
 /**
- * The open items whose lines share the most rare words with `text`: each shared word weighs
- * log(items / items having it), and an item needs a score over 2.
+ * The candidates whose lines share the most rare words with `text`: each shared word weighs
+ * log(texts / texts having it), over the candidates and the background, and one needs a score
+ * over `min`.
  */
 export function likelyItems<T extends { readonly lines: ReadonlyArray<string> }>(
   items: ReadonlyArray<T>,
   text: string,
   limit = LIKELY_ITEMS,
   min = 2,
+  /** More texts that count toward how rare a word is, so a short candidate list still ranks. */
+  background: ReadonlyArray<string> = [],
 ): ReadonlyArray<T> {
   const want = wordsOf(text);
   const bags = items.map((item) => wordsOf(item.lines.join(" ")));
   const df = new Map<string, number>();
-  for (const bag of bags) for (const word of bag) df.set(word, (df.get(word) ?? 0) + 1);
+  for (const bag of [...bags, ...background.map(wordsOf)]) {
+    for (const word of bag) df.set(word, (df.get(word) ?? 0) + 1);
+  }
+  const documents = items.length + background.length;
   return items
     .map((item, index) => ({
       item,
       score: [...bags[index]!]
         .filter((word) => want.has(word))
-        .reduce((sum, word) => sum + Math.log(items.length / df.get(word)!), 0),
+        .reduce((sum, word) => sum + Math.log(documents / df.get(word)!), 0),
     }))
     .filter((entry) => entry.score > min)
     .sort((a, b) => b.score - a.score)
@@ -937,7 +972,8 @@ export interface PlannedPass {
 /**
  * The live assistant's passes over one thread's messages in commit order: an ask pass per message
  * of the user (two before it as context), a turn pass when a run settles, reading everything after
- * the offset. Only turn passes move the offset, so they see the user's steers.
+ * the offset, in slices when it is larger than one pass reads. Only turn passes move the offset,
+ * so they see the user's steers.
  */
 export function planThreadPasses(
   ordered: ReadonlyArray<StoredMessage>,
@@ -973,17 +1009,22 @@ export function planThreadPasses(
     }
     if (message.who !== "agent" || message.runId === null) return;
     if (lastOfRun.get(message.runId) !== index) return;
-    const read = ordered.slice(offset + 1, index + 1);
-    passes.push({
-      pass: "turn",
-      fromSequence: read[0]!.sequence,
-      uptoSequence: message.sequence,
-      messages: read.map((entry) => ({ ...entry, context: false })),
-      since,
-      at: message.at,
-    });
+    let read = ordered.slice(offset + 1, index + 1);
+    while (read.length > 0) {
+      const slice = read.slice(0, turnSliceLength(read));
+      const last = slice.at(-1)!;
+      passes.push({
+        pass: "turn",
+        fromSequence: slice[0]!.sequence,
+        uptoSequence: last.sequence,
+        messages: slice.map((entry) => ({ ...entry, context: false })),
+        since,
+        at: last.at,
+      });
+      since = last.at;
+      read = read.slice(slice.length);
+    }
     offset = index;
-    since = message.at;
   });
   return passes;
 }
