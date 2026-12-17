@@ -168,6 +168,9 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+/** The peer's No project, which it opens itself when the launch asks for it. */
+const SCRATCH = "scratch" as const;
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -194,7 +197,10 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /** The peer's project with this thread's repository, or the one the caller named. */
+  /**
+   * The peer's project with this thread's repository, or the one the caller named.
+   * Without one there, the task runs in the peer's No project, as a thread with no repository does.
+   */
   const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -212,12 +218,7 @@ const make = Effect.gen(function* () {
       here === undefined
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
-      return yield* new OrchestratorMcpFailure({
-        code: "target_required",
-        message: "Pass target.projectId: this thread's project has no repository to match there.",
-      });
-    }
+    if (key === undefined) return SCRATCH;
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -231,13 +232,11 @@ const make = Effect.gen(function* () {
       );
       cursor = listed.nextCursor;
     }
+    if (matches.length === 0) return SCRATCH;
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message:
-        matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
-          : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
+      message: `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
 
@@ -374,13 +373,14 @@ const make = Effect.gen(function* () {
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
-          projectId,
+          ...(projectId === SCRATCH ? { scratch: true } : { projectId }),
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(input.isolation === "worktree"
+          // No project gives each thread its own folder, with no repository to branch.
+          ...(input.isolation === "worktree" && projectId !== SCRATCH
             ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
             : {}),
           message: task,

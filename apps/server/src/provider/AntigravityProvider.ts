@@ -462,6 +462,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // One access recheck at a time; a recheck started for a previous account changes nothing.
   const accessCheck = yield* FiberHandle.make<void, never>();
   const accessRechecks = yield* FiberHandle.make<void, never>();
+  const checkRechecks = yield* FiberHandle.make<void, never>();
   let failedAccessChecks = 0;
   const observeAccess = Effect.fn("AntigravityProvider.observeAccess")(function* (
     accountGeneration: number,
@@ -512,7 +513,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     yield* observeAccess(accountGeneration, result);
   });
-  const checkAccess = Effect.gen(function* () {
+  const startAccessCheck = Effect.gen(function* () {
     const probe = options.probeAccess;
     if (probe === undefined) return;
     const { accountGeneration, accessDenied } = yield* SubscriptionRef.get(metadata);
@@ -520,8 +521,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(accessCheck, probeAccessOnce(accountGeneration, probe), {
       onlyIfMissing: true,
     });
-    yield* FiberHandle.awaitEmpty(accessCheck);
   });
+  const checkAccess = startAccessCheck.pipe(Effect.andThen(FiberHandle.awaitEmpty(accessCheck)));
   const recheckOnBackoff = Effect.gen(function* () {
     for (let attempt = 0; ; attempt += 1) {
       yield* Effect.sleep(
@@ -714,7 +715,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (!deferring) yield* recheckAccess;
+    // Health checks share the refresh lock, so they start the probe and leave it running: a
+    // refresh queued behind a check that awaited it would then send the account a second probe.
+    if (!deferring) {
+      yield* startAccessCheck;
+      yield* FiberHandle.run(checkRechecks, recheckAccess, { onlyIfMissing: true });
+    }
     if (initialized === undefined) return yield* deferring ? snapshotOf(next) : getSnapshot;
     yield* refreshUsage(!accountChanged);
     return yield* getSnapshot;
@@ -1010,6 +1016,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     snapshot: {
       ...managed,
       getSnapshot,
+      // A refresh answers with the access probe its check started or joined.
+      refresh: managed.refresh.pipe(
+        Effect.andThen(FiberHandle.awaitEmpty(accessCheck)),
+        Effect.andThen(getSnapshot),
+      ),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: ({ fresh = false } = {}) =>

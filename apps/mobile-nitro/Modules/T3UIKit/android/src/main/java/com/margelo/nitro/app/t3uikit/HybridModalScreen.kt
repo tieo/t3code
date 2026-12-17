@@ -10,6 +10,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.activity.ComponentDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -208,8 +209,10 @@ class FullScreenModalFragment : DialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
 
+  // A ComponentDialog gives its window an OnBackPressedDispatcherOwner, which a navigation stack
+  // inside the modal requires when it starts.
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-    return Dialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+    return ComponentDialog(requireContext(), android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
   }
 
   override fun onCreateView(

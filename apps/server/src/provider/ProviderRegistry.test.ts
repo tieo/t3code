@@ -1976,6 +1976,24 @@ it.layer(
         models: [],
       } as const satisfies ServerProvider;
 
+      it("keeps an access denial a restart health check reports", () => {
+        const deniedProbe = {
+          ...restartProbe,
+          message: "Antigravity access unknown since the last refusal.",
+          accessRecovery: {
+            label: "Submit Appeal",
+            url: "https://antigravity.google.com/appeal",
+            deniedAt: "2026-09-04T00:00:00.000Z",
+            unknownSince: "2026-09-05T00:01:00.000Z",
+          },
+        } as const satisfies ServerProvider;
+        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, deniedProbe);
+        assert.equal(merged.status, "warning");
+        assert.equal(merged.message, deniedProbe.message);
+        assert.deepStrictEqual(merged.accessRecovery, deniedProbe.accessRecovery);
+        assert.deepStrictEqual(merged.auth, signedIn.auth);
+      });
+
       it("keeps the saved Google account through restart health checks", () => {
         const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, restartProbe);
         const { message: _uncheckedMessage, ...probeWithoutMessage } = restartProbe;

@@ -121,6 +121,32 @@ function prioritizeCardAnswers(
   return result.concat(receipts);
 }
 
+/** A T3 job's result as the jobs service sends it: its exit, with nothing else in the message. */
+export function isJobResultMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "creationSource" | "createdBy" | "notification" | "text" | "context" | "attachments"
+  > & {
+    readonly id?: OrchestrationV2ConversationMessage["id"];
+    readonly messageId?: OrchestrationV2ConversationMessage["id"];
+    readonly editedAt?: OrchestrationV2ConversationMessage["editedAt"];
+    readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
+  },
+): boolean {
+  return (
+    /^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id ?? message.messageId ?? "") &&
+    message.creationSource === "server" &&
+    message.createdBy === "agent" &&
+    message.notification?.source.kind === "command" &&
+    message.notification.detail === message.text &&
+    (message.notification.outcome === "completed" || message.notification.outcome === "failed") &&
+    !message.context &&
+    message.attachments.length === 0 &&
+    !message.editedAt &&
+    !message.senderThreadId
+  );
+}
+
 function jobReceipt(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage | undefined,
@@ -129,16 +155,7 @@ function jobReceipt(
     !message ||
     message.runId !== run.id ||
     message.threadId !== run.threadId ||
-    !/^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id) ||
-    message.creationSource !== "server" ||
-    message.createdBy !== "agent" ||
-    message.notification?.source.kind !== "command" ||
-    message.notification.detail !== message.text ||
-    (message.notification.outcome !== "completed" && message.notification.outcome !== "failed") ||
-    message.context ||
-    message.attachments.length ||
-    message.editedAt ||
-    message.senderThreadId ||
+    !isJobResultMessage(message) ||
     run.status !== "queued" ||
     run.queueHeld ||
     run.explicitQueue ||
@@ -204,4 +221,108 @@ export function queuedJobBatch(
     },
   };
   return { combined, absorbed };
+}
+
+/**
+ * Job results that reach an idle thread within this long of the first start one turn together.
+ * A check run's jobs end seconds apart, and every turn re-reads the thread's whole context.
+ */
+export const JOB_RESULT_COALESCE_MS = 20_000;
+
+/** A queued run as the job result rule reads it, in delivery order. */
+export interface JobResultQueueEntry {
+  readonly runId: OrchestrationV2Run["id"];
+  readonly kind: "job_result" | "user_message" | "other";
+  /** Set on a job result that reached an idle thread: it collects others until then. */
+  readonly collectsUntilMs?: number | undefined;
+}
+
+export type JobResultStart =
+  /** Start `runId`, with the job results `carries` in the same turn. */
+  | {
+      readonly type: "start";
+      readonly runId: OrchestrationV2Run["id"];
+      readonly carries: ReadonlyArray<OrchestrationV2Run["id"]>;
+    }
+  /** Start nothing before `untilMs`: more job results may still join the first. */
+  | { readonly type: "wait"; readonly untilMs: number }
+  /** Start the queue as usual; adjacent job results already share one turn there. */
+  | { readonly type: "queue" };
+
+/**
+ * How a thread's queue starts while job results wait in it. A user's message never waits: it
+ * starts at once and carries the results queued before it. Results that reached an idle thread
+ * wait out their window; results queued behind a turn start when it ends.
+ */
+export function jobResultStart(
+  queue: ReadonlyArray<JobResultQueueEntry>,
+  nowMs: number,
+): JobResultStart {
+  const head = queue[0];
+  if (head?.kind !== "job_result") return { type: "queue" };
+  const leading = queue.findIndex((entry) => entry.kind !== "job_result");
+  const results = leading === -1 ? queue : queue.slice(0, leading);
+  const next = leading === -1 ? undefined : queue[leading];
+  if (next?.kind === "user_message") {
+    return { type: "start", runId: next.runId, carries: results.map((entry) => entry.runId) };
+  }
+  return head.collectsUntilMs !== undefined && nowMs < head.collectsUntilMs
+    ? { type: "wait", untilMs: head.collectsUntilMs }
+    : { type: "queue" };
+}
+
+/** When a job result reaching an idle thread starts: with the results already collecting. */
+export function jobResultCollectsUntil(
+  queue: ReadonlyArray<JobResultQueueEntry>,
+  nowMs: number,
+): number {
+  return (
+    queue.find((entry) => entry.kind === "job_result" && entry.collectsUntilMs !== undefined)
+      ?.collectsUntilMs ?? nowMs + JOB_RESULT_COALESCE_MS
+  );
+}
+
+/** The queue the job result rule reads: job results, plain user messages, and anything else. */
+export function jobResultQueue(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): ReadonlyArray<JobResultQueueEntry> {
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  return queuedRunsInDeliveryOrder(projection)
+    .filter((run) => run.queueHeld !== true || run.queueHoldReason === "usageLimit")
+    .map((run) => {
+      const message = messages.get(run.userMessageId);
+      return {
+        runId: run.id,
+        kind:
+          jobReceipt(run, message) !== undefined
+            ? ("job_result" as const)
+            : isPlainUserMessage(run, message)
+              ? ("user_message" as const)
+              : ("other" as const),
+        ...(run.collectsUntil === undefined
+          ? {}
+          : { collectsUntilMs: DateTime.toEpochMillis(run.collectsUntil) }),
+      };
+    });
+}
+
+function isPlainUserMessage(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+): boolean {
+  return (
+    message !== undefined &&
+    message.runId === run.id &&
+    message.createdBy === "user" &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined &&
+    run.queueHeld !== true &&
+    run.explicitQueue !== true &&
+    run.steerWhenReadyRunId === undefined &&
+    run.restartContinuationOfRunId === undefined &&
+    run.manualContinuationOfRunId === undefined &&
+    run.usageLimitContinuationOfRunId === undefined &&
+    run.freshContext !== true
+  );
 }

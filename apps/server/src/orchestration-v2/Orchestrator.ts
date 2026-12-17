@@ -246,6 +246,10 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   isAutomaticCompletionRun,
+  isJobResultMessage,
+  jobResultCollectsUntil,
+  jobResultQueue,
+  jobResultStart,
   queuedJobBatch,
   queuedRunsInDeliveryOrder,
 } from "./QueuedRunOrder.ts";
@@ -511,6 +515,10 @@ export interface OrchestratorV2Shape {
     childThreadId: ThreadId,
     taskId?: NodeId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  /** Starts the thread's queue as a run ending would, if nothing runs. */
+  readonly startQueuedRuns: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly getThreadJobHolds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, OrchestratorProjectionError>;
@@ -3163,6 +3171,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return isOversizedProviderRequest(latestRootProviderFailure(run, turnItems)) ? run : undefined;
   });
 
+  /** Starts the thread's queue once the job results waiting in it stop collecting. */
+  const scheduleJobResultStart = Effect.fn("Orchestrator.scheduleJobResultStart")(function* (
+    threadId: ThreadId,
+    untilMs: number,
+  ) {
+    const id = `effect:queue.job-results-start:${threadId}:${untilMs}`;
+    if (Option.isSome(yield* effectOutbox.get(id))) return;
+    yield* writeSystemEvents(
+      [],
+      [
+        {
+          id,
+          commandId: CommandId.make(`command:system:job-results-start:${threadId}:${untilMs}`),
+          threadId,
+          availableAt: DateTime.makeUnsafe(untilMs),
+          request: { type: "queue.job-results-start" },
+        },
+      ],
+    );
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRunOnce")(
     function* (
       threadId: ThreadId,
@@ -3173,6 +3202,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        /** Queued job results collected long enough, as after a restart. */
+        readonly collected?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -3197,12 +3228,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       }
-      let storedQueuedRun =
+      const jobStart =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
-          : projection.runs.find(
-              (run) => run.id === options.queuedRunId && run.status === "queued",
-            );
+          ? jobResultStart(
+              jobResultQueue(projection),
+              options?.collected === true
+                ? Number.POSITIVE_INFINITY
+                : DateTime.toEpochMillis(yield* DateTime.now),
+            )
+          : ({ type: "queue" } as const);
+      if (jobStart.type === "wait") {
+        yield* scheduleJobResultStart(threadId, jobStart.untilMs);
+        return;
+      }
+      const carriedRuns =
+        jobStart.type === "start"
+          ? projection.runs.filter((run) => jobStart.carries.includes(run.id))
+          : [];
+      let storedQueuedRun =
+        jobStart.type === "start"
+          ? projection.runs.find((run) => run.id === jobStart.runId)
+          : options?.queuedRunId === undefined
+            ? nextQueuedRun(projection)
+            : projection.runs.find(
+                (run) => run.id === options.queuedRunId && run.status === "queued",
+              );
       while (storedQueuedRun !== undefined) {
         // An overdue reminder queued before agents stopped being nudged tells them to call tools that are gone.
         const staleReminder = storedQueuedRun.userMessageId?.startsWith("message:info-overdue:");
@@ -3960,8 +4010,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? queuedJobBatch(projection, storedQueuedRun, queuedMessage)
           : undefined;
       if (batch) queuedMessage = { ...batch.combined, updatedAt: now };
+      const carriedMessages = carriedRuns.flatMap((run) =>
+        projection.messages.filter((message) => message.id === run.userMessageId),
+      );
       const startingRun: OrchestrationV2Run = {
         ...withoutQueueHoldMetadata(queuedRun, undefined),
+        ...(carriedMessages.length === 0
+          ? {}
+          : { carriedNotificationMessageIds: carriedMessages.map((message) => message.id) }),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -4287,6 +4343,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ]
             : []),
+          // Job results the turn carries leave the queue and show as their own items in it.
+          ...carriedRuns.flatMap((run) => queuedRunCancellationEvents(projection, run, now)),
+          ...(yield* Effect.forEach(carriedMessages, (message, index) =>
+            Effect.map(notificationTasks(threadId, message, projection.subagents), (tasks) => [
+              {
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: queuedRun.id,
+                nodeId: rootNodeId,
+                providerInstanceId: queuedRun.providerInstanceId,
+                occurredAt: now,
+                payload: notificationTurnItem(
+                  {
+                    id: idAllocator.derive.userTurnItem({ messageId: message.id }),
+                    threadId,
+                    runId: queuedRun.id,
+                    nodeId: rootNodeId,
+                    providerThreadId: queuedProviderThread.id,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: userTurnItem.ordinal + index + 1,
+                    status: "completed",
+                    title: null,
+                    type: "user_message",
+                    messageId: message.id,
+                    text: message.text,
+                    attachments: [],
+                    createdBy: message.createdBy,
+                    creationSource: message.creationSource,
+                    inputIntent: "queued_turn",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                  message,
+                  tasks,
+                ),
+              },
+            ]),
+          )).flat(),
           ...executionIdentityEvents,
           {
             type: "provider-thread.updated",
@@ -5251,7 +5348,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const threadId of threadIds) {
       const resumedThread = yield* Effect.gen(function* () {
         if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
-        return yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
+        return yield* threadDispatch.withLock(
+          threadId,
+          startNextQueuedRun(threadId, { collected: true }),
+        );
       }).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Failed to resume queued V2 run after recovery", {
@@ -10346,8 +10446,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const failedRunToQueueBehind = yield* findFailedRunToQueueBehind();
     const limitedRunToQueueBehind =
       failedRunToQueueBehind?.reason === "usageLimit" ? failedRunToQueueBehind : undefined;
+    // Job results reaching an idle thread collect in its queue for a while, and a person's
+    // message joins them there so its turn carries them; jobResultStart decides the start.
+    const collectingJobResultsBehind =
+      activeRun === undefined &&
+      worktreeMissingRun === undefined &&
+      steerFollowUpSource === undefined &&
+      failedRunToQueueBehind === undefined &&
+      !freshContext &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      latestRun != null &&
+      latestRun.providerThreadId !== null &&
+      (isJobResultMessage(command) ||
+        (command.createdBy === "user" &&
+          command.scheduledTaskId === undefined &&
+          jobResultQueue(projection).some((entry) => entry.kind === "job_result")))
+        ? latestRun
+        : undefined;
     const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? failedRunToQueueBehind?.run;
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      failedRunToQueueBehind?.run ??
+      collectingJobResultsBehind;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -10653,6 +10774,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
+        ...(collectingJobResultsBehind !== undefined && isJobResultMessage(command)
+          ? {
+              collectsUntil: DateTime.makeUnsafe(
+                jobResultCollectsUntil(jobResultQueue(projection), DateTime.toEpochMillis(now)),
+              ),
+            }
+          : {}),
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -20563,6 +20691,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    // A message queued on an idle thread starts the queue, which holds job results back
+    // only while they collect.
+    if (
+      committed.committed &&
+      command.type === "message.dispatch" &&
+      command.steerFollowUpOfRunId === undefined &&
+      (isJobResultMessage(command) || command.createdBy === "user") &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "run.created" &&
+          event.payload.userMessageId === command.messageId &&
+          event.payload.status === "queued",
+      )
+    ) {
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
+    }
     // A wake queued behind the last turn's capture starts now, while its provider runs it.
     if (
       committed.committed &&
@@ -21626,6 +21770,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,
+    startQueuedRuns: Effect.fn("OrchestratorV2.startQueuedRuns")((threadId: ThreadId) =>
+      threadDispatch.withLock(threadId, startNextQueuedRun(threadId)).pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ),
+    ),
     getThreadJobHolds: Effect.fn("OrchestratorV2.getThreadJobHolds")((threadId) =>
       projectionStore
         .getThreadJobHolds(threadId)

@@ -412,8 +412,13 @@ const carrySavedAntigravityAccount = (
   ) {
     return undefined;
   }
+  // A refused or unprobed account is a real finding, not a sign-in glitch to smooth over.
   const status =
-    nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
+    nextProvider.installed &&
+    nextProvider.status === "warning" &&
+    nextProvider.accessRecovery === undefined
+      ? "ready"
+      : nextProvider.status;
   const auth =
     nextProvider.auth.email !== undefined
       ? { ...previousProvider.auth, email: nextProvider.auth.email }

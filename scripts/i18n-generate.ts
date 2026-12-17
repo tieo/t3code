@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- A one-shot dev command; synchronous Node APIs keep it small.
-// Runs `gt generate` for each app and keeps every catalog's committed key order. gt writes keys in
+// Runs `gt generate` for each app and writes every catalog with its keys sorted. gt writes keys in
 // the order it scans the source, which differs between machines, so one new string would reorder
-// every catalog; here kept keys stay where they were and new keys go at the end.
+// every catalog. Sorted hash keys land new keys at scattered lines, so two branches that each add
+// keys do not conflict on rebase, while the same key with two values still does.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -48,8 +49,8 @@ for (const app of apps) {
   for (const [file, generated] of readCatalogs(dir)) {
     const previous = before.get(file) ?? {};
     const ordered: Catalog = {};
-    for (const key of Object.keys(previous)) if (key in generated) ordered[key] = previous[key];
-    for (const key of Object.keys(generated)) if (!(key in previous)) ordered[key] = generated[key];
+    for (const key of Object.keys(generated).toSorted())
+      ordered[key] = key in previous ? previous[key] : generated[key];
     const path = NodePath.join(dir, file);
     NodeFS.writeFileSync(path, `${JSON.stringify(ordered, null, 2)}\n`);
     written.push(path);

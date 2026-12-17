@@ -146,6 +146,57 @@ function smallValidationKey(remaining, fingerprint) {
 }
 
 // The reservation in GiB a key from smallValidationKey stands for.
+/**
+ * The output of an earlier Android build of `sha` that finished, from the receipts its build kept
+ * beside its APKs (each the APK lines, then the build's receipt line). Undefined when none did.
+ */
+function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
+  let apks = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith(apkPrefix)) {
+      apks.push(line);
+      continue;
+    }
+    if (!line.startsWith(buildPrefix)) continue;
+    const group = apks;
+    apks = [];
+    try {
+      const receipt = JSON.parse(line.slice(buildPrefix.length));
+      const built = group.map((entry) => JSON.parse(entry.slice(apkPrefix.length)));
+      if (
+        receipt.sha === sha &&
+        built.length === 2 &&
+        built.every((apk) => apk.sha === sha && /^[a-f0-9]{64}$/.test(apk.sha256))
+      ) {
+        return [...group, line].join("\n");
+      }
+    } catch {
+      // A receipt cut short by a full disk or a kill is no build to reuse.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
+ * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
+ * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ */
+function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const label = `fork-${kind}`;
+  const peaks = records
+    .filter(
+      (record) =>
+        (record.label === label || record.label?.startsWith(`${label}-`)) &&
+        typeof record.peakGB === "number",
+    )
+    .slice(-STEP_RUNS)
+    .map((record) => record.peakGB);
+  const wanted = peaks.length < 2 ? fallback : Math.ceil(Math.max(...peaks) * 1.25 * 2) / 2;
+  return Math.min(wanted, ceiling);
+}
+const STEP_RUNS = 5;
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
@@ -156,7 +207,9 @@ module.exports = {
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
+  reusableAndroid,
   selectSuites,
+  stepMem,
   validationSuites,
   smallValidationKey,
   validationKeyMem,

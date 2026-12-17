@@ -184,20 +184,21 @@ for (const [app, { dir, packageId }] of Object.entries(APPS)) {
     const sha256 = NodeCrypto.createHash("sha256")
       .update(NodeFS.readFileSync(target))
       .digest("hex");
-    console.log(
+    const line =
       APK_PREFIX +
-        JSON.stringify({
-          app,
-          name: NodePath.basename(target),
-          sha,
-          sha256,
-          packageId,
-          versionCode: Number(name[2]),
-          versionName: name[3],
-          nativeCode,
-          certificateSha256: certificate,
-        }),
-    );
+      JSON.stringify({
+        app,
+        name: NodePath.basename(target),
+        sha,
+        sha256,
+        packageId,
+        versionCode: Number(name[2]),
+        versionName: name[3],
+        nativeCode,
+        certificateSha256: certificate,
+      });
+    console.log(line);
+    NodeFS.appendFileSync(NodePath.join(out, "apks.txt"), `${line}\n`);
   } finally {
     NodeFS.rmSync(tmp, { recursive: true, force: true });
   }

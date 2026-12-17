@@ -35,6 +35,7 @@ import {
   type RefObject,
 } from "react";
 import { BanIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react";
+import { Spinner } from "../ui/spinner";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -214,6 +215,44 @@ function modelJumpLabelsByKey(
   return mapping.size > 0 ? mapping : EMPTY_MODEL_JUMP_LABELS;
 }
 
+/** An appeal joins a recheck already running, which can take minutes to answer. */
+export function AccessAppealLink({
+  recovery,
+  onRecheck,
+}: {
+  recovery: NonNullable<ServerProvider["accessRecovery"]>;
+  onRecheck: () => Promise<unknown>;
+}) {
+  const [pending, setPending] = useState(false);
+  if (pending) {
+    return (
+      <span
+        role="link"
+        aria-disabled="true"
+        aria-busy="true"
+        className="mt-1 inline-flex items-center gap-1 text-muted-foreground"
+      >
+        <Spinner size="xs" />
+        {recovery.label}
+      </span>
+    );
+  }
+  return (
+    <a
+      href={recovery.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-1 inline-block underline"
+      onClick={() => {
+        setPending(true);
+        void onRecheck().finally(() => setPending(false));
+      }}
+    >
+      {recovery.label}
+    </a>
+  );
+}
+
 function ModelPickerProviderNotices({
   environmentId,
   setupEntries,
@@ -281,21 +320,14 @@ function ModelPickerProviderNotices({
                 {getProviderStatusMessage(entry.snapshot, messages)}
               </p>
               {entry.snapshot.accessRecovery ? (
-                <a
-                  href={entry.snapshot.accessRecovery.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-1 inline-block underline"
-                  onClick={() => {
-                    if (environmentId === null) return;
-                    void refreshProviders({
-                      environmentId,
-                      input: { instanceId: entry.instanceId },
-                    });
-                  }}
-                >
-                  {entry.snapshot.accessRecovery.label}
-                </a>
+                <AccessAppealLink
+                  recovery={entry.snapshot.accessRecovery}
+                  onRecheck={() =>
+                    environmentId === null
+                      ? Promise.resolve()
+                      : refreshProviders({ environmentId, input: { instanceId: entry.instanceId } })
+                  }
+                />
               ) : (
                 <InlineButton
                   className="mt-1"

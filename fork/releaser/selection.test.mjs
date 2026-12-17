@@ -180,3 +180,50 @@ test("a validation set gets a smaller reservation only inside a measured set", (
   // A key from before sizing was carried, a bare fingerprint, gets no smaller reservation.
   NodeAssert.equal(selection.validationKeyMem(evidence.fingerprint), undefined);
 });
+
+test("a rerun reuses only a finished Android build of the same commit", () => {
+  const { reusableAndroid } = selection;
+  const sha = "c".repeat(40);
+  const apk = (app, of = sha) =>
+    `ANDROID_APK ${JSON.stringify({ app, name: `${app}.apk`, sha: of, sha256: "d".repeat(64) })}`;
+  const done = (of = sha) =>
+    `FORK_RELEASE_ANDROID ${JSON.stringify({ sha: of, outDir: "/out/a" })}`;
+  const reuse = (text) => reusableAndroid(text, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK ");
+  const finished = [apk("mobile"), apk("nitro"), done()].join("\n");
+
+  NodeAssert.equal(reuse(`${finished}\n`), finished);
+  NodeAssert.equal(reuse(""), undefined);
+  // One app only, another commit's build, and a receipt cut short are skipped for a later one.
+  NodeAssert.equal(reuse([apk("mobile"), done()].join("\n")), undefined);
+  NodeAssert.equal(
+    reuse([apk("mobile", "e".repeat(40)), apk("nitro"), done()].join("\n")),
+    undefined,
+  );
+  NodeAssert.equal(reuse([apk("mobile"), apk("nitro"), done().slice(0, -5)].join("\n")), undefined);
+  NodeAssert.equal(reuse([apk("mobile"), done(), finished].join("\n")), finished);
+});
+
+test("each release step asks a quarter above its recorded peaks, held at the slice", () => {
+  const { stepMem } = selection;
+  const run = (label, peakGB) => ({ label, peakGB });
+  const android = [run("fork-android-f606c83", 10.38), run("fork-android", 8.39)];
+
+  NodeAssert.equal(stepMem(android, "android", 12), 13);
+  NodeAssert.equal(stepMem([run("fork-android", 8.39)], "android", 12), 12);
+  NodeAssert.equal(stepMem([...android, { label: "fork-android" }], "android", 12), 13);
+  NodeAssert.equal(
+    stepMem([run("fork-archive", 5.1), run("fork-archive", 7.34)], "archive", 8),
+    9.5,
+  );
+  // Another step's peaks and a label that only starts alike never count.
+  NodeAssert.equal(
+    stepMem([run("fork-checks", 12.46), run("fork-androidx", 20), ...android], "android", 12),
+    13,
+  );
+  // Only the last runs count, so an old peak stops holding the ask up.
+  NodeAssert.equal(
+    stepMem([run("fork-archive", 12), ...Array(5).fill(run("fork-archive", 6))], "archive", 8),
+    7.5,
+  );
+  NodeAssert.equal(stepMem(android, "android", 12, 12), 12);
+});
