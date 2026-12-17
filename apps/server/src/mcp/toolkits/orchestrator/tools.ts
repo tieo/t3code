@@ -276,7 +276,7 @@ const AgendaReadTool = Tool.make("agenda_read", {
 
 const AgendaAnswerTool = Tool.make("agenda_answer", {
   description:
-    "Answer an Agenda decision for the user with the user's own words: `optionId` from agenda_read plus his `note`, or his free `reply`. A decision with several questions takes the `questionId` of the one he answered. It reaches the deciding thread as his chat message. Call it only for what the user said.",
+    "Answer an Agenda decision for the user with the user's own words: `optionId` from agenda_read plus his `note`, or his free `reply`. Pass the `questionId` of the question he answered. It reaches the deciding thread as his chat message. Call it only for what the user said.",
   parameters: AgendaConversationAnswerInput,
   success: AgendaConversationAnswerResult,
   failure: OrchestratorMcpFailure,

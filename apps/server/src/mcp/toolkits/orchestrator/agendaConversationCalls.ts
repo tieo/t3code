@@ -158,6 +158,12 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
   }
   const deciding = item.threadId;
   const open = questionsOf(item);
+  if (input.questionId === undefined && open.length > 1) {
+    return yield* failure(
+      "invalid_request",
+      "This decision has several open questions. Pass the questionId of the one he answered.",
+    );
+  }
   const question =
     input.questionId === undefined
       ? open[0]

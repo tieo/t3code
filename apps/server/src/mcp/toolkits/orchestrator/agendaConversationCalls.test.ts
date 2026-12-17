@@ -139,7 +139,7 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
     }),
   );
 
-  it.effect("answers the one question it names and leaves the others of the row open", () =>
+  it.effect("answers the question it names and never guesses one of several", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* decide("shadow:multi:0", "Which host?", ["h1", "h2"]);
@@ -157,6 +157,10 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
         ["Which host?", "Which port?"],
       );
       const second = item!.questions![1]!;
+      const unnamed = yield* Effect.flip(
+        agendaConversationAnswer({ itemId: rowOf("shadow:multi:0"), reply: "x" as never }),
+      );
+      assert.strictEqual(unnamed.code, "invalid_request");
       yield* agendaConversationAnswer({
         itemId: rowOf("shadow:multi:0"),
         questionId: second.id,
