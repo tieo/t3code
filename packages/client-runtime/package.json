@@ -615,6 +615,14 @@
       "types": "./src/state/infoItems.ts",
       "default": "./src/state/infoItems.ts"
     },
+    "./state/agendaAnswerFlow": {
+      "types": "./src/state/agendaAnswerFlow.ts",
+      "default": "./src/state/agendaAnswerFlow.ts"
+    },
+    "./state/agendaV3": {
+      "types": "./src/state/agendaV3.ts",
+      "default": "./src/state/agendaV3.ts"
+    },
     "./state/agenda": {
       "types": "./src/state/agenda.ts",
       "default": "./src/state/agenda.ts"
@@ -873,9 +881,9 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "fast-check": "4.11.0",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "fast-check": "4.11.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",
