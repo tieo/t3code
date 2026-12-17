@@ -546,7 +546,7 @@ export const AgendaPage = Schema.Struct({
 });
 export type AgendaPage = typeof AgendaPage.Type;
 
-export const AGENDA_ANSWERED_MAX_PAGE = 100;
+const AGENDA_ANSWERED_MAX_PAGE = 100;
 export const AgendaAnsweredCursor = Schema.Struct({ at: IsoDateTime, id: Schema.String });
 export type AgendaAnsweredCursor = typeof AgendaAnsweredCursor.Type;
 
