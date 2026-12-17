@@ -223,6 +223,7 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { hookEventOf, hookTextFields } from "@t3tools/provider-core/server/hookText";
 import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -13122,6 +13123,62 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 startedAt: now,
                 completedAt: now,
                 updatedAt: now,
+              },
+            });
+          }
+          // What Claude's own hooks put in front of the model and the SDK reports: a blocking Stop
+          // hook's feedback, and any hook's output the CLI always emits (SessionStart).
+          const hookReport =
+            stopHookFeedback !== undefined
+              ? {
+                  hookEvent: "turn_end" as const,
+                  hookCommand: null,
+                  text: stopHookFeedback.trim(),
+                  nativeItemId: `hook-text:${message.uuid ?? `stop:${context.itemOrdinals.size}`}`,
+                }
+              : message.type === "system" && message.subtype === "hook_response"
+                ? {
+                    hookEvent: hookEventOf(message.hook_event),
+                    hookCommand: message.hook_name,
+                    text: message.outcome === "success" ? message.output.trim() : "",
+                    nativeItemId: `hook-text:${message.uuid}`,
+                  }
+                : undefined;
+          if (hookReport !== undefined && hookReport.text !== "") {
+            const now = yield* DateTime.now;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId: hookReport.nativeItemId,
+                }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: hookReport.nativeItemId,
+                  strength: message.uuid === undefined ? "weak" : "strong",
+                },
+                parentItemId: null,
+                ordinal: yield* resolveItemOrdinal(context, hookReport.nativeItemId),
+                type: "hook_text",
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                ...(yield* hookTextFields({
+                  provider: CLAUDE_PROVIDER,
+                  hookEvent: hookReport.hookEvent,
+                  hookCommand: hookReport.hookCommand,
+                  injectedBy: "provider",
+                  text: hookReport.text,
+                })),
               },
             });
           }

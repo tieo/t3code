@@ -21,6 +21,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
+import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -260,6 +261,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const processes = yield* ProcessRunner;
+  const recorder = yield* HookTextRecorder;
   const fileSystem = yield* FileSystem.FileSystem;
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
   const hooks = yield* Option.match(hooksValue, {
@@ -320,6 +322,7 @@ const make = Effect.gen(function* () {
 
       const reasons: Array<string> = [];
       const checks: Array<string> = [];
+      const hookTexts: Array<{ readonly command: string; readonly text: string }> = [];
       // Asks once: the turn that answers a push is let end by this check.
       const sentence = depth === 0 ? announcedWork(reply) : null;
       if (sentence !== null) {
@@ -378,6 +381,7 @@ const make = Effect.gen(function* () {
           );
           if (reason !== null) {
             reasons.push(reason);
+            hookTexts.push({ command, text: reason });
             // A stable link names no build; its target does, so a push says which build refused.
             const target = yield* fileSystem
               .realPath(command)
@@ -390,17 +394,30 @@ const make = Effect.gen(function* () {
 
       // The checks ride in the id, so the turn export can say which hook a push came from.
       const key = `${depth + 1}:c=${checks.join("+")}:${event.threadId}:${run.id}`;
+      const messageId = MessageId.make(`${PUSH_MESSAGE_PREFIX}${key}`);
       yield* engine.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:turn-end-check:${key}`),
         threadId: event.threadId,
-        messageId: MessageId.make(`${PUSH_MESSAGE_PREFIX}${key}`),
+        messageId,
         text: `[T3 Code turn check, not the user]\n\n${reasons.join("\n\n")}`,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
       });
+      for (const { command, text } of hookTexts) {
+        yield* recorder.record({
+          threadId: event.threadId,
+          runId: run.id,
+          provider: thread.providerInstanceId,
+          hookEvent: "turn_end",
+          hookCommand: command,
+          injectedBy: "t3",
+          text,
+          userMessageId: messageId,
+        });
+      }
     },
     (effect, event) =>
       effect.pipe(

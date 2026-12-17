@@ -134,3 +134,18 @@ Traps that have broken multiple adapters:
 - `NetworkRecoveryWorker` resumes the latest failed run by sending the check-before-repeat prompt as a plain follow-up turn once a probe (DNS plus TCP 443 to the driver's API host) passes. It is not a native resume: a provider that cannot resume a failed turn without a new message would fail it. The probe never spends a model turn.
 - An attempt is a failed probe or a sent resume, stored per thread in `orchestration_v2_network_resumes` before the send, so a restart neither repeats nor forgets one. Its info item carries no eta: an overdue eta makes the info reactor wake the thread.
 - Usage-limit failures stay with `UsageLimitRecoveryWorker`; the two workers read disjoint failure classes.
+
+## Hook text records
+
+Every text a hook puts in front of a model becomes one `hook_text` turn item (event, command, byte
+size, sha256; the text itself only under `T3CODE_RECORD_HOOK_TEXT=1`, and never on the wire or in
+agent reads). It is telemetry for cost monitoring. Where T3 injects the text itself, the shared
+`HookTextRecorder` writes it, so every provider is covered without an adapter change: turn end
+hooks (`TurnEndCheckReactor`) and pre-tool guard refusals (`ToolCallPolicy`, which every adapter
+with guards calls). Hooks a provider runs itself are recorded only where the adapter can read them:
+
+| Provider                                                   | Readable                                            | Source                                                                             |
+| ---------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Codex                                                      | context, feedback and stop text of every hook event | `hook/completed` notifications                                                     |
+| Claude                                                     | blocking Stop hook feedback, SessionStart output    | SDK stream (`includeHookEvents` is off, so other events' outputs are not reported) |
+| ACP agents (Kiro, fx, Cursor, generic), OpenCode, Pi, Muse | nothing from their own hooks                        | the protocols report no hook output                                                |

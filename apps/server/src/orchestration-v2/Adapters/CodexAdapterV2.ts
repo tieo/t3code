@@ -11,6 +11,7 @@ import {
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
+import { hookEventOf, hookTextFields } from "@t3tools/provider-core/server/hookText";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
@@ -6261,6 +6262,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   startedAt,
                   completedAt: startedAt,
                   updatedAt: startedAt,
+                },
+              });
+            }
+            // Context, feedback and a stop reason are what the hook put in front of the model.
+            for (const [index, entry] of payload.run.entries.entries()) {
+              if (entry.kind !== "context" && entry.kind !== "feedback" && entry.kind !== "stop") {
+                continue;
+              }
+              if (entry.text.trim() === "") continue;
+              const nativeItemId = `hook-text:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}:${index}`;
+              const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: {
+                  id: idAllocator.derive.turnItemFromProviderItem({
+                    driver: CODEX_PROVIDER,
+                    nativeItemId,
+                  }),
+                  threadId: context.projectionThreadId,
+                  runId: context.projectionRunId,
+                  nodeId: context.providerNodeId,
+                  providerThreadId: context.providerThread.id,
+                  providerTurnId: context.providerTurnId,
+                  nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
+                  parentItemId: null,
+                  ordinal,
+                  type: "hook_text",
+                  status: "completed",
+                  title: null,
+                  startedAt,
+                  completedAt: startedAt,
+                  updatedAt: startedAt,
+                  ...(yield* hookTextFields({
+                    provider: CODEX_PROVIDER,
+                    hookEvent: hookEventOf(payload.run.eventName),
+                    hookCommand: payload.run.sourcePath,
+                    injectedBy: "provider",
+                    text: entry.text,
+                  })),
                 },
               });
             }

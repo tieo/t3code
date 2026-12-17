@@ -1401,6 +1401,9 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return item.message;
     case "error":
       return item.failure.message;
+    // Telemetry; agents never read hook texts back.
+    case "hook_text":
+      return null;
     case "compaction":
       return item.summary ?? null;
     case "handoff":

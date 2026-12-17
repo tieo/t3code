@@ -658,6 +658,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "handoff":
     case "fork":
     case "thread_created":
+    case "hook_text":
       return "zap";
     case "secret_request":
       return "lock";
@@ -742,6 +743,9 @@ function itemSummary(
       return resolve(msg("Thread forked"));
     case "thread_created":
       return resolve(msg("Thread created"));
+    // Telemetry: the feed skips these rows.
+    case "hook_text":
+      return "";
     case "secret_request":
       return item.label;
     case "feedback_request":
@@ -822,6 +826,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "fork":
     case "thread_created":
       return item.targetThreadId;
+    case "hook_text":
+      return null;
     case "secret_request":
     case "link_request":
       return item.reason || null;
@@ -3322,7 +3328,9 @@ export function buildThreadFeed(
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "todo_list" || item.type === "checkpoint" || item.type === "hook_text") {
+      continue;
+    }
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&

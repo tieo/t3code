@@ -14,11 +14,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ThreadId } from "@t3tools/contracts";
 import {
   ToolCallPolicy,
   type ToolCallCheck,
   type ToolCallVerdict,
 } from "@t3tools/provider-core/server/ToolCallPolicy";
+
+import { HookTextRecorder } from "./HookTextRecorder.ts";
 
 const GUARDS_ENV = "T3CODE_PRE_TOOL_GUARDS";
 // A JSON lines file each guard state change is appended to, for whoever watches the guards.
@@ -289,15 +292,29 @@ const make = Effect.gen(function* () {
         ),
       );
   });
-  const guards = yield* Effect.forEach(commands, (command) => makeGuard(command, report, changed));
+  const recorder = yield* HookTextRecorder;
+  const guards = yield* Effect.forEach(commands, (command) =>
+    makeGuard(command, report, changed).pipe(Effect.map((guard) => ({ command, guard }))),
+  );
 
   const check: ToolCallPolicy["Service"]["check"] = (input) =>
     guards.length === 0
       ? Effect.succeed(ALLOW)
       : Effect.gen(function* () {
-          for (const guard of guards) {
+          for (const { command, guard } of guards) {
             const reason = guardDenial(yield* guard(input));
-            if (reason !== null) return { allow: false, reason } satisfies ToolCallVerdict;
+            if (reason === null) continue;
+            if (input.thread_id !== "") {
+              yield* recorder.record({
+                threadId: ThreadId.make(input.thread_id),
+                provider: input.provider,
+                hookEvent: "pre_tool",
+                hookCommand: command,
+                injectedBy: "t3",
+                text: reason,
+              });
+            }
+            return { allow: false, reason } satisfies ToolCallVerdict;
           }
           return ALLOW;
         });

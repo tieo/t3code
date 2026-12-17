@@ -2215,6 +2215,18 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+/** The moment a hook runs: T3's own checks and what a provider's hooks report. */
+export const OrchestrationV2HookEvent = Schema.Literals([
+  "session_start",
+  "user_prompt",
+  "pre_tool",
+  "post_tool",
+  "turn_end",
+  "subagent_start",
+  "other",
+]);
+export type OrchestrationV2HookEvent = typeof OrchestrationV2HookEvent.Type;
+
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
@@ -2458,6 +2470,24 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
       promptOmitted: DedupedBodyMarker,
       resultOmitted: DedupedBodyMarker,
+    }),
+    /**
+     * Telemetry: one text a hook put in front of the model. Clients show nothing for it, and the
+     * wire carries no `text`; only the server's own store holds it, and only when asked to.
+     */
+    Schema.Struct({
+      ...base,
+      type: Schema.Literal("hook_text"),
+      provider: TrimmedNonEmptyString,
+      hookEvent: OrchestrationV2HookEvent,
+      hookCommand: Schema.NullOr(Schema.String),
+      /** `t3`: a hook T3 runs. `provider`: a hook the provider runs and reports. */
+      injectedBy: Schema.Literals(["t3", "provider"]),
+      textBytes: NonNegativeInt,
+      textSha256: Schema.String,
+      /** The user message the text came with. */
+      userMessageId: Schema.optional(MessageId),
+      hookText: Schema.optional(Schema.String),
     }),
     Schema.Struct({
       ...base,

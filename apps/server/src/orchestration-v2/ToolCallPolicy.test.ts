@@ -13,7 +13,15 @@ import * as Layer from "effect/Layer";
 import type { ToolCallCheck } from "@t3tools/provider-core/server/ToolCallPolicy";
 import { ToolCallPolicy as ToolCallPolicyTag } from "@t3tools/provider-core/server/ToolCallPolicy";
 
+import { hookTextDigest } from "@t3tools/provider-core/server/hookText";
+
+import { HookTextRecorder, type HookTextEntry } from "./HookTextRecorder.ts";
 import * as ToolCallPolicy from "./ToolCallPolicy.ts";
+
+const recorded: Array<HookTextEntry> = [];
+const layerRecorder = Layer.succeed(HookTextRecorder, {
+  record: (entry) => Effect.sync(() => void recorded.push(entry)),
+});
 
 // A guard in the line protocol: refuses `rm -rf /`, never answers `sleep`, exits on `exit`,
 // marks `slow` as received in its directory and refuses it after 300 ms. Every refusal names the
@@ -73,6 +81,7 @@ const withGuards = (value: string, events?: string) =>
       ),
     ),
     Layer.provide(NodeServices.layer),
+    Layer.provide(layerRecorder),
   );
 
 it.effect("a guard's deny reaches the caller with its reason; other calls run", () =>
@@ -164,3 +173,36 @@ it("reads Claude Code's deny and the older block decision", () => {
   assert.isNull(ToolCallPolicy.guardDenial(null));
   assert.isNull(ToolCallPolicy.parseGuards("relative:/abs"));
 });
+
+it.effect("a guard's deny is recorded once per provider with its event, size and digest", () =>
+  Effect.gen(function* () {
+    recorded.length = 0;
+    const policy = yield* ToolCallPolicyTag;
+    yield* policy.check(call("ls"));
+    yield* policy.check({
+      ...call("rm -rf /"),
+      thread_id: "thread-claude",
+      provider: "claudeAgent",
+    });
+    yield* policy.check({ ...call("rm -rf /"), thread_id: "thread-pi", provider: "pi" });
+    const text = (thread: string) => `no rm of / (${thread})`;
+    assert.deepStrictEqual(
+      recorded.map(({ threadId, provider, hookEvent, injectedBy, text: sent }) => ({
+        threadId,
+        provider,
+        hookEvent,
+        injectedBy,
+        ...hookTextDigest(sent),
+      })),
+      ["claude", "pi"].map((name) => ({
+        threadId: `thread-${name}`,
+        provider: name === "claude" ? "claudeAgent" : "pi",
+        hookEvent: "pre_tool",
+        injectedBy: "t3",
+        ...hookTextDigest(text(`thread-${name}`)),
+      })),
+    );
+    assert.isTrue(recorded.every((entry) => entry.hookCommand?.endsWith("guard.cjs") === true));
+    assert.strictEqual(hookTextDigest("héllo").textBytes, 6);
+  }).pipe(Effect.provide(withGuards(guardPath()))),
+);

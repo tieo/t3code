@@ -12,6 +12,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
+import * as HookTextRecorder from "./orchestration-v2/HookTextRecorder.ts";
 import * as ToolCallPolicy from "./orchestration-v2/ToolCallPolicy.ts";
 import * as LinkedViews from "./views/LinkedViews.ts";
 import * as WebPush from "./webPush/WebPush.ts";
@@ -591,6 +592,12 @@ const layerVcs = Layer.empty.pipe(
 
 const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDriverRegistry));
 
+const layerHookTextRecorder = HookTextRecorder.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+  ),
+);
+
 const layerPortScanner = PortScanner.layer.pipe(
   Layer.provide(ProcessRunner.layer),
   Layer.provide(layerBackground),
@@ -850,6 +857,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(TurnEndCheckReactor.layer),
+    Layer.provide(layerHookTextRecorder),
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provide(ProjectStore.layer),
     Layer.provide(ProcessRunner.layer),
@@ -944,7 +952,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
-      ToolCallPolicy.layer,
+      ToolCallPolicy.layer.pipe(Layer.provide(layerHookTextRecorder)),
     ),
   ),
   Layer.provideMerge(

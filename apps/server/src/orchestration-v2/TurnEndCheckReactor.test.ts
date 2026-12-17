@@ -1,4 +1,21 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The test writes a real hook script to run.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { hookTextDigest } from "@t3tools/provider-core/server/hookText";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import { ProcessRunner } from "../processRunner.ts";
+import { HookTextRecorder, type HookTextEntry } from "./HookTextRecorder.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 
 import {
   checkDepth,
@@ -14,6 +31,8 @@ import {
   toolCallsWithin,
   turnCheckOf,
   turnReply,
+  TurnEndCheckReactor,
+  layer as turnEndCheckLayer,
 } from "./TurnEndCheckReactor.ts";
 
 it("counts consecutive pushes from the starting message id", () => {
@@ -194,4 +213,113 @@ it("checks a steered turn like a fresh user turn", () => {
   assert.strictEqual(checkDepth(pushed, runItems([{ ...steer, createdBy: "agent" }])), 1);
   // Hooks judge the steer, the newest message the turn has to answer.
   assert.strictEqual(lastUserMessage(runItems([steer]))?.text, "and?");
+});
+
+// Two providers end a turn; each one's refusing hook text is recorded with its event, size and digest.
+it.effect("records the text a turn end hook puts in front of each provider", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-turn-end-"));
+  const hook = NodePath.join(dir, "t3-turn-end-claims");
+  NodeFS.writeFileSync(hook, "#!/bin/sh\n");
+  const reason = "Verify before you claim it works: ünïcode.";
+  const dispatched: Array<unknown> = [];
+  const recorded: Array<HookTextEntry> = [];
+  const completed = (provider: string, thread: string) => ({
+    type: "run.updated" as const,
+    threadId: thread,
+    payload: {
+      id: `run-${thread}`,
+      status: "completed",
+      userMessageId: `message-${thread}`,
+      providerInstanceId: provider,
+    },
+  });
+  const records = (provider: string, thread: string) => ({
+    thread: {
+      id: thread,
+      providerInstanceId: provider,
+      projectId: "project",
+      worktreePath: dir,
+      archivedAt: null,
+      deletedAt: null,
+      lineage: { type: "root", parentThreadId: null },
+    },
+    runs: [],
+    messages: [
+      { id: "answer", text: "Done.", streaming: false, createdBy: "user", role: "assistant" },
+    ],
+    turnItems: [
+      {
+        ordinal: 0,
+        type: "user_message",
+        inputIntent: "turn_start",
+        createdBy: "user",
+        text: "go",
+      },
+      { ordinal: 1, type: "assistant_message", messageId: "answer", text: "Done." },
+    ],
+  });
+  const layers = Layer.mergeAll(
+    Layer.succeed(Orchestrator.OrchestratorV2, {
+      dispatch: (command: unknown) => Effect.sync(() => void dispatched.push(command)),
+      streamDomainEvents: Stream.empty,
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadRecords: (thread: string) =>
+        Effect.succeed(records(thread === "t-claude" ? "claudeAgent" : "codex", thread)),
+    } as never),
+    Layer.succeed(ProjectStore.ProjectStoreV2, { get: () => Effect.succeedNone } as never),
+    Layer.succeed(ProcessRunner, {
+      run: () =>
+        Effect.succeed({
+          code: 0,
+          timedOut: false,
+          stdout: JSON.stringify({ decision: "block", reason }),
+          stderr: "",
+        }),
+    } as never),
+    Layer.succeed(HookTextRecorder, {
+      record: (entry) => Effect.sync(() => void recorded.push(entry)),
+    }),
+  );
+  return Effect.gen(function* () {
+    const reactor = yield* TurnEndCheckReactor;
+    yield* reactor.handle(completed("claudeAgent", "t-claude") as never);
+    yield* reactor.handle(completed("codex", "t-codex") as never);
+    assert.strictEqual(dispatched.length, 2);
+    assert.deepStrictEqual(
+      recorded.map((entry) => [
+        entry.threadId,
+        entry.provider,
+        entry.hookEvent,
+        entry.hookCommand,
+        entry.injectedBy,
+        entry.text,
+        hookTextDigest(entry.text),
+      ]),
+      ["claude", "codex"].map((name) => [
+        `t-${name}`,
+        name === "claude" ? "claudeAgent" : "codex",
+        "turn_end",
+        hook,
+        "t3",
+        reason,
+        hookTextDigest(reason),
+      ]),
+    );
+    assert.isTrue(
+      recorded.every(
+        (entry) => entry.userMessageId?.startsWith("message:turn-end-check:1:") === true,
+      ),
+    );
+  }).pipe(
+    Effect.provide(
+      turnEndCheckLayer.pipe(
+        Layer.provide(layers),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TURN_END_HOOKS: hook })),
+        ),
+      ),
+    ),
+  );
 });
