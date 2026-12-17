@@ -103,7 +103,7 @@ function DecisionBody(props: {
         </View>
         {props.context && (
           <Pressable onPress={() => setFolded(!folded)} layout={{ minHeight: 48, justifyContent: "center" }}>
-            <Text fontSize={13} color={theme.secondary} numberOfLines={folded ? 2 : undefined}>
+            <Text fontSize={13} color={theme.secondary} {...(folded ? { numberOfLines: 2 } : {})}>
               {props.context}
             </Text>
           </Pressable>
@@ -168,7 +168,9 @@ function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta:
         {view.state === "in_progress" && (
           <EtaText
             eta={agendaEtaDisplay(props.rawEta)}
-            onPress={props.rawEta?.quote ? () => open(props.rawEta!.quote!.threadId, view.title ?? "") : undefined}
+            {...(props.rawEta?.quote
+              ? { onPress: () => open(props.rawEta!.quote!.threadId, view.title ?? "") }
+              : {})}
           />
         )}
         {view.state === "blocked" && (

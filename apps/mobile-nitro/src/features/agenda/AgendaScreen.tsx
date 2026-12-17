@@ -94,7 +94,9 @@ function RowView(props: {
           {request.state === "in_progress" && (
             <EtaText
               eta={agendaEtaDisplay(rawEta)}
-              onPress={rawEta?.quote ? () => openRef({ threadId: rawEta.quote!.threadId, title: request.title }) : undefined}
+              {...(rawEta?.quote
+                ? { onPress: () => openRef({ threadId: rawEta.quote!.threadId, title: request.title }) }
+                : {})}
             />
           )}
           {request.state === "blocked" && (
