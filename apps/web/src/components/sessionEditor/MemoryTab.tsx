@@ -16,7 +16,14 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useGT } from "gt-react";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -68,6 +75,7 @@ export function MemoryTab(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly active: boolean;
+  readonly onClose?: () => void;
 }) {
   const { environmentId, threadId } = props;
   const gt = useGT();
@@ -87,6 +95,9 @@ export function MemoryTab(props: {
     else memoryDrafts.delete(key);
   }, [key, open, dirty]);
   const listRequest = useRef(0);
+  const text = useRef<HTMLTextAreaElement>(null);
+  // The file whose list entry takes focus when its editor closes.
+  const returnFocus = useRef<string | null>(null);
   const [undo, setUndo] = useState<{
     fileId: string;
     copyId: string;
@@ -250,22 +261,56 @@ export function MemoryTab(props: {
       open.mode === "new" ? open.name || gt`New file` : open.file.id.split("/").slice(1).join("/");
     const editable = writable && (open.mode === "new" || !open.file.readOnly);
     const draft = open.draft;
-    const setDraft = (text: string) => setOpen({ ...open, draft: text });
+    const setDraft = (value: string) => setOpen({ ...open, draft: value });
+    const back = () => {
+      setError(null);
+      returnFocus.current = open.mode === "new" ? null : open.file.id;
+      setOpen(null);
+    };
+    const cancel = () => {
+      setError(null);
+      const original =
+        open.mode === "new" ? null : open.mode === "conflict" ? open.current : open.file;
+      if (original) setOpen(openText(original));
+      else back();
+    };
+    const canSave =
+      editable &&
+      !busy &&
+      !!dirty &&
+      !(open.mode === "new" && !open.name.trim()) &&
+      !(open.mode === "conflict" && !open.current);
+    const submit = () => {
+      if (!canSave) return;
+      void (open.mode === "new"
+        ? doCreate(open.scope, open.name.trim(), draft)
+        : doSave(open.mode === "conflict" ? (open.current ?? open.file) : open.file, draft));
+    };
+    // The message field's keys: Ctrl+Enter saves, Esc cancels a change or else goes back.
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+      if (event.nativeEvent.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (busy) return;
+        if (dirty) cancel();
+        else back();
+      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        submit();
+      } else if (event.key === "Enter" && event.currentTarget instanceof HTMLInputElement) {
+        event.preventDefault();
+        text.current?.focus();
+      }
+    };
     return (
       <div className="flex h-full min-h-0 flex-col">
         {problem}
         {busy ? <Spinner /> : null}
         <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1.5">
           {!dirty ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setError(null);
-                setOpen(null);
-              }}
-            >
+            <Button size="xs" variant="ghost" disabled={busy} onClick={back}>
               <ArrowLeft />
               {gt`Memory`}
             </Button>
@@ -287,36 +332,10 @@ export function MemoryTab(props: {
             </Button>
           ) : null}
           {dirty ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setError(null);
-                const original =
-                  open.mode === "new" ? null : open.mode === "conflict" ? open.current : open.file;
-                setOpen(original ? openText(original) : null);
-              }}
-            >{gt`Cancel`}</Button>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={cancel}>{gt`Cancel`}</Button>
           ) : null}
           {editable ? (
-            <Button
-              size="xs"
-              disabled={
-                busy ||
-                !dirty ||
-                (open.mode === "new" && !open.name.trim()) ||
-                (open.mode === "conflict" && !open.current)
-              }
-              onClick={() =>
-                void (open.mode === "new"
-                  ? doCreate(open.scope, open.name.trim(), draft)
-                  : doSave(
-                      open.mode === "conflict" ? (open.current ?? open.file) : open.file,
-                      draft,
-                    ))
-              }
-            >
+            <Button size="xs" disabled={!canSave} onClick={submit}>
               {gt`Save`}
             </Button>
           ) : (
@@ -332,6 +351,7 @@ export function MemoryTab(props: {
             placeholder="name.md"
             aria-label={gt`File name`}
             onChange={(event) => setOpen({ ...open, name: event.target.value })}
+            onKeyDown={onKeyDown}
           />
         ) : (
           <div className="truncate border-b px-3 py-1 font-mono text-2xs text-muted-foreground">
@@ -352,24 +372,32 @@ export function MemoryTab(props: {
               {open.current?.text ?? ""}
             </pre>
             <textarea
+              ref={text}
               className="min-h-40 bg-background p-3 font-mono text-xs outline-none"
               value={draft}
               disabled={busy || !editable}
               aria-label={gt`Edit`}
               onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
             />
           </div>
         ) : editable ? (
           <textarea
+            ref={text}
             autoFocus={open.mode !== "new"}
             className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs outline-none"
             value={draft}
             disabled={busy}
             aria-label={gt`Edit`}
             onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
           />
         ) : (
-          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-3 font-mono text-xs">
+          <pre
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+            className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap p-3 font-mono text-xs"
+          >
             {draft}
           </pre>
         )}
@@ -384,7 +412,15 @@ export function MemoryTab(props: {
   );
   const showActivity = (activity || listing._tag === "unknown") && !!listing.writes?.length;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || !props.onClose) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onClose();
+      }}
+    >
       {problem}
       {busy ? <Spinner /> : null}
       {undo !== null && writable ? (
@@ -512,6 +548,12 @@ export function MemoryTab(props: {
                 </h3>
                 {group.files.map((file) => (
                   <button
+                    ref={(node) => {
+                      if (node && returnFocus.current === file.id) {
+                        returnFocus.current = null;
+                        node.focus();
+                      }
+                    }}
                     disabled={busy}
                     key={file.id}
                     type="button"

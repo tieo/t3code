@@ -1077,6 +1077,7 @@ export function SessionEditorView(props: {
                 environmentId={environmentId}
                 threadId={threadId}
                 active={panel === "memory"}
+                onClose={() => setPanel(null)}
               />
             </div>
           ) : null}

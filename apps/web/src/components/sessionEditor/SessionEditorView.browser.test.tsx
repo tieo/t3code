@@ -74,6 +74,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
           value: {
             _tag: "known",
             groups: [
+              { scope: "project", folder: "/test/memory", files: [] },
               {
                 scope: "rules",
                 folder: null,
@@ -397,4 +398,47 @@ it("keeps the original guard when a reconnect read finishes after editing starts
   } finally {
     calls.refresh = null;
   }
+});
+
+it("gives the Memory editor the message field's keys", async () => {
+  calls.memory.length = 0;
+  await using screen = await render(view(true, "memory-keys"));
+  await screen.getByRole("button", { name: "Memory", exact: true }).click();
+  await screen.getByText("AGENTS.md", { exact: true }).click();
+  const field = screen.getByRole("textbox", { name: "Edit" });
+  await expect.element(field).toHaveValue("before");
+
+  // Esc with changes discards the draft and keeps the file open
+  await field.fill("discard me");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).toHaveValue("before");
+
+  // Enter is a new line, Ctrl+Enter saves
+  await field.fill("after");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveValue("after\n");
+  expect(calls.memory).toHaveLength(0);
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await vi.waitFor(() => expect(calls.memory).toHaveLength(1));
+  expect(calls.memory[0]).toMatchObject({ text: "after\n" });
+
+  // Esc without changes goes back to the list, a second Esc closes Memory
+  await field.click();
+  await userEvent.keyboard("{Escape}");
+  const opener = screen.getByRole("button", { name: /AGENTS\.md/ });
+  await expect.element(opener).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByTestId("memory-list")).not.toBeVisible();
+
+  // A new file: Enter in its name moves to the text, Ctrl+Enter there creates it
+  await screen.getByRole("button", { name: "Memory", exact: true }).click();
+  await screen.getByRole("button", { name: "Add", exact: true }).click();
+  await userEvent.keyboard("notes");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("textbox", { name: "Edit" })).toHaveFocus();
+  expect(calls.memory).toHaveLength(1);
+  await userEvent.keyboard("remember this");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await vi.waitFor(() => expect(calls.memory).toHaveLength(2));
+  expect(calls.memory[1]).toMatchObject({ fileId: "project/notes.md", text: "remember this" });
 });
