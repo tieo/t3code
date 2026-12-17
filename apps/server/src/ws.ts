@@ -204,6 +204,7 @@ import {
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
+  makeShellRowFingerprints,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
@@ -1707,8 +1708,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     const shellReads = yield* ShellThreadReads.ShellThreadReads;
     let subagentThreadIds = new Set<string>();
-    const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+    const shellRowFingerprints = makeShellRowFingerprints();
+    const filterShellEvents = (stored: ApplicationStoredEvent) =>
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, shellRowFingerprints);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1743,6 +1745,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
+      // Records updated between earlier events and this snapshot were never seen.
+      shellRowFingerprints.clear();
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1807,7 +1811,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           applicationEvents.streamProjectedApplicationEvents({
             afterSequence,
             project: toShellApplicationEvent,
-            filter: filterSubagentTranscript,
+            filter: filterShellEvents,
           }),
         ),
       );
@@ -1951,7 +1955,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               // resubscribe. The live tail resumes from highWater regardless.
               skipUnknownEventTypes: true,
             })
-            .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+            .pipe(Stream.filter(filterShellEvents), Stream.runCollect);
           if (input.afterSequence < (yield* applicationEvents.prunedThroughSequence)) {
             yield* Fiber.interrupt(projectMetadata);
             return yield* fromSnapshot;
