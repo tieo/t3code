@@ -4,8 +4,6 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   agendaBlockedTarget,
-  agendaCall,
-  agendaCallStart,
   agendaEdgeSwitch,
   agendaEtaDisplay,
   agendaQueueLater,
@@ -138,86 +136,6 @@ describe("queue", () => {
   it("Later moves the item to the end", () => {
     expect(agendaQueueLater(keys, "a")).toEqual(["b", "c", "a"]);
     expect(agendaQueueLater(keys, "zz")).toEqual(keys);
-  });
-});
-
-describe("conversation orb", () => {
-  const live = () => agendaCall(agendaCallStart(), { type: "start" }).state;
-  it("starts live, pauses and resumes, types and resumes, ends", () => {
-    expect(live()).toEqual({ phase: "live", paused: false, typing: false });
-    const paused = agendaCall(live(), { type: "pause" }).state;
-    expect(paused).toMatchObject({ paused: true });
-    expect(agendaCall(paused, { type: "pause" }).state).toMatchObject({ paused: false });
-    const typing = agendaCall(live(), { type: "type" }).state;
-    expect(typing).toMatchObject({ typing: true });
-    expect(agendaCall(typing, { type: "typed" }).state).toMatchObject({ typing: false });
-    expect(agendaCall(live(), { type: "end" }).state).toEqual({ phase: "idle" });
-  });
-  it("a failure replaces the live call and keeps End reachable", () => {
-    const failed = agendaCall(live(), {
-      type: "fail",
-      cause: "unreachable",
-      words: "Cannot reach the host",
-    }).state;
-    expect(failed).toEqual({
-      phase: "failed",
-      cause: "unreachable",
-      words: "Cannot reach the host",
-      pending: false,
-    });
-    expect(agendaCall(failed, { type: "end" }).state).toEqual({ phase: "idle" });
-  });
-  it("a first tap that cannot connect fails from idle with the source's words", () => {
-    expect(
-      agendaCall(agendaCallStart(), {
-        type: "fail",
-        cause: "mic_denied",
-        words: "Microphone access is off",
-      }).state,
-    ).toEqual({
-      phase: "failed",
-      cause: "mic_denied",
-      words: "Microphone access is off",
-      pending: false,
-    });
-  });
-  it("Retry shows pending then live, a second failure keeps the words", () => {
-    const failed = agendaCall(live(), {
-      type: "fail",
-      cause: "call_dropped",
-      words: "Call dropped",
-    }).state;
-    const pending = agendaCall(failed, { type: "retry" }).state;
-    expect(pending).toMatchObject({ phase: "failed", pending: true });
-    expect(agendaCall(pending, { type: "connected" }).state).toEqual({
-      phase: "live",
-      paused: false,
-      typing: false,
-    });
-    expect(
-      agendaCall(pending, { type: "fail", cause: "call_dropped", words: "Call dropped" }).state,
-    ).toMatchObject({
-      pending: false,
-      words: "Call dropped",
-    });
-  });
-  it("Retry changes nothing while the microphone is denied, allowing starts the call by itself", () => {
-    const denied = agendaCall(live(), {
-      type: "fail",
-      cause: "mic_denied",
-      words: "Microphone access is off",
-    }).state;
-    expect(agendaCall(denied, { type: "retry" }).state).toBe(denied);
-    expect(agendaCall(denied, { type: "allowed" }).state).toEqual({
-      phase: "live",
-      paused: false,
-      typing: false,
-    });
-  });
-  it("an idle orb has nothing to end and ignores pause", () => {
-    const idle = agendaCallStart();
-    expect(agendaCall(idle, { type: "end" }).state).toBe(idle);
-    expect(agendaCall(idle, { type: "pause" }).state).toBe(idle);
   });
 });
 

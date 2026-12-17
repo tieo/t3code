@@ -92,64 +92,6 @@ export function agendaQueueLater(keys: readonly string[], key: string) {
   return keys.includes(key) ? [...keys.filter((k) => k !== key), key] : [...keys];
 }
 
-export type AgendaCallFailure = "mic_denied" | "unreachable" | "voice_unavailable" | "call_dropped";
-export type AgendaCallState =
-  | { readonly phase: "idle" }
-  | { readonly phase: "live"; readonly paused: boolean; readonly typing: boolean }
-  | {
-      readonly phase: "failed";
-      readonly cause: AgendaCallFailure;
-      /** The source's own words. */
-      readonly words: string;
-      readonly pending: boolean;
-    };
-export type AgendaCallEvent =
-  | { readonly type: "start" }
-  | { readonly type: "pause" }
-  | { readonly type: "type" }
-  | { readonly type: "typed" }
-  | { readonly type: "end" }
-  | { readonly type: "fail"; readonly cause: AgendaCallFailure; readonly words: string }
-  | { readonly type: "retry" }
-  | { readonly type: "connected" }
-  | { readonly type: "allowed" };
-
-export const agendaCallStart = (): AgendaCallState => ({ phase: "idle" });
-const LIVE: AgendaCallState = { phase: "live", paused: false, typing: false };
-
-export function agendaCall(
-  state: AgendaCallState,
-  event: AgendaCallEvent,
-): { state: AgendaCallState } {
-  switch (event.type) {
-    case "start":
-      return { state: state.phase === "idle" ? { ...LIVE } : state };
-    case "pause":
-      return { state: state.phase === "live" ? { ...state, paused: !state.paused } : state };
-    case "type":
-      return { state: state.phase === "live" ? { ...state, typing: true } : state };
-    case "typed":
-      return { state: state.phase === "live" ? { ...state, typing: false } : state };
-    case "end":
-      return { state: state.phase === "idle" ? state : { phase: "idle" } };
-    case "fail":
-      return { state: { phase: "failed", cause: event.cause, words: event.words, pending: false } };
-    case "retry":
-      return {
-        state:
-          state.phase === "failed" && state.cause !== "mic_denied" && !state.pending
-            ? { ...state, pending: true }
-            : state,
-      };
-    case "connected":
-      return { state: state.phase === "failed" && state.pending ? { ...LIVE } : state };
-    case "allowed":
-      return {
-        state: state.phase === "failed" && state.cause === "mic_denied" ? { ...LIVE } : state,
-      };
-  }
-}
-
 type ThreadRuntime = {
   readonly status: string;
   readonly pendingRuntimeRequest: unknown;
