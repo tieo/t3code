@@ -180,3 +180,25 @@ test("a validation set gets a smaller reservation only inside a measured set", (
   // A key from before sizing was carried, a bare fingerprint, gets no smaller reservation.
   NodeAssert.equal(selection.validationKeyMem(evidence.fingerprint), undefined);
 });
+
+test("a rerun reuses only a finished Android build of the same commit", () => {
+  const { reusableAndroid } = selection;
+  const sha = "c".repeat(40);
+  const apk = (app, of = sha) =>
+    `ANDROID_APK ${JSON.stringify({ app, name: `${app}.apk`, sha: of, sha256: "d".repeat(64) })}`;
+  const done = (of = sha) =>
+    `FORK_RELEASE_ANDROID ${JSON.stringify({ sha: of, outDir: "/out/a" })}`;
+  const reuse = (text) => reusableAndroid(text, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK ");
+  const finished = [apk("mobile"), apk("nitro"), done()].join("\n");
+
+  NodeAssert.equal(reuse(`${finished}\n`), finished);
+  NodeAssert.equal(reuse(""), undefined);
+  // One app only, another commit's build, and a receipt cut short are skipped for a later one.
+  NodeAssert.equal(reuse([apk("mobile"), done()].join("\n")), undefined);
+  NodeAssert.equal(
+    reuse([apk("mobile", "e".repeat(40)), apk("nitro"), done()].join("\n")),
+    undefined,
+  );
+  NodeAssert.equal(reuse([apk("mobile"), apk("nitro"), done().slice(0, -5)].join("\n")), undefined);
+  NodeAssert.equal(reuse([apk("mobile"), done(), finished].join("\n")), finished);
+});

@@ -20,6 +20,7 @@ const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
 const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
 // android.ts prints one such line per signed APK.
 const APK_PREFIX = "ANDROID_APK ";
+const ANDROID_RECEIPT = "receipt.txt";
 const WEB = "@t3tools/web";
 // Four Chromium workers peaked at 6.8 GiB in the release image.
 const BROWSER_MEM = "8";
@@ -60,6 +61,7 @@ const {
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
+  reusableAndroid,
   smallValidationKey,
   validationKeyMem,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
@@ -852,7 +854,11 @@ function build(values: Map<string, string | true>): void {
     run(process.execPath, [NodePath.join(HERE, "android.ts"), worktree, versionCode, outDir]);
     run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
     log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
-    console.log(ANDROID_PREFIX + JSON.stringify({ sha, outDir }));
+    const line = ANDROID_PREFIX + JSON.stringify({ sha, outDir });
+    // Written last, so a receipt names only a build that finished; a rerun of the commit reuses it.
+    NodeFS.appendFileSync(NodePath.join(outDir, "apks.txt"), `${line}\n`);
+    NodeFS.renameSync(NodePath.join(outDir, "apks.txt"), NodePath.join(outDir, ANDROID_RECEIPT));
+    console.log(line);
     return;
   }
   const base = git(
@@ -1526,7 +1532,19 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   // The signed Android APKs of the commit, from the build host, as android.ts reported them.
   const androidApps = async () => {
-    const output = await worker("android");
+    const kept = NodeChildProcess.spawnSync(
+      "ssh",
+      [host, `cat scratch/fork-release/out/android-${sha.slice(0, 12)}-*/${ANDROID_RECEIPT}`],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    const reused: string | undefined = reusableAndroid(
+      kept.stdout ?? "",
+      sha,
+      ANDROID_PREFIX,
+      APK_PREFIX,
+    );
+    if (reused) log(`Reusing the signed Android apps built earlier for ${sha}.`);
+    const output = reused ?? (await worker("android"));
     const line = output.split("\n").find((entry) => entry.startsWith(ANDROID_PREFIX));
     if (!line) throw new Error(`The Android build on ${host} did not return a receipt`);
     const receipt: { sha: string; outDir: string } = JSON.parse(line.slice(ANDROID_PREFIX.length));

@@ -104,7 +104,9 @@ from `~/.config/t3-android-signing/` and stops when an APK carries any other
 certificate. Both apps' versionCode is the commit time in minutes,
 so each release installs over the one before. The APKs ship with the archive
 and are listed in its `SHA256SUMS`, together with `apks.json`, which names each
-APK's file, package, versionCode, ABIs and certificate for host pins. The publisher
+APK's file, package, versionCode, ABIs and certificate for host pins. A finished
+Android build keeps a receipt beside its APKs for a day, and a rerun of the same
+commit reuses those APKs instead of building them again. The publisher
 requires every receipt, matches the commit and image, and verifies the archive
 checksum. The archive includes the resource monitor and fork tools and runs in
 an isolated smoke test before it is eligible for publication.
