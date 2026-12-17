@@ -452,3 +452,74 @@ it("shows a seat whose usage was never read as not known yet and a full one with
     .element(page.getByRole("option", { name: /GPT-5\.5/ }).getByText(/^Limited until \S/))
     .toBeVisible();
 });
+
+it("keeps every usage badge on one line at the row end at every width", async () => {
+  const seat = ProviderInstanceId.make("claudeAgent");
+  const names = [
+    "Claude Fable 5.2",
+    "Claude Opus 5.5",
+    "Claude Sonnet 5.5",
+    "Claude Haiku 5.5",
+    "Claude Opus 5.5 (Thinking)",
+    "Gemini 3.8 Flash (Medium)",
+  ];
+  const models = names.map((name, index) => ({
+    slug: `model-${index}`,
+    name,
+    isCustom: false,
+    capabilities: {},
+  }));
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: seat,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: quotaCheckedAt,
+      unknownSince: quotaCheckedAt,
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  for (const width of [360, 1024, 1920]) {
+    await page.viewport(width, 900);
+    await using _screen = await render(
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={seat}
+        model="model-0"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map([[seat, models]])}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+      />,
+    );
+    await page.getByRole("button", { name: "Choose model" }).click();
+    const badgeRights = new Set<number>();
+    for (const name of names) {
+      const row = page.getByRole("option", {
+        name: new RegExp(`^${name.replace(/[.()]/g, "\\$&")}\\s*,`),
+      });
+      const badge = row.getByText("Not known yet");
+      await expect.element(badge).toBeVisible();
+      const rowRect = row.element().getBoundingClientRect();
+      const pill = badge.element().closest("[data-slot=badge]") ?? badge.element();
+      const pillRect = pill.getBoundingClientRect();
+      const label = [...row.element().querySelectorAll("div")]
+        .find((element) => element.firstChild?.textContent === name)!
+        .getBoundingClientRect();
+      expect(
+        Math.abs(pillRect.top + pillRect.height / 2 - (rowRect.top + rowRect.height / 2)),
+        `${name} at ${width}px`,
+      ).toBeLessThan(2);
+      expect(label.right, `${name} at ${width}px`).toBeLessThanOrEqual(pillRect.left);
+      badgeRights.add(Math.round(pillRect.right));
+    }
+    expect(badgeRights.size, `badge column at ${width}px`).toBe(1);
+  }
+});
