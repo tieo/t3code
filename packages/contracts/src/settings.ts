@@ -2621,3 +2621,12 @@ export function requiredScopesForServerSettingsUpdate(input: {
     ? [AuthProvidersManageScope]
     : [...new Set([...scopes, AuthProvidersManageScope])];
 }
+
+/** One setting changed by its dotted key, as `t3 settings set` and `t3_environment_preferences_update` take it. */
+export const ServerSettingChange = Schema.Struct({
+  key: TrimmedNonEmptyString.annotate({
+    description: "Dotted, e.g. `providerInstances.<id>.enabled`.",
+  }),
+  value: Schema.Json.annotate({ description: "`null` clears." }),
+});
+export type ServerSettingChange = typeof ServerSettingChange.Type;

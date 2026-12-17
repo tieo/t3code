@@ -1,12 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
-  ClientServerSettingsPatch,
-  ProviderInstanceConfig,
-  ProviderInstanceId,
   requiredScopesForServerSettingsUpdate,
-  ServerSettings,
-  type ServerSettingsUpdate,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -16,6 +11,15 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
+import {
+  instanceUpdate,
+  readablePath,
+  ServerSettingsChangeError,
+  SETTABLE_KEYS,
+  settablePath,
+  settingsChange,
+  valueOf,
+} from "../serverSettingsChange.ts";
 import { projectLocationFlags } from "./config.ts";
 import { withLocalProviderServer } from "./providers.ts";
 import * as RunningServer from "./runningServer.ts";
@@ -28,134 +32,34 @@ import {
 } from "./thread.ts";
 
 const REQUEST_TIMEOUT = Duration.seconds(30);
-const PROVIDER_INSTANCES = "providerInstances";
 
-/** Every top-level key `t3 settings set` takes: the fields of the patch Settings sends. */
-export const SETTABLE_KEYS = Object.keys(ClientServerSettingsPatch.fields).toSorted();
-const SETTABLE: ReadonlySet<string> = new Set(SETTABLE_KEYS);
-const READABLE: ReadonlySet<string> = new Set(Object.keys(ServerSettings.fields));
-
-const encodeSettings = Schema.encodeSync(ServerSettings);
-// An unknown nested key fails instead of being dropped, so a typo never reads as saved.
-const strict = { onExcessProperty: "error" } as const;
-const decodePatch = Schema.decodeUnknownSync(ClientServerSettingsPatch, strict);
-const decodeInstance = Schema.decodeUnknownSync(ProviderInstanceConfig, strict);
 const decodeJsonValue = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const isUsageError = Schema.is(ThreadUsageError);
 
 const usage = (detail: string, cause?: unknown) =>
   new ThreadUsageError({ detail, ...(cause === undefined ? {} : { cause }) });
-const causeText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
-const splitKey = (key: string) => {
-  const path = key.split(".");
-  return path.some((segment) => segment.length === 0)
-    ? Effect.fail(usage(`Invalid setting ${key}: a key names fields separated by dots.`))
-    : Effect.succeed(path);
-};
+const HINTS = {
+  setting: "`t3 settings get` lists the settable keys.",
+  instance: "`t3 providers` lists them.",
+} as const;
+const asUsage = (error: ServerSettingsChangeError) =>
+  usage(
+    error.missing === undefined ? error.detail : `${error.detail} ${HINTS[error.missing]}`,
+    error,
+  );
 
-/**
- * `value` written at `path` inside `target`. A patch sends null as given, where it clears or means
- * a default; an instance is saved whole, so there null removes the field.
- */
-const withValueAt = (
-  target: unknown,
-  path: ReadonlyArray<string>,
-  value: unknown,
-  nullRemoves: boolean,
-): unknown => {
-  const [head, ...rest] = path;
-  if (head === undefined) return value;
-  const record = Predicate.isObject(target) ? { ...(target as Record<string, unknown>) } : {};
-  if (nullRemoves && value === null && rest.length === 0) delete record[head];
-  else record[head] = withValueAt(record[head], rest, value, nullRemoves);
-  return record;
-};
-
-const valueAt = (target: unknown, path: ReadonlyArray<string>): unknown =>
-  path.reduce<unknown>(
-    (current, segment) =>
-      Predicate.isObject(current) ? (current as Record<string, unknown>)[segment] : undefined,
-    target,
-  ) ?? null;
-
-/** A setting's value as JSON, at a dotted path; null when it is not set. */
-export const valueOf = (settings: ServerSettings, path: ReadonlyArray<string>) =>
-  valueAt(encodeSettings(settings), path);
-
-/**
- * What `t3 settings set <key> <json>` asks for. A key under `providerInstances.<id>.` edits that
- * instance, which the server saves whole, so it needs the instance as it stands.
- */
-export type SettingsChangeRequest =
-  | { readonly kind: "patch"; readonly update: ServerSettingsUpdate }
-  | {
-      readonly kind: "instance";
-      readonly instanceId: ProviderInstanceId;
-      readonly path: ReadonlyArray<string>;
-      readonly value: unknown;
-    };
-
+/** What `t3 settings set <key> <json>` asks for. */
 export const settingsChangeRequest = Effect.fn("cli.settings.changeRequest")(function* (
   key: string,
   raw: string,
 ) {
-  const path = yield* splitKey(key);
-  const [head, ...rest] = path;
-  if (head === undefined || !SETTABLE.has(head)) {
-    return yield* usage(`Unknown setting ${key}. \`t3 settings get\` lists the settable keys.`);
-  }
+  yield* settablePath(key).pipe(Effect.mapError(asUsage));
   const value = yield* Effect.try({
     try: () => decodeJsonValue(raw),
     catch: () => usage(`The value for ${key} is not JSON: ${raw}`),
   });
-  if (head === PROVIDER_INSTANCES && rest.length > 0) {
-    const [instanceId, ...field] = rest;
-    if (instanceId === undefined || field.length === 0) {
-      return yield* usage(`Name a field of the instance: ${PROVIDER_INSTANCES}.<id>.<field>.`);
-    }
-    if (field[0] === "driver") {
-      return yield* usage("An instance's driver cannot change; add another instance instead.");
-    }
-    return {
-      kind: "instance" as const,
-      instanceId: ProviderInstanceId.make(instanceId),
-      path: field,
-      value,
-    };
-  }
-  if (head === "deviceHosts") {
-    return yield* usage("Device hosts are set in Settings, which checks each host first.");
-  }
-  const patch = yield* Effect.try({
-    try: () => decodePatch(withValueAt({}, path, value, false)),
-    catch: (cause) => usage(`Invalid value for ${key}: ${causeText(cause)}`, cause),
-  });
-  return { kind: "patch" as const, update: { patch } };
-});
-
-/** The upsert that changes one field of an existing instance and keeps the rest as saved. */
-export const instanceUpdate = Effect.fn("cli.settings.instanceUpdate")(function* (
-  settings: ServerSettings,
-  request: Extract<SettingsChangeRequest, { readonly kind: "instance" }>,
-) {
-  const key = [PROVIDER_INSTANCES, request.instanceId, ...request.path].join(".");
-  const current = valueAt(encodeSettings(settings), [PROVIDER_INSTANCES, request.instanceId]);
-  if (current === null) {
-    return yield* usage(`No provider instance ${request.instanceId}. \`t3 providers\` lists them.`);
-  }
-  const instance = yield* Effect.try({
-    try: () => decodeInstance(withValueAt(current, request.path, request.value, true)),
-    catch: (cause) => usage(`Invalid value for ${key}: ${causeText(cause)}`, cause),
-  });
-  return {
-    patch: {},
-    providerInstanceMutation: {
-      operation: "upsert" as const,
-      instanceId: request.instanceId,
-      instance,
-    },
-  } satisfies ServerSettingsUpdate;
+  return yield* settingsChange(key, value).pipe(Effect.mapError(asUsage));
 });
 
 // An error the server answered with (a missing scope, a refused value), not one in reaching it.
@@ -202,10 +106,7 @@ const settingsGetCommand = Command.make("get", {
         return yield* flags.json ? printJson(SETTABLE_KEYS) : Console.log(SETTABLE_KEYS.join("\n"));
       }
       const key = flags.key.value;
-      const path = yield* splitKey(key);
-      if (!READABLE.has(path[0] ?? "")) {
-        return yield* usage(`Unknown setting ${key}. \`t3 settings get\` lists the settable keys.`);
-      }
+      const path = yield* readablePath(key).pipe(Effect.mapError(asUsage));
       const settings = yield* withServer(flags, [AuthOrchestrationReadScope], (client) =>
         client.settings.read({ headers: {} }),
       );
@@ -245,13 +146,15 @@ const settingsSetCommand = Command.make("set", {
               [AuthOrchestrationReadScope, AuthProvidersManageScope],
               (client) =>
                 client.settings.read({ headers: {} }).pipe(
-                  Effect.flatMap((current) => instanceUpdate(current, request)),
+                  Effect.flatMap((current) =>
+                    instanceUpdate(current, request).pipe(Effect.mapError(asUsage)),
+                  ),
                   Effect.flatMap((update) =>
                     client.settings.update({ headers: {}, payload: update }),
                   ),
                 ),
             );
-      const path = yield* splitKey(flags.key);
+      const path = yield* readablePath(flags.key).pipe(Effect.mapError(asUsage));
       return yield* printValue(flags.json, flags.key, valueOf(settings, path));
     }).pipe(reportThreadErrors),
   ),

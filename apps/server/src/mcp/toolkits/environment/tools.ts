@@ -8,6 +8,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  ServerSettingChange,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
@@ -103,6 +104,11 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
       ServerSettingsPatch.fields.continueLimitedThreadsDownModelChain,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    setting: Schema.optionalKey(
+      ServerSettingChange.annotate({
+        description: "Any other setting, such as a provider instance field.",
+      }),
+    ),
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);

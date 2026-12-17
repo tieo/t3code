@@ -8,7 +8,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { instanceUpdate, SETTABLE_KEYS, settingsChangeRequest, valueOf } from "./settings.ts";
+import { instanceUpdate, SETTABLE_KEYS, valueOf } from "../serverSettingsChange.ts";
+import { settingsChangeRequest } from "./settings.ts";
 
 const patchOf = Effect.fn(function* (key: string, raw: string) {
   const request = yield* settingsChangeRequest(key, raw);
