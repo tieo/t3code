@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelChain";
 import {
+  modelUsageState,
   pickBySeatRoom,
   type SeatModelRoom,
   seatModelRoom,
@@ -110,6 +111,7 @@ function roomBesideLimits(
 }
 
 interface SeatCandidate {
+  readonly provider: ServerProvider;
   readonly instanceId: ProviderInstanceId;
   readonly selection: ModelSelection;
   readonly room: SeatModelRoom;
@@ -162,6 +164,7 @@ function entryCandidates(
     if (model === undefined) return [];
     return [
       {
+        provider,
         instanceId: provider.instanceId,
         selection: {
           instanceId: provider.instanceId,
@@ -194,11 +197,28 @@ function limitedThreadTarget(
   rule: LimitedThreadRule,
   chain: ReadonlyArray<ModelChainEntry>,
   dead?: DeadSeats,
-): { readonly selection: ModelSelection; readonly sameModel: boolean } | null {
+) {
+  return limitedThreadPlan(context, providers, nowMs, seatGroups, rule, chain, dead).target;
+}
+
+/** The seat a limited thread moves to now, and every seat it may take that was weighed for it. */
+function limitedThreadPlan(
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
+  rule: LimitedThreadRule,
+  chain: ReadonlyArray<ModelChainEntry>,
+  dead?: DeadSeats,
+): {
+  readonly target: { readonly selection: ModelSelection; readonly sameModel: boolean } | null;
+  readonly weighed: ReadonlyArray<SeatCandidate>;
+} {
+  const weighed: Array<SeatCandidate> = [];
   const current = context.currentModelSelection;
   const seat = providers.find((provider) => provider.instanceId === current.instanceId);
   // A removed seat is no longer listed; its driver then comes from the chain entry naming its model.
-  if (seat === undefined && dead === undefined) return null;
+  if (seat === undefined && dead === undefined) return { target: null, weighed };
   const currentModel =
     seat?.models.find(
       (model) => model.slug === current.model || model.aliases?.includes(current.model),
@@ -243,27 +263,27 @@ function limitedThreadTarget(
     .filter((entry) => !isCurrent(entry))
     .map((entry) => ({ ...entry, sameModel: false }));
   const pick = pickBySeatRoom([...own, ...others], (entry) =>
-    entryCandidates(
-      entry,
-      context,
-      providers,
-      nowMs,
-      seatGroups,
-      inGroup,
-      rule.enabledInProject,
-    ).filter(
-      // The model it hit its limit on, on that seat, is no move; a dead seat serves no model.
-      (candidate) =>
-        !deadOn(candidate.instanceId) &&
-        !(
-          limitedOn(candidate.instanceId) &&
-          (entry.sameModel || candidate.selection.model === currentModel)
-        ),
-    ),
+    entryCandidates(entry, context, providers, nowMs, seatGroups, inGroup, rule.enabledInProject)
+      .filter(
+        // The model it hit its limit on, on that seat, is no move; a dead seat serves no model.
+        (candidate) =>
+          !deadOn(candidate.instanceId) &&
+          !(
+            limitedOn(candidate.instanceId) &&
+            (entry.sameModel || candidate.selection.model === currentModel)
+          ),
+      )
+      .map((candidate) => {
+        weighed.push(candidate);
+        return candidate;
+      }),
   );
   if (pick !== null)
-    return { selection: pick.candidate.selection, sameModel: pick.entry.sameModel };
-  if (!rule.tryOtherSeats) return null;
+    return {
+      target: { selection: pick.candidate.selection, sameModel: pick.entry.sameModel },
+      weighed,
+    };
+  if (!rule.tryOtherSeats) return { target: null, weighed };
 
   const otherCandidates = providers.flatMap((provider) => {
     const { instanceId } = provider;
@@ -277,13 +297,101 @@ function limitedThreadTarget(
           (!limitedOn(instanceId) || model.slug !== currentModel),
       )
       .map((model) => ({
+        provider,
         instanceId,
         selection: { instanceId, model: model.slug },
         room: roomBesideLimits(provider, model.slug, context, nowMs),
       }));
   });
+  weighed.push(...otherCandidates);
   const fallback = pickBySeatRoom(otherCandidates, (candidate) => [candidate]);
-  return fallback === null ? null : { selection: fallback.candidate.selection, sameModel: false };
+  return {
+    target:
+      fallback === null ? null : { selection: fallback.candidate.selection, sameModel: false },
+    weighed,
+  };
+}
+
+/**
+ * Epoch ms when `model` on `provider` can take the thread again: the later of the reset of the
+ * window its readings show spent and the resets of the thread's own limits on that seat. Null
+ * when the readings show it spent without a reset, so the time is not known.
+ */
+function seatFreesAt(
+  provider: ServerProvider,
+  model: string,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  ownResetMs: number | null,
+  nowMs: number,
+): number | null {
+  const usage = modelUsageState(provider, model, nowMs);
+  if (usage.state === "full" && usage.resetsAt === undefined) return null;
+  const times = [usage.state === "full" ? Date.parse(usage.resetsAt!) : nowMs];
+  for (const limit of context.limitedInstances)
+    if (limit.instanceId === provider.instanceId) times.push(Date.parse(limit.resetAt));
+  if (provider.instanceId === context.failedInstanceId) {
+    if (ownResetMs === null) return null;
+    times.push(ownResetMs);
+  }
+  const at = Math.max(...times);
+  return Number.isFinite(at) ? at : null;
+}
+
+/** The time and seat a limited thread waits for, set while it continues by itself. */
+export interface LimitedThreadContinuation {
+  readonly at: string;
+  readonly instanceId: ProviderInstanceId;
+}
+
+/**
+ * Where and when a usage-limited thread no seat can take now continues: the seat of its group
+ * or chain that frees first, its own seat included, by the seats' readings and the thread's own
+ * limits. Null while a seat can take it now, or when no seat's free time is known.
+ */
+export function limitedThreadContinuation(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
+  rule: LimitedThreadRule,
+): LimitedThreadContinuation | null {
+  const current = context.currentModelSelection;
+  const ownSeat = providers.find((provider) => provider.instanceId === current.instanceId);
+  if (ownSeat === undefined || current.instanceId !== context.failedInstanceId) return null;
+  const ownResetMs = thread.usageLimitResetAt == null ? null : Date.parse(thread.usageLimitResetAt);
+  const manuallyChanged =
+    context.failedModel !== undefined &&
+    current.model !== context.failedModel &&
+    context.movedByServer !== true;
+  const plan = limitedThreadPlan(
+    context,
+    providers,
+    nowMs,
+    seatGroups,
+    manuallyChanged ? { ...rule, tryOtherSeats: false } : rule,
+    manuallyChanged ? [] : (rule.chain ?? []),
+  );
+  if (plan.target !== null) return null;
+  const seats = [
+    { provider: ownSeat, model: current.model },
+    ...plan.weighed.map((candidate) => ({
+      provider: candidate.provider,
+      model: candidate.selection.model,
+    })),
+  ];
+  let first: { readonly at: number; readonly instanceId: ProviderInstanceId } | null = null;
+  for (const seat of seats) {
+    const at = seatFreesAt(seat.provider, seat.model, context, ownResetMs, nowMs);
+    if (at !== null && at > nowMs && (first === null || at < first.at))
+      first = { at, instanceId: seat.provider.instanceId };
+  }
+  return first === null
+    ? null
+    : {
+        at: DateTime.formatIso(DateTime.makeUnsafe(first.at)),
+        instanceId: first.instanceId,
+      };
 }
 
 /**
@@ -317,10 +425,14 @@ export function seatMoveCommands(
   if (resetMs === null) {
     const endedMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
     if (nowMs - endedMs > ProjectionStore.UNKNOWN_RESET_HOLD_MS) return null;
-  } else if (!Number.isFinite(resetMs) || resetMs <= nowMs) {
-    // A reset already passed is the plain resume's job.
+  } else if (!Number.isFinite(resetMs)) {
     return null;
   }
+  // With seat moves or the chain on, the thread continues by itself on the first seat that
+  // frees, its own included; otherwise a passed reset is the plain resume's job.
+  const continuesItself = rule.move || rule.tryOtherSeats === true;
+  const resetPassed = resetMs !== null && resetMs <= nowMs;
+  if (resetPassed && !continuesItself) return null;
   const limited = new Set(
     context.limitedInstances
       .filter((entry) => Date.parse(entry.resetAt) > nowMs)
@@ -352,7 +464,15 @@ export function seatMoveCommands(
     roomBesideLimits(currentSeat, current.model, context, nowMs)._tag !== "full"
   )
     return [continueCommand(thread.id, thread.latestRunId)];
-  if (resetMs !== null && resetMs - nowMs <= rule.waitForResetMs) return null;
+  if (
+    resetPassed &&
+    currentSeat !== undefined &&
+    seatReady(currentSeat) &&
+    !context.deadInstances?.includes(currentSeat.instanceId) &&
+    seatModelRoom(currentSeat, current.model, nowMs)._tag !== "full"
+  )
+    return [continueCommand(thread.id, thread.latestRunId)];
+  if (!resetPassed && resetMs !== null && resetMs - nowMs <= rule.waitForResetMs) return null;
   // A model the user picked is never swapped for another model of the chain; one the chain
   // picked walks on.
   const manuallyChanged = modelChanged && context.movedByServer !== true;
@@ -570,15 +690,16 @@ const makeSweep = Effect.gen(function* () {
         now,
       });
       if (context === null) return null;
-      const commands = seatMoveCommands(
-        thread,
-        context,
-        providers,
-        DateTime.toEpochMillis(now),
-        seatGroups,
-        rule,
-      );
-      if (commands === null) return null;
+      const nowMs = DateTime.toEpochMillis(now);
+      const commands = seatMoveCommands(thread, context, providers, nowMs, seatGroups, rule);
+      if (commands === null) {
+        if (rule.move || rule.tryOtherSeats === true)
+          yield* recordContinuation(
+            thread,
+            limitedThreadContinuation(thread, context, providers, nowMs, seatGroups, rule),
+          );
+        return null;
+      }
       const refused = refusedPlans.get(thread.id);
       if (commands.some((command) => refused?.has(command.commandId))) return null;
       for (const command of commands) {
@@ -688,6 +809,44 @@ const makeSweep = Effect.gen(function* () {
             threadId: thread.id,
             cause,
           }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
+
+  /** Seat frees the sweep waits for, by epoch ms, so it wakes at the first. */
+  let continuationWakes: Array<number> = [];
+  const recordContinuation = Effect.fn("UsageLimitRecoveryWorker.recordContinuation")(
+    function* (
+      thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+      plan: LimitedThreadContinuation | null,
+    ) {
+      if (thread.latestRunId === null) return;
+      if (plan !== null) continuationWakes.push(Date.parse(plan.at));
+      const current = thread.limitContinuation ?? null;
+      const next = plan === null ? null : { runId: thread.latestRunId, ...plan };
+      if (
+        current?.runId === next?.runId &&
+        current?.at === next?.at &&
+        current?.instanceId === next?.instanceId
+      )
+        return;
+      if (next === null && current?.runId !== thread.latestRunId) return;
+      yield* threads.dispatch({
+        type: "thread.limit-continuation.set",
+        commandId: CommandId.make(
+          `limit-continuation:${thread.id}:${thread.latestRunId}:${next?.at ?? "none"}:${next?.instanceId ?? "none"}`,
+        ),
+        threadId: thread.id,
+        limitContinuation: next,
+      });
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-recovery.continuation-failed", {
+            threadId: thread.id,
+            cause,
+          }),
         ),
       ),
   );
@@ -858,6 +1017,7 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
+    continuationWakes = [];
     const preferences = yield* settings.getSettings;
     // Walking the chain moves running work across models and providers, so it is its own setting.
     const walksChain = preferences.continueLimitedThreadsDownModelChain;
@@ -1043,7 +1203,12 @@ const makeSweep = Effect.gen(function* () {
       providers.length > 0 ? earliestChainSeatReset(chain, providers, nowMs) : null;
     yield* due.record(
       readVersion,
-      Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity, delegateRecheckAt),
+      Math.min(
+        wakeAt ?? Infinity,
+        seatResetAt ?? Infinity,
+        delegateRecheckAt,
+        ...continuationWakes,
+      ),
       nowMs,
     );
   });

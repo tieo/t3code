@@ -249,6 +249,7 @@ export interface EnvironmentThreadShell {
   /** False when a question or approval leaves this snooze in place. */
   readonly snoozeWakesOnRequest?: boolean;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
+  readonly limitContinuation?: import("@t3tools/contracts").OrchestrationV2LimitContinuation | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
   readonly pinOrderKey: string | null;
@@ -440,6 +441,7 @@ export function presentThreadShell(
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
     ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     limitRecovery: thread.limitRecovery ?? null,
+    limitContinuation: thread.limitContinuation ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,

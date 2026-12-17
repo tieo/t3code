@@ -1072,10 +1072,17 @@ describe("seatMoveCommands", () => {
     });
   });
 
-  it("leaves a failure whose reset passed to the plain resume", () => {
+  it("leaves a failure whose reset passed to the plain resume while seat moves are off", () => {
     const passed = failedThread(2 * HOUR_MS, HOUR_MS);
     const providers = [source, provider("claude-b", [window(10)])];
-    assert.isNull(seatMoveCommands(passed, context(), providers, nowMs, groups, moveOn));
+    assert.isNull(
+      seatMoveCommands(passed, context(), providers, nowMs, groups, { ...moveOn, move: false }),
+    );
+    // With moves on, its own seat still reads full past the reset, so a seat with room takes it.
+    assert.deepStrictEqual(
+      switchTarget(seatMoveCommands(passed, context(), providers, nowMs, groups, moveOn)),
+      { instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" },
+    );
   });
 
   describe("a limit that reports no reset time", () => {
@@ -2445,4 +2452,160 @@ describe("a thread whose seat cannot run it", () => {
       assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
     }),
   );
+});
+
+describe("a thread whose every seat is full", () => {
+  // The work laptop on 2026-12-17: both Codex seats spent until 21 December, Claude Work
+  // spent until 16:00 the same day, the chain Claude Opus first, then Codex Sol, both in "work".
+  const claudeReset = "2026-12-17T16:00:00.000Z";
+  const codex1Reset = "2026-12-21T22:50:40.000Z";
+  const codex2Reset = "2026-12-21T23:09:17.000Z";
+  const morning = Date.parse("2026-12-17T09:42:00.000Z");
+  const afterClaudeReset = Date.parse("2026-12-17T16:01:00.000Z");
+  const seat = (
+    instanceId: string,
+    driver: string,
+    model: string,
+    resetsAt: string,
+    checkedAt: string,
+  ) =>
+    ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      status: "ready",
+      models: [{ slug: model, name: model, isCustom: false, isDefault: true }],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100, resetsAt }],
+      },
+    }) as unknown as ServerProvider;
+  const seats = (checkedAt: string) => [
+    seat("claudeAgent", "claudeAgent", "claude-opus-5-5", claudeReset, checkedAt),
+    seat("codex-work-1", "codex", "gpt-6.2-sol", codex1Reset, checkedAt),
+    seat("codex-work-2", "codex", "gpt-6.2-sol", codex2Reset, checkedAt),
+  ];
+  const groups: ReadonlyMap<string, string> = new Map(
+    ["claudeAgent", "codex-work-1", "codex-work-2"].map((id) => [id, "work"] as const),
+  );
+  const chain: ReadonlyArray<ModelChainEntry> = [
+    {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      seatGroup: "work",
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+    },
+    { driver: ProviderDriverKind.make("codex"), model: "gpt-6.2-sol", seatGroup: "work" },
+  ];
+  // The laptop's settings: the chain is walked, seats of one driver are not swapped.
+  const rule = { move: false, waitForResetMs: HOUR_MS, chain, tryOtherSeats: true };
+  const limitedOn = (instanceId: string, model: string, resetAt: string, failedAtMs: number) => {
+    const failedAt = DateTime.makeUnsafe(failedAtMs);
+    const thread: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+      id: ThreadId.make(`thread:${instanceId}`),
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: resetAt,
+      latestRunId: RunId.make(`run:${instanceId}`),
+      latestRunCompletedAt: failedAt,
+      updatedAt: failedAt,
+      archivedAt: null,
+      settledOverride: null,
+      pendingRuntimeRequest: null,
+      limitRecovery: null,
+      snoozedUntil: null,
+    };
+    const context: ProjectionStore.ProjectionSeatMoveContext = {
+      failedInstanceId: ProviderInstanceId.make(instanceId),
+      failedModel: model,
+      currentModelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
+      limitedInstances: [{ instanceId: ProviderInstanceId.make(instanceId), resetAt, model }],
+    };
+    return { thread, context };
+  };
+  // dotfiles: limited on the second Codex seat until 21 December.
+  const dotfiles = limitedOn("codex-work-2", "gpt-6.2-sol", codex2Reset, morning - 60_000);
+  // l3code: the user's pick of Claude Work, limited until 16:00.
+  const l3code = limitedOn("claudeAgent", "claude-opus-5-5", claudeReset, morning - 60_000);
+
+  it("waits for the first seat of its group or chain that frees, not only its own", () => {
+    const readings = seats("2026-12-17T09:40:00.000Z");
+    for (const { thread, context } of [dotfiles, l3code]) {
+      assert.isNull(seatMoveCommands(thread, context, readings, morning, groups, rule));
+      assert.deepStrictEqual(
+        UsageLimitRecoveryWorker.limitedThreadContinuation(
+          thread,
+          context,
+          readings,
+          morning,
+          groups,
+          rule,
+        ),
+        { at: claudeReset, instanceId: ProviderInstanceId.make("claudeAgent") },
+      );
+    }
+  });
+
+  it("continues by itself on the first seat that frees, its own seat included", () => {
+    // The readings were taken before Claude's reset, so they cannot tell any more.
+    const readings = seats("2026-12-17T15:55:00.000Z");
+    const moved = seatMoveCommands(
+      dotfiles.thread,
+      dotfiles.context,
+      readings,
+      afterClaudeReset,
+      groups,
+      rule,
+    );
+    assert.deepStrictEqual(
+      moved?.map((command) => command.type),
+      ["provider.switch", "message.dispatch"],
+    );
+    assert.deepStrictEqual(moved?.[0]?.type === "provider.switch" && moved[0].modelSelection, {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    });
+    const resumed = seatMoveCommands(
+      l3code.thread,
+      l3code.context,
+      readings,
+      afterClaudeReset,
+      groups,
+      rule,
+    );
+    assert.deepStrictEqual(
+      resumed?.map((command) => command.type),
+      ["message.dispatch"],
+    );
+  });
+
+  it("keeps waiting on its own seat while fresh readings still show it full past the reset", () => {
+    const stillFull = seats("2026-12-17T16:00:30.000Z").map((provider) =>
+      provider.instanceId === "claudeAgent"
+        ? ({
+            ...provider,
+            usageLimits: {
+              ...provider.usageLimits!,
+              windows: [
+                { ...provider.usageLimits!.windows[0]!, resetsAt: "2026-12-17T18:00:00.000Z" },
+              ],
+            },
+          } as ServerProvider)
+        : provider,
+    );
+    assert.isNull(
+      seatMoveCommands(l3code.thread, l3code.context, stillFull, afterClaudeReset, groups, rule),
+    );
+    assert.deepStrictEqual(
+      UsageLimitRecoveryWorker.limitedThreadContinuation(
+        l3code.thread,
+        l3code.context,
+        stillFull,
+        afterClaudeReset,
+        groups,
+        rule,
+      ),
+      { at: "2026-12-17T18:00:00.000Z", instanceId: ProviderInstanceId.make("claudeAgent") },
+    );
+  });
 });

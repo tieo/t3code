@@ -168,6 +168,7 @@ import {
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -244,6 +245,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "latestRunCompletedAt"
   | "updatedAt"
   | "limitRecovery"
+  | "limitContinuation"
   | "snoozedUntil"
 > & {
   /** The thread's seat is no longer the one its failed run used: the user picked another. */
@@ -2534,6 +2536,7 @@ export function threadShellFromProjection(
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     lastTitleRegeneration: projection.thread.lastTitleRegeneration ?? null,
     limitRecovery: projection.thread.limitRecovery ?? null,
+    limitContinuation: projection.thread.limitContinuation ?? null,
     deletedAt: projection.thread.deletedAt,
   };
 }
@@ -2763,6 +2766,7 @@ function shellFromState(input: {
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    limitContinuation: input.state.thread.limitContinuation ?? null,
     deletedAt: input.state.thread.deletedAt,
   };
 }
@@ -6519,9 +6523,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       IS NOT json_extract(r.payload_json, '$.providerInstanceId')
                   )
                 )
+                -- A reset that passed is still a move's: the worker continues the thread on the
+                -- seat it waited for, as an armed resume would.
                 AND (
                   json_extract(item.payload_json, '$.failure.resetAt') IS NULL
-                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) + ${MAX_OVERDUE_ARM_MS / 86_400_000} > julianday(${DateTime.formatIso(options.now)})
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -6563,6 +6569,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
+            limitContinuation: thread.limitContinuation ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
             seatChanged: row.seat_changed === 1,
             ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),

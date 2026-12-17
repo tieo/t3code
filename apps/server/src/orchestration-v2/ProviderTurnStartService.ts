@@ -1580,7 +1580,8 @@ export const layer: Layer.Layer<
             title: "Usage limit reached",
             failure: makeProviderFailure({
               class: "usage_limit",
-              message: `${seatLimit.seatName} is out of usage until ${seatLimit.resetAt}.`,
+              // Clients show the reset from resetAt in the reader's time zone.
+              message: `${seatLimit.seatName} is out of usage.`,
               retryable: true,
               resetAt: seatLimit.resetAt,
             }),

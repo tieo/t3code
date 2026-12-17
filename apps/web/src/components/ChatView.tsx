@@ -3115,6 +3115,10 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
+          continuesAt:
+            activeThreadShell.limitContinuation?.runId === limitRecoveryRun.runId
+              ? activeThreadShell.limitContinuation.at
+              : null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onChange: async (limitRecovery) => {

@@ -514,6 +514,17 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
+/**
+ * Where and when a usage-limited thread continues by itself: the first seat of its group or
+ * model chain that frees, read from the seats' usage readings. Holds only for `runId`.
+ */
+export const OrchestrationV2LimitContinuation = Schema.Struct({
+  runId: RunId,
+  at: IsoDateTime,
+  instanceId: ProviderInstanceId,
+});
+export type OrchestrationV2LimitContinuation = typeof OrchestrationV2LimitContinuation.Type;
+
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
@@ -637,6 +648,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  limitContinuation: Schema.optional(Schema.NullOr(OrchestrationV2LimitContinuation)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2907,6 +2919,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
   snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  limitContinuation: Schema.optional(Schema.NullOr(OrchestrationV2LimitContinuation)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2999,6 +3012,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
   snoozeWakesOnRequest: OrchestrationV2ThreadShell.fields.snoozeWakesOnRequest,
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
+  limitContinuation: OrchestrationV2ThreadShell.fields.limitContinuation,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
@@ -4250,6 +4264,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // The usage-limit worker's plan for a thread no seat can take now.
+  Schema.Struct({
+    type: Schema.Literal("thread.limit-continuation.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    limitContinuation: Schema.NullOr(OrchestrationV2LimitContinuation),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

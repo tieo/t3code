@@ -58,14 +58,20 @@ export function UsageLimitRecoveryCard(props: {
   const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+  // A continuation the server planned resumes the run on the seat that frees first.
+  const continuesAt =
+    runId !== undefined && thread.limitContinuation?.runId === runId
+      ? thread.limitContinuation.at
+      : null;
   const displayAt =
-    canSchedule &&
+    continuesAt ??
+    (canSchedule &&
     scheduled &&
     resetAt &&
     thread.snoozedUntil &&
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
-      : resetAt;
+      : resetAt);
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
@@ -78,7 +84,7 @@ export function UsageLimitRecoveryCard(props: {
     !runId
   )
     return null;
-  const resumesUpcoming = canSchedule && scheduled && !displayPassed;
+  const resumesUpcoming = ((canSchedule && scheduled) || continuesAt !== null) && !displayPassed;
   const quiet = limitRecoveryTone(resumesUpcoming) === "quiet";
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
@@ -159,7 +165,9 @@ export function UsageLimitRecoveryCard(props: {
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
       : resetDate !== null
         ? resumesUpcoming
-          ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+          ? continuesAt !== null
+            ? m(msg`Every seat is out of usage. Resumes ${{ date: resetDate }}.`)
+            : m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
           : resetPassed
             ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
             : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
@@ -208,17 +216,20 @@ export function UsageLimitRecoveryCard(props: {
             ) : null}
             {canSchedule ? (
               <>
-                <RecoveryAction
-                  label={
-                    scheduled
-                      ? m(msg("Cancel auto-resume"))
-                      : resetPassed
-                        ? m(msg("Resume now"))
-                        : m(msg("Resume at reset"))
-                  }
-                  disabled={pending}
-                  onPress={() => void toggle("resume")}
-                />
+                {/* A thread the server continues by itself needs no resume of its own. */}
+                {continuesAt === null ? (
+                  <RecoveryAction
+                    label={
+                      scheduled
+                        ? m(msg("Cancel auto-resume"))
+                        : resetPassed
+                          ? m(msg("Resume now"))
+                          : m(msg("Resume at reset"))
+                    }
+                    disabled={pending}
+                    onPress={() => void toggle("resume")}
+                  />
+                ) : null}
                 <RecoveryAction
                   label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
                   disabled={pending || (!snoozed && resetPassed)}

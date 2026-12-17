@@ -9525,6 +9525,62 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("a usage limit whose reset passed stays a candidate for seat moves for a day", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("limit-reset-passed");
+      const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const failedAt = DateTime.subtract(now, { hours: 6 });
+      const resetAt = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
+      yield* store.apply({
+        id: EventId.make("event:limit-reset-passed:error"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: failedAt,
+        payload: {
+          id: TurnItemId.make("limit-reset-passed:error"),
+          threadId,
+          runId: original.id,
+          nodeId: original.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed" as const,
+          title: "Usage limit reached",
+          startedAt: failedAt,
+          completedAt: failedAt,
+          updatedAt: failedAt,
+          type: "error" as const,
+          failure: {
+            class: "usage_limit" as const,
+            message: "Usage limit reached.",
+            resetAt,
+            code: null,
+            retryable: true,
+          },
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:limit-reset-passed:run"),
+        type: "run.updated",
+        threadId,
+        occurredAt: failedAt,
+        payload: { ...original, status: "failed" as const, completedAt: failedAt },
+      });
+      const candidate = (move: boolean, at: DateTime.Utc) =>
+        store
+          .getLimitRecoveryCandidates({ now: at, autoResume: false, snooze: false, move })
+          .pipe(Effect.map((rows) => rows.find((row) => row.id === threadId)));
+      // With seat moves or the chain on, the worker continues it on its own seat once it frees.
+      assert.strictEqual((yield* candidate(true, now))?.usageLimitResetAt, resetAt);
+      assert.isUndefined(yield* candidate(false, now));
+      assert.isUndefined(yield* candidate(true, DateTime.add(now, { days: 1 })));
+    }),
+  );
+
   it.effect(
     "a seat failure makes its thread a recovery candidate, and keeps its seat off its picks",
     () =>
@@ -9666,6 +9722,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             settledOverride: sqlShell.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
+            limitContinuation: sqlShell.limitContinuation,
             snoozedUntil: sqlShell.snoozedUntil,
             seatChanged: false,
           });

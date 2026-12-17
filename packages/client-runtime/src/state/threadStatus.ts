@@ -126,12 +126,43 @@ export function shouldRecedeThreadListRow(input: {
   return false;
 }
 
-function defaultFormatClock(iso: string): string {
+/**
+ * A limit's time in the reader's zone: the clock alone today, with the weekday on a later day
+ * so a reset days ahead never reads as tonight.
+ */
+export function formatLimitClock(
+  iso: string,
+  nowMs: number,
+  locale?: string,
+  timeZone?: string,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  const day = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "short" });
+  const sameDay = day.format(date) === day.format(new Date(nowMs));
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(sameDay ? {} : { weekday: "short" }),
+  }).format(date);
+}
+
+const defaultFormatClock = (iso: string) => formatLimitClock(iso, Date.now());
+
+/**
+ * When a limited thread can continue next: the seat the server plans to continue its latest
+ * run on, else its own limit's reset.
+ */
+export function limitedThreadContinuesAt(thread: {
+  readonly latestRun?: { readonly runId: string } | null;
+  readonly runtime?: { readonly usageLimitResetAt?: string | null } | null;
+  readonly limitContinuation?: { readonly runId: string; readonly at: string } | null;
+}): string | null {
+  const plan = thread.limitContinuation;
+  if (plan != null && plan.runId === thread.latestRun?.runId) return plan.at;
+  return thread.runtime?.usageLimitResetAt ?? null;
 }
 
 /**

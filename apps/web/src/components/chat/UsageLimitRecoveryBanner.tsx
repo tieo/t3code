@@ -36,6 +36,8 @@ type RecoveryProps = {
   requestPending: boolean;
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
+  /** When the server continues this run by itself on the first seat that frees. */
+  continuesAt?: string | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
@@ -79,7 +81,8 @@ export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
-  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
+  const displayAt =
+    props === null ? null : (props.continuesAt ?? limitRecoveryScheduleState(props).displayAt);
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
   if (props === null) return null;
@@ -91,7 +94,11 @@ function usageLimitRecoveryBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
+  const schedule = limitRecoveryScheduleState(props);
+  const { canSchedule } = schedule;
+  // A continuation the server planned is a resume of its own, on the seat that frees first.
+  const resumes = schedule.resumes || props.continuesAt != null;
+  const displayAt = props.continuesAt ?? schedule.displayAt;
   const resetAtMs = parseEpochMs(resetAt);
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
@@ -121,7 +128,10 @@ function usageLimitRecoveryBannerItem(
       variant,
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title:
+        props.continuesAt != null
+          ? resolve(msg("Every seat is out of usage"))
+          : resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };
@@ -153,7 +163,14 @@ function usageLimitRecoveryBannerItem(
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  continuesAt,
+  onChange,
+}: RecoveryProps) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
@@ -198,15 +215,18 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
-        {pending
-          ? gt`Saving...`
-          : scheduled
-            ? gt`Cancel auto-resume`
-            : resetPassed
-              ? gt`Resume now`
-              : gt`Resume at reset`}
-      </InlineButton>
+      {/* A thread the server continues by itself needs no resume of its own. */}
+      {continuesAt == null ? (
+        <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
+          {pending
+            ? gt`Saving...`
+            : scheduled
+              ? gt`Cancel auto-resume`
+              : resetPassed
+                ? gt`Resume now`
+                : gt`Resume at reset`}
+        </InlineButton>
+      ) : null}
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}

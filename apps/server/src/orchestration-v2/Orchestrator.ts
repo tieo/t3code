@@ -821,6 +821,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.limit-continuation.set":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -13002,6 +13003,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** Records where and when a usage-limited thread continues; display and wake only. */
+  const dispatchThreadLimitContinuationSet = Effect.fn(
+    "orchestrationV2.dispatch.threadLimitContinuationSet",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.limit-continuation.set" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { thread } = yield* projectionStore
+      .getThreadRecords(command.threadId, [])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    if (thread.deletedAt !== null) return;
+    const current = thread.limitContinuation ?? null;
+    const next = command.limitContinuation;
+    if (
+      current?.runId === next?.runId &&
+      current?.at === next?.at &&
+      current?.instanceId === next?.instanceId
+    )
+      return;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      // A plan the worker keeps current is no activity of the thread, so updatedAt stays.
+      payload: { ...thread, limitContinuation: next },
+    });
+  });
+
   /** Lifts the fence from a thread that was moved here; see the command. */
   const dispatchThreadLinkOriginAdopt = Effect.fn("orchestrationV2.dispatch.threadLinkOriginAdopt")(
     function* (
@@ -20095,6 +20135,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
+        break;
+      case "thread.limit-continuation.set":
+        yield* dispatchThreadLimitContinuationSet(command, events);
         break;
       case "delegated_task.remote.complete":
         yield* dispatchRemoteDelegatedTaskComplete(command, events);

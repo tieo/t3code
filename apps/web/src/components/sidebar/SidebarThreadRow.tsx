@@ -30,6 +30,7 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
+  limitedThreadContinuesAt,
   limitedThreadStatusLabel,
   limitResetAhead,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -100,7 +101,7 @@ import {
 } from "../../state/session";
 import {
   formatRelativeTime,
-  formatShortTimestamp,
+  formatUpcomingTimestamp,
   parseTimestampDate,
 } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
@@ -978,7 +979,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
-  const limitResetAt = status === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : null;
+  const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
   // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
   const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
     limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
@@ -1036,7 +1037,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ? {
                     label: limitedThreadStatusLabel({
                       resetAheadAt: showsLimitReset ? limitResetAt : null,
-                      formatClock: (iso) => formatShortTimestamp(iso, props.timestampFormat),
+                      formatClock: (iso) =>
+                        formatUpcomingTimestamp(
+                          iso,
+                          props.timestampFormat,
+                          undefined,
+                          undefined,
+                          messages,
+                        ),
                       resolve: messages,
                     }),
                     icon: "failed" as const,
