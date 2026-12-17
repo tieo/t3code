@@ -187,6 +187,7 @@ const rank = {
   secret: 0,
   failure: 1,
   result: 1,
+  answer: 1,
   request: 2,
   status: 3,
   held: 4,
