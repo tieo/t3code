@@ -16,6 +16,7 @@ import {
   dependentTests,
   exportSpecifiers,
   runSteps,
+  splitTests,
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
@@ -23,6 +24,29 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {
+  it.effect("routes standalone fork tests to Node and keeps the release selector on Vitest", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        splitTests([
+          "fork/sync.test.ts",
+          "fork/tools/t3-send.test.cjs",
+          "fork/relay/flow.test.mjs",
+          "fork/releaser/selection.test.mjs",
+          ".github/scripts/ci-changes.test.cjs",
+        ]),
+        {
+          nodeTests: [
+            "fork/sync.test.ts",
+            "fork/tools/t3-send.test.cjs",
+            "fork/relay/flow.test.mjs",
+            ".github/scripts/ci-changes.test.cjs",
+          ],
+          vitestTests: ["fork/releaser/selection.test.mjs"],
+        },
+      );
+    }),
+  );
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
