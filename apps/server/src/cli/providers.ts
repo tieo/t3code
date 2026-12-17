@@ -89,7 +89,7 @@ const printText = (readout: ProvidersReadout) =>
     );
   }).pipe(Effect.asVoid);
 
-const withLocalProviderServer = Effect.fn("cli.providers.localServer")(function* <A, E, R>(
+export const withLocalProviderServer = Effect.fn("cli.providers.localServer")(function* <A, E, R>(
   flags: { readonly baseDir: Option.Option<string> },
   read: (origin: string) => Effect.Effect<A, E, R>,
 ) {

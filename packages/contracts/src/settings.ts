@@ -63,6 +63,7 @@ import {
 import {
   ProviderInstanceConfig,
   ProviderInstanceId,
+  ProviderInstanceMutation,
   ProviderDriverKind,
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
@@ -2600,4 +2601,23 @@ export function requiredScopesForProjectMutation(
       ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
     ]),
   ];
+}
+
+/** A settings change as Settings sends it: a patch, and one provider instance created, changed or removed. */
+export const ServerSettingsUpdate = Schema.Struct({
+  patch: ClientServerSettingsPatch,
+  providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+});
+export type ServerSettingsUpdate = typeof ServerSettingsUpdate.Type;
+
+/** The scopes a caller needs for a settings change: the patch's, plus providers:manage for an instance change. */
+export function requiredScopesForServerSettingsUpdate(input: {
+  readonly patch: ServerSettingsPatch;
+  readonly providerInstanceMutation?: ProviderInstanceMutation | undefined;
+}): ReadonlyArray<AuthEnvironmentScope> {
+  const scopes = requiredScopesForServerSettingsPatch(input.patch);
+  if (input.providerInstanceMutation === undefined) return scopes;
+  return Object.values(input.patch).every((value) => value === undefined)
+    ? [AuthProvidersManageScope]
+    : [...new Set([...scopes, AuthProvidersManageScope])];
 }

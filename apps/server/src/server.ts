@@ -289,6 +289,7 @@ import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as ProviderHttp from "./provider/http.ts";
+import * as ServerSettingsHttp from "./serverSettingsHttp.ts";
 import * as ProviderReadout from "./provider/ProviderReadout.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -1038,6 +1039,7 @@ const layerMakeRoutes = Layer.mergeAll(
           Layer.provide(Layer.mergeAll(ProviderReadout.layer, RuntimeLayer.layerProjectService)),
         ),
       ),
+      Layer.provide(ServerSettingsHttp.layer),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
