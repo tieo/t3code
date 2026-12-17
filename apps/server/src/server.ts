@@ -17,6 +17,7 @@ import * as ToolCallPolicy from "./orchestration-v2/ToolCallPolicy.ts";
 import * as LinkedViews from "./views/LinkedViews.ts";
 import * as WebPush from "./webPush/WebPush.ts";
 import * as TurnEndCheckReactor from "./orchestration-v2/TurnEndCheckReactor.ts";
+import * as AgendaAssistant from "./agenda/Assistant.ts";
 import * as Notices from "./agenda/Notices.ts";
 import * as Delivery from "./agenda/Delivery.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -843,6 +844,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  // Reads committed messages into the Agenda; off until a pack is set.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* AgendaAssistant.AgendaAssistant).start();
+    }),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* Delivery.Delivery).start();

@@ -15,6 +15,10 @@ const LINE_LIMIT = 300;
 export const RECENTLY_CLOSED_LIMIT = 15;
 const LIKELY_ITEMS = 5;
 const MAX_PER_LIST = 16;
+// A long message not the user's keeps its lead and what it waits on; the middle, mostly tables and
+// logs, was most of what each turn pass wrote to the cache.
+const AGENT_HEAD = 1_200;
+const AGENT_TAIL = 800;
 
 const day = (iso: string) => iso.slice(0, 16).replace("T", " ");
 const quote = (text: string, limit = QUOTE_LIMIT) => {
@@ -43,7 +47,34 @@ export function renderSystem(pack: AgendaAssistantPack): string {
  * before it: every open item's first line, the items like the new text and the thread's own items
  * with every line, recently closed matches, the thread's open entries, code facts, the messages.
  */
-export function renderInput(input: AgendaAssistantInput): string {
+/** Every open item's first line: changes only when an item is made or closed. */
+function renderOpenItems(input: Pick<AgendaAssistantInput, "items">): string {
+  const out = ["OPEN ITEMS"];
+  if (input.items.length === 0) out.push("(none)");
+  for (const item of input.items) {
+    out.push(
+      `${item.id} · ${quote(item.lines[0] ?? item.quote)} · asks ${item.asks} · ${item.state}`,
+    );
+  }
+  return `${out.join("\n")}\n`;
+}
+
+/**
+ * One live call as the provider caches it: the pack and then the open items in the system prompt,
+ * everything that changes per call in the message, so calls between two item changes read both
+ * from the cache.
+ */
+export function renderCall(pack: AgendaAssistantPack, input: AgendaAssistantInput) {
+  return {
+    system: `${renderSystem(pack)}\n# The open items now\n\n${renderOpenItems(input)}`,
+    user: renderInput(input, { withItems: false }),
+  };
+}
+
+export function renderInput(
+  input: AgendaAssistantInput,
+  { withItems = true }: { readonly withItems?: boolean } = {},
+): string {
   const out: string[] = [];
   const none = (list: ReadonlyArray<unknown>) => {
     if (list.length === 0) out.push("(none)");
@@ -56,14 +87,8 @@ export function renderInput(input: AgendaAssistantInput): string {
       );
     }
   };
-  out.push("OPEN ITEMS");
-  none(input.items);
-  for (const item of input.items) {
-    out.push(
-      `${item.id} · ${quote(item.lines[0] ?? item.quote)} · asks ${item.asks} · ${item.state}`,
-    );
-  }
-  out.push("", "OPEN ITEMS LIKE THE NEW TEXT, every line");
+  if (withItems) out.push(renderOpenItems(input).trimEnd(), "");
+  out.push("OPEN ITEMS LIKE THE NEW TEXT, every line");
   everyLine(input.items.filter((item) => item.likely));
   out.push("", "RECENTLY CLOSED");
   none(input.closed);
@@ -94,7 +119,17 @@ export function renderInput(input: AgendaAssistantInput): string {
     out.push(
       `[${message.id}] ${message.who} · ${day(message.at)}${message.context ? " (context)" : ""}`,
     );
-    out.push(message.text.length > limit ? `${message.text.slice(0, limit)}…` : message.text, "");
+    const text = message.text;
+    const long =
+      message.who !== "user" && !message.context && text.length > AGENT_HEAD + AGENT_TAIL + 200;
+    out.push(
+      long
+        ? `${text.slice(0, AGENT_HEAD)} … ${text.slice(-AGENT_TAIL)}`
+        : text.length > limit
+          ? `${text.slice(0, limit)}…`
+          : text,
+      "",
+    );
   }
   return `${out.join("\n").trimEnd()}\n`;
 }
@@ -112,6 +147,7 @@ export function likelyItems<T extends { readonly lines: ReadonlyArray<string> }>
   items: ReadonlyArray<T>,
   text: string,
   limit = LIKELY_ITEMS,
+  min = 2,
 ): ReadonlyArray<T> {
   const want = wordsOf(text);
   const bags = items.map((item) => wordsOf(item.lines.join(" ")));
@@ -124,7 +160,7 @@ export function likelyItems<T extends { readonly lines: ReadonlyArray<string> }>
         .filter((word) => want.has(word))
         .reduce((sum, word) => sum + Math.log(items.length / df.get(word)!), 0),
     }))
-    .filter((entry) => entry.score > 2)
+    .filter((entry) => entry.score > min)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map((entry) => entry.item);
@@ -247,6 +283,8 @@ export interface ResolveContext {
   readonly decisions: ReadonlyMap<string, string>;
   readonly answers: ReadonlyMap<string, string>;
   readonly facts: ReadonlyMap<string, string>;
+  /** Labels of RECENTLY CLOSED items: these take only a reopen. */
+  readonly closed: ReadonlySet<string>;
 }
 
 export interface Resolved {
@@ -370,8 +408,16 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       return;
     }
     const from = message(request.message, where);
+    // Only the user's words make a request; one cut from a check or another session's send is
+    // left out, as the rule it breaks says, instead of failing the whole answer.
     if (from !== undefined && from.who !== "user") {
-      errors.push(`${where}: ${String(request.message)} is not the user's own words`);
+      warnings.push(`${where}: ${String(request.message)} is not the user's own words, left out`);
+      return;
+    }
+    // A slash command runs a tool in the session and is answered there.
+    if (from !== undefined && /^\/[\w:-]+\s*$/.test(from.text)) {
+      warnings.push(`${where}: ${String(request.message)} is a slash command, left out`);
+      return;
     }
     const lines = Array.isArray(request.lines) ? request.lines : [];
     if (lines.length === 0) errors.push(`${where}: no lines`);
@@ -384,9 +430,16 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     ) {
       errors.push(`${where}: relation ${String(relation)}`);
     }
+    // A closed item takes only a reopen; anything else asked about its subject is a new item.
+    const closedLabel = match === null ? null : String(match.item).replace(/\.\d+$/, "");
+    const onClosed = closedLabel !== null && ctx.closed.has(closedLabel) && relation !== "reopen";
+    if (onClosed)
+      warnings.push(
+        `${where}: ${String(relation)} on closed ${String(match?.item)} made a new item`,
+      );
     out.requests.push({
       match:
-        match === null
+        match === null || onClosed
           ? null
           : {
               itemId: id(ctx.items, match.item, where, "item"),
@@ -591,4 +644,180 @@ export function planThreadPasses(
     since = message.at;
   });
   return passes;
+}
+
+/** An item the match step may offer: open or recently closed, with every line. */
+export interface PoolItem {
+  readonly ref: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly thread: string;
+  readonly firstAt: string;
+  readonly state: string;
+}
+
+export interface MatchInput {
+  readonly items: AgendaAssistantInput["items"];
+  readonly thread: string;
+  readonly at: string;
+  readonly message: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly candidates: ReadonlyArray<{
+    readonly id: string;
+    readonly thread: string;
+    readonly firstAt: string;
+    readonly state: string;
+    readonly lines: ReadonlyArray<string>;
+  }>;
+  readonly closed: AgendaAssistantInput["closed"];
+}
+
+const MATCH_MIN_WORDS = 4;
+const MATCH_CANDIDATES = 3;
+
+function renderMatchInput(
+  input: MatchInput,
+  { withItems = true }: { readonly withItems?: boolean } = {},
+): string {
+  const out: string[] = [];
+  if (withItems) out.push(renderOpenItems(input).trimEnd(), "");
+  out.push(
+    `MESSAGE (thread ${input.thread}, ${day(input.at)})`,
+    input.message,
+    "",
+    "LINES CUT FROM IT",
+  );
+  if (input.lines.length === 0) out.push("(none)");
+  input.lines.forEach((line, index) => out.push(`${index + 1}. ${JSON.stringify(line)}`));
+  out.push("", "ITEMS THAT SHARE HIS WORDS, every line");
+  if (input.candidates.length === 0) out.push("(none)");
+  for (const candidate of input.candidates) {
+    out.push(
+      `${candidate.id} · thread ${candidate.thread} · first asked ${day(candidate.firstAt).slice(0, 10)} · ${candidate.state}`,
+    );
+    candidate.lines.forEach((line, index) =>
+      out.push(`  ${index + 1}. ${quote(line, LINE_LIMIT)}`),
+    );
+  }
+  out.push("", "RECENTLY CLOSED");
+  if (input.closed.length === 0) out.push("(none)");
+  for (const item of input.closed) {
+    out.push(
+      `${item.id} · ${quote(item.quote)} · ${item.resolution} ${day(item.closedAt).slice(0, 10)}`,
+    );
+  }
+  return `${out.join("\n")}\n`;
+}
+
+/** A live match call: the match pack and the open items in the system prompt, like the ask pass. */
+export function renderMatchCall(pack: AgendaAssistantPack, input: MatchInput) {
+  return {
+    system: `${renderSystem(pack)}\n# The open items now\n\n${renderOpenItems(input)}`,
+    user: renderMatchInput(input, { withItems: false }),
+  };
+}
+
+/**
+ * The match step after an ask pass: the user's message of four words or more that the pass left
+ * unlinked gets one more call, "is this one of the tracked items?", with the three items sharing
+ * most of his rare words. Null when no call is due.
+ */
+export function matchInputFor(
+  input: AgendaAssistantInput,
+  pool: ReadonlyArray<PoolItem>,
+  result: AgendaAssistantResult | null,
+  message: { readonly id: string; readonly text: string; readonly at: string },
+): MatchInput | null {
+  if (result === null || input.pass !== "ask") return null;
+  const mine = result.requests.filter((request) => request.messageId === message.id);
+  if (mine.some((request) => request.match !== null)) return null;
+  if ((message.text.match(/[\p{L}\p{N}]+/gu) ?? []).length < MATCH_MIN_WORDS) return null;
+  const lines = mine.flatMap((request) =>
+    request.lines.map((line) => message.text.slice(line.start, line.end)),
+  );
+  const labelOf = new Map(Object.entries(input.labels).map(([label, ref]) => [ref, label]));
+  const candidates = likelyItems(
+    pool,
+    `${message.text}\n${lines.join("\n")}`,
+    MATCH_CANDIDATES,
+  ).flatMap((item) => {
+    const id = labelOf.get(item.ref);
+    return id === undefined
+      ? []
+      : [{ id, thread: item.thread, firstAt: item.firstAt, state: item.state, lines: item.lines }];
+  });
+  return {
+    items: input.items,
+    thread: input.thread.title,
+    at: message.at,
+    message: message.text,
+    lines,
+    candidates,
+    closed: input.closed,
+  };
+}
+
+export interface MatchOutcome {
+  readonly result: AgendaAssistantResult;
+  /** A related item the step would not call the same, kept for a "Same as …?" question. */
+  readonly suggested: {
+    readonly messageId: string;
+    readonly itemId: string;
+    readonly confidence: number | null;
+  } | null;
+}
+
+/** The match answer applied: a link turns the new request into an ask, or adds the message as one. */
+export function applyMatch(
+  input: AgendaAssistantInput,
+  result: AgendaAssistantResult,
+  message: { readonly id: string; readonly text: string },
+  answer: unknown,
+): MatchOutcome {
+  const body = typeof answer === "object" && answer !== null ? (answer as Loose) : {};
+  const labelOf = (value: unknown) =>
+    typeof value === "string" ? value.replace(/\.\d+$/, "") : null;
+  const known = (key: string | null) =>
+    key !== null && (key.startsWith("i") || key.startsWith("c")) ? input.labels[key] : undefined;
+  const label = labelOf(body.item);
+  const ref = known(label);
+  if (ref === undefined) {
+    const maybe =
+      typeof body.maybe === "object" && body.maybe !== null ? (body.maybe as Loose) : {};
+    const maybeRef = known(labelOf(maybe.item));
+    const confidence = Number(maybe.confidence);
+    return {
+      result,
+      suggested:
+        maybeRef === undefined
+          ? null
+          : {
+              messageId: message.id,
+              itemId: maybeRef,
+              confidence: Number.isFinite(confidence) ? confidence : null,
+            },
+    };
+  }
+  const closed = input.closed.some((item) => item.id === label);
+  const relation = closed ? "reopen" : body.relation === "refines" ? "refines" : "repeat";
+  const match = { itemId: ref, relation } as const;
+  const mine = result.requests.some((request) => request.messageId === message.id);
+  return {
+    result: {
+      ...result,
+      requests: mine
+        ? result.requests.map((request) =>
+            request.messageId === message.id ? { ...request, match } : request,
+          )
+        : [
+            ...result.requests,
+            {
+              match,
+              kind: "question",
+              messageId: message.id,
+              lines: [{ start: 0, end: message.text.length }],
+            },
+          ],
+    },
+    suggested: null,
+  };
 }

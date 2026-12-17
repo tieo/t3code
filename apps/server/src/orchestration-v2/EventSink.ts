@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
 import { installAgendaSchema } from "../agenda/Schema.ts";
-import { captureAgendaSource } from "../agenda/Intake.ts";
+import { captureAgendaSource, queueAssistantPass } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -625,6 +625,11 @@ const layerBase: Layer.Layer<
             (stored.event.type === "message.updated" && !stored.event.payload.streaming)
           )
             yield* captureAgendaSource(sql, stored);
+          if (
+            stored.event.type === "run.updated" ||
+            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
+          )
+            yield* queueAssistantPass(sql, stored);
         }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {

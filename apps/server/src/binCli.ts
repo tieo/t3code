@@ -17,6 +17,7 @@ import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { exportCommand } from "./cli/export.ts";
+import { agendaCommand } from "./cli/agenda.ts";
 import { migratePathsCommand } from "./cli/migratePaths.ts";
 import { infoItemsCommand } from "./cli/infoItems.ts";
 import { jobCommand } from "./cli/jobs.ts";
@@ -96,6 +97,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       settingsCommand,
       feedbackCommand,
       exportCommand,
+      agendaCommand,
       workflowCommand,
       upCommand,
       statusCommand,

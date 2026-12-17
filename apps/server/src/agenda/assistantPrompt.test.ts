@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import type { AgendaAssistantInput } from "@t3tools/contracts";
 
 import {
+  applyMatch,
   locate,
+  matchInputFor,
+  renderCall,
   parseAnswer,
   planThreadPasses,
   renderInput,
@@ -133,6 +136,11 @@ describe("Agenda assistant answers", () => {
   it("locates a quote exactly, then across folded whitespace and typographic quotes, then by words", () => {
     const text = "I’d implement this in parallel with the existing system,\nthen retire it.";
     assert.deepStrictEqual(locate(text, "implement this"), { start: 4, end: 18, how: "exact" });
+    assert.deepStrictEqual(locate(text, "Implement This"), {
+      start: 4,
+      end: 18,
+      how: "normalized",
+    });
     const hit = locate(
       text,
       "I'd implement this in parallel with the existing system, then retire it.",
@@ -184,6 +192,7 @@ describe("Agenda assistant answers", () => {
     decisions: new Map([["d1", "info:1"]]),
     answers: new Map(),
     facts: new Map(),
+    closed: new Set(),
   });
 
   it("maps labels to ids and quotes to offsets", () => {
@@ -218,10 +227,6 @@ describe("Agenda assistant answers", () => {
   });
 
   it.each([
-    [
-      "not the user's words",
-      { requests: [{ message: "m3", kind: "work", lines: ["Review open requests"], match: null }] },
-    ],
     [
       "a quote not in the message",
       { requests: [{ message: "m1", kind: "work", lines: ["buy it now"], match: null }] },
@@ -329,6 +334,225 @@ describe("Agenda assistant answers", () => {
     const resolved = resolveAnswer({}, ctx());
     assert.deepStrictEqual(resolved.errors, []);
     assert.strictEqual(resolved.result?.requests.length, 0);
+  });
+
+  it("leaves out a request from words not his; a closed item takes only a reopen", () => {
+    const base = ctx();
+    const items = new Map(base.items);
+    items.set("c1", "open-item:closed");
+    const resolved = resolveAnswer(
+      {
+        requests: [
+          { message: "m3", kind: "work", lines: ["Review open requests"], match: null },
+          {
+            message: "m1",
+            kind: "work",
+            lines: ["ask dealer"],
+            match: { item: "c1", relation: "refines" },
+          },
+          {
+            message: "m1",
+            kind: "work",
+            lines: ["buy when its cheap"],
+            match: { item: "c1", relation: "reopen" },
+          },
+        ],
+      },
+      { ...base, items, closed: new Set(["c1"]) },
+    );
+    assert.deepStrictEqual(resolved.errors, []);
+    assert.strictEqual(resolved.result?.requests.length, 2);
+    assert.strictEqual(resolved.result?.requests[0]?.match, null);
+    assert.deepStrictEqual(resolved.result?.requests[1]?.match, {
+      itemId: "open-item:closed",
+      relation: "reopen",
+    });
+    assert.strictEqual(resolved.warnings.length, 2);
+  });
+
+  it("makes no request of a slash command", () => {
+    const base = ctx();
+    const messages = new Map(base.messages);
+    messages.set("m4", { id: "msg-cmd", text: "/catch-up", who: "user" });
+    const resolved = resolveAnswer(
+      { requests: [{ message: "m4", kind: "work", lines: ["/catch-up"], match: null }] },
+      { ...base, messages },
+    );
+    assert.deepStrictEqual(resolved.errors, []);
+    assert.strictEqual(resolved.result?.requests.length, 0);
+  });
+});
+
+// The cases of codeguard agenda-assistant/eval/match.test.mjs.
+describe("Agenda assistant match step", () => {
+  const message = {
+    id: "msg",
+    at: "2026-12-17T10:43:00Z",
+    text: "Didn't we discuss once having like an assistant thing that could also drive the sidebar? a haiku session that extracts from the chat the sidebar",
+  };
+  const input: AgendaAssistantInput = {
+    pass: "ask",
+    items: [
+      {
+        id: "i1",
+        quote: "let the haiku agent go through all the sessions",
+        lines: ["let the haiku agent go through all the sessions"],
+        asks: 1,
+        state: "open",
+        here: false,
+        likely: false,
+      },
+      {
+        id: "i2",
+        quote: "fix the printer",
+        lines: ["fix the printer"],
+        asks: 1,
+        state: "open",
+        here: false,
+        likely: false,
+      },
+    ],
+    closed: [{ id: "c1", quote: "old", closedAt: "2026-12-12T00:00:00Z", resolution: "done" }],
+    thread: { title: "Codeguard", decisions: [], answers: [] },
+    facts: [],
+    messages: [],
+    labels: { i1: "open-item:sweep", i2: "open-item:other", c1: "open-item:closed" },
+  };
+  const pool = [
+    {
+      ref: "open-item:sweep",
+      lines: [
+        "let the haiku agent go through all the sessions since the last catch up",
+        "extract the sidebar from the chat",
+      ],
+      thread: "Codeguard",
+      firstAt: "2026-12-11",
+      state: "open",
+    },
+    {
+      ref: "open-item:other",
+      lines: ["fix the printer"],
+      thread: "CAD",
+      firstAt: "2026-12-11",
+      state: "open",
+    },
+  ];
+  const empty = {
+    requests: [],
+    drops: [],
+    waives: [],
+    answers: [],
+    pending: [],
+    done: [],
+    evidence: [],
+    ends: [],
+    waits: [],
+    outcome: null,
+  };
+
+  it("turns an unlinked new request into an ask on the item the step names, offering every open item", () => {
+    const result = {
+      ...empty,
+      requests: [
+        { match: null, kind: "work" as const, messageId: "msg", lines: [{ start: 0, end: 20 }] },
+      ],
+    };
+    const matchInput = matchInputFor(input, pool, result, message);
+    assert.strictEqual(matchInput?.items.length, 2);
+    assert.deepStrictEqual(
+      matchInput?.candidates.map((candidate) => candidate.id),
+      ["i1"],
+    );
+    const applied = applyMatch(input, result, message, { item: "i1", relation: "repeat" });
+    assert.deepStrictEqual(applied.result.requests[0]?.match, {
+      itemId: "open-item:sweep",
+      relation: "repeat",
+    });
+  });
+
+  it("adds a message the pass left empty as an ask; a closed item is a reopen; none when null or unknown", () => {
+    const closed = applyMatch(input, empty, message, { item: "c1", relation: "repeat" });
+    assert.deepStrictEqual(closed.result.requests[0]?.match, {
+      itemId: "open-item:closed",
+      relation: "reopen",
+    });
+    assert.strictEqual(applyMatch(input, empty, message, { item: null }).result.requests.length, 0);
+    assert.strictEqual(applyMatch(input, empty, message, { item: "i9" }).result.requests.length, 0);
+  });
+
+  it("makes no call when the pass already linked, or the message is a few words", () => {
+    const linked = {
+      ...empty,
+      requests: [
+        {
+          match: { itemId: "open-item:sweep", relation: "repeat" as const },
+          kind: "work" as const,
+          messageId: "msg",
+          lines: [],
+        },
+      ],
+    };
+    assert.strictEqual(matchInputFor(input, pool, linked, message), null);
+    assert.strictEqual(matchInputFor(input, pool, empty, { ...message, text: "ok go" }), null);
+  });
+
+  it("keeps a related item the step would not call the same as a suggestion, not a link", () => {
+    const applied = applyMatch(input, empty, message, {
+      item: null,
+      maybe: { item: "i1", confidence: 0.6 },
+    });
+    assert.strictEqual(applied.result.requests.length, 0);
+    assert.deepStrictEqual(applied.suggested, {
+      messageId: "msg",
+      itemId: "open-item:sweep",
+      confidence: 0.6,
+    });
+    assert.strictEqual(
+      applyMatch(input, empty, message, { item: null, maybe: { item: "i9" } }).suggested,
+      null,
+    );
+  });
+});
+
+describe("Agenda assistant call order", () => {
+  it("puts the pack and the open items in the system prompt and cuts a long agent message", () => {
+    const call = renderCall(
+      { version: "v", instructions: "Read.", outputFormat: "{}", examples: [] },
+      {
+        pass: "turn",
+        items: [
+          {
+            id: "i1",
+            quote: "fix it",
+            lines: ["fix it"],
+            asks: 1,
+            state: "open",
+            here: false,
+            likely: false,
+          },
+        ],
+        closed: [],
+        thread: { title: "T", decisions: [], answers: [] },
+        facts: [],
+        messages: [
+          {
+            id: "m1",
+            who: "agent",
+            at: "2026-12-16T00:00:00Z",
+            context: false,
+            text: `${"a".repeat(1_200)}${"b".repeat(1_500)}${"c".repeat(800)}`,
+          },
+        ],
+        labels: {},
+      },
+    );
+    assert.include(
+      call.system,
+      '# The open items now\n\nOPEN ITEMS\ni1 · "fix it" · asks 1 · open\n',
+    );
+    assert.notInclude(call.user, "OPEN ITEMS\n");
+    assert.include(call.user, `${"a".repeat(1_200)} … ${"c".repeat(800)}`);
+    assert.notInclude(call.user, "bbb");
   });
 });
 

@@ -151,6 +151,8 @@ export const AgendaAssistantReplayInput = Schema.Struct({
   /** The first committed position read; a thread's turn offset starts here. */
   fromSequence: NonNegativeInt,
   pack: AgendaAssistantPack,
+  /** Runs the match step after each ask pass that left the user's message unlinked. */
+  matchPack: Schema.optionalKey(AgendaAssistantPack),
   uptoSequence: Schema.optionalKey(NonNegativeInt),
   /**
    * Reads messages created in this window (ISO times), including those from before positions
@@ -176,7 +178,9 @@ export const AgendaAssistantReplayPass = Schema.Struct({
   fromSequence: NonNegativeInt,
   uptoSequence: NonNegativeInt,
   input: AgendaAssistantInput,
-  /** The exact text sent to the model after the pack's system prompt. */
+  /** The system prompt sent: the pack, then the open items. */
+  system: Schema.String,
+  /** The message sent after it. */
   prompt: Schema.String,
   ranOn: Schema.NullOr(ModelSelection),
   answer: Schema.NullOr(Schema.String),
@@ -189,6 +193,24 @@ export const AgendaAssistantReplayPass = Schema.Struct({
   normalized: NonNegativeInt,
   /** New questions of an ask pass held for the turn pass, which makes them requests if unanswered. */
   deferred: NonNegativeInt,
+  /** The match step, when the ask pass left the user's message unlinked. */
+  match: Schema.NullOr(
+    Schema.Struct({
+      system: Schema.String,
+      prompt: Schema.String,
+      answer: Schema.NullOr(Schema.String),
+      /** A related item kept for a "Same as …?" question, never applied. */
+      suggested: Schema.NullOr(
+        Schema.Struct({
+          messageId: Schema.String,
+          itemId: Schema.String,
+          confidence: Schema.NullOr(Schema.Number),
+        }),
+      ),
+      error: Schema.NullOr(Schema.String),
+      durationMs: NonNegativeInt,
+    }),
+  ),
   durationMs: NonNegativeInt,
 });
 export type AgendaAssistantReplayPass = typeof AgendaAssistantReplayPass.Type;
@@ -197,6 +219,8 @@ export const AgendaAssistantReplayResult = Schema.Struct({
   passes: Schema.Array(AgendaAssistantReplayPass),
   /** More passes were due in the range than `maxPasses` allowed. */
   truncated: Schema.Boolean,
+  /** Every pass due in the range, whatever `maxPasses` let through. */
+  planned: Schema.Struct({ ask: NonNegativeInt, turn: NonNegativeInt }),
 });
 export type AgendaAssistantReplayResult = typeof AgendaAssistantReplayResult.Type;
 
