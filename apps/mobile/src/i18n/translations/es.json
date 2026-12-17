@@ -14550,5 +14550,6 @@
     " insertado desaparece"
   ],
   "9846c0b342a3fd6c": ["Se deshace la restauración a las ", ["time"]],
-  "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]]
+  "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]],
+  "0c74d1bfbb308dbd": "Respuesta"
 }

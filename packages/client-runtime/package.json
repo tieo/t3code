@@ -14,6 +14,7 @@
     "./conversation/turnDetector": "./src/conversation/turnDetector.ts",
     "./conversation/callDriver": "./src/conversation/callDriver.ts",
     "./conversation/callText": "./src/conversation/callText.ts",
+    "./conversation/awaitValue": "./src/conversation/awaitValue.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./personal-settings-sync": {
       "types": "./src/personalSettingsSync.ts",
@@ -877,9 +878,9 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "fast-check": "4.11.0",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "fast-check": "4.11.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",

@@ -14589,5 +14589,6 @@
     ") disparaît"
   ],
   "9846c0b342a3fd6c": ["Le rétablissement à ", ["time"], " est annulé"],
-  "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]]
+  "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]],
+  "0c74d1bfbb308dbd": "Réponse"
 }

@@ -99,6 +99,25 @@ describe("call driver", () => {
     expect(h.driver.getState().phase).toBe("listening");
   });
 
+  it("plays a streaming reply sentence by sentence and stops the rest on barge-in", async () => {
+    const h = setup();
+    await h.driver.start();
+    await speakOneTurn(h);
+    h.driver.deliverReply(1, "First sentence. Second sen", false);
+    expect(h.played.map((p) => p.text)).toEqual(["First sentence."]);
+    h.driver.deliverReply(1, "First sentence. Second sentence. Third.", false);
+    h.endPlayback();
+    await tick(0);
+    expect(h.played.map((p) => p.text)).toEqual(["First sentence.", "Second sentence."]);
+    h.latest().setLevel(0.3);
+    await tick(300);
+    expect(h.played[1]?.signal.aborted).toBe(true);
+    h.endPlayback();
+    await tick(0);
+    expect(h.played.length).toBe(2);
+    expect(h.driver.getState().phase).toBe("hearing");
+  });
+
   it("silences playback within one poll tick when the user talks over it", async () => {
     const h = setup();
     await h.driver.start();

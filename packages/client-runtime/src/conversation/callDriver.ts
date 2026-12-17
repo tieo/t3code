@@ -228,10 +228,11 @@ export function createCallDriver(
       await opening;
     },
     end: () => dispatch({ type: "end" }),
-    /** The assistant's reply to `turn`, as speech text. */
-    deliverReply: (turn: number, text: string) => dispatch({ type: "reply", turn, text }),
-    focus: (itemId: string, index: number, total: number) =>
-      dispatch({ type: "focus", itemId, index, total }),
+    /** The assistant's reply to `turn` so far; `done` once its message stopped streaming. */
+    deliverReply: (turn: number, text: string, done = true) =>
+      dispatch({ type: "reply", turn, text, done }),
+    focus: (itemId: string, index: number, total: number, title?: string) =>
+      dispatch({ type: "focus", itemId, index, total, ...(title === undefined ? {} : { title }) }),
     /** An outside failure the driver cannot see itself, such as a dropped connection. */
     fail: (kind: CallFailureKind, message: string) => dispatch({ type: "failed", kind, message }),
   };

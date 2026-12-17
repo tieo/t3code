@@ -14584,5 +14584,6 @@
     " verschwindet"
   ],
   "9846c0b342a3fd6c": ["Das Zurücksetzen auf ", ["time"], " wird rückgängig gemacht"],
-  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"]
+  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"],
+  "0c74d1bfbb308dbd": "Antwort"
 }

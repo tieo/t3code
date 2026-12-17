@@ -389,7 +389,7 @@ const AgendaAnswerTool = Tool.make("agenda_answer", {
 
 const AgendaFocusTool = Tool.make("agenda_focus", {
   description:
-    "Show the user's screen the Agenda item you are discussing (`itemId`, with its 1-based `position` of `total`). Call it each time you move to another item.",
+    "Show the user's screen the Agenda item you are discussing (`itemId`, with its 1-based `position` of `total` and a `title` of a few words). Call it each time you move to another item.",
   parameters: AgendaConversationFocusInput,
   success: AgendaConversationFocusResult,
   failure: OrchestratorMcpFailure,

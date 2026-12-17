@@ -14397,5 +14397,6 @@
     " försvinner"
   ],
   "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
-  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]]
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
+  "0c74d1bfbb308dbd": "Svar"
 }

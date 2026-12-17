@@ -27,8 +27,9 @@ describe("latestFocus", () => {
         tool("mcp__t3-code__agenda_focus", { itemId: "a", position: 1, total: 3 }),
         { type: "assistant_message" },
         tool("agenda_focus", { itemId: "b", position: 2, total: 3 }),
+        tool("agenda_focus", { itemId: "c", position: 3, total: 3, title: "Deploy window" }),
       ]),
-    ).toEqual({ itemId: "b", index: 2, total: 3 });
+    ).toEqual({ itemId: "c", index: 3, total: 3, title: "Deploy window" });
   });
 
   it("is null before the assistant shows any item and ignores other tools", () => {
@@ -42,19 +43,31 @@ describe("replyOf", () => {
     { id: "r1", userMessageId: "m1", status: "completed" },
     { id: "r2", userMessageId: "m2", status: "running" },
     { id: "r3", userMessageId: "m3", status: "failed" },
+    { id: "r4", userMessageId: "m4", status: "running" },
   ];
   const items = [
     { type: "assistant_message", runId: "r1", text: "Done." },
-    { type: "assistant_message", runId: "r2", text: "partial", streaming: true },
+    { type: "assistant_message", runId: "r2", text: "Checking. The first", streaming: true },
+    { type: "assistant_message", runId: "r4", text: "One." },
+    { type: "assistant_message", runId: "r4", text: "Two", streaming: true },
   ];
 
-  it("is ready with the text once the run completed", () => {
-    expect(replyOf("m1", runs, items)).toEqual({ status: "ready", text: "Done." });
+  it("is the whole text, done, once the run completed", () => {
+    expect(replyOf("m1", runs, items)).toEqual({ status: "text", text: "Done.", done: true });
   });
 
-  it("stays pending while its run goes on or has not started", () => {
-    expect(replyOf("m2", runs, items)).toEqual({ status: "pending" });
+  it("grows while the message streams and is not done", () => {
+    expect(replyOf("m2", runs, items)).toEqual({
+      status: "text",
+      text: "Checking. The first",
+      done: false,
+    });
+    expect(replyOf("m4", runs, items)).toEqual({ status: "text", text: "One.\nTwo", done: false });
+  });
+
+  it("stays pending before any text and for a run that has not started", () => {
     expect(replyOf("m9", runs, items)).toEqual({ status: "pending" });
+    expect(replyOf("m2", runs, [])).toEqual({ status: "pending" });
   });
 
   it("reports a run that ended without a reply as failed", () => {

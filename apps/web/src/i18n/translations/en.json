@@ -23896,5 +23896,8 @@
   "63ea24ce5d2720d6": "Call dropped",
   "511ee3c284b29a42": "Talk it through",
   "8061c2e4e7350182": "Type",
-  "cc542f625db37f50": "End call"
+  "cc542f625db37f50": "End call",
+  "0c74d1bfbb308dbd": "Answer",
+  "3dd64add04890cd5": ["Item ", ["index"], " of ", ["total"], ": ", ["title"]],
+  "5acca1ba87880a88": ["Item ", ["index"], " of ", ["total"]]
 }

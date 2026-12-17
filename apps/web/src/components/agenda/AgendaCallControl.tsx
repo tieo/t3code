@@ -9,8 +9,10 @@ import {
   RotateCcwIcon,
   PhoneOffIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
+import type { CallDriver } from "@t3tools/client-runtime/conversation/callDriver";
+import type { VoiceUnavailable } from "~/speech/useEnvironmentSpeechInput";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import { Button } from "../ui/button";
 import { ComposerSpeechUnavailableButton } from "../chat/ComposerSpeechButton";
@@ -37,8 +39,24 @@ export function AgendaCallControl({
 }: {
   readonly environmentId: EnvironmentId | null;
 }) {
+  const { driver, unavailable } = useAgendaCall({ environmentId });
+  return (
+    <AgendaCallView driver={driver} unavailable={unavailable} disabled={environmentId === null} />
+  );
+}
+
+/** The orb and call row for a call driver; a client binds any driver, real or fake. */
+export function AgendaCallView({
+  driver,
+  unavailable,
+  disabled = false,
+}: {
+  readonly driver: CallDriver;
+  readonly unavailable?: VoiceUnavailable | null;
+  readonly disabled?: boolean;
+}) {
   const gt = useGT();
-  const { driver, state, unavailable } = useAgendaCall({ environmentId });
+  const state = useSyncExternalStore(driver.subscribe, driver.getState, driver.getState);
   const [typed, setTyped] = useState("");
   const live = LIVE_PHASES.has(state.phase);
   const status = (
@@ -62,7 +80,7 @@ export function AgendaCallControl({
       <Button
         size="icon-sm"
         variant="ghost"
-        disabled={environmentId === null}
+        disabled={disabled}
         aria-label={gt`Talk it through`}
         title={gt`Talk it through`}
         onClick={() => void driver.start()}
@@ -91,8 +109,10 @@ export function AgendaCallControl({
           {status}
         </p>
         {state.subject && state.subject.total > 0 && !failed ? (
-          <p className="truncate text-xs text-muted-foreground">
-            {state.subject.index} / {state.subject.total}
+          <p className="line-clamp-2 text-xs text-muted-foreground">
+            {state.subject.title
+              ? gt`Item ${{ index: state.subject.index }} of ${{ total: state.subject.total }}: ${{ title: state.subject.title }}`
+              : gt`Item ${{ index: state.subject.index }} of ${{ total: state.subject.total }}`}
           </p>
         ) : null}
       </div>
