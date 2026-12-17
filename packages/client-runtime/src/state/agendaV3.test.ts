@@ -1,4 +1,5 @@
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
@@ -20,7 +21,7 @@ const other = EnvironmentId.make("env-2");
 const proj = ProjectId.make("project-a");
 const projB = ProjectId.make("project-b");
 const NOW = Date.parse("2026-12-17T12:00:00.000Z");
-const at = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW - hours * 3_600_000));
 const quote = (thread = "t-1", message = "m-1") => ({
   threadId: ThreadId.make(thread),
   messageId: MessageId.make(message),
@@ -432,7 +433,13 @@ describe("subscription", () => {
         },
       ]),
       {
-        agendaLive: ({ environmentId, input }) => {
+        agendaLive: ({
+          environmentId,
+          input,
+        }: {
+          environmentId: EnvironmentId;
+          input: unknown;
+        }) => {
           inputs.push(input);
           return Atom.make(
             AsyncResult.success({
