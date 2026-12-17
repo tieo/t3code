@@ -7,6 +7,7 @@ import {
   type AgendaAnsweredPage,
   type AgendaDecisionQuestion,
   type AgendaItem,
+  type AgendaLineStatus,
   AgendaAssistantDecisionOption,
   MessageId,
   ProjectId,
@@ -145,8 +146,9 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     readonly etaMessageId: string | null;
     readonly etaStart: number | null;
     readonly etaEnd: number | null;
+    readonly origin: string;
   }>`
-    SELECT s.item_id AS id, s.thread_id AS "threadId", t.project_id AS "projectId", t.title,
+    SELECT s.item_id AS id, s.origin, s.thread_id AS "threadId", t.project_id AS "projectId", t.title,
       s.source_message_id AS "sourceMessageId", s.created_at AS "createdAt", s.last_ask_at AS "lastAskAt",
       s.lines_moved_at AS "linesMovedAt", s.reopened_count AS reopened, s.wait_until AS "waitUntil",
       s.waiting_on AS "waitingOn", s.work_state AS "workState", s.blocked_on_kind AS "blockedKind",
@@ -264,7 +266,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       lines: itemLines.map((line) => ({
         id: line.lineId,
         quote: line.quote,
-        status: line.status as "open" | "claimed" | "met" | "rejected" | "waived",
+        status: line.status as AgendaLineStatus,
         statusAt: line.statusAt,
         source: quoteOf(line.threadId ?? item.threadId, line.messageId, line.start, line.end),
         evidence: evidence
@@ -289,6 +291,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       })),
       stalledSince: moved <= isoPlus(now, -STALL_MS) ? moved : null,
       reopened: item.reopened,
+      origin: item.origin === "promise" ? "promised" : "asked",
       ...(state === undefined ? {} : { state }),
       ...(blockedOn === undefined ? {} : { blockedOn }),
       ...(item.ownerThreadId === null ? {} : { ownerThreadId: ThreadId.make(item.ownerThreadId) }),
@@ -411,20 +414,25 @@ const decisionsOf = Effect.fnUntraced(function* (
     readonly answerOptionId: string | null;
     readonly answerStart: number | null;
     readonly answerEnd: number | null;
+    readonly answerThreadId: string;
     readonly answeredAt: string | null;
+    readonly answerAt: string | null;
   }>`
     SELECT e.entry_id AS id, e.kind, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
       e.message_id AS "messageId", e.start_offset AS start, e.end_offset AS "end", e.quote,
       e.options_json AS "optionsJson", e.decision_state AS state, e.created_at AS "createdAt",
       e.answer_message_id AS "answerMessageId", e.answer_option_id AS "answerOptionId",
       e.answer_start AS "answerStart", e.answer_end AS "answerEnd",
+      COALESCE(e.answer_thread_id, e.thread_id) AS "answerThreadId",
       CASE WHEN e.decision_state IN ('answered','acted')
-        THEN COALESCE(m.created_at, e.ended_at) END AS "answeredAt"
+        THEN COALESCE(m.created_at, e.ended_at) END AS "answeredAt",
+      CASE WHEN e.answer_message_id IS NOT NULL OR e.decision_state IN ('answered','acted')
+        THEN COALESCE(m.created_at, e.ended_at) END AS "answerAt"
     FROM agenda_assistant_shadow_entries e
     JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
       AND t.deleted_at IS NULL AND t.archived_at IS NULL
-    LEFT JOIN orchestration_v2_projection_messages m ON m.thread_id=e.thread_id
-      AND m.message_id=e.answer_message_id
+    LEFT JOIN orchestration_v2_projection_messages m
+      ON m.thread_id=COALESCE(e.answer_thread_id, e.thread_id) AND m.message_id=e.answer_message_id
     WHERE e.kind IN ('decide','act') AND e.message_id IS NOT NULL AND ${where}
     ORDER BY e.message_id, e.start_offset`;
   const byMessage = new Map<string, Decision>();
@@ -451,7 +459,7 @@ const decisionsOf = Effect.fnUntraced(function* (
             }),
       })),
       answer:
-        entry.answeredAt === null
+        entry.answerAt === null
           ? null
           : {
               optionId: entry.answerOptionId,
@@ -459,12 +467,12 @@ const decisionsOf = Effect.fnUntraced(function* (
                 entry.answerStart === null
                   ? null
                   : quoteOf(
-                      entry.threadId,
+                      entry.answerThreadId,
                       entry.answerMessageId,
                       entry.answerStart,
                       entry.answerEnd,
                     ),
-              at: entry.answeredAt,
+              at: entry.answerAt,
             },
     };
     const known = byMessage.get(entry.messageId);
@@ -511,8 +519,8 @@ export const answeredDecisions = Effect.fnUntraced(function* (
     FROM agenda_assistant_shadow_entries e
     JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
       AND t.deleted_at IS NULL AND t.archived_at IS NULL
-    LEFT JOIN orchestration_v2_projection_messages m ON m.thread_id=e.thread_id
-      AND m.message_id=e.answer_message_id
+    LEFT JOIN orchestration_v2_projection_messages m
+      ON m.thread_id=COALESCE(e.answer_thread_id, e.thread_id) AND m.message_id=e.answer_message_id
     WHERE e.kind IN ('decide','act') AND e.decision_state IN ('answered','acted')
       AND e.message_id IS NOT NULL
     GROUP BY e.message_id

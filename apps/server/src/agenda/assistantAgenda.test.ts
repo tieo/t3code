@@ -176,6 +176,12 @@ describe("Agenda from the assistant's store", () => {
           streaming,created_at,updated_at,payload_json)
         VALUES ('m-reply','thread-a',NULL,'user',0,'2026-12-17T12:00:00.000Z','2026-12-17T12:00:00.000Z',
           ${JSON.stringify({ text: "2 is B" })})`;
+      // Question 40 is partly answered in another thread.
+      yield* thread("thread-b");
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,
+          streaming,created_at,updated_at,payload_json)
+        VALUES ('m-other','thread-b',NULL,'user',0,'2026-12-17T12:30:00.000Z','2026-12-17T12:30:00.000Z',
+          ${JSON.stringify({ text: "3 is B for now" })})`;
       for (const [start, state] of [
         [0, "open"],
         [20, "answered"],
@@ -192,6 +198,8 @@ describe("Agenda from the assistant's store", () => {
             ${state === "answered" ? `m-ask:${start}` : null},${state === "answered" ? 2 : null},
             ${state === "answered" ? 6 : null})`;
       }
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET answer_message_id='m-other',
+        answer_thread_id='thread-b',answer_start=0,answer_end=6 WHERE entry_id='shadow:m-ask:40'`;
 
       const rows = yield* assistantAgendaRows(sql, now);
       assert.deepStrictEqual(
@@ -213,6 +221,16 @@ describe("Agenda from the assistant's store", () => {
           end: 6,
         },
         at: "2026-12-17T12:00:00.000Z",
+      });
+      assert.deepStrictEqual(row?.decisionQuestions?.[2]?.answer, {
+        optionId: null,
+        quote: {
+          threadId: ThreadId.make("thread-b"),
+          messageId: MessageId.make("m-other"),
+          start: 0,
+          end: 6,
+        },
+        at: "2026-12-17T12:30:00.000Z",
       });
 
       yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered',

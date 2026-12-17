@@ -97,6 +97,8 @@ export interface AgendaAssistantStatus {
 
 const CACHE_WINDOW_MS = 5 * 60_000;
 const ELSEWHERE_DECISIONS = 3;
+/** Line states shown to the model; "claimed" stays unmarked as the pack was calibrated on it. */
+const OPEN_VERDICTS = new Set(["unverified", "failing", "deferred"]);
 const DAY_MS = 24 * 60 * 60_000;
 const SWEEP_EVERY = "1 minute";
 const decodePack = Schema.decodeEffect(Schema.fromJsonString(AgendaAssistantPack));
@@ -337,7 +339,8 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly etaAt: string | null;
           readonly etaStatus: string;
           readonly etaSince: string | null;
-        }>`SELECT s.item_id AS id, s.thread_id AS asker, t.title AS "askerTitle", s.asks,
+          readonly origin: string;
+        }>`SELECT s.item_id AS id, s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
             s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
             s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
@@ -347,15 +350,18 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           ORDER BY s.created_at, s.item_id`
       : [];
     const storedLines = hasStore
-      ? yield* sql<{ readonly id: string; readonly quote: string }>`
-          SELECT l.item_id AS id, l.quote FROM agenda_assistant_shadow_lines l
+      ? yield* sql<{ readonly id: string; readonly quote: string; readonly status: string }>`
+          SELECT l.item_id AS id, l.quote, l.status FROM agenda_assistant_shadow_lines l
           JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
           WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
           ORDER BY l.item_id, l.line_id`
       : [];
     const linesOf = new Map<string, Array<string>>();
-    for (const line of storedLines)
-      linesOf.set(line.id, [...(linesOf.get(line.id) ?? []), line.quote]);
+    // What the session last said of a line, so a later "verified" or "fixed" can move it on.
+    for (const line of storedLines) {
+      const said = OPEN_VERDICTS.has(line.status) ? ` [${line.status}]` : "";
+      linesOf.set(line.id, [...(linesOf.get(line.id) ?? []), `${line.quote}${said}`]);
+    }
     const withLines = stored.map((item) => ({
       ...item,
       lines: linesOf.get(item.id) ?? [],

@@ -164,6 +164,10 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
         yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_start INTEGER`;
         yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_end INTEGER`;
       }
+      // The user may answer in another thread than the one that asked.
+      if (!entryColumns.has("answer_thread_id")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_thread_id TEXT`;
+      }
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_message ON agenda_assistant_shadow_entries(message_id)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_close_misses (
     item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,
