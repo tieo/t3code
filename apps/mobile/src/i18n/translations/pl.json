@@ -5168,6 +5168,7 @@
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "5d012fd36123ffc3": "Wyświetlanie tego, co odczytano wcześniej.",
   "5d10a3131a8d5949": "Automatyzacja",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "5d330bbc9723eef1": "Środowisko",
   "5d3da5cb08b16c80": ["Nie udało się załadować wyjścia: ", ["error"]],
@@ -15150,7 +15151,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "Połączenie głosowe zostało zamknięte. Nagraj ponownie.",
   "f82afa7fcd46d6f0": "Nie udało się przypiąć wątku",
   "f85063dff043ecce": ["Adres ", ["url"], ". Pokaż kontrolki przeglądarki"],
   "f8508ffaf89c058d": [["count"], " godz."],

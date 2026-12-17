@@ -197,6 +197,8 @@ export const voiceInputAtom = Atom.make((get) => {
       if (audioToken) await releaseAudioSession(audioToken);
       audioToken = null;
     },
+    // A recording whose transcription failed stays on disk until the retry lands it.
+    retryFailedRecording: true,
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();

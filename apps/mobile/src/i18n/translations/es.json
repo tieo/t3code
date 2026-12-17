@@ -4952,6 +4952,7 @@
   "5d0073f8f89c6872": "Abrir un hilo de proyecto",
   "5d012fd36123ffc3": "Se muestra lo que se leyó antes.",
   "5d10a3131a8d5949": "Automatización",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "5d330bbc9723eef1": "Entorno",
   "5d3da5cb08b16c80": ["No se pudo cargar la salida: ", ["error"]],
@@ -14103,7 +14104,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "f82afa7fcd46d6f0": "No se pudo fijar el hilo",
   "f85063dff043ecce": ["Dirección ", ["url"], ". Mostrar los controles del navegador"],
   "f8508ffaf89c058d": [["count"], " h"],

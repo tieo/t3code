@@ -4951,6 +4951,7 @@
   "5d0073f8f89c6872": "Iniciar uma thread de projeto",
   "5d012fd36123ffc3": "Mostrando o que foi lido antes.",
   "5d10a3131a8d5949": "Automação",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Usar padrão",
   "5d330bbc9723eef1": "Ambiente",
   "5d3da5cb08b16c80": ["Não foi possível carregar a saída: ", ["error"]],
@@ -14079,7 +14080,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "f82afa7fcd46d6f0": "Não foi possível fixar a thread",
   "f85063dff043ecce": ["Endereço ", ["url"], ". Mostrar os controles do navegador"],
   "f8508ffaf89c058d": [["count"], " h"],

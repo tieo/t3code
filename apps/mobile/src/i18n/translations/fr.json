@@ -4973,6 +4973,7 @@
   "5d0073f8f89c6872": "Lancer un fil de projet",
   "5d012fd36123ffc3": "Affichage de ce qui a été lu auparavant.",
   "5d10a3131a8d5949": "Automatisation",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "5d330bbc9723eef1": "Environnement",
   "5d3da5cb08b16c80": ["Impossible de charger la sortie : ", ["error"]],
@@ -14133,7 +14134,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "La connexion vocale s’est fermée. Veuillez enregistrer à nouveau.",
   "f82afa7fcd46d6f0": "Impossible d’épingler le fil",
   "f85063dff043ecce": ["Adresse ", ["url"], ". Afficher les commandes du navigateur"],
   "f8508ffaf89c058d": [["count"], " h"],

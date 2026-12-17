@@ -4874,6 +4874,7 @@
   "5d0073f8f89c6872": "Launch a project thread",
   "5d012fd36123ffc3": "Showing what was read before.",
   "5d10a3131a8d5949": "Automation",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Use default",
   "5d330bbc9723eef1": "Environment",
   "5d3da5cb08b16c80": ["Couldn't load output: ", ["error"]],
@@ -13860,7 +13861,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "f82afa7fcd46d6f0": "Could not pin thread",
   "f85063dff043ecce": ["Address ", ["url"], ". Show the browser controls"],
   "f8508ffaf89c058d": [["count"], "h"],

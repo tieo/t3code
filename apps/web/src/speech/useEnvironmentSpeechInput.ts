@@ -260,6 +260,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const session = useRetainedVoiceInputSession({
     prepared,
+    environmentId: destination.environmentId,
     grantId,
     onDevice,
     cloudProvider,
@@ -325,14 +326,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
 
   const previousOwnerRef = useRef(input.ownerKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends a recording whose editor changed draft or stopped taking input, keeping its words
   useEffect(() => {
     const previous = previousOwnerRef.current;
     if (previous === input.ownerKey && !input.disabled) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
+    else session?.editorDisabled(input.ownerKey);
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
@@ -370,7 +371,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       persistent: persistent !== null,
       open: persistent?.open ?? null,
       readDraft: () => {
-        if (live()) return latestRef.current.input.readDraft();
+        // A disabled editor takes no words: the transcript is kept until it can.
+        if (live())
+          return latestRef.current.input.disabled ? null : latestRef.current.input.readDraft();
         const text = persistent?.readStoredText();
         return text == null ? null : { text, selection: { start: text.length, end: text.length } };
       },
@@ -391,6 +394,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (session?.ownerKey === input.ownerKey && voiceInputBlocksSubmission(session.state))
       session.adopt(createTarget());
   }, [session, input.ownerKey, createTarget]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recording kept from a lost connection or an earlier page lands in its draft once that draft's editor is mounted
+  useEffect(() => {
+    // Keyed by the draft: the editor stays mounted when it switches threads.
+    if (!session || input.disabled || !input.ownerKey) return;
+    return session.offerTarget(createTarget());
+  }, [session, input.disabled, input.ownerKey, createTarget]);
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled) return;
     if (!grantId) {
