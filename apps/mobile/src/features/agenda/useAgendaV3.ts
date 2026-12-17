@@ -63,7 +63,9 @@ export function useAgendaV3(input: {
     rows,
     now,
     shells,
+    host: view.host,
     select: agendaViewState.select,
+    selectHost: agendaViewState.selectHost,
     loadMore: agendaViewState.loadMore,
   };
 }
