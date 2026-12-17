@@ -45,6 +45,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import {
+  dependentFiles,
+  tsconfigAliases,
+  type PathAlias,
+  type WorkspacePackage,
+} from "./lib/import-graph.ts";
 
 const GiB = 1024 ** 3;
 
@@ -422,6 +428,11 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   }
   return closest;
 });
+
+// Files that change what the lint and type check report for files that do not import them.
+const CHECK_CONFIG_INPUT =
+  /(^|\/)(tsconfig[^/]*\.json|package\.json|vite\.config\.[cm]?ts|vitest\.config\.[cm]?ts)$|^oxlint-plugin-t3code\/|\.d\.[cm]?ts$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^patches\//;
+const AMBIENT_DECLARATION = /\bdeclare\s+(?:global\b|module\s+["'])/;
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
@@ -1004,13 +1015,68 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
-  const checkPaths =
-    affectedDirs.length === packages.length
-      ? []
-      : [
-          ...affectedDirs,
-          ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
-        ];
+  const wholeDirs = [
+    ...affectedDirs,
+    ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
+  ];
+  // Lint and type check read only the changed files and the files that import them, which
+  // is all a change can alter the results of. A change to what configures the check, or to
+  // declarations that reach files without an import, checks the affected packages whole.
+  const selectCheckPaths = Effect.fn("checkChanged.selectCheckPaths")(function* () {
+    if (affectedDirs.length === packages.length) {
+      return { paths: [] as Array<string>, why: "the change reaches every package" };
+    }
+    const configInput = files.find((file) => CHECK_CONFIG_INPUT.test(file));
+    if (configInput) return { paths: wholeDirs, why: `${configInput} configures the check` };
+    for (const file of code) {
+      if (AMBIENT_DECLARATION.test(yield* fs.readFileString(inRoot(file)))) {
+        return { paths: wholeDirs, why: `${file} declares global or module types` };
+      }
+    }
+    const listed = yield* gitLines(root, [
+      "ls-files",
+      "-co",
+      "--exclude-standard",
+      "--",
+      ...affectedDirs,
+    ]);
+    const existing = new Set([...listed, ...present]);
+    const sources = new Map<string, string>();
+    for (const file of existing) {
+      if (!CODE.test(file)) continue;
+      const text = yield* Effect.option(fs.readFileString(inRoot(file)));
+      if (Option.isSome(text)) sources.set(file, text.value);
+    }
+    const aliases: Array<PathAlias> = [];
+    for (const dir of affectedDirs) {
+      const tsconfig = yield* Effect.option(fs.readFileString(inRoot(`${dir}/tsconfig.json`)));
+      if (Option.isSome(tsconfig)) aliases.push(...tsconfigAliases(dir, tsconfig.value));
+    }
+    const manifests: Array<WorkspacePackage> = [];
+    for (const pkg of packages) {
+      const manifest = yield* decodeManifest(
+        yield* fs.readFileString(inRoot(`${pkg.dir}/package.json`)),
+      );
+      manifests.push({ name: pkg.name, dir: pkg.dir, exports: manifest.exports });
+    }
+    const reached = dependentFiles({
+      sources,
+      packages: manifests,
+      aliases,
+      exists: (file) => existing.has(file) || files.includes(file),
+      changed: files,
+    });
+    return {
+      paths: [...reached].filter((file) => CODE.test(file) && existing.has(file)).sort(),
+      why: undefined,
+    };
+  });
+  const checkSelection = yield* selectCheckPaths();
+  const checkPaths = checkSelection.paths;
+  const runCheck =
+    checkSelection.why !== undefined
+      ? code.length > 0 || affected.length > 0
+      : checkPaths.length > 0;
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -1018,7 +1084,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
-    ...(code.length > 0 || affected.length > 0
+    ...(runCheck
       ? [
           {
             // Lint rules, type errors and the Effect rules, which only this build of Oxlint has.
@@ -1165,6 +1231,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "mobile native lint": outputs.mobile_native,
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
+  if (runCheck) {
+    summary.push(
+      checkSelection.why === undefined
+        ? `  check read ${checkPaths.length} files: the changed files and the files that import them`
+        : `  check read the affected packages whole: ${checkSelection.why}`,
+    );
+  }
   const wholeSuites = vitest.every
     ? [[".", vitest.suites.get(".")!] as const]
     : [...vitest.suites].sort(([a], [b]) => a.localeCompare(b));

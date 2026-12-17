@@ -177,6 +177,7 @@ function launcherFixture(files: Record<string, string> = {}) {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/lib/import-graph.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -311,7 +312,7 @@ it("checks changed source paths through the Windows launcher", () => {
       "check",
       "--no-fmt",
       "--no-error-on-unmatched-pattern",
-      "packages/example",
+      project.source,
     ],
     cwd: project.root,
   });
