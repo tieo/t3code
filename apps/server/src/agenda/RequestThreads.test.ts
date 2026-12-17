@@ -1,9 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -25,19 +24,19 @@ const setup = Effect.gen(function* () {
   const launches = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
   const failing = yield* Ref.make(false);
   const services = Layer.mergeAll(
-    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-      launch: (input) =>
+    Layer.succeed(ThreadLaunchService.ThreadLaunchService, {
+      launch: (input: { readonly threadId?: string }) =>
         Effect.gen(function* () {
           if (yield* Ref.get(failing))
             return yield* Effect.fail(new Error("no workspace") as never);
-          yield* Ref.update(launches, (all) => [...all, input as never]);
-          return { threadId: input.threadId!, resumed: false, projection: {} as never };
+          yield* Ref.update(launches, (all) => [...all, input]);
+          return { threadId: input.threadId, resumed: false, projection: {} };
         }),
-    }),
-    Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: () => Effect.succeed({ projectId: project } as never),
-    }),
-    Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeed(Option.none()) }),
+    } as never),
+    Layer.succeed(ThreadManagement.ThreadManagementService, {
+      getThreadShell: () => Effect.succeed({ projectId: project }),
+    } as never),
+    Layer.succeed(ProjectService.ProjectService, { getById: () => Effect.succeedNone } as never),
     ServerSettings.layerTest(),
   );
   const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer).pipe(
@@ -45,6 +44,11 @@ const setup = Effect.gen(function* () {
   );
   return { launches, failing, layer };
 });
+
+const firstLaunch = (launches: Ref.Ref<ReadonlyArray<Record<string, unknown>>>) =>
+  Effect.flatMap(Ref.get(launches), ([launch]) =>
+    launch === undefined ? Effect.die("no thread was launched") : Effect.succeed(launch),
+  );
 
 const message = (id: string, text: string) =>
   Effect.flatMap(
@@ -98,11 +102,11 @@ it.effect("starts one thread for a store request and the Agenda row names it as 
         model: "gpt-test",
       });
       assert.isTrue(started.created);
-      const [launch] = yield* Ref.get(launches);
-      assert.strictEqual(launch?.threadId, started.threadId);
-      assert.strictEqual(launch?.projectId, project);
-      assert.deepStrictEqual(launch?.modelSelection, { instanceId: provider, model: "gpt-test" });
-      assert.include((launch?.initialMessage as { text: string }).text, "> please fix the sidebar");
+      const launch = yield* firstLaunch(launches);
+      assert.strictEqual(launch.threadId, started.threadId);
+      assert.strictEqual(launch.projectId, project);
+      assert.deepStrictEqual(launch.modelSelection, { instanceId: provider, model: "gpt-test" });
+      assert.include((launch.initialMessage as { text: string }).text, "> please fix the sidebar");
 
       const sql = yield* SqlClient.SqlClient;
       const rows = yield* assistantAgendaRows(sql, "2026-12-17T20:00:00.000Z");
@@ -184,8 +188,8 @@ it.effect("quotes every stored ask as its message wrote it, oldest first", () =>
         ["ask-2", 0, second.length],
       ]);
       yield* startRequestThread({ itemId: "shadow:ask-1:7", provider, model: "gpt-test" });
-      const [launch] = yield* Ref.get(launches);
-      const text = (launch?.initialMessage as { text: string }).text;
+      const launch = yield* firstLaunch(launches);
+      const text = (launch.initialMessage as { text: string }).text;
       assert.include(text, "> Please fix the sidebar.\n\n> Also make it dark.");
       assert.notInclude(text, "fix the sidebar and make it dark");
     }).pipe(Effect.provide(layer));
@@ -199,8 +203,8 @@ it.effect("falls back to the request text when no ask can be read", () =>
       yield* prepare;
       yield* request("shadow:ask-1:0", "ship it", [["gone", 0, 5]]);
       yield* startRequestThread({ itemId: "shadow:ask-1:0", provider, model: "gpt-test" });
-      const [launch] = yield* Ref.get(launches);
-      assert.include((launch?.initialMessage as { text: string }).text, "> ship it");
+      const launch = yield* firstLaunch(launches);
+      assert.include((launch.initialMessage as { text: string }).text, "> ship it");
     }).pipe(Effect.provide(layer));
   }),
 );

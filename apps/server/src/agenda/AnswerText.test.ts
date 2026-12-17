@@ -10,11 +10,11 @@ import { ANSWER_TEXT_LIMIT, readAnswerText } from "./AnswerText.ts";
 
 const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
 const threadId = ThreadId.make("thread-answer");
+const at = "2026-12-17T10:00:00.000Z";
 
 const seed = (text: string, deleted = false) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const at = new Date().toISOString();
     yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_threads
       (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json)
       VALUES (${threadId},'project','Answers','codex','default','default',${at},${at},${deleted ? at : null},'{}')`;

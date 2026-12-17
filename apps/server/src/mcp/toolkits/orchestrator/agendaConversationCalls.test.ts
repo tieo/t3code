@@ -68,8 +68,8 @@ const stores = Notices.layer.pipe(
 
 const base = Layer.mergeAll(
   stores,
-  Layer.mock(Orchestrator.OrchestratorV2)({
-    dispatch: (command) =>
+  Layer.succeed(Orchestrator.OrchestratorV2, {
+    dispatch: (command: { type: string; threadId: ThreadId; text: string }) =>
       Effect.gen(function* () {
         if (command.type === "message.dispatch") {
           yield* Ref.update(sent, (list) => [
@@ -77,9 +77,9 @@ const base = Layer.mergeAll(
             { threadId: command.threadId, text: command.text },
           ]);
         }
-        return {} as never;
+        return {};
       }),
-  }),
+  } as never),
 );
 
 it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tools", (it) => {

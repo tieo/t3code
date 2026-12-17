@@ -55,7 +55,14 @@ function row(i: number, patch: Partial<AgendaRowV3>): AgendaRowV3 {
 }
 const shells = [{ environmentId: env, id: ThreadId.make("t-1"), projectId: project }];
 const list = (rows: AgendaRowV3[], extra = {}) =>
-  agendaListV3({ rows, scope: "all", current: null, shells, now: Date.now(), ...extra });
+  agendaListV3({
+    rows,
+    scope: "all",
+    current: null,
+    shells,
+    now: Date.parse("2026-12-17T10:00:00.000Z"),
+    ...extra,
+  });
 
 describe("agenda list sections", () => {
   it("orders Needs you, In the works, Blocked, Answers and counts decisions and steps", () => {

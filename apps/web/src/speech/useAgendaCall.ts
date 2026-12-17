@@ -42,10 +42,33 @@ import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 const EMPTY_DRAFT = { text: "", selection: { start: 0, end: 0 } };
 /** How long a turn may wait for the assistant's reply before the call counts as dropped. */
 const REPLY_TIMEOUT_MS = 5 * 60_000;
-/** Marks a message as transcribed from a call, which the assistant's voice-call skill reads. */
 /** How long a sent turn waits for the assistant thread to load before the call shows it unreachable. */
 const SHELL_WAIT_MS = 15_000;
+/** Marks a message as transcribed from a call, which the assistant's voice-call skill reads. */
 const SPOKEN_PREFIX = "[spoken] ";
+
+/** Reads one reply aloud and stops the playback when the call aborts it. */
+async function playAloud(
+  playbackId: string,
+  text: string,
+  settings: ReturnType<typeof conversationReadAloudSettings>,
+  signal: AbortSignal,
+) {
+  const stop = () => readAloudController.interrupt(playbackId, "stop");
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await readAloudController.start(playbackId, spokenForm(text), settings);
+    const state = readAloudController.getSnapshot();
+    if (state.id === playbackId && state.status === "error") {
+      throw new CallPortError({
+        kind: "voice_unavailable",
+        message: state.error ?? m(msg("Playback unavailable")),
+      });
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 /**
  * One spoken conversation with the Agenda assistant of an environment. The returned driver holds
@@ -243,23 +266,9 @@ export function useAgendaCall(input: {
     }
   });
 
-  const play = useStableCallback(async (text: string, signal: AbortSignal) => {
-    const settings = conversationReadAloudSettings(preferences, environmentId);
-    const stop = () => readAloudController.interrupt(playbackId, "stop");
-    signal.addEventListener("abort", stop, { once: true });
-    try {
-      await readAloudController.start(playbackId, spokenForm(text), settings);
-      const state = readAloudController.getSnapshot();
-      if (state.id === playbackId && state.status === "error") {
-        throw new CallPortError({
-          kind: "voice_unavailable",
-          message: state.error ?? m(msg("Playback unavailable")),
-        });
-      }
-    } finally {
-      signal.removeEventListener("abort", stop);
-    }
-  });
+  const play = useStableCallback((text: string, signal: AbortSignal) =>
+    playAloud(playbackId, text, conversationReadAloudSettings(preferences, environmentId), signal),
+  );
 
   const [driver] = useState<CallDriver>(() =>
     createCallDriver({

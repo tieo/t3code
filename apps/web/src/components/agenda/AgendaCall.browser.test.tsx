@@ -118,8 +118,9 @@ const failures = [
   ["call_dropped", "Call dropped"],
 ] as const;
 
-for (const [kind, message] of failures) {
-  it(`shows ${kind} in the source's words with Retry and End call`, async () => {
+it.each(failures)(
+  "shows %s in the source's words with Retry and End call",
+  async (kind, message) => {
     const call = fakeCall();
     await using screen = await render(<AgendaCallView driver={call.driver} />);
     await act(async () => call.driver.start());
@@ -130,8 +131,8 @@ for (const [kind, message] of failures) {
     await expect.element(screen.getByRole("button", { name: "End call" })).toBeVisible();
     await screen.getByRole("button", { name: "Retry" }).click();
     await expect.element(screen.getByRole("status")).toHaveTextContent("Listening");
-  });
-}
+  },
+);
 
 it("shows a refused microphone from the capture port as that failure", async () => {
   const call = fakeCall({
