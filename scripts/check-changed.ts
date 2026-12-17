@@ -63,16 +63,18 @@ export const defaultConcurrency = (cores: number, availableBytes: number) =>
 // Headroom over the estimated need, for peaks the history has not seen yet.
 export const MEMORY_HEADROOM = 1.25;
 
-// The most parallel slots, one per two cores, whose estimated need with headroom fits the
-// memory available. Type-aware lint takes the same memory with one thread as with twelve, so
-// memory is spent by running fewer steps and test workers side by side, never by starving one.
+// The most parallel slots, one per two cores, whose need with headroom fits the memory available
+// or costs no more than one slot. Type-aware lint takes the same memory with one thread as with
+// twelve, so memory is spent by running fewer steps side by side, never by starving one, and the
+// steps after the lone lint run side by side within what it takes.
 export const fitConcurrency = (
   cores: number,
   availableBytes: number,
   needAt: (slots: number) => number,
 ) => {
+  const budget = Math.max(availableBytes, needAt(1) * MEMORY_HEADROOM);
   for (let slots = Math.max(1, Math.floor(cores / 2)); slots > 1; slots--) {
-    if (needAt(slots) * MEMORY_HEADROOM <= availableBytes) return slots;
+    if (needAt(slots) * MEMORY_HEADROOM <= budget) return slots;
   }
   return 1;
 };
@@ -89,8 +91,8 @@ const printNeed = (bytes: number) =>
 // from measured runs. Type-aware lint loads a package's whole program however few of its
 // files it checks, so a check counts per package: a few web files peaked at 6.4 GiB.
 const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
-  // At least what a web change's whole packages need, until a workspace run is measured.
-  "check (workspace)": 15,
+  // A workspace-wide run peaked at 12.35 GiB, its lint alone at 12.0.
+  "check (workspace)": 12.5,
   "check (apps/web)": 8,
   "check (apps/server)": 5,
   knip: 4.5,
@@ -1368,12 +1370,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : fitConcurrency(cores, available, (slots) => memoryNeed(planSteps(slots), peaks, slots)),
   );
   if (input.printMemory) {
-    const fullSpeed = Math.max(1, Math.floor(cores / 2));
-    yield* Console.log(
-      `check:changed: ${formatGiB(memoryNeed(planSteps(1), peaks, 1))} at one slot, ` +
-        `${formatGiB(memoryNeed(planSteps(fullSpeed), peaks, fullSpeed))} at ${fullSpeed} slots, before headroom`,
-    );
-    yield* printNeed(memoryNeed(planSteps(fullSpeed), peaks, fullSpeed));
+    // Given one slot's need, fitConcurrency still runs every step that fits beside the others.
+    const need = memoryNeed(planSteps(1), peaks, 1);
+    yield* Console.log(`check:changed: ${formatGiB(need)} before headroom`);
+    yield* printNeed(need);
     return true;
   }
   const steps = planSteps(concurrency);
@@ -1538,7 +1538,7 @@ export const checkChangedCommand = Command.make(
     ),
     printMemory: Flag.Boolean("print-memory").pipe(
       Flag.withDescription(
-        "Run nothing; end with a line holding only the GiB a full-speed run of this change needs, headroom included.",
+        "Run nothing; end with a line holding only the GiB a run of this change needs, headroom included.",
       ),
       Flag.withDefault(false),
     ),

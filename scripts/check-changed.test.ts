@@ -562,7 +562,19 @@ it("runs fewer steps side by side where less memory is given, within headroom", 
   );
   expect(fitConcurrency(24, 64 * 1024 ** 3, needAt)).toBeGreaterThan(
     fitConcurrency(24, 12 * 1024 ** 3, needAt),
-  );
+  ); // Below even one slot's need, steps after the lone lint still run side by side as far as
+  // they stay within what that lint step takes.
+  const nodeTests = (slots: number) =>
+    memoryNeed(
+      steps(slots).map((step) =>
+        step.memoryKinds[0] === "test (browser)" ? { memoryKinds: ["test"] } : step,
+      ),
+      {},
+      slots,
+    );
+  const tight = fitConcurrency(24, 4 * 1024 ** 3, nodeTests);
+  expect(tight).toBeGreaterThan(1);
+  expect(nodeTests(tight)).toBe(nodeTests(1));
 });
 
 it("sums a step's memory over its whole process tree and nothing outside it", () => {
