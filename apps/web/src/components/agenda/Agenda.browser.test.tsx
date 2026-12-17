@@ -303,7 +303,7 @@ function DockHarness({ post }: { post: () => Promise<{ ok: true }> }) {
         flow={flow}
         answerLabel="Option a"
         question="Which?"
-        now={Date.now()}
+        now={flow.phase === "undoable" ? flow.deadline - 5000 : 0}
         onEvent={onEvent}
       />
     );
