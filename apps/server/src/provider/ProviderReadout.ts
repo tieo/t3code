@@ -75,6 +75,11 @@ function providersReadout(
       ? { resolvedHomePath: resolvedHomes.get(provider.instanceId) ?? null }
       : {}),
     status: provider.status,
+    ...((provider.status === "error" || provider.status === "warning") &&
+    provider.message !== undefined
+      ? { message: provider.message }
+      : {}),
+    ...(provider.accessRecovery === undefined ? {} : { accessRecovery: provider.accessRecovery }),
     auth: {
       status: provider.auth.status,
       email: provider.auth.email ?? null,

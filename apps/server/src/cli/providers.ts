@@ -79,8 +79,13 @@ const printText = (readout: ProvidersReadout) =>
             : limits.needsUsageAccess
               ? "limits need usage access in T3 Code settings"
               : "no limits";
+    const reason = provider.message === undefined ? "" : `\n  ${provider.message}`;
+    const recovery =
+      provider.accessRecovery === undefined
+        ? ""
+        : `\n  ${provider.accessRecovery.label}: ${provider.accessRecovery.url}`;
     return Console.log(
-      `${provider.instanceId}  ${provider.driver}  ${provider.status}  ${provider.auth.status}  ${account}\n  ${limitText}`,
+      `${provider.instanceId}  ${provider.driver}  ${provider.status}  ${provider.auth.status}  ${account}${reason}${recovery}\n  ${limitText}`,
     );
   }).pipe(Effect.asVoid);
 

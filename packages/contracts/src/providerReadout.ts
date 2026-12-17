@@ -22,6 +22,12 @@ export const ProviderReadout = Schema.Struct({
    */
   resolvedHomePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   status: ServerProviderState,
+  /** Why `status` is error or warning, in the provider's words; absent for other statuses. */
+  message: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Where the account can ask to get its access back, when the provider revoked it. */
+  accessRecovery: Schema.optionalKey(
+    Schema.Struct({ label: TrimmedNonEmptyString, url: TrimmedNonEmptyString }),
+  ),
   auth: Schema.Struct({
     status: ServerProviderAuthStatus,
     email: Schema.NullOr(TrimmedNonEmptyString),

@@ -25,10 +25,20 @@ const instance = (instanceId: string, homePath?: string) =>
     ...(homePath === undefined ? {} : { homePath }),
   }) as unknown as ProviderInstance;
 
+const deniedMessage = "Antigravity access is disabled for this account.";
+const appeal = { label: "Submit Appeal", url: "https://antigravity.google.com/appeal" } as const;
+let antigravity = {
+  ...provider("antigravity", "antigravity"),
+  status: "error",
+  message: deniedMessage,
+  accessRecovery: appeal,
+} as ServerProvider;
+
 it.effect("reports the home each instance really uses on this host beside the configured one", () =>
   Effect.gen(function* () {
     const readout = yield* ProviderReadout.ProviderReadout;
-    const { providers, drivers } = yield* readout.read({});
+    const first = yield* readout.read({});
+    const { providers, drivers } = first;
     assert.deepStrictEqual(
       Object.fromEntries(
         drivers?.map(({ driver, credentialScope, acceptsHome, nativeSignIn }) => [
@@ -58,6 +68,14 @@ it.effect("reports the home each instance really uses on this host beside the co
       },
     );
     const byId = new Map(providers.map((entry) => [entry.instanceId, entry]));
+    // An error carries its reason and the way back; a ready status carries no stale message.
+    assert.strictEqual(byId.get(ProviderInstanceId.make("antigravity"))?.message, deniedMessage);
+    assert.deepEqual(byId.get(ProviderInstanceId.make("antigravity"))?.accessRecovery, appeal);
+    assert.isFalse("message" in (byId.get(ProviderInstanceId.make("cursor")) ?? {}));
+    // A changed reason is a changed readout, so a watch prints it.
+    antigravity = { ...antigravity, message: "Antigravity could not refresh its token." };
+    const second = yield* readout.read({});
+    assert.notStrictEqual(second.revision, first.revision);
     // No home in settings: the configured one is null, the resolved one is the default it uses.
     assert.strictEqual(byId.get(ProviderInstanceId.make("claudeAgent"))?.homePath, null);
     assert.strictEqual(
@@ -81,9 +99,9 @@ it.effect("reports the home each instance really uses on this host beside the co
               getProviders: Effect.succeed([
                 provider("claudeAgent", "claudeAgent"),
                 provider("seat-alex", "claudeAgent"),
-                provider("cursor", "cursor"),
+                { ...provider("cursor", "cursor"), message: "Checked." } as ServerProvider,
                 provider("broken", "claudeAgent"),
-              ]),
+              ]).pipe(Effect.map((providers) => [...providers, antigravity])),
               streamChanges: Stream.never,
             }),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
