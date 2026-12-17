@@ -23,7 +23,6 @@ import * as SessionEditor from "./SessionEditor.ts";
 import { SessionEditorRecord, planTranscriptRecord } from "./TranscriptRecord.ts";
 import { registerLiveWorkProbe } from "./transcriptEditedSignal.ts";
 import { readSnapshot, writeSnapshot } from "./TimelineHistory.ts";
-import { revisionOf } from "./transcriptEdit.ts";
 
 const threadId = ThreadId.make("thread_safety");
 
@@ -171,7 +170,7 @@ const editorLayer = (
 
 const applyOnce = (
   home: string,
-  path: string,
+  _path: string,
   detached: Array<string>,
   detachFails: boolean,
   driver: "codex" | "claudeAgent",
@@ -180,10 +179,10 @@ const applyOnce = (
   Effect.gen(function* () {
     recorded.length = 0;
     const editor = yield* SessionEditor.SessionEditor;
-    const stat = yield* Effect.promise(() => NodeFSP.stat(path));
+    const { revision } = yield* editor.read({ threadId });
     return yield* editor.apply({
       threadId,
-      revision: revisionOf(stat),
+      revision,
       operations: [{ _tag: "edit", uuid, text: "changed" }],
     });
   }).pipe(Effect.provide(editorLayer(home, detached, detachFails, driver)));
@@ -350,4 +349,48 @@ it.effect("a provider copy from before paired snapshots can still be restored an
       Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
     );
   }),
+);
+
+it.effect(
+  "Put back right after an own Apply ignores metadata Claude appends, not new entries",
+  () =>
+    Effect.gen(function* () {
+      const { home, path } = yield* Effect.promise(() => setup("claudeAgent"));
+      yield* Effect.gen(function* () {
+        const editor = yield* SessionEditor.SessionEditor;
+        const before = yield* editor.read({ threadId });
+        const applied = yield* editor.apply({
+          threadId,
+          revision: before.revision,
+          operations: [{ _tag: "edit", uuid: "u1", text: "changed" }],
+        });
+        const after = yield* editor.read({ threadId });
+        expect(after.revision).toBe(applied.revision);
+        // An idle Claude process re-appends its session metadata after the file was replaced.
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            path,
+            `{"type":"last-prompt","lastPrompt":"hi","sessionId":"native1"}\n{"type":"cost-state","sessionId":"native1"}\n`,
+          ),
+        );
+        yield* editor.putBack({ threadId, revision: after.revision, copyId: applied.copy.id });
+        expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toContain('"hi"');
+
+        const restored = yield* editor.read({ threadId });
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            path,
+            `{"parentUuid":"u1","type":"user","uuid":"u2","message":{"role":"user","content":"new"}}\n`,
+          ),
+        );
+        const undo = restored.copies.find((copy) => copy.id !== applied.copy.id)!;
+        const refused = yield* editor
+          .putBack({ threadId, revision: restored.revision, copyId: undo.id })
+          .pipe(Effect.flip);
+        expect(refused.reason).toBe("conflict");
+      }).pipe(
+        Effect.provide(editorLayer(home, [], false, "claudeAgent")),
+        Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
+      );
+    }),
 );

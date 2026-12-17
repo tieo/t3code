@@ -10,7 +10,7 @@ import {
   applyToFile,
   assertPlanKeepsChain,
   planRewrite,
-  revisionOf,
+  conversationRevision,
   scanTranscript,
   TranscriptEditRefusal,
   writeRewritten,
@@ -59,7 +59,7 @@ const planOf = async (path: string, operations: ReadonlyArray<EditOperation>) =>
 describe("concurrent applies", () => {
   it("serialise per file: the second one refuses on the revision, the transcript is whole", async () => {
     const { dir, source } = fixture();
-    const revision = revisionOf(NodeFS.statSync(source));
+    const revision = await conversationRevision(source);
     let open!: () => void;
     const gate = new Promise<void>((resolve) => {
       open = resolve;
@@ -95,7 +95,7 @@ describe("stopped apply", () => {
     const controller = new AbortController();
     const result = applyToFile({
       path: source,
-      expectedRevision: revisionOf(NodeFS.statSync(source)),
+      expectedRevision: await conversationRevision(source),
       operations: [{ _tag: "edit", uuid: "u2", text: "late" }],
       makeCopy: async () => {
         controller.abort();
@@ -114,7 +114,7 @@ describe("file mode", () => {
     const { source } = fixture(0o600);
     await applyToFile({
       path: source,
-      expectedRevision: revisionOf(NodeFS.statSync(source)),
+      expectedRevision: await conversationRevision(source),
       operations: [{ _tag: "edit", uuid: "u2", text: "x" }],
       makeCopy: async () => "copy",
     });

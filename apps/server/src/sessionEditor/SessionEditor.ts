@@ -41,6 +41,7 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import { replaceFile, withPathLock } from "./atomicReplace.ts";
 import {
   applyToFile,
+  conversationRevision,
   PAGE_SIZE,
   readEntryText,
   revisionOf,
@@ -297,7 +298,6 @@ const make = Effect.gen(function* () {
         readWithWriter(path, writer, undefined, Infinity),
       );
     return yield* attempt("Reading the transcript", async () => {
-      const before = await NodeFSP.stat(path);
       const scan = await scanTranscript(path);
       const callOwner = new Map<string, string>();
       const resultOwner = new Map<string, string>();
@@ -322,7 +322,7 @@ const make = Effect.gen(function* () {
               : null,
       }));
       return {
-        revision: revisionOf(before),
+        revision: scan.revision,
         rows,
         unparseableLines: scan.unparseableLines,
       };
@@ -675,7 +675,7 @@ const make = Effect.gen(function* () {
       const revision =
         portable || path === null
           ? (yield* status(threadId)).revision!
-          : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
+          : yield* currentRevision(location);
       return { revision, copy };
     },
     (effect, input) =>
@@ -687,6 +687,11 @@ const make = Effect.gen(function* () {
       const { threadId, copyId } = input;
       const location = yield* locate(threadId);
       const { path, nativeId, state } = location;
+      // The rename below checks the file's own revision; the caller's revision covers the entries.
+      const fileRevision =
+        path === null
+          ? null
+          : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
       const revision = yield* currentRevision(location);
       if (input.revision !== undefined && input.revision !== revision)
         return yield* failure("conflict", "The conversation changed since it was read.");
@@ -715,7 +720,7 @@ const make = Effect.gen(function* () {
           withPathLock(path, () =>
             replaceFile({
               path,
-              expectedRevision: revision,
+              expectedRevision: fileRevision!,
               signal,
               write: (temporary) =>
                 NodeFSP.copyFile(
@@ -744,10 +749,12 @@ const make = Effect.gen(function* () {
   const currentRevision = Effect.fn("SessionEditor.currentRevision")(function* ({
     path,
     state,
+    writer,
   }: Location) {
-    return path === null
-      ? timelineRevision(timelineOf(state).texts)
-      : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
+    if (path === null) return timelineRevision(timelineOf(state).texts);
+    if (writer === undefined)
+      return yield* attempt("Reading the revision", () => conversationRevision(path));
+    return revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
   });
   const status = Effect.fn("SessionEditor.status")(function* (
     threadId: ThreadId,

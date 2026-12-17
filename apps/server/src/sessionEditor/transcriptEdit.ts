@@ -36,6 +36,8 @@ interface LineSummary {
 
 interface TranscriptScan {
   readonly lines: ReadonlyArray<LineSummary>;
+  /** Covers the conversation entries only, see conversationRevision. */
+  readonly revision: string;
   readonly unparseableLines: number;
   readonly lineCount: number;
   readonly endsWithNewline: boolean;
@@ -236,8 +238,12 @@ function summarizeLine(line: Uint8Array, index: number): LineSummary | "unparsea
   };
 }
 
+// Claude re-appends session metadata (last-prompt, mode, cost-state: lines without a uuid) to a
+// file it did not write, also while idle. Those lines are no conversation change, so a revision
+// over the entries alone keeps the editor's own write from looking like someone else's.
 export async function scanTranscript(path: string): Promise<TranscriptScan> {
   const lines: Array<LineSummary> = [];
+  const hash = NodeCrypto.createHash("sha256");
   let unparseable = 0;
   let endsWithNewline = true;
   const lineCount = await forEachLine(
@@ -246,13 +252,22 @@ export async function scanTranscript(path: string): Promise<TranscriptScan> {
       const summary = summarizeLine(line, index);
       if (summary === "unparseable") unparseable += 1;
       else lines.push(summary);
+      if (summary === "unparseable" || summary.uuid !== null) hash.update(line).update("\n");
     },
     (ends) => {
       endsWithNewline = ends;
     },
   );
-  return { lines, unparseableLines: unparseable, lineCount, endsWithNewline };
+  return {
+    lines,
+    revision: `c:${hash.digest("base64url")}`,
+    unparseableLines: unparseable,
+    lineCount,
+    endsWithNewline,
+  };
 }
+
+export const conversationRevision = async (path: string) => (await scanTranscript(path)).revision;
 
 /** The whole text of one entry, for opening it in the editor. */
 export async function readEntryText(
@@ -669,19 +684,21 @@ export function applyToFile<Copy>(input: {
 }): Promise<{ readonly revision: string; readonly copy: Copy }> {
   const { path, expectedRevision, signal } = input;
   return withPathLock(path, async () => {
-    if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
+    // The file's own revision guards the rewrite below against any write after this scan.
+    const read = revisionOf(await NodeFSP.stat(path));
+    const scan = await scanTranscript(path);
+    if (scan.revision !== expectedRevision) {
       throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
     }
-    const scan = await scanTranscript(path);
     const plan = planRewrite(scan, input.operations);
     assertPlanKeepsChain(scan, plan);
     const copy = await input.makeCopy();
     await replaceFile({
       path,
-      expectedRevision,
+      expectedRevision: read,
       signal,
       write: (temporary) => writeRewritten(path, temporary, scan, plan, { signal }),
     });
-    return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+    return { revision: await conversationRevision(path), copy };
   });
 }

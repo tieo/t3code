@@ -8,7 +8,7 @@ import {
   applyToFile,
   assertPlanKeepsChain,
   planRewrite,
-  revisionOf,
+  conversationRevision,
   scanTranscript,
   TranscriptEditRefusal,
   writeRewritten,
@@ -168,7 +168,7 @@ describe("transcript rewrite", () => {
 
   it("refuses to write at a stale revision and leaves the file and no copy behind", async () => {
     const { source } = fixture();
-    const revision = revisionOf(NodeFS.statSync(source));
+    const revision = await conversationRevision(source);
     NodeFS.appendFileSync(
       source,
       `{"type":"user","uuid":"u3","parentUuid":"u2","message":{"role":"user","content":"late"}}\n`,
@@ -190,7 +190,7 @@ describe("transcript rewrite", () => {
 
   it("applies at the matching revision: copy first, file replaced, new revision returned", async () => {
     const { source } = fixture();
-    const revision = revisionOf(NodeFS.statSync(source));
+    const revision = await conversationRevision(source);
     const original = NodeFS.readFileSync(source);
     let copied: Buffer | null = null;
     const result = await applyToFile({
@@ -204,13 +204,13 @@ describe("transcript rewrite", () => {
     });
     expect(result.copy).toBe("copy-1");
     expect(Buffer.compare(copied!, original)).toBe(0);
-    expect(result.revision).toBe(revisionOf(NodeFS.statSync(source)));
+    expect(result.revision).toBe(await conversationRevision(source));
     expect(NodeFS.readFileSync(source, "utf8")).toContain('"content":"changed"');
   });
 
   it("refuses a broken result before anything is copied or written", async () => {
     const { source } = fixture();
-    const revision = revisionOf(NodeFS.statSync(source));
+    const revision = await conversationRevision(source);
     const before = NodeFS.readFileSync(source);
     let copies = 0;
     await expect(
