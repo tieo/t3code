@@ -1130,18 +1130,15 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={
-          linkLabel ??
-          fileLinkLabel(
-            {
-              path: fileLinkMeta.filePath,
-              ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-              ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-              ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-            },
-            fileLinkParentSuffixByPath,
-          )
-        }
+        label={fileLinkLabel(
+          {
+            path: fileLinkMeta.filePath,
+            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+          },
+          fileLinkParentSuffixByPath,
+        )}
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
@@ -1831,7 +1828,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
-      labelledWithFile || !!linkedTitle,
+      labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
       labelledWithFile ? undefined : children,
     );

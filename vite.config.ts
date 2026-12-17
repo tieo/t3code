@@ -549,6 +549,11 @@ export default defineConfig({
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
+        // The fork's sync, release and maintenance scripts are plain Node programs outside Effect.
+        files: ["fork/**", "apps/web/scripts/zen-mutations.ts"],
+        rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+      },
+      {
         // The clients have no Effect platform layer to supply these.
         files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
         rules: {

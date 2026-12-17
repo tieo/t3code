@@ -300,9 +300,8 @@ it("checks the standalone fork launcher and propagates a failing selection test"
   project.write("fork/releaser/release.ts", "export const version = 2;");
   const result = project.run("test");
   const calls = project.calls().map(({ args }) => args);
-  expect(calls.some((args) => args.includes("typecheck"))).toBe(false);
   expect(calls.some((args) => args.includes("i18n:check"))).toBe(false);
-  expect(calls.find((args) => args[0] === "lint")).toContain("fork/releaser/release.ts");
+  expect(calls.find((args) => args[0] === "exec")).toContain("fork/releaser/release.ts");
   expect(calls.find((args) => args[0] === "test")).toContain("fork/releaser/selection.test.mjs");
   expect(result.status, result.stdout + result.stderr).toBe(1);
 });
@@ -313,7 +312,13 @@ it("retains full checks for an unknown file beside the fork launcher", () => {
   project.write("fork/releaser/new.ts", "export {};");
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(project.calls().some(({ args }) => args.includes("typecheck"))).toBe(true);
+  // A check with no paths covers the whole workspace.
+  expect(
+    project
+      .calls()
+      .find(({ args }) => args[0] === "exec")
+      ?.args.at(-1),
+  ).toBe("--no-error-on-unmatched-pattern");
 });
 
 it.each(["exec"])("reports a failing %s step with its output", (step) => {
@@ -442,15 +447,15 @@ it("--resume reruns an unsuccessful group and only reuses passes with matching i
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
 
-  const first = project.run("lint", ["--resume", "--compact"]);
+  const first = project.run("exec", ["--resume", "--compact"]);
   expect(first.status, first.stdout + first.stderr).toBe(1);
-  expect(first.stdout).toContain("FAIL  lint");
+  expect(first.stdout).toContain("FAIL  check");
   const calls = project.calls().length;
 
   const resumed = project.run("", ["--resume", "--compact"]);
   expect(resumed.status, resumed.stdout + resumed.stderr).toBe(0);
   expect(resumed.stdout).toContain("pass  format  cached");
-  expect(resumed.stdout).toContain("pass  lint");
+  expect(resumed.stdout).toContain("pass  check");
   expect(project.calls()).toHaveLength(calls + 1);
 
   project.write(project.source, "export const value = 3;\n");

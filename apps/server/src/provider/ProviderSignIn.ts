@@ -307,7 +307,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     record: SignInRecord,
     state: ProviderAuthState | undefined,
   ) {
-    const outcome = yield* Effect.gen(function* () {
+    const settleOutcome = Effect.fnUntraced(function* () {
       if (state === undefined) {
         return yield* fromState(record, {
           instanceId: record.instanceId,
@@ -356,6 +356,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
         message: changeFailure === undefined ? message : `${message} ${changeFailure}`,
       } satisfies ProviderSignInResult;
     });
+    const outcome = yield* settleOutcome();
     record.finishedAt = yield* Clock.currentTimeMillis;
     yield* Deferred.succeed(record.outcome, outcome);
   });

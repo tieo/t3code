@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off globalConsole:off - Reports from error handlers and atom subscriptions, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-console -- Reports from error handlers and atom subscriptions, outside an Effect runtime.
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds transcript files in a temp directory and reads them back to compare bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds transcript files in a temp directory and reads them back to compare bytes.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

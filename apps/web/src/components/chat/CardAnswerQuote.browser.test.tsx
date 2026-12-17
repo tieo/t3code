@@ -4,7 +4,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { CardAnswerQuote } from "./CardAnswerQuote";
 
-const question = `${"Should the pilot rename wait for the release? ".repeat(7)}`.slice(0, 300);
+const question = "Should the pilot rename wait for the release? ".repeat(7).slice(0, 300);
 const title = "A very long request title without any break ".repeat(4).trim();
 
 describe("CardAnswerQuote", () => {

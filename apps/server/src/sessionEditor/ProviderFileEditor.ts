@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Codex and Pi transcripts are rewritten by the same Promise-based file pipeline as Claude ones.
+// oxlint-disable effecttsgo/node-builtin-import -- Codex and Pi transcripts are rewritten by the same Promise-based file pipeline as Claude ones.
 import type {
   SessionEditorOperation,
   SessionEditorReadResult,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the secret name is a synchronous hash of the key, computed outside any Effect.
 import * as NodeCrypto from "node:crypto";
 
 import * as DateTime from "effect/DateTime";

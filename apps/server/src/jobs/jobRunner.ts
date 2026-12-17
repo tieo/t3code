@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- a detached process outside the server's runtime, launched before Effect loads.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- a detached process outside the server's runtime, launched before Effect loads.
 // Runs one T3 job: the command, its time limit and its output cap. It outlives the server that
 // launched it, so everything the server needs afterwards goes to files in the job's directory.
 import * as NodeChildProcess from "node:child_process";

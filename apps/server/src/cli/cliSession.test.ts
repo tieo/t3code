@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A second connection holds the write lock as the server would.
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

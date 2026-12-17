@@ -50,7 +50,8 @@ export function pickBase(input: {
       const seen = input.seen[t.tag];
       return seen !== undefined && seen.sha === t.sha && Date.parse(seen.firstSeen) <= due;
     })
-    .toSorted((a, b) => b.commitTime - a.commitTime);
+    .slice()
+    .sort((a, b) => b.commitTime - a.commitTime);
   return candidates.find((t) => input.descendsFromBase(t.sha)) ?? null;
 }
 

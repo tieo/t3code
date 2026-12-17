@@ -1447,14 +1447,9 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.flatMap((scanBase) =>
-          Effect.map(
-            snapshotForCwd(input.scanCwd ?? input.cwd, { catalogOnly: input.catalogOnly === true }),
-            (scopedSnapshot) => ({
-              scanBase,
-              scopedSnapshot,
-            }),
-          ),
+        Effect.zipWith(
+          snapshotForCwd(input.scanCwd ?? input.cwd, { catalogOnly: input.catalogOnly === true }),
+          (scanBase, scopedSnapshot) => ({ scanBase, scopedSnapshot }),
         ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>

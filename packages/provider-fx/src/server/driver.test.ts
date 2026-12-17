@@ -75,7 +75,6 @@ const testProviderHostLayer = Layer.effect(
 );
 
 const layerTest = testProviderHostLayer.pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer),
@@ -91,6 +90,7 @@ const layerTest = testProviderHostLayer.pipe(
       HttpClient.make(() => Effect.die("Unexpected HTTP request")),
     ),
   ),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 it.layer(layerTest)("FxDriver usage limits", (it) => {

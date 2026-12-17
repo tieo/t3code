@@ -1568,7 +1568,7 @@ const threadRenameCommand = Command.make("rename", {
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
       const title = yield* decodeTitle(flags.title).pipe(
-        Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
       );
       yield* withThreadTools(
         flags,

@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, MicOffIcon, XIcon } from "lucide-react";
-import { createContext, use, useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import type { VoiceUnavailable } from "../../speech/useEnvironmentSpeechInput";
 import { VoiceDestinationQuickPick } from "../../speech/VoiceDestinationQuickPick";

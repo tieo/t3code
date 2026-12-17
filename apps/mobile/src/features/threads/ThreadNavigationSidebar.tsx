@@ -212,10 +212,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectDetail({ name: "Thread", params }),
   );
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const environments = useMemo(
-    () => homeListFilterEnvironments(workspaceEnvironments, machineByEnvironmentId),
-    [workspaceEnvironments, machineByEnvironmentId],
+    () =>
+      homeListFilterEnvironments(workspaceEnvironments, listEnvironments.machineByEnvironmentId),
+    [workspaceEnvironments, listEnvironments.machineByEnvironmentId],
   );
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(environments);
