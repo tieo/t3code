@@ -44,7 +44,7 @@ export function agendaBlockedTarget(blocked: BlockedOn | null | undefined): Agen
 
 export const ZOOM_MIN = 0.5;
 export const ZOOM_MAX = 4;
-export const ZOOM_STEP = 0.25;
+const ZOOM_STEP = 0.25;
 /** A drag past a page's edge by more than this shows the next or previous option's mock. */
 export const EDGE_SWITCH_DP = 70;
 

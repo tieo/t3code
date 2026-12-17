@@ -115,7 +115,7 @@ const NO_REPLY = { reply: null, queue: [], consumed: 0, replyDone: false } as co
  * ends at . ! ? or … followed by whitespace, or at a line break; the tail after the last end is
  * taken only once the reply is done.
  */
-export function takeSentences(text: string, from: number, done: boolean) {
+function takeSentences(text: string, from: number, done: boolean) {
   const sentences: string[] = [];
   let start = Math.min(from, text.length);
   for (let i = start; i < text.length; i += 1) {

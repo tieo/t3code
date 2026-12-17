@@ -26,7 +26,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 export type DockImage = { readonly id: string; readonly name: string; readonly dataUrl: string };
 
 /** Five cells and the percent, or "certainty unknown" when the source gave none. */
-export function Recommendation({ option }: { option: AgendaOptionV3 }) {
+function Recommendation({ option }: { option: AgendaOptionV3 }) {
   const gt = useGT();
   if (!option.recommendation) return null;
   const { percent, cells } = option.recommendation;
@@ -332,7 +332,7 @@ export function AgendaDock({
 }
 
 /** Dictation into the note: words appear within a second and stay editable. */
-export function DockMic({
+function DockMic({
   environmentId,
   projectId,
   ownerKey,

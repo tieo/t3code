@@ -5,7 +5,7 @@
  * decision with pick and note intact.
  */
 export const UNDO_WINDOW_MS = 5000;
-export const ANSWER_NOTE_LIMIT = 4000;
+const ANSWER_NOTE_LIMIT = 4000;
 
 type Draft = {
   readonly pick: string | null;

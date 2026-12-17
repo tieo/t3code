@@ -238,12 +238,6 @@ export function readDecisionTurn(
 
 export const zenThreadKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** Where the queue line puts each item: answerable ones bright, read-only ones faint, refused ones red. */
-export type ZenSegmentTone = "ask" | "read" | "behind" | "refused";
-
-/** Long agent messages fold to their start; the rest opens in place. */
-export const ZEN_FOLD_CHARACTERS = 1_200;
-
 export interface ZenShown {
   readonly item: ZenItem;
   readonly index: number;
@@ -501,7 +495,6 @@ export const zenDockSection = (active: ZenSection | null) =>
   active !== null && zenDockAnswers(active) ? active : null;
 
 export const ZEN_MAX_PINS = 20;
-export const ZEN_MAX_PIN_NOTE = 4_000;
 const PAGE_TEXT_LENGTH = 120;
 // Controls, format characters (bidirectional overrides, zero-width marks) and line separators,
 // which could break a line or reorder text, and backticks, which could close the fence.

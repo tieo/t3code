@@ -239,7 +239,7 @@ export function agendaMenu(
   };
 }
 
-export function agendaSection(row: AgendaRow) {
+function agendaSection(row: AgendaRow) {
   if (row.deliveryFailures !== null)
     return row.kind === "failure" && row.deliveryFailures > 0 ? 2 : 3;
   if (

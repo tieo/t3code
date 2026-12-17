@@ -14,7 +14,7 @@ import { Tip } from "./Tip";
 type List = ReturnType<typeof agendaListV3>;
 
 /** One tick per item that needs the user, then one block per later section; a drag scrubs across them. */
-export function AgendaTrack({
+function AgendaTrack({
   list,
   lit,
   onOpen,

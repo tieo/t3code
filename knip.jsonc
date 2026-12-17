@@ -136,8 +136,10 @@
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
+      // vite.config.ts aliases the native modules to the jsdom stand-ins in src/test-support/native-dom by path.
       "entry": [
         "index.ts!",
+        "src/test-support/native-dom/*",
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",

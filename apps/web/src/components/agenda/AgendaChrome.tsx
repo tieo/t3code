@@ -76,7 +76,7 @@ export function ScopeSegments({
 }
 
 /** The conversation orb; the call's start and its toggle both live here. */
-export function Orb({
+function Orb({
   size,
   dim = false,
   ring = false,

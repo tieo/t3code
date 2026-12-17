@@ -7,8 +7,6 @@ import type {
 
 import { lastQuestionSentence } from "./agendaV3.ts";
 
-export const AGENDA_ANSWERED_PAGE_SIZE = 30;
-
 export type AgendaAnsweredList = {
   readonly items: readonly AgendaAnsweredDecision[];
   /** Null once the last page is in. */

@@ -1,4 +1,3 @@
-import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -73,12 +72,6 @@ export const InfoItemEtaChange = Schema.Struct({
 });
 export type InfoItemEtaChange = typeof InfoItemEtaChange.Type;
 
-/** An unanswered decision this old shows as old: nothing removes it but the user or its agent. */
-export const INFO_ITEM_OLD_AFTER_DAYS = 7;
-
-/** A status whose eta passed this long ago is withdrawn: its session never ended it. */
-export const INFO_ITEM_STATUS_STALE_HOURS = 24;
-
 /** Who took a card away: `user`, `operator` (the CLI), `thread:<id>`, `link:<id>`, or `t3:<reason>`. */
 export const InfoItemWithdrawal = Schema.Struct({
   by: Schema.String,
@@ -129,7 +122,7 @@ export const InfoItem = Schema.Struct({
   doneAt: Schema.optional(IsoDateTime),
   /** The option the user picked on a decision. */
   answer: Schema.optional(Schema.String),
-  /** A decision nobody answered for `INFO_ITEM_OLD_AFTER_DAYS` days: shown as old, never removed. */
+  /** A decision nobody answered for seven days: shown as old, never removed. */
   old: Schema.optional(Schema.Boolean),
   /** Set only on a card read from history: the live list holds no withdrawn card. */
   withdrawn: Schema.optional(InfoItemWithdrawal),

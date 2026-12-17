@@ -31,7 +31,7 @@ export function closeAgenda() {
   useAgenda.setState({ open: false, opener: null, opened: null });
   opener?.focus({ preventScroll: true });
 }
-export function openAgenda(opener: HTMLElement | null = null) {
+function openAgenda(opener: HTMLElement | null = null) {
   useAgenda.setState({ open: true, opener, host: null, query: null, opened: null });
 }
 export function toggleAgenda(opener: HTMLElement | null = null) {

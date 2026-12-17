@@ -662,17 +662,6 @@ export const OpenItemResolution = Schema.Literals(["done", "dropped", "supersede
 export type OpenItemResolution = typeof OpenItemResolution.Type;
 export const OpenItemState = Schema.Literals(["open", "closed"]);
 export type OpenItemState = typeof OpenItemState.Type;
-const isoDay = /^\d{4}-\d{2}-\d{2}$/;
-const isoMoment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const isoInstant = (value: string): string | null =>
-  Option.match(DateTime.make(value), { onNone: () => null, onSome: DateTime.formatIso });
-// Parsing rolls 2026-02-30 over to March, so the written day must survive a round trip.
-const isRealDay = (day: string) => isoInstant(`${day}T00:00:00Z`)?.slice(0, 10) === day;
-/** A bare day waits until that day ends in UTC; a moment is kept as that instant, in UTC. */
-export const openItemWaitUntilInstant = (value: string): string | null => {
-  if (isoDay.test(value)) return isRealDay(value) ? isoInstant(`${value}T23:59:59.999Z`) : null;
-  return isoMoment.test(value) && isRealDay(value.slice(0, 10)) ? isoInstant(value) : null;
-};
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,

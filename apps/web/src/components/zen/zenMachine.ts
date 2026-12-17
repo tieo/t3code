@@ -1532,14 +1532,6 @@ function setDraft(
   });
 }
 
-/** An entry on its way now, from this window or another. */
-export function zenEntrySending(s: ZenMachine, entry: ZenOutboxEntry, now: number) {
-  return (
-    s.outbox.sending[entry.id]?.sendId != null ||
-    zenOutboxHeldUntil(entry, now, s.windowId) !== null
-  );
-}
-
 /** What this window may take back: an answer or message it queued that no window tried yet. */
 export function zenCanTakeBack(s: ZenMachine, entry: ZenOutboxEntry) {
   return (
@@ -1904,13 +1896,6 @@ function zenKeyTarget(s: ZenMachine): {
   };
 }
 
-/** What the dock sent is on its way. */
-export const zenDockPending = (s: ZenMachine, dockKey: string) =>
-  Object.values(s.commands).some(
-    (command) =>
-      (command.kind === "answer" || command.kind === "reply") && command.dockKey === dockKey,
-  );
-
 /** What the card in view shows and where its dock, pins and keys act. */
 export function zenCardView(s: ZenMachine) {
   const item = s.view.current;
@@ -1943,7 +1928,7 @@ const isLeave = (
   entry.kind === "read" || entry.kind === "snooze";
 
 /** A Done, Keep or Remind of an item still to settle: on its way now, or waiting to be sent. */
-export function zenLeavePending(
+function zenLeavePending(
   s: ZenMachine,
   itemKey: string,
   now: number,

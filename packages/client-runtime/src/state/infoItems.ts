@@ -16,8 +16,6 @@ export interface ClientTurnEnd extends InfoTurnEnd {
   readonly environmentId: EnvironmentId;
 }
 
-/** How much of an item must be on screen for it to count as seen. */
-export const SEEN_VISIBLE_RATIO = 0.5;
 const SEEN_BASE_MS = 1_000;
 const SEEN_PER_60_WORDS_MS = 1_000;
 const SEEN_MAX_MS = 5_000;
@@ -29,11 +27,6 @@ const SEEN_MAX_MS = 5_000;
 export function seenDwellMs(text: string): number {
   const words = text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
   return Math.min(SEEN_MAX_MS, SEEN_BASE_MS + Math.floor(words / 60) * SEEN_PER_60_WORDS_MS);
-}
-
-/** Whether the page could be read now: visible and focused. A push or a hidden tab is no read. */
-export function canSee(input: { readonly visible: boolean; readonly focused: boolean }): boolean {
-  return input.visible && input.focused;
 }
 
 /** What a request card shows of what agents told the user about it. */
@@ -75,11 +68,6 @@ export function requestInfo(input: {
       end.endedAt > latestShown,
   );
   return { result, needs, turnEnded: ended ?? null };
-}
-
-/** Items a client has received but not yet told the server it has: each goes once. */
-export function undelivered(items: ReadonlyArray<ClientInfoItem>): Array<ClientInfoItem> {
-  return items.filter((item) => item.state === "stored");
 }
 
 /** What one machine's info stream holds right now. */

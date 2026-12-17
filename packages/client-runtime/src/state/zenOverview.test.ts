@@ -14,18 +14,7 @@ import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createAgendaAtom,
-  createCandidateSession,
-  suggestionControls,
-  agendaChoiceMock,
-  agendaVisuals,
-  filterAgenda,
-  agendaProjectOptions,
-  agendaHosts,
-  agendaCandidateScopes,
-  type AgendaRow,
-} from "./agenda.ts";
+import { createAgendaAtom, createCandidateSession, suggestionControls } from "./agenda.ts";
 import type { ClientInfoItem } from "./infoItems.ts";
 import {
   createZenOverviewDeriver,
