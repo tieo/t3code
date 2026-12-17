@@ -145,19 +145,15 @@ describe("order", () => {
     expect(view.sections[0]!.counts).toEqual({ decide: 1, request: 0, act: 1 });
   });
 
-  it("ranks the open chat's decisions first, then newest, and requests by server priority, then stall age", () => {
-    const old = row({ kind: "decide", at: at(10), threadId: ThreadId.make("t-2") });
-    const fresh = row({ kind: "decide", at: at(1), threadId: ThreadId.make("t-2") });
-    const mine = row({ kind: "decide", at: at(30), threadId: ThreadId.make("t-1") });
-    const twice = row({
-      kind: "request",
-      stalledSince: at(60),
-      priority: 1,
-    });
-    const longer = row({ kind: "request", stalledSince: at(90) });
-    const shorter = row({ kind: "request", stalledSince: at(50) });
-    const view = list([shorter, old, longer, twice, fresh, mine]);
-    expect(flat(view)).toEqual([mine.key, fresh.key, old.key, twice.key, longer.key, shorter.key]);
+  it("orders a section by server priority, then newest first, then id", () => {
+    const ranked = row({ kind: "decide", id: "z", at: at(50), priority: 1 });
+    const first = row({ kind: "decide", id: "b", at: at(10), priority: 2 });
+    const newer = row({ kind: "decide", id: "a", at: at(1), priority: 2 });
+    const tieB = row({ kind: "decide", id: "tie-b", at: at(5), priority: 3 });
+    const tieA = row({ kind: "decide", id: "tie-a", at: at(5), priority: 3 });
+    const unranked = row({ kind: "decide", id: "u", at: at(0) });
+    const view = list([unranked, tieB, first, tieA, newer, ranked]);
+    expect(flat(view)).toEqual([ranked, newer, first, tieA, tieB, unranked].map((r) => r.key));
   });
 
   it("answered or acted decisions and closed requests leave the list", () => {
@@ -200,14 +196,6 @@ describe("order", () => {
       JSON.stringify([env, "d-1"]),
       JSON.stringify([env, "d-2"]),
     ]);
-    const requests = full.sections[1]!.rows;
-    const firstPlain = requests.findIndex((r) => r.kind === "request" && r.stall === null);
-    expect(
-      requests.slice(0, firstPlain).every((r) => r.kind === "request" && r.stall !== null),
-    ).toBe(true);
-    expect(requests.slice(firstPlain).every((r) => r.kind === "request" && r.stall === null)).toBe(
-      true,
-    );
     expect(full.track.ticks).toHaveLength(100);
     expect(full.review.count).toBe(100);
     expect(full.counts).toEqual({ chat: 200, project: 300, all: 300 });

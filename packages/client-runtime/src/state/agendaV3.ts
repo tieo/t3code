@@ -376,16 +376,11 @@ function sectionOf(row: AgendaRowV3): AgendaSectionIdV3 {
   if (row.kind === "decide" || row.kind === "act") return "needs";
   return row.kind === "answer" ? "answers" : "works";
 }
-const KIND_RANK: Record<string, number> = { decide: 0, request: 1, act: 2 };
-/** Server rank, lower first; rows without one fall back to the open chat, kind, stall, then newest. */
-function compareRows(mine: (row: AgendaRow) => boolean) {
-  return (a: AgendaRowV3, b: AgendaRowV3) =>
-    (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
-    (KIND_RANK[a.kind] ?? 3) - (KIND_RANK[b.kind] ?? 3) ||
-    Number(mine(b)) - Number(mine(a)) ||
-    Number(!!b.stalledSince) - Number(!!a.stalledSince) ||
-    (a.stalledSince ?? "").localeCompare(b.stalledSince ?? "") ||
-    newest(a, b);
+/** The server's rank inside a section, lower first, then newest first, then id; the client sorts by nothing else. */
+function compareRows(a: AgendaRowV3, b: AgendaRowV3) {
+  return (
+    (a.priority ?? Infinity) - (b.priority ?? Infinity) || newest(a, b) || a.id.localeCompare(b.id)
+  );
 }
 
 export type AgendaSectionV3 = {
@@ -433,18 +428,13 @@ export function agendaListV3(params: AgendaListParams) {
   );
   const counts = agendaScopeCounts(held, current, shells);
   const rows = agendaScopeRows(held, scope, current, shells);
-  const mine = (row: AgendaRow) =>
-    !!current && row.environmentId === current.environmentId && row.threadId === current.threadId;
-
-  const order = compareRows(mine);
   const filed: Record<AgendaSectionIdV3, AgendaRowV3[]> = {
     needs: [],
     works: [],
     blocked: [],
     answers: [],
   };
-  for (const row of [...rows].sort(order)) filed[sectionOf(row)].push(row);
-  filed.answers.sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity) || newest(a, b));
+  for (const row of [...rows].sort(compareRows)) filed[sectionOf(row)].push(row);
 
   const states = params.threadStates ?? new Map();
   const section = (id: AgendaSectionIdV3, ordered: readonly AgendaRowV3[]): AgendaSectionV3 => {
