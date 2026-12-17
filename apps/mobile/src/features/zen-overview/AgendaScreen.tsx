@@ -587,17 +587,22 @@ function BriefBody({
           </Pressable>
         ) : null,
       )}
-      {visual && row.visuals.length > 0 && <AgendaVisual row={row} />}
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={gt`Details`}
         accessibilityState={{ expanded: open }}
-        className="min-h-12 android:min-h-[48px] justify-center"
+        className="min-h-12 android:min-h-[48px] flex-row items-center gap-1.5"
         onPress={() => setOpen(!open)}
       >
+        <SymbolView
+          name={open ? "chevron.down" : "chevron.right"}
+          size={14}
+          tintColor={colors.zen}
+        />
         <Text style={{ color: colors.zen }}>{gt`Details`}</Text>
       </Pressable>
-
       {open && children}
+      {visual && row.visuals.length > 0 && <AgendaVisual row={row} />}
     </>
   );
 }
@@ -711,7 +716,9 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
                   {detail.eta}
                 </Text>
                 {detail.tick && <Tick tick={detail.tick} />}
-                {owner && <Text style={{ color: colors.muted }}>{owner.title}</Text>}
+                {owner && owner.title !== brief.heading && (
+                  <Text style={{ color: colors.muted }}>{owner.title}</Text>
+                )}
                 {detail.context && <Text>{markdownLinkLabels(detail.context)}</Text>}
                 {detail.changes.length > 0 && (
                   <Text className="font-t3-medium">{gt`What changed?`}</Text>
