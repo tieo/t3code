@@ -177,6 +177,26 @@ function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
   return undefined;
 }
 
+/**
+ * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
+ * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
+ * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ */
+function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const label = `fork-${kind}`;
+  const peaks = records
+    .filter(
+      (record) =>
+        (record.label === label || record.label?.startsWith(`${label}-`)) &&
+        typeof record.peakGB === "number",
+    )
+    .slice(-STEP_RUNS)
+    .map((record) => record.peakGB);
+  const wanted = peaks.length < 2 ? fallback : Math.ceil(Math.max(...peaks) * 1.25 * 2) / 2;
+  return Math.min(wanted, ceiling);
+}
+const STEP_RUNS = 5;
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
@@ -189,6 +209,7 @@ module.exports = {
   releaseProfile,
   reusableAndroid,
   selectSuites,
+  stepMem,
   validationSuites,
   smallValidationKey,
   validationKeyMem,

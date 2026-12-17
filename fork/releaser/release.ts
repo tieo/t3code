@@ -22,12 +22,9 @@ const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
 const APK_PREFIX = "ANDROID_APK ";
 const ANDROID_RECEIPT = "receipt.txt";
 const WEB = "@t3tools/web";
-// Four Chromium workers peaked at 6.8 GiB in the release image.
-const BROWSER_MEM = "8";
-// Starting asks from recorded peaks on the build host: the archive peaked at 7.3 GiB, the Android build
-// at 10.4 GiB (both apps, two ABIs each). heavy-queue raises them once a step peaks higher.
-const ARCHIVE_MEM = "8";
-const ANDROID_MEM = "12";
+// Asks before heavy-queue has two peaks of a step: four Chromium workers peaked at 6.8 GiB in the
+// release image, the archive at 7.3 GiB, the Android build at 10.4 GiB (both apps, two ABIs each).
+const FIRST_MEM = { browser: 8, archive: 8, android: 12 };
 // check:changed's own measure of what a run needs, kept per profile on the build host. A
 // reservation below its peak lets heavy-queue admit it beside other jobs, and the OOM killer then
 // takes whichever is largest. The checks reserve the most any of the last runs asked for.
@@ -63,6 +60,7 @@ const {
   releaseProfile,
   reusableAndroid,
   smallValidationKey,
+  stepMem,
   validationKeyMem,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
@@ -1047,26 +1045,37 @@ function build(values: Map<string, string | true>): void {
 }
 
 /**
- * The most check:changed asked for in the last runs of this profile on the build host, capped at
- * what heavy-queue's batch slice holds there: heavy-queue refuses a larger ask outright.
+ * Memory asks from the build host: check:changed's own measure for the checks, the peaks
+ * heavy-queue recorded for the other steps. Every ask is held at what heavy-queue's batch slice
+ * holds there, since heavy-queue refuses a larger ask outright.
  */
-function askedCheckMem(host: string | undefined, profile: string): string {
-  if (!host) return String(CHECK_MEM_FALLBACK);
-  const result = NodeChildProcess.spawnSync(
-    "ssh",
-    [
-      host,
-      `systemctl show batch.slice -p MemoryMax --value; cat scratch/fork-release/cache/${CHECK_MEM_FILE}`,
-    ],
-    { encoding: "utf8", timeout: 30_000 },
+function hostMemoryAsks(host: string | undefined, profile: string) {
+  const section = "FORK_RELEASE_SECTION";
+  const result = host
+    ? NodeChildProcess.spawnSync(
+        "ssh",
+        [
+          host,
+          [
+            "systemctl show batch.slice -p MemoryMax --value",
+            `echo ${section}`,
+            `cat scratch/fork-release/cache/${CHECK_MEM_FILE}`,
+            `echo ${section}`,
+            `grep '"label":"fork-' /var/lib/heavy-queue/runs.jsonl | tail -n 500`,
+          ].join("; "),
+        ],
+        { encoding: "utf8", timeout: 30_000 },
+      )
+    : undefined;
+  const [ceilingText = "", checkText = "", runsText = ""] = (result?.stdout ?? "").split(
+    `${section}\n`,
   );
-  const [ceilingLine = "", ...rest] = (result.stdout ?? "").split("\n");
-  const ceiling = /^\d+$/.test(ceilingLine.trim())
-    ? Math.floor(Number(ceilingLine) / 2 ** 30)
+  const ceiling = /^\d+$/.test(ceilingText.trim())
+    ? Math.floor(Number(ceilingText) / 2 ** 30)
     : Number.POSITIVE_INFINITY;
   let asked: number[] = [];
   try {
-    asked = JSON.parse(rest.join("\n"))[profile] ?? [];
+    asked = JSON.parse(checkText)[profile] ?? [];
   } catch {
     // No run has recorded a measure yet, or the host did not answer.
   }
@@ -1075,10 +1084,27 @@ function askedCheckMem(host: string | undefined, profile: string): string {
       `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
     );
   }
-  const wanted = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
-  if (wanted <= ceiling) return String(wanted);
-  log(`check:changed asked for ${wanted} GiB; ${host}'s batch slice holds ${ceiling} GiB.`);
-  return String(ceiling);
+  const checks = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
+  if (checks > ceiling) {
+    log(`check:changed asked for ${checks} GiB; ${host}'s batch slice holds ${ceiling} GiB.`);
+  }
+  const records = runsText.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line) as { label?: string; peakGB?: number }];
+    } catch {
+      return [];
+    }
+  });
+  const asks = {
+    checks: String(Math.min(checks, ceiling)),
+    archive: String(stepMem(records, "archive", FIRST_MEM.archive, ceiling)),
+    browser: String(stepMem(records, "browser", FIRST_MEM.browser, ceiling)),
+    android: String(stepMem(records, "android", FIRST_MEM.android, ceiling)),
+  };
+  log(
+    `Memory asks in GiB: checks ${asks.checks}, archive ${asks.archive}, browser ${asks.browser}, Android ${asks.android}.`,
+  );
+  return asks;
 }
 
 function heavyHostNode(host: string): string {
@@ -1387,11 +1413,12 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     "mem",
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
+  const asks = hostMemoryAsks(host, profile);
   const checkMem = values.has("check-mem")
     ? stringFlag(values, "check-mem")
     : values.has("mem") || values.has("connector") || values.has("validate-only")
       ? mem
-      : askedCheckMem(host, profile);
+      : asks.checks;
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && profile !== "safe") {
     throw new Error("Post-publication validation requires the safe profile");
@@ -1455,11 +1482,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             workerHost,
             "--mem",
             archiveOnly
-              ? stringFlag(values, "mem", ARCHIVE_MEM)
+              ? stringFlag(values, "mem", asks.archive)
               : kind === "browser"
-                ? BROWSER_MEM
+                ? asks.browser
                 : kind === "android"
-                  ? ANDROID_MEM
+                  ? asks.android
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
             String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),

@@ -202,3 +202,28 @@ test("a rerun reuses only a finished Android build of the same commit", () => {
   NodeAssert.equal(reuse([apk("mobile"), apk("nitro"), done().slice(0, -5)].join("\n")), undefined);
   NodeAssert.equal(reuse([apk("mobile"), done(), finished].join("\n")), finished);
 });
+
+test("each release step asks a quarter above its recorded peaks, held at the slice", () => {
+  const { stepMem } = selection;
+  const run = (label, peakGB) => ({ label, peakGB });
+  const android = [run("fork-android-f606c83", 10.38), run("fork-android", 8.39)];
+
+  NodeAssert.equal(stepMem(android, "android", 12), 13);
+  NodeAssert.equal(stepMem([run("fork-android", 8.39)], "android", 12), 12);
+  NodeAssert.equal(stepMem([...android, { label: "fork-android" }], "android", 12), 13);
+  NodeAssert.equal(
+    stepMem([run("fork-archive", 5.1), run("fork-archive", 7.34)], "archive", 8),
+    9.5,
+  );
+  // Another step's peaks and a label that only starts alike never count.
+  NodeAssert.equal(
+    stepMem([run("fork-checks", 12.46), run("fork-androidx", 20), ...android], "android", 12),
+    13,
+  );
+  // Only the last runs count, so an old peak stops holding the ask up.
+  NodeAssert.equal(
+    stepMem([run("fork-archive", 12), ...Array(5).fill(run("fork-archive", 6))], "archive", 8),
+    7.5,
+  );
+  NodeAssert.equal(stepMem(android, "android", 12, 12), 12);
+});
