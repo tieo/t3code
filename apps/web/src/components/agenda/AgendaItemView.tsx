@@ -423,7 +423,7 @@ function ItemBody({
             {quote}
           </blockquote>
         ) : null}
-        {row.kind === "answer" ? null        ) : raw.context ? (
+        {row.kind === "answer" ? null : raw.context ? (
           <p className="text-sm whitespace-pre-wrap">{raw.context}</p>
         ) : null}
       </div>
@@ -451,9 +451,7 @@ function AnswerPanel({
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<
-    | { phase: "loading" }
-    | { phase: "error" }
-    | { phase: "ready"; text: string; truncated: boolean }
+    { phase: "loading" } | { phase: "error" } | { phase: "ready"; text: string; truncated: boolean }
   >({ phase: "loading" });
   const message = row.message;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the answering message from the server when the answer opens and on Retry
@@ -472,7 +470,11 @@ function AnswerPanel({
     <>
       <div className="min-h-0 overflow-y-auto px-3 pb-3">
         {loaded.phase === "loading" && message ? (
-          <div role="status" aria-busy className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            role="status"
+            aria-busy
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+          >
             <Spinner tone="muted" className="size-4" />
             {gt`Loading the answer`}
           </div>
@@ -495,7 +497,10 @@ function AnswerPanel({
           </div>
         ) : null}
         {text !== null ? (
-          <p data-agenda-answer-text="" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <p
+            data-agenda-answer-text=""
+            className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
+          >
             {text}
           </p>
         ) : null}
@@ -520,9 +525,11 @@ function AnswerPanel({
 }
 
 /** A vertical touch swipe at the edge of the scrolled content: up goes to the next item, down to the previous. */
-export function AgendaItemView(props: Parameters<typeof ItemBody>[0] & {
-  onSwipe: (direction: 1 | -1) => void;
-}) {
+export function AgendaItemView(
+  props: Parameters<typeof ItemBody>[0] & {
+    onSwipe: (direction: 1 | -1) => void;
+  },
+) {
   const { onSwipe, ...body } = props;
   const start = useRef<{ x: number; y: number } | null>(null);
   return (
