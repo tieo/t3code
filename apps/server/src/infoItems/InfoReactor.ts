@@ -495,6 +495,7 @@ const make = Effect.gen(function* () {
               event.payload.status === "completed") ||
             (event.type === "message.updated" && !event.payload.streaming) ||
             event.type === "thread.metadata-updated" ||
+            event.type === "thread.visit-recorded" ||
             event.type === "thread.archived" ||
             event.type === "thread.unarchived" ||
             event.type === "thread.deleted";

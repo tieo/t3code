@@ -82,6 +82,15 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
     )
     ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
    END`;
+  // Opening a thread reads the results it holds.
+  yield* sql`CREATE TRIGGER IF NOT EXISTS agenda_thread_visit
+   AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
+   WHEN json_extract(OLD.payload_json,'$.lastVisitedAt') IS NOT json_extract(NEW.payload_json,'$.lastVisitedAt')
+   BEGIN
+    INSERT INTO agenda_changes(item_id)
+    SELECT item_id FROM info_items WHERE thread_id=NEW.thread_id AND kind IN ('result','failure') AND seen_at IS NULL
+    ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+   END`;
 });
 
 // The Zen status slot is shared by a thread. Agenda follows each attempt independently.

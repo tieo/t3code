@@ -1010,6 +1010,9 @@ const make = Effect.gen(function* () {
           AND (kind IN ('decide','act','status','secret') OR (
             kind IN ('result','failure') AND seen_at IS NULL
             AND (about_item_id IS NOT NULL OR zen_context IS NOT NULL)
+            AND (thread_id IS NULL OR created_at > COALESCE((
+              SELECT json_extract(payload_json,'$.lastVisitedAt') FROM orchestration_v2_projection_threads
+              WHERE thread_id=info_items.thread_id),''))
           ))
         UNION ALL
         SELECT item_id,CASE WHEN failures=0 THEN 'status' ELSE 'failure' END,text,done_at,

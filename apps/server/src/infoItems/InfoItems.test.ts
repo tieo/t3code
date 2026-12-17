@@ -167,6 +167,23 @@ it.layer(layer)("InfoItems", (it) => {
         }>`SELECT COUNT(*) AS count FROM agenda_jobs WHERE thread_id=${threadId}`;
         assert.strictEqual(jobs?.count, 440);
         assert.isTrue((yield* infos.listHistory()).some((item) => item.itemId === routine.itemId));
+        const visited = "2099-01-01T00:00:00.000Z";
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${threadId},'project','Export','codex','default','default',${at},${at},${JSON.stringify({ lastVisitedAt: visited })})`;
+        const afterVisit = Array.from(
+          yield* infos.subscribeAgenda().pipe(
+            Stream.takeUntil((page) => page.complete),
+            Stream.runCollect,
+          ),
+        )
+          .flatMap((page) => page.items)
+          .filter((row) => row.threadId === threadId);
+        assert.deepStrictEqual(
+          afterVisit.map((row) => row.id),
+          [approval.itemId],
+        );
+        yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}`;
         yield* infos.markSeen([routine.itemId, meaningful.itemId]);
         yield* infos.markDone([approval.itemId]);
       }),
