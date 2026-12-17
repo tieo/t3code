@@ -62,6 +62,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -1202,6 +1203,32 @@ function ThreadSettingsOptionsItem(props: {
   );
 }
 
+// The recheck joins any probe already running, so the press stays pending until that probe answers.
+function AccessAppealLink(props: {
+  readonly label: string;
+  readonly onPress: () => Promise<unknown>;
+}) {
+  const [pending, setPending] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="link"
+      // The spinner reports busy; on Android a busy state set here stays announced after it clears.
+      accessibilityState={{ disabled: pending }}
+      className="min-h-12 flex-row items-center gap-2 self-start"
+      disabled={pending}
+      onPress={() => {
+        setPending(true);
+        void props.onPress().finally(() => setPending(false));
+      }}
+    >
+      {pending ? <AppActivityIndicator size="small" colorClassName="accent-icon" /> : null}
+      <Text className={cn("font-t3-medium", pending ? "text-foreground-muted" : "text-primary")}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
@@ -1314,23 +1341,19 @@ function ThreadSettingsMainContent(props: {
                 : gt`Access refused, last seen ${{ time: formatTime(access.lastSeen) }}`}
           </Text>
           {message ? <Text className="text-sm text-foreground-muted">{message}</Text> : null}
-          <Pressable
-            accessibilityRole="link"
-            className="min-h-12 self-start justify-center"
+          <AccessAppealLink
+            label={recovery.label}
             onPress={() => {
-              if (session.environmentId) {
-                void refreshProvidersCommand({
-                  environmentId: session.environmentId,
-                  input: { instanceId },
-                });
-              }
               void tryOpenWebLink(recovery.url).then((opened) => {
                 if (!opened) Dialog.alert(gt`Could not open link`, recovery.url);
               });
+              if (!session.environmentId) return Promise.resolve();
+              return refreshProvidersCommand({
+                environmentId: session.environmentId,
+                input: { instanceId },
+              });
             }}
-          >
-            <Text className="font-t3-medium text-primary">{recovery.label}</Text>
-          </Pressable>
+          />
         </View>
       );
     }
