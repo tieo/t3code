@@ -401,6 +401,7 @@ export const agendaLabels = {
   failure: msg("Failure"),
   request: msg("Request"),
   status: msg("Status"),
+  answer: msg("Answer"),
   held: msg("Paused"),
 };
 // LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.

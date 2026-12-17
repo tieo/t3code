@@ -10,6 +10,11 @@
     "./state/sessionEditorChanges": "./src/state/sessionEditorChanges.ts",
     "./state/sessionEditorHistory": "./src/state/sessionEditorHistory.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./conversation/callMachine": "./src/conversation/callMachine.ts",
+    "./conversation/turnDetector": "./src/conversation/turnDetector.ts",
+    "./conversation/callDriver": "./src/conversation/callDriver.ts",
+    "./conversation/callText": "./src/conversation/callText.ts",
+    "./conversation/awaitValue": "./src/conversation/awaitValue.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./personal-settings-sync": {
       "types": "./src/personalSettingsSync.ts",

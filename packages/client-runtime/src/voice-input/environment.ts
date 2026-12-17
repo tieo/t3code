@@ -382,6 +382,18 @@ export const updateEnvironmentSpeechAcceleration = (
     run: ({ client, headers }) => client.updateAcceleration({ headers, payload: { acceleration } }),
   });
 
+export const updateEnvironmentSpeechHost = (
+  prepared: PreparedConnection,
+  environmentId: string | null,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.updateHost(),
+    run: ({ client, headers }) => client.updateHost({ headers, payload: { environmentId } }),
+  });
+
 export const updateEnvironmentSpeechModelUnloadTimeout = (
   prepared: PreparedConnection,
   timeout: SpeechModelUnloadTimeout,

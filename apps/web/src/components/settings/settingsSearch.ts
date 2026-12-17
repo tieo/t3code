@@ -816,6 +816,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "speech-host",
+    title: msg("Transcription host"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice stt advanced runs on gpu linked environment remote host")],
+  },
+  {
     id: "speech-hardware",
     title: msg("Transcription hardware and model unloading"),
     to: "/settings/voice",
