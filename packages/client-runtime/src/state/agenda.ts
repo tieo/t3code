@@ -477,8 +477,8 @@ export function agendaVisuals(
       : [];
   });
   if (own.length === 0) return item.visuals;
-  const named = new Set(own.map((page) => readOptionLabel(page.title).label));
-  return [...own, ...item.visuals.filter((page) => !named.has(readOptionLabel(page.title).label))];
+  const named = new Set(own.map((page) => page.title));
+  return [...own, ...item.visuals.filter((page) => !named.has(page.title))];
 }
 
 export function agendaVisualIndex(row: AgendaRow, option?: string) {
