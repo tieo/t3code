@@ -253,7 +253,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   ),
 );
 
-it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+it.effect("send queues an out-of-band message while the thread waits for an answer", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -266,20 +266,33 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let questions = [{ id: "color" }];
+    const alert = "1 job killed for lack of memory";
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, args) => {
           calls.push({ tool, args });
-          if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
-          const action = (args as { readonly action: string }).action;
+          if (tool === "t3_pending_request") {
+            const action = (args as { readonly action: string }).action;
+            return Effect.succeed({
+              structuredContent:
+                action === "list"
+                  ? { requestIds: ["request-1"] }
+                  : action === "read"
+                    ? { requestId: "request-1", questions: [{ id: "layout" }] }
+                    : { sequence: 7 },
+            });
+          }
+          if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
           return Effect.succeed({
-            structuredContent:
-              action === "list"
-                ? { requestIds: ["request-1"] }
-                : action === "read"
-                  ? { requestId: "request-1", questions }
-                  : { sequence: 7 },
+            structuredContent: {
+              threadId,
+              messageId: "message-alert",
+              runId: "run-alert",
+              status: "queued",
+              delivery: "queued",
+              queuePosition: 2,
+              queueLength: 2,
+            },
           });
         },
       }),
@@ -287,35 +300,14 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "send",
       threadId,
-      "blue",
+      alert,
       "--base-dir",
       baseDir,
     ]);
-    assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_pending_request",
-      args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
-    });
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
-
-    questions = [{ id: "color" }, { id: "size" }];
-    const error = yield* Effect.flip(
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        "blue",
-        "--base-dir",
-        baseDir,
-      ]),
-    );
-    assert.strictEqual(
-      error.message,
-      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
-    );
-    assert.deepStrictEqual(calls.at(-1)?.args, {
-      action: "read",
-      threadId,
-      requestId: "request-1",
-    });
+    assert.deepStrictEqual(calls, [
+      { tool: "t3_thread_send", args: { threadId, message: alert, mode: "queue" } },
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Queued at position 2 of 2.");
   }).pipe(
     Effect.scoped,
     Effect.provide(
