@@ -74,3 +74,11 @@ describe("Android Back order", () => {
     expect(backStep({ ...base, call: "live" })).toBe("minimise");
   });
 });
+
+import { agendaStreamOrder } from "./agendaStore.ts";
+describe("stream order", () => {
+  it("returns a Later item to the end of the queue", () => {
+    expect(agendaStreamOrder(["a", "b", "c"], ["a"])).toEqual(["b", "c", "a"]);
+    expect(agendaStreamOrder(["a", "b"], ["x", "a"])).toEqual(["b", "a"]);
+  });
+});

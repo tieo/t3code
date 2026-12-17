@@ -1,0 +1,274 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  agendaMenu,
+  suggestionsTitle,
+} from "@t3tools/client-runtime/state/agenda";
+import {
+  agendaSectionLabelsV3,
+  type AgendaRowViewV3,
+  type AgendaSectionV3,
+} from "@t3tools/client-runtime/state/agendaV3";
+import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import { useSyncExternalStore } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { readEnvironmentScope } from "../../state/server.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
+import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { formatAge } from "../zen/zenPresentation.ts";
+import { zenReading } from "../zen/zenReading.ts";
+import { BlockedChipView, EtaText, KIND_ICON, ScopeSegments, ThreadChipView, TipBar, useTip } from "./AgendaParts.tsx";
+import { CallRow, HeaderOrb, useAgendaOrb } from "./AgendaOrb.tsx";
+import { agendaEtaDisplay, agendaSectionCounts, agendaTrackMarks } from "./agendaPresentation.ts";
+import { agendaUi } from "./agendaStore.ts";
+import { PAGE, useAgendaList } from "./useAgenda.ts";
+
+/** Opens a thread, or does nothing when its host does not let this client read it. */
+export function useOpenThread() {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const role = useSplitRole();
+  return (target: { environmentId: AgendaRowViewV3["environmentId"]; threadId: string; title: string }) => {
+    if (!readEnvironmentScope(target.environmentId, AuthOrchestrationReadScope)) return;
+    selectSplitDetail<DetailRoutes, "Thread">(navigation, role, "Thread", {
+      environmentId: target.environmentId,
+      threadId: target.threadId as never,
+      title: target.title,
+      subtitle: "",
+    });
+  };
+}
+
+function RowView(props: {
+  readonly row: AgendaRowViewV3;
+  readonly project: string | null;
+  readonly now: number;
+  readonly raw: ReturnType<typeof useAgendaList>["raw"];
+  readonly onOpen: () => void;
+  readonly onTip: (text: string) => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const openThread = useOpenThread();
+  const { row } = props;
+  const age = formatAge(Math.max(0, Math.floor((props.now - Date.parse(row.at)) / 60000)), m);
+  const request = row.kind === "request" ? row : null;
+  const rawEta = request ? props.raw.get(row.key)?.etaState : undefined;
+  const openRef = (target: { threadId: string | null; title: string | null }) => {
+    if (target.threadId !== null)
+      openThread({ environmentId: row.environmentId, threadId: target.threadId, title: target.title ?? "" });
+  };
+  return (
+    <View style={{ opacity: row.available ? 1 : 0.5 }}>
+      <Pressable
+        onPress={() => {
+          if (row.available) props.onOpen();
+        }}
+        onLongPress={() => props.onTip(row.subject)}
+        layout={{ minHeight: 56, flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 10 }}
+      >
+        <View layout={{ paddingTop: 2 }}>
+          <Icon name={KIND_ICON[row.kind]} size={18} color={row.kind === "decide" || row.kind === "act" ? theme.warningForeground : theme.secondary} />
+        </View>
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
+            {row.subject}
+          </Text>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {[props.project, row.title, age].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+      </Pressable>
+      {request && (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingLeft: 30 }}>
+          {request.state === "in_progress" && (
+            <EtaText
+              eta={agendaEtaDisplay(rawEta)}
+              onPress={rawEta?.quote ? () => openRef({ threadId: rawEta.quote!.threadId, title: request.title }) : undefined}
+            />
+          )}
+          {request.state === "blocked" && (
+            <BlockedChipView
+              blockedOn={request.blockedOn}
+              onPress={() => {
+                const blocked = request.blockedOn;
+                openRef({
+                  threadId: blocked?.ref ?? blocked?.quote?.threadId ?? null,
+                  title: blocked?.label ?? null,
+                });
+              }}
+            />
+          )}
+          {!request.thread.startable && (
+            <ThreadChipView
+              chip={request.thread}
+              pending={false}
+              onTip={props.onTip}
+              onStart={() => {}}
+              onOpen={() => openRef({ threadId: request.thread.threadId, title: request.thread.name })}
+            />
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function SectionHead({ section }: { section: AgendaSectionV3 }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { decisions, steps } = agendaSectionCounts(section);
+  const count = (icon: string, n: number) =>
+    n > 0 ? (
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Icon name={icon} size={13} color={theme.secondary} />
+        <Text fontSize={12} color={theme.secondary}>{`${n}`}</Text>
+      </View>
+    ) : null;
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 14, paddingBottom: 4 }}>
+      <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+        {m(agendaSectionLabelsV3[section.id])}
+      </Text>
+      {section.id === "needs" ? (
+        <>
+          {count(KIND_ICON.decide, decisions)}
+          {count(KIND_ICON.request, steps)}
+        </>
+      ) : (
+        <Text fontSize={12} color={theme.secondary}>{`${section.total}`}</Text>
+      )}
+    </View>
+  );
+}
+
+export function AgendaScreen() {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const current = (useRoute().params as DetailRoutes["ZenOverview"]) ?? null;
+  const insets = useSafeArea("bottom");
+  const { tip, show } = useTip();
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
+  const menu = agendaMenu(m, zenReading, environments, () => agendaUi.setQuery(agendaUi.get().query));
+  const { data, list, raw, order, scope, now, projectNames } = useAgendaList(current as ScopedThreadRef | null, menu.host);
+  const orb = useAgendaOrb();
+  const open = (key: string) => navigation.push("AgendaItem", { key, current });
+  const reviewKey = list.review.keys[0];
+  const first = list.sections[0]?.rows[0]?.key ?? null;
+  const marks = agendaTrackMarks(list.track, first);
+  const empty = order.length === 0;
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{ text: m(msg("Agenda")), subtitle: menu.subtitle }}
+        search={{ placeholder: m(msg("Search")), onChange: agendaUi.setQuery }}
+        menu={{
+          title: m(msg("More")),
+          items: [
+            {
+              id: "suggestions",
+              icon: "text.bubble",
+              title: m(suggestionsTitle),
+              onPress: () => navigation.push("AgendaSuggestions", { scope: scope === "all" ? "all" : "project", current, host: menu.host }),
+            },
+            ...menu.items,
+          ],
+        }}
+      />
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
+        <HeaderOrb onTip={show} />
+        <ScopeSegments current={current} selected={scope} iconOnly={false} onSelect={agendaUi.setScope} onTip={show} />
+      </View>
+      {list.backlog.shown && (
+        <View layout={{ paddingHorizontal: 16, paddingVertical: 6 }}>
+          <Text fontSize={13} color={theme.secondary}>{m(msg`${{ count: list.backlog.count }} messages not read yet`)}</Text>
+        </View>
+      )}
+      <View layout={{ flex: 1, flexDirection: "row" }}>
+        {marks.length > 0 && (
+          <View layout={{ width: 20, paddingVertical: 8, paddingLeft: 8, gap: 1 }}>
+            {marks.map((mark) =>
+              mark.kind === "tick" ? (
+                <Pressable
+                  key={mark.key}
+                  onPress={() => open(mark.key)}
+                  layout={{ flex: 1, minHeight: 2, justifyContent: "center" }}
+                >
+                  <View layout={{ height: 2, width: mark.lit ? 10 : 6 }} style={{ background: mark.lit ? theme.warningForeground : theme.muted, cornerRadius: 1 }} />
+                </Pressable>
+              ) : (
+                <View key={mark.section} layout={{ flex: 3, width: 6 }} style={{ background: theme.subtleStrong, cornerRadius: 2 }} />
+              ),
+            )}
+          </View>
+        )}
+        <View layout={{ flex: 1 }}>
+          <ScrollPage paddingBottom={insets.bottom + 96} paddingHorizontal={12}>
+            {data.unavailable.map(({ environmentId, host }) => (
+              <Text key={environmentId} fontSize={13} color={theme.warningForeground}>
+                {m(msg`Unavailable: ${{ host }}`)}
+              </Text>
+            ))}
+            {empty && (
+              <View layout={{ alignItems: "center", paddingTop: 64 }}>
+                {data.known && menu.known ? (
+                  <Icon name="checkmark.circle" size={40} color={theme.muted} />
+                ) : (
+                  <Text color={theme.secondary}>{m(msg("Unavailable"))}</Text>
+                )}
+              </View>
+            )}
+            {list.sections
+              .filter((section) => section.total > 0)
+              .map((section) => (
+                <View key={section.id}>
+                  <SectionHead section={section} />
+                  {section.rows.map((row) => (
+                    <RowView
+                      key={row.key}
+                      row={row}
+                      raw={raw}
+                      now={now}
+                      project={scope === "all" && row.projectId ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null) : null}
+                      onTip={show}
+                      onOpen={() => open(row.key)}
+                    />
+                  ))}
+                  {section.more > 0 && (
+                    <Pressable
+                      onPress={() => agendaUi.loadMore(section.id, PAGE)}
+                      layout={{ minHeight: 48, justifyContent: "center" }}
+                    >
+                      <Text fontSize={14} color={theme.primaryText}>{m(msg`${{ count: section.more }} more`)}</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+          </ScrollPage>
+        </View>
+      </View>
+      {reviewKey !== undefined && (
+        <View layout={{ position: "absolute", right: 16, bottom: insets.bottom + (orb.phase === "idle" ? 16 : 104) }}>
+          <Button label={m(msg`Review ${{ count: list.review.count }}`)} tone="primary" onPress={() => open(reviewKey)} />
+        </View>
+      )}
+      <View layout={{ position: "absolute", left: 0, right: 0, bottom: 0 }}>
+        <CallRow subject={null} onTip={show} />
+      </View>
+      <TipBar tip={tip} bottom={insets.bottom + 24} />
+    </View>
+  );
+}
