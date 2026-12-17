@@ -382,6 +382,7 @@ const AgendaAnswerTool = Tool.make("agenda_answer", {
   failureMode: "return",
   dependencies: [...infoItemDependencies, Orchestrator.OrchestratorV2],
 })
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
   .annotate(Tool.Title, "Answer an Agenda decision")
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false);
