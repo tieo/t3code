@@ -244,17 +244,24 @@ function describe(error: unknown): Described {
 const MAX_CAUSE_DEPTH = 4;
 const DETAIL_KEYS = new Set(["_tag", "name", "message", "stack", "cause"]);
 
-// A tagged error declares fields, not a message; without them its report says nothing.
-function emptyMessageDetail(error: unknown): string {
+// The first cause with a message, as `Type: message`, or undefined when no cause has one.
+function causeDetail(error: unknown): string | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {
-    if (typeof current !== "object" || current === null) break;
+    if (typeof current !== "object" || current === null) return undefined;
     const cause = (current as { readonly cause?: unknown }).cause;
-    if (cause === undefined || cause === null) break;
-    const described = describeRaw(cause);
+    if (cause === undefined || cause === null) return undefined;
+    const described = describe(cause);
     if (described.message !== "") return `${described.type}: ${described.message}`;
     current = cause;
   }
+  return undefined;
+}
+
+// A tagged error declares fields, not a message; without them its report says nothing.
+function emptyMessageDetail(error: unknown): string {
+  const cause = causeDetail(error);
+  if (cause !== undefined) return cause;
   if (typeof error !== "object" || error === null) return "";
   return Object.entries(error)
     .filter(
@@ -353,6 +360,11 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
   const report = (input: ErrorReport) => {
     const at = now();
     const described = input.error === undefined ? undefined : describe(input.error);
+    // Kept out of the fingerprint, so one failure with varying causes stays one issue.
+    const cause =
+      described === undefined || describeRaw(input.error).message === ""
+        ? undefined
+        : causeDetail(input.error);
     const frames =
       described?.stack === undefined ? [] : parseStack(described.stack, options.appRoots);
     const topFrame = [...frames].reverse().find((frame) => frame.in_app);
@@ -407,7 +419,12 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
               values: [
                 {
                   type: described.type,
-                  value: scrubReportText(described.message, sensitive),
+                  value: scrubReportText(
+                    cause === undefined || described.message.includes(cause)
+                      ? described.message
+                      : `${described.message}\nCaused by ${cause}`,
+                    sensitive,
+                  ),
                   ...(frames.length === 0 ? {} : { stacktrace: { frames } }),
                 },
               ],

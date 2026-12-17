@@ -223,6 +223,23 @@ describe("createErrorReporter", () => {
     ]);
   });
 
+  it("adds the cause to the value and groups by the error's own message", async () => {
+    const { posted, reporter } = harness();
+    for (const reason of ["delivery gone", "lock held"]) {
+      reporter.report({
+        kind: "logged",
+        error: Object.assign(new Error("Failed to dispatch message.dispatch"), {
+          _tag: "OrchestratorDispatchError",
+          cause: new Error(reason),
+        }),
+      });
+    }
+    await reporter.flush();
+    expect(posted.map((post) => post.event.exception.values[0].value)).toEqual([
+      "Failed to dispatch message.dispatch\nCaused by Error: delivery gone",
+    ]);
+  });
+
   it("sends a fingerprint once per repeat window and counts the repeats into the next", async () => {
     const { posted, reporter, advance } = harness();
     for (let index = 0; index < 5; index++) {

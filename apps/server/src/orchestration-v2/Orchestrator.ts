@@ -21666,7 +21666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command = {
               ...command,
               commandId: yield* idAllocator.allocate
-                .command({ fixtureName: "usage-limit-recovery", commandName: "retry-arm" })
+                .command({ family: "usage-limit-recovery", commandName: "retry-arm" })
                 .pipe(mapDispatchError(command)),
             };
           }
