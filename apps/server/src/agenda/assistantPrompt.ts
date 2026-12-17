@@ -542,6 +542,7 @@ const LISTS = [
   "states",
   "etas",
   "promises",
+  "findings",
 ] as const;
 
 const isLineVerdict = Schema.is(AgendaAssistantLineVerdict);
@@ -630,6 +631,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     done: [],
     evidence: [],
     promises: [],
+    findings: [],
     outcome: null,
     ends: [],
     waits: [],
@@ -957,6 +959,16 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     const from = agentMessage(entry.message, where);
     if (from === undefined) return;
     out.promises.push({ messageId: from.id, ...cut(from, entry.quote, where) });
+  });
+  entries(body.findings).forEach((entry, index) => {
+    const where = `findings[${index}]`;
+    if (ctx.pass === "ask") {
+      warnings.push(`${where}: the ask pass returns no findings, left out`);
+      return;
+    }
+    const from = agentMessage(entry.message, where);
+    if (from === undefined) return;
+    out.findings.push({ messageId: from.id, ...cut(from, entry.quote, where) });
   });
   const outcome = body.outcome;
   if (typeof outcome === "object" && outcome !== null) {

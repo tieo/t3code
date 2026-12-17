@@ -3,6 +3,7 @@
 // messages and returns what a pass would apply, so a pack is calibrated on exactly what T3 sends.
 import {
   type AgendaAnsweredInput,
+  type AgendaAnswerDismissInput,
   type AgendaAnsweredPage,
   AgendaAssistantPack,
   AgendaAssistantResult,
@@ -38,7 +39,7 @@ import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.
 import { forkParked } from "../serverActivation.ts";
 import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assistantQueue.ts";
 import { applyShadow } from "./assistantShadow.ts";
-import { answeredDecisions } from "./assistantAgenda.ts";
+import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as DecisionMocks from "./DecisionMocks.ts";
@@ -136,6 +137,10 @@ export class AgendaAssistant extends Context.Service<
     readonly answered: (
       input: AgendaAnsweredInput,
     ) => Effect.Effect<AgendaAnsweredPage, AgendaAssistantStorageError>;
+    /** Dismisses an answer row, or brings a dismissed one back. */
+    readonly dismissAnswer: (
+      input: AgendaAnswerDismissInput,
+    ) => Effect.Effect<{ readonly updated: boolean }, AgendaAssistantStorageError>;
   }
 >()("t3/agenda/Assistant/AgendaAssistant") {}
 
@@ -1333,6 +1338,16 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError("read the answered decisions")),
     );
 
+  const dismiss: AgendaAssistant["Service"]["dismissAnswer"] = Effect.fn(
+    "AgendaAssistant.dismissAnswer",
+  )(function* (input) {
+    const result = yield* dismissAnswer(sql, input, yield* now).pipe(
+      Effect.mapError(storageError("dismiss the answer")),
+    );
+    if (result.updated) yield* notifyAgenda;
+    return result;
+  });
+
   const drain: AgendaAssistant["Service"]["drain"] = Effect.fn("AgendaAssistant.drain")(
     function* () {
       const loaded = yield* loadPack();
@@ -1458,7 +1473,15 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return AgendaAssistant.of({ replay, drain, status, start, scan, answered });
+  return AgendaAssistant.of({
+    replay,
+    drain,
+    status,
+    start,
+    scan,
+    answered,
+    dismissAnswer: dismiss,
+  });
 });
 
 export const layer = Layer.effect(AgendaAssistant, make);

@@ -163,7 +163,12 @@ export const AgendaAssistantResult = Schema.Struct({
   ),
   /** What the agent said it would do that no item holds yet (turn passes only). */
   promises: Schema.Array(Schema.Struct(Span)),
-  /** Only an answer to a question the user asked becomes an Agenda entry. */
+  /**
+   * Concrete results the agent reported that answer none of his questions (turn passes only):
+   * Agenda entries like answers, never progress talk.
+   */
+  findings: Schema.Array(Schema.Struct(Span)),
+  /** An answer to a question the user asked. */
   outcome: Schema.NullOr(
     Schema.Struct({
       kind: Schema.Literal("answer"),

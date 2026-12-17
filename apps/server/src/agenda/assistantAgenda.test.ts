@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { answeredDecisions, assistantAgendaRows } from "./assistantAgenda.ts";
+import { answeredDecisions, assistantAgendaRows, dismissAnswer } from "./assistantAgenda.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
@@ -190,6 +190,47 @@ describe("Agenda from the assistant's store", () => {
         { attachmentId: "att-2", title: "Light", height: 400 },
       ]);
       assert.deepStrictEqual(rows.find((row) => row.id === "shadow:m-lone")?.visuals, []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("shows a finding like an answer with no question, until he dismisses it", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("thread-a");
+      yield* entry("answer", "answer", "thread-a", "2026-12-17T13:00:00.000Z");
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
+          end_offset,quote,decision_state,created_at)
+        VALUES ('finding','answer','thread-a','m-finding',4,30,'the cache never reached the build host','open',
+          '2026-12-17T14:00:00.000Z')`;
+      const answers = () =>
+        Effect.map(assistantAgendaRows(sql, now), (rows) =>
+          rows.filter((row) => row.section === "answers").map((row) => row.id),
+        );
+      const rows = yield* assistantAgendaRows(sql, now);
+      assert.deepStrictEqual(rows.find((row) => row.id === "finding")?.answer, {
+        message: {
+          threadId: ThreadId.make("thread-a"),
+          messageId: MessageId.make("m-finding"),
+          start: 4,
+          end: 30,
+        },
+        question: null,
+      });
+      assert.deepStrictEqual(yield* answers(), ["finding", "answer"]);
+
+      const dismiss = (id: string, dismissed: boolean) =>
+        dismissAnswer(sql, { id, dismissed }, "2026-12-17T20:00:00.000Z");
+      assert.deepStrictEqual(yield* dismiss("finding", true), { updated: true });
+      assert.deepStrictEqual(yield* answers(), ["answer"]);
+      assert.deepStrictEqual(yield* dismiss("finding", false), { updated: true });
+      assert.deepStrictEqual(yield* answers(), ["finding", "answer"]);
+      // A row a later message of his ended stays ended; no other kind of row is touched.
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='ended',end_reason='responded'
+        WHERE entry_id='answer'`;
+      assert.deepStrictEqual(yield* dismiss("answer", false), { updated: false });
+      yield* entry("pick", "decide", "thread-a", "2026-12-17T11:00:00.000Z");
+      assert.deepStrictEqual(yield* dismiss("pick", true), { updated: false });
     }).pipe(Effect.provide(layer)),
   );
 

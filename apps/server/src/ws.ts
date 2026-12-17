@@ -3386,6 +3386,8 @@ export const layerWsRpc = (
             .pipe(Stream.mapError((error) => new AgendaAssistantError({ message: error.message }))),
         [WS_METHODS.agendaAnswered]: (input) =>
           agendaAssistant.answered(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaAnswerDismiss]: (input) =>
+          agendaAssistant.dismissAnswer(input).pipe(Effect.mapError(toInfoItemsError)),
         [WS_METHODS.agendaSubscribe]: (input) =>
           infoItems.subscribeAgenda(input).pipe(Stream.mapError(toInfoItemsError)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>

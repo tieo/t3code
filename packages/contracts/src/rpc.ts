@@ -571,6 +571,7 @@ import {
   AgendaSubscribeInput,
   AgendaAnsweredInput,
   AgendaAnsweredPage,
+  AgendaAnswerDismissInput,
   AgendaCandidateScope,
   AgendaCandidateRead,
   AgendaCandidatePage,
@@ -822,6 +823,7 @@ export const WS_METHODS = {
   agendaAssistantReplay: "agenda.assistant.replay",
   agendaAssistantScan: "agenda.assistant.scan",
   agendaAnswered: "agenda.answered",
+  agendaAnswerDismiss: "agenda.answerDismiss",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -3003,6 +3005,12 @@ const WsAgendaAnsweredRpc = Rpc.make(WS_METHODS.agendaAnswered, {
   error: infoItemsError,
 });
 
+const WsAgendaAnswerDismissRpc = Rpc.make(WS_METHODS.agendaAnswerDismiss, {
+  payload: AgendaAnswerDismissInput,
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  error: infoItemsError,
+});
+
 const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
   payload: AgendaSubscribeInput,
   success: AgendaPage,
@@ -3229,6 +3237,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgendaAssistantReplayRpc,
   WsAgendaAssistantScanRpc,
   WsAgendaAnsweredRpc,
+  WsAgendaAnswerDismissRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
