@@ -25,7 +25,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { hydrateCachedProvider } from "../provider/providerStatusCache.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -39,13 +38,8 @@ import {
 } from "./Orchestrator.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
-import { tellUserRefusal } from "@t3tools/contracts";
 import { delegateLimitHold } from "./DelegatedLimitWait.ts";
 import { seatFailureCommands, seatMoveCommands } from "./UsageLimitRecoveryWorker.ts";
-
-const noInfoItems = Layer.mock(Notices.Notices)({
-  listLive: () => Effect.succeed({ items: [] } as never),
-});
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -74,7 +68,6 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
             streamDomainEvents: Stream.fromQueue(events),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ streamChanges: Stream.never }),
-          noInfoItems,
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: true,
@@ -1305,7 +1298,6 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
             }),
             streamChanges: Stream.never,
           }),
-          noInfoItems,
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: true,
@@ -1401,7 +1393,6 @@ it.effect("a thread already limited moves once the list or a seat's readings giv
             getProviders: Ref.get(readings),
             streamChanges: Stream.fromQueue(readingsChanged) as never,
           }),
-          noInfoItems,
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.map(
               Ref.get(chain),
@@ -1525,7 +1516,6 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
                 ]),
                 streamChanges: Stream.never,
               }),
-              noInfoItems,
               Layer.mock(ServerSettings.ServerSettingsService)({
                 getSettings: Effect.succeed({
                   autoResumeLimitedThreads: false,
@@ -1610,7 +1600,6 @@ it.effect(
               ]),
               streamChanges: Stream.never,
             }),
-            noInfoItems,
             Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: Effect.succeed({
                 autoResumeLimitedThreads: true,
@@ -1639,19 +1628,12 @@ const delegateSweep = (input: {
   readonly parentRunning?: boolean;
   readonly seatMoveContext?: ProjectionStore.ProjectionSeatMoveContext;
   /** Hold items already shown to the user. */
-  readonly liveHoldKeys?: ReadonlyArray<string>;
 }) =>
   Effect.gen(function* () {
     const armed: Array<{ readonly commandId: string; readonly autoResume: boolean | undefined }> =
       [];
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     const ended: Array<string> = [];
-    const told: Array<{
-      readonly key: string | undefined;
-      readonly kind: string;
-      readonly eta: string | undefined;
-    }> = [];
-    const endedKeys: Array<string> = [];
     const layer = UsageLimitRecoveryWorker.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1708,31 +1690,6 @@ const delegateSweep = (input: {
           Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
             getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
           } as never),
-          Layer.mock(Notices.Notices)({
-            listLive: () =>
-              Effect.succeed({
-                items: (input.liveHoldKeys ?? []).map((key) => ({ key, source: "t3" })),
-              } as never),
-            tell: (tellInput) =>
-              Effect.sync(() => {
-                // The real store refuses what this refuses.
-                const refusal = tellUserRefusal(
-                  tellInput.input,
-                  DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
-                );
-                if (refusal !== null) throw new Error(refusal);
-                told.push({
-                  key: tellInput.input.key,
-                  kind: tellInput.input.kind,
-                  eta: tellInput.knownEta,
-                });
-                return {} as never;
-              }),
-            endKey: (key) =>
-              Effect.sync(() => {
-                endedKeys.push(key);
-              }),
-          }),
           Layer.mock(ServerSettings.ServerSettingsService)({
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: input.autoResume,
@@ -1747,7 +1704,7 @@ const delegateSweep = (input: {
       ),
     );
     yield* Layer.build(layer).pipe(Effect.scoped);
-    return { armed, dispatched, ended, told, endedKeys };
+    return { armed, dispatched, ended };
   });
 
 const parentNotices = (dispatched: ReadonlyArray<OrchestrationV2ServerCommand>) =>
@@ -1975,7 +1932,7 @@ it.effect("a delegate that already sits on another seat continues without a move
   }),
 );
 
-it.effect("a delegate held for the user wakes its parent once and shows the user an item", () =>
+it.effect("a delegate held for the user wakes its parent once", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     // A delegate's thread id is long and percent-encoded, unlike what an item key may hold.
@@ -1986,7 +1943,7 @@ it.effect("a delegate held for the user wakes its parent once and shows the user
       ),
       delegate: true,
     };
-    const { dispatched, told } = yield* delegateSweep({
+    const { dispatched } = yield* delegateSweep({
       thread,
       autoResume: false,
       parentRunning: false,
@@ -1997,27 +1954,6 @@ it.effect("a delegate held for the user wakes its parent once and shows the user
     assert.lengthOf(notices, 1);
     assert(notices[0]?.type === "message.dispatch");
     assert.deepStrictEqual(notices[0].dispatchMode, { type: "queue_after_active" });
-    assert.deepStrictEqual(told, [
-      {
-        key: "delegate-limit:8fcfe-3Adelegate-task-3A2826a91b-7261-4cd2-8283-654e5dd08073",
-        kind: "act",
-        eta: thread.usageLimitResetAt ?? undefined,
-      },
-    ]);
-  }),
-);
-
-it.effect("a delegate's hold item leaves once the delegate no longer holds", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(nowMs);
-    const resumed = { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true };
-    const { told, endedKeys } = yield* delegateSweep({
-      thread: resumed,
-      autoResume: true,
-      liveHoldKeys: ["delegate-limit:thread:gone"],
-    });
-    assert.deepStrictEqual(told, []);
-    assert.deepStrictEqual(endedKeys, ["delegate-limit:thread:gone"]);
   }),
 );
 
@@ -2083,7 +2019,6 @@ describe("a seat move the orchestrator refused", () => {
               getProviders: Effect.succeed([seat(seatA, 100), seat(seatB, 10)]),
               streamChanges: Stream.never,
             }),
-            noInfoItems,
             Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: Effect.succeed({
                 autoResumeLimitedThreads: false,
@@ -2436,7 +2371,7 @@ describe("a thread whose seat cannot run it", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
       const sent: Array<string> = [];
-      const told: Array<string | undefined> = [];
+      const notices: Array<{ commandId: string; threadId: string; text: string }> = [];
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const layer = UsageLimitRecoveryWorker.layer.pipe(
         Layer.provide(
@@ -2453,6 +2388,17 @@ describe("a thread whose seat cannot run it", () => {
             Layer.mock(ThreadManagement.ThreadManagementService)({
               dispatch: (command) =>
                 Effect.sync(() => {
+                  if (
+                    command.type === "message.dispatch" &&
+                    command.commandId.startsWith("seat-failure-notice:")
+                  ) {
+                    notices.push({
+                      commandId: command.commandId,
+                      threadId: command.threadId,
+                      text: command.text,
+                    });
+                    return;
+                  }
                   sent.push(command.commandId);
                 }) as never,
             }),
@@ -2466,15 +2412,6 @@ describe("a thread whose seat cannot run it", () => {
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
             } as never),
-            Layer.mock(Notices.Notices)({
-              listLive: () => Effect.succeed({ items: [] } as never),
-              tell: (tellInput) =>
-                Effect.sync(() => {
-                  told.push(tellInput.input.key);
-                  return {} as never;
-                }),
-              endKey: () => Effect.void,
-            }),
             Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: Effect.succeed({
                 autoResumeLimitedThreads: false,
@@ -2500,27 +2437,31 @@ describe("a thread whose seat cannot run it", () => {
         yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
         yield* TestClock.adjust("10 seconds");
       }).pipe(Effect.provide(layer));
-      return { sent, told };
+      return { sent, notices };
     });
 
   it.effect("moves the thread and continues it once, not again on the next sweep", () =>
     Effect.gen(function* () {
-      const { sent, told } = yield* sweepSeatFailure({ providers: [seat(seatA), seat(seatB)] });
+      const { sent, notices } = yield* sweepSeatFailure({ providers: [seat(seatA), seat(seatB)] });
       assert.deepStrictEqual(sent, [
         "seat-failure:thread:limited:run:limited:seat-b:claude-opus",
         "seat-failure-resume:thread:limited:run:limited",
       ]);
-      assert.deepStrictEqual(told, []);
+      assert.deepStrictEqual(notices, []);
     }),
   );
 
   it.effect("tells the user once when every seat is dead, across sweeps", () =>
     Effect.gen(function* () {
-      const { sent, told } = yield* sweepSeatFailure({
+      const { sent, notices } = yield* sweepSeatFailure({
         providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
       });
       assert.deepStrictEqual(sent, []);
-      assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
+      assert.lengthOf(notices, 1);
+      assert.strictEqual(notices[0]?.commandId, "seat-failure-notice:thread:limited:run:limited");
+      assert.strictEqual(notices[0]?.threadId, "thread:limited");
+      assert.include(notices[0]?.text ?? "", 'Thread "Dealer" stopped');
+      assert.include(notices[0]?.text ?? "", "Fix or add a seat, then send it a message.");
     }),
   );
 });

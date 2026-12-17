@@ -111,6 +111,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,
+  // Creates a thread and binds the request to it.
+  [WS_METHODS.agendaStartRequestThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaRetryDecisionMock]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaAnswerText]: AuthOrchestrationReadScope,
   // A replay reads every thread's messages and spends model calls.
   [WS_METHODS.agendaAssistantReplay]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsMarkDone]: AuthOrchestrationOperateScope,

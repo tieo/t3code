@@ -22,7 +22,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
-import * as Notices from "../agenda/Notices.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1263,7 +1262,13 @@ it("requestSecret returns the unsaved note for a declined, cancelled or timed-ou
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* TestClock.adjust("2 seconds");
       const result = yield* Fiber.join(request);
-      return { result, recorded: dispatched.map((command) => command.secretStatus), steerWaits };
+      return {
+        result,
+        recorded: dispatched
+          .filter((command) => command.type === "secret_request.record")
+          .map((command) => command.secretStatus),
+        steerWaits,
+      };
     }).pipe(Effect.provide(Layer.merge(layer, TestClock.layer())));
   }).pipe(Effect.runPromise);
 
@@ -1296,7 +1301,6 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
     readonly secretStatus?: string;
   }> = [];
   let steered = false;
-  const lapsed: Array<string> = [];
   const projection = () => {
     const card = dispatched.find(
       (command) => command.type === "secret_request.record" && command.secretStatus === "pending",
@@ -1354,10 +1358,6 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
-        Layer.mock(Notices.Notices)({
-          recordLapsedSecret: (input) => Effect.sync(() => void lapsed.push(input.label)),
-          endLapsedSecrets: () => Effect.void,
-        }),
         NodeCrypto.layer,
       ),
     ),
@@ -1376,8 +1376,8 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
     const records = dispatched.filter((command) => command.type === "secret_request.record");
     expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
     expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
-    // The user steered the run, so they are right there: no sign-in item is left behind.
-    expect(lapsed).toEqual([]);
+    // The user steered the run, so they are right there: nothing is posted for later.
+    expect(dispatched.some((command) => command.type === "message.dispatch")).toBe(false);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 

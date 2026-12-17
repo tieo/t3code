@@ -23,11 +23,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -39,7 +36,6 @@ import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 import { limitRecoveryCommand, MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
-import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import {
   type DelegateLimitPlan,
   delegateLimitHold,
@@ -48,15 +44,22 @@ import {
   limitedWindowLabel,
 } from "./DelegatedLimitWait.ts";
 
-/** Info item key prefix of a delegate that holds on its usage limit until the user resumes it. */
-const DELEGATE_HOLD_INFO_KEY = "delegate-limit:";
-/** Info item key prefix of a thread that no live seat of its group and the chain can take. */
-const SEAT_FAILURE_INFO_KEY = "seat-failure:";
-const seatFailureInfoKey = (threadId: string) =>
-  `${SEAT_FAILURE_INFO_KEY}${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
-/** An info item key takes few characters and at most 80; a thread id ends in its unique part. */
-const holdInfoKey = (threadId: string) =>
-  `${DELEGATE_HOLD_INFO_KEY}${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
+/** The chat post that says no live seat can run a thread; one per failed run, so a replay is the same message. */
+const seatFailurePost = (
+  threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
+  runId: NonNullable<ProjectionStore.ProjectionLimitRecoveryCandidate["latestRunId"]>,
+  text: string,
+): OrchestrationV2Command => ({
+  type: "message.dispatch",
+  commandId: CommandId.make(`seat-failure-notice:${threadId}:${runId}`),
+  messageId: MessageId.make(`seat-failure-notice:${threadId}:${runId}`),
+  threadId,
+  text: `[T3 Code, not the user] ${text}`,
+  attachments: [],
+  dispatchMode: { type: "queue_after_active" },
+  createdBy: "agent",
+  creationSource: "server",
+});
 
 const seatReady = (provider: ServerProvider) =>
   provider.enabled &&
@@ -659,10 +662,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const infos = yield* Notices.Notices;
   const hubPools = yield* HubPoolReadings;
-  // The link in a hold item names this environment; without it the item is left out.
-  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -747,7 +747,6 @@ const makeSweep = Effect.gen(function* () {
       providers: ReadonlyArray<ServerProvider>,
       seatGroups: ReadonlyMap<string, string>,
       rule: LimitedThreadRule,
-      exhaustedKeys: Set<string>,
     ) {
       if (thread.latestRunId === null) return false;
       const context = yield* projections.getSeatMoveContext({
@@ -766,31 +765,26 @@ const makeSweep = Effect.gen(function* () {
       );
       if (plan === null) return false;
       if (plan.type !== "continue") {
-        const key = seatFailureInfoKey(thread.id);
-        exhaustedKeys.add(key);
         const runKey = `${thread.id}:${thread.latestRunId}`;
-        if (exhaustedRuns.has(runKey) || Option.isNone(environment)) return false;
+        if (exhaustedRuns.has(runKey)) return false;
         exhaustedRuns.add(runKey);
-        const live = (yield* infos.listLive()).items;
-        if (live.some((item) => item.key === key)) return false;
         const seat = providers.find((provider) => provider.instanceId === context.failedInstanceId);
         const record = yield* projections.getThreadRecords(thread.id, []);
-        yield* infos.tell({
-          threadId: thread.id,
-          source: "t3",
-          input: {
-            kind: "failure",
-            key,
-            text:
-              plan.type === "unknown-group"
-                ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
-                : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
-            url: hostedThreadLink({
-              environmentId: yield* environment.value.getEnvironmentId,
+        const post = seatFailurePost(
+          thread.id,
+          thread.latestRunId,
+          plan.type === "unknown-group"
+            ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
+            : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
+        );
+        yield* threads.dispatch(post).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.seat-failure-post-failed", {
               threadId: thread.id,
+              cause,
             }),
-          },
-        });
+          ),
+        );
         return false;
       }
       const refused = refusedPlans.get(thread.id);
@@ -961,61 +955,6 @@ const makeSweep = Effect.gen(function* () {
         ),
       ),
   );
-  /**
-   * Shows the user each delegate that holds until they resume it, on its parent's session with the
-   * reset time, and takes the item away once it no longer holds.
-   */
-  let holdItemsShown = true;
-  const syncHoldItems = Effect.fn("UsageLimitRecoveryWorker.syncHoldItems")(
-    function* (held: ReadonlyMap<string, ProjectionStore.ProjectionLimitRecoveryCandidate>) {
-      if (held.size === 0 && !holdItemsShown) return;
-      const live = (yield* infos.listLive()).items.filter(
-        (item) => item.source === "t3" && item.key?.startsWith(DELEGATE_HOLD_INFO_KEY) === true,
-      );
-      for (const [key, thread] of held) {
-        if (live.some((item) => item.key === key) || thread.usageLimitResetAt == null) continue;
-        const child = yield* projections.getThreadRecords(thread.id, []);
-        const parentThreadId = child.thread.lineage.parentThreadId;
-        if (parentThreadId === null || Option.isNone(environment)) continue;
-        yield* infos.tell({
-          threadId: parentThreadId,
-          source: "t3",
-          input: {
-            kind: "act",
-            key,
-            text: `Subagent "${child.thread.title}" hit its usage limit and waits for you: resume it after the reset by sending it a message.`,
-            url: hostedThreadLink({
-              environmentId: yield* environment.value.getEnvironmentId,
-              threadId: thread.id,
-            }),
-          },
-          knownEta: thread.usageLimitResetAt,
-        });
-      }
-      for (const item of live)
-        if (item.key !== undefined && !held.has(item.key)) yield* infos.endKey(item.key);
-      holdItemsShown = held.size > 0;
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("orchestration-v2.limit-recovery.hold-items-failed", { cause }),
-    ),
-  );
-  /** Takes an exhausted thread's item away once the thread is no longer stuck. */
-  let seatFailureItemsShown = true;
-  const syncSeatFailureItems = Effect.fn("UsageLimitRecoveryWorker.syncSeatFailureItems")(
-    function* (stuck: ReadonlySet<string>) {
-      if (stuck.size === 0 && !seatFailureItemsShown) return;
-      const live = (yield* infos.listLive()).items.filter(
-        (item) => item.source === "t3" && item.key?.startsWith(SEAT_FAILURE_INFO_KEY) === true,
-      );
-      for (const item of live)
-        if (item.key !== undefined && !stuck.has(item.key)) yield* infos.endKey(item.key);
-      seatFailureItemsShown = stuck.size > 0;
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("orchestration-v2.seat-failure-recovery.items-failed", { cause }),
-    ),
-  );
   // A delegate whose wait ended without a resume gets its task ended once per run, per process.
   const endedDelegateRuns = new Set<string>();
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
@@ -1087,7 +1026,6 @@ const makeSweep = Effect.gen(function* () {
     });
     let delegateRecheckAt = Infinity;
     // Delegates that wait on the user to resume them, by their info item key.
-    const heldForUser = new Map<string, ProjectionStore.ProjectionLimitRecoveryCandidate>();
     for (const thread of candidates) {
       const delegate = thread.delegate === true;
       if (readsSeats(thread)) {
@@ -1158,7 +1096,6 @@ const makeSweep = Effect.gen(function* () {
         }
         if (!preferences.autoResumeLimitedThreads) {
           yield* noticeParent(thread, yield* readNoticeProviders, { type: "hold" });
-          heldForUser.set(holdInfoKey(thread.id), thread);
         } else if (thread.limitRecovery?.runId === runId && thread.limitRecovery.autoResume)
           yield* noticeParent(thread, yield* readNoticeProviders, { type: "resume_at_reset" });
       }
@@ -1194,13 +1131,9 @@ const makeSweep = Effect.gen(function* () {
       );
     }
     // Threads on a seat that cannot run them move to the next live seat, chain-first as limits do.
-    const exhaustedKeys = new Set<string>();
     for (const thread of seatFailures) {
-      if (yield* recoverDeadSeat(thread, now, providers, seatGroups, rule, exhaustedKeys))
-        acted = true;
+      if (yield* recoverDeadSeat(thread, now, providers, seatGroups, rule)) acted = true;
     }
-    yield* syncSeatFailureItems(exhaustedKeys);
-    yield* syncHoldItems(heldForUser);
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
