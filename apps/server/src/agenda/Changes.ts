@@ -16,7 +16,7 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX IF NOT EXISTS agenda_jobs_thread ON agenda_jobs(thread_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS agenda_jobs_retention ON agenda_jobs(ended_at) WHERE ended_at IS NOT NULL`;
-  for (const table of ["open_items", "info_items", "info_answer_outbox", "agenda_jobs"]) {
+  for (const table of ["open_items", "info_items", "agenda_jobs"]) {
     for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
       const ref = operation === "DELETE" ? "OLD" : "NEW";
       yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}

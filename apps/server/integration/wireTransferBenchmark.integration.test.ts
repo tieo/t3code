@@ -1400,7 +1400,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           getDiffPreview: () => Effect.succeed(reviewDiffFixture),
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
-        // Real stores: the info items stream is measured below.
+        // Real stores.
         Notices.layerProvided.pipe(
           Layer.provideMerge(Requests.layer),
           Layer.provide(layerCoreServices),
@@ -2732,25 +2732,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       yield* wsVcs.close;
 
-      // The thread list's Zen badge holds the open-items and info-items streams open all day.
+      // The thread list's badge holds the open-items stream open all day.
       // Idle, they send nothing; the window runs from one received frame to the next, which
       // with no change is one round of the protocol's own ping, the traffic every open socket
       // pays whatever it subscribes to.
       const wsBadge = yield* openWs();
       const badgeOpen = yield* Queue.unbounded<unknown>();
-      const badgeInfo = yield* Queue.unbounded<unknown>();
       yield* wsBadge.client[WS_METHODS.openItemsSubscribe]({}).pipe(
         Stream.runForEach((event) => Queue.offer(badgeOpen, event)),
         Scope.provide(wsBadge.scope),
         Effect.forkIn(wsBadge.scope),
       );
-      yield* wsBadge.client[WS_METHODS.infoItemsSubscribe]({}).pipe(
-        Stream.runForEach((event) => Queue.offer(badgeInfo, event)),
-        Scope.provide(wsBadge.scope),
-        Effect.forkIn(wsBadge.scope),
-      );
       yield* Queue.take(badgeOpen);
-      yield* Queue.take(badgeInfo);
       yield* wsBadge.recorder.awaitFlushed;
       yield* wsBadge.recorder.awaitRxMessages(wsBadge.recorder.totals().rxMessages + 1);
       const beforeBadgeIdle = wsBadge.recorder.totals();
@@ -2762,17 +2755,16 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         wsBadge.recorder.totals(),
         beforeBadgeIdle,
       );
-      // Nothing changed, so neither stream sent anything: the window's bytes are the ping's.
+      // Nothing changed, so the stream sent nothing: the window's bytes are the ping's.
       assert.equal(yield* Queue.size(badgeOpen), 0);
-      assert.equal(yield* Queue.size(badgeInfo), 0);
       yield* Effect.logInfo(
-        `zen badge idle: ${Math.round((badgeIdleTotals.totalWireBytes * 60_000) / idleMs)} wire bytes per minute over ${idleMs} ms, all protocol ping, none from the streams (${mode})`,
+        `badge idle: ${Math.round((badgeIdleTotals.totalWireBytes * 60_000) / idleMs)} wire bytes per minute over ${idleMs} ms, all protocol ping, none from the streams (${mode})`,
       );
       scenarios.push(
         wsScenarioInput({
           bucket: "active-streaming-ws",
           id: "zen-badge-idle",
-          label: "WS open items + info items held idle, one ping round",
+          label: "WS open items held idle, one ping round",
           totals: badgeIdleTotals,
         }),
       );

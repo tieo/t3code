@@ -8,4 +8,6 @@ export default Effect.gen(function* () {
   yield* sql`DROP TABLE IF EXISTS info_turns`;
   yield* sql`DROP TABLE IF EXISTS info_felt_misses`;
   yield* sql`DROP TABLE IF EXISTS info_models`;
+  // So did the answers cards sent to their threads.
+  yield* sql`DROP TABLE IF EXISTS info_answer_outbox`;
 });

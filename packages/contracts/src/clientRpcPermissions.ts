@@ -106,8 +106,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Closing an item tells every session the user's request is settled.
   [WS_METHODS.openItemsClose]: AuthOrchestrationOperateScope,
   [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsMarkDelivered]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsMarkSeen]: AuthOrchestrationOperateScope,
   [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,
@@ -117,11 +115,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.agendaAnswerText]: AuthOrchestrationReadScope,
   // A replay reads every thread's messages and spends model calls.
   [WS_METHODS.agendaAssistantReplay]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsMarkDone]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsExplain]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsAnswer]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsNotAResult]: AuthOrchestrationOperateScope,
-  [WS_METHODS.infoItemsRetrySecret]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,

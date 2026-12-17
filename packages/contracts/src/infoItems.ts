@@ -184,38 +184,6 @@ export function applyInfoItemsEvent(
     turnEnds: event.turnEnds ?? base.turnEnds,
   };
 }
-export const InfoItemsSubscribeInput = Schema.Struct({});
-export type InfoItemsSubscribeInput = typeof InfoItemsSubscribeInput.Type;
-
-export const InfoItemsMarkInput = Schema.Struct({
-  itemIds: Schema.Array(InfoItemId).check(Schema.isMaxLength(200)),
-});
-export type InfoItemsMarkInput = typeof InfoItemsMarkInput.Type;
-
-/** A decision is answered by one of its `option`s or by the user's own `reply`, never both. */
-export const InfoItemsAnswerInput = Schema.Struct({
-  retryDelivery: Schema.optional(Schema.Literal(true)),
-  uploads: Schema.optional(
-    Schema.Struct({
-      threadId: ThreadId,
-      attachments: Schema.Array(ChatAttachment).check(
-        Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
-      ),
-    }),
-  ),
-  itemId: InfoItemId,
-  option: Schema.optional(Schema.String),
-  note: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
-  reply: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
-});
-export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
-
-export const InfoItemsItemInput = Schema.Struct({ itemId: InfoItemId });
-export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
-
-export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
-export type InfoItemsAck = typeof InfoItemsAck.Type;
-
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
 }) {}
