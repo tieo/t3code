@@ -37,6 +37,7 @@ const none: AgendaAssistantResult = {
   done: [],
   evidence: [],
   promises: [],
+  findings: [],
   outcome: null,
   ends: [],
   waits: [],
@@ -351,5 +352,20 @@ describe("Agenda assistant shadow", () => {
         yield* apply({ evidence: [{ itemId: "shadow:real", ...said("deferred") }] });
         assert.deepStrictEqual(yield* lineOf("shadow:real"), [{ status: "met" }]);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("holds a finding as an answer entry with no question, once per span", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const start = agentText.indexOf("The sidebar fix is on main");
+      const finding = { messageId: "msg-agent", start, end: start + 26 };
+      yield* apply({ findings: [finding] });
+      yield* apply({ findings: [finding] });
+      assert.deepStrictEqual(
+        yield* sql`SELECT kind, quote, question_message_id AS question, decision_state AS state
+          FROM agenda_assistant_shadow_entries`,
+        [{ kind: "answer", quote: "The sidebar fix is on main", question: null, state: "open" }],
+      );
+    }).pipe(Effect.provide(layer)),
   );
 });

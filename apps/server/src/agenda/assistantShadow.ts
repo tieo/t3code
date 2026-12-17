@@ -204,6 +204,14 @@ export const applyShadow = Effect.fnUntraced(function* (
         ${outcome.end},${cut(outcome.messageId, outcome.start, outcome.end)},${outcome.question.messageId},'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
+  // A finding is held like an answer, with no question it answers.
+  for (const finding of result.findings) {
+    yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
+        quote,question_message_id,decision_state,created_at)
+      VALUES(${shadowId(finding.messageId, finding.start)},'answer',${threadId},${finding.messageId},${finding.start},
+        ${finding.end},${cut(finding.messageId, finding.start, finding.end)},NULL,'open',${at})
+      ON CONFLICT(entry_id) DO NOTHING`;
+  }
   for (const end of result.ends) {
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='ended',ended_at=${at},end_reason=${end.why}
       WHERE entry_id=${end.entryId} AND decision_state='open'`;
