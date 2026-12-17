@@ -17,6 +17,8 @@
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
+      // scripts/check.ts and check:changed run its effect-tsgo binary through `vp exec`.
+      "ignoreDependencies": ["@effect/tsgo"],
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.

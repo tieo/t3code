@@ -45,6 +45,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { memoryGate } from "./lib/memory-gate.ts";
 import {
   dependentFiles,
   tsconfigAliases,
@@ -66,6 +67,8 @@ const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
 // Peak memory of a kind of step where this checkout has measured none yet, rounded up
 // from runs of small server and web changes.
 const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
+  // At least what a web change's whole packages need, until a workspace run is measured.
+  "check (workspace)": 15,
   "check (whole packages)": 7.5,
   check: 2,
   knip: 3.5,
@@ -81,6 +84,8 @@ const PEAK_HISTORY = 5;
 // The memory a run of these steps needs: a step that takes every slot runs alone, the
 // others up to one per slot side by side. Each kind counts at the highest of its recent
 // measured peaks, or its default before any.
+const PEAKS_FILE = "node_modules/.cache/check-changed/peaks.json";
+
 export const memoryNeed = (
   steps: ReadonlyArray<{ readonly memoryKind?: string | undefined; readonly weight?: number }>,
   peaks: Readonly<Record<string, ReadonlyArray<number>>>,
@@ -106,23 +111,44 @@ export const memoryNeed = (
   return Math.max(sideBySide, ...alone) + RUN_OVERHEAD_BYTES;
 };
 
-const onPath = Effect.fn("checkChanged.onPath")(function* (name: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const dirs = Option.getOrElse(yield* Config.option(Config.String("PATH")), () => "");
-  for (const dir of dirs.split(path.sep === "\\" ? ";" : ":")) {
-    if (dir && (yield* fs.exists(path.join(dir, name)).pipe(Effect.orElseSucceed(() => false)))) {
-      return true;
-    }
-  }
-  return false;
-});
-
 const PeakHistory = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Array(Schema.Number)),
 );
 const decodePeakHistory = Schema.decodeEffect(PeakHistory);
 const encodePeakHistory = Schema.encodeEffect(PeakHistory);
+
+// A missing or unreadable history means no measurements yet, so defaults apply.
+export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs.readFileString(path.join(root, PEAKS_FILE)).pipe(
+    Effect.flatMap(decodePeakHistory),
+    Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
+  );
+});
+
+// Adds measured peaks to each kind's recent history. Losing them only leaves the next run
+// on older figures or defaults, so a failed write is a warning.
+export const recordPeaks = Effect.fn("checkChanged.recordPeaks")(function* (
+  root: string,
+  peaks: Readonly<Record<string, ReadonlyArray<number>>>,
+  measured: ReadonlyArray<{ readonly kind: string; readonly bytes: number }>,
+) {
+  if (measured.length === 0) return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const next: Record<string, ReadonlyArray<number>> = { ...peaks };
+  for (const { kind, bytes } of measured) {
+    next[kind] = [...(next[kind] ?? []), bytes].slice(-PEAK_HISTORY);
+  }
+  const file = path.join(root, PEAKS_FILE);
+  yield* Effect.gen(function* () {
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}`;
+    yield* fs.writeFileString(temp, yield* encodePeakHistory(next));
+    yield* fs.rename(temp, file);
+  }).pipe(Effect.catch((error) => Console.warn(`  could not keep step peaks: ${String(error)}`)));
+});
 
 export interface ProcessEntry {
   readonly parent: number;
@@ -172,7 +198,7 @@ const readProcessTable = Effect.fn("checkChanged.readProcessTable")(function* ()
 // Samples the memory of each step's process tree and of the whole run, so the
 // summary can say how much memory a run of this change needs. Linux only: other
 // platforms report no figure rather than a guessed one.
-const makeMemoryMonitor = Effect.fn("checkChanged.makeMemoryMonitor")(function* (
+export const makeMemoryMonitor = Effect.fn("checkChanged.makeMemoryMonitor")(function* (
   platform: NodeJS.Platform,
 ) {
   const roots = new Map<number, number>();
@@ -1250,40 +1276,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       return result;
     }),
   });
-  const peaksPath = inRoot("node_modules/.cache/check-changed/peaks.json");
-  // A missing or unreadable history means no measurements yet, so defaults apply.
-  const peaks = yield* fs.readFileString(peaksPath).pipe(
-    Effect.flatMap(decodePeakHistory),
-    Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
-  );
+  const peaks = yield* readPeaks(root);
   const need = memoryNeed(steps, peaks, concurrency);
-  const availableOverride = yield* Config.option(
-    Config.Number("CHECK_CHANGED_AVAILABLE_MEMORY_GIB"),
-  );
-  // Linux reports what the process may still use, its cgroup's limit included. macOS counts
-  // its file cache as used, so it has no figure to hold a run against.
-  const available = Option.isSome(availableOverride)
-    ? availableOverride.value * GiB
-    : platform === "linux"
-      ? process.availableMemory()
-      : undefined;
-  if (available !== undefined && available < need) {
-    const needGiB = Math.ceil(need / GiB);
-    if (Option.isNone(input.ignoreMemory)) {
-      return yield* Effect.fail(
-        `check:changed: this run needs about ${needGiB} GiB and this host has ` +
-          `${formatGiB(available)} available. Run it on a host with room` +
-          ((yield* onPath("heavy-queue"))
-            ? ` (heavy-queue run --mem ${needGiB} -- vp run check:changed)`
-            : "") +
-          ", or pass --ignore-memory <reason>.",
-      );
-    }
-    yield* Console.log(
-      `check:changed: needs about ${needGiB} GiB, ${formatGiB(available)} available; ` +
-        `running anyway: ${input.ignoreMemory.value}`,
-    );
-  }
+  yield* memoryGate({
+    command: "vp run check:changed",
+    needBytes: need,
+    platform,
+    ignoreReason: input.ignoreMemory,
+  });
   const results = [
     ...preResults,
     ...(yield* runSteps(input.resume ? steps.map(withCheckpoint) : steps, {
@@ -1293,21 +1293,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     })),
   ];
 
-  const measured: Record<string, Array<number>> = {};
-  for (const result of results) {
-    if (!result.memoryKind || result.peakBytes === undefined) continue;
-    measured[result.memoryKind] = [...(peaks[result.memoryKind] ?? []), result.peakBytes].slice(
-      -PEAK_HISTORY,
-    );
-  }
-  if (Object.keys(measured).length > 0) {
-    yield* Effect.gen(function* () {
-      yield* fs.makeDirectory(path.dirname(peaksPath), { recursive: true });
-      const temp = `${peaksPath}.${process.pid}`;
-      yield* fs.writeFileString(temp, yield* encodePeakHistory({ ...peaks, ...measured }));
-      yield* fs.rename(temp, peaksPath);
-    }).pipe(Effect.catch((error) => Console.warn(`  could not keep step peaks: ${String(error)}`)));
-  }
+  yield* recordPeaks(
+    root,
+    peaks,
+    results.flatMap((result) =>
+      result.memoryKind && result.peakBytes !== undefined
+        ? [{ kind: result.memoryKind, bytes: result.peakBytes }]
+        : [],
+    ),
+  );
   const summary = ["check:changed summary"];
   const logDir = inRoot("node_modules/.cache/check-changed/logs");
   for (const result of results) {

@@ -179,6 +179,7 @@ function launcherFixture(files: Record<string, string> = {}) {
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
     "scripts/lib/import-graph.ts",
+    "scripts/lib/memory-gate.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -285,7 +286,7 @@ function launcherFixture(files: Record<string, string> = {}) {
             RECORDS: records,
             FAIL_STEP: failStep,
             // Fixture steps use no real memory; the gate has its own test.
-            CHECK_CHANGED_AVAILABLE_MEMORY_GIB: "1000",
+            T3_CHECK_AVAILABLE_MEMORY_GIB: "1000",
             ...extraEnv,
           },
         },
@@ -473,7 +474,8 @@ it("names changed cache categories", () => {
 it("refuses to start where the host has less memory than the run needs", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
-  const low = { CHECK_CHANGED_AVAILABLE_MEMORY_GIB: "0.5" };
+  // CI runners always run, so the gate is tried as on a developer host.
+  const low = { T3_CHECK_AVAILABLE_MEMORY_GIB: "0.5", CI: "" };
   const refused = project.run("", [], low);
   expect(refused.status).toBe(1);
   expect(refused.stderr).toMatch(
