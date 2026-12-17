@@ -23,7 +23,9 @@ const APK_PREFIX = "ANDROID_APK ";
 const WEB = "@t3tools/web";
 // Four Chromium workers peaked at 6.8 GiB in the release image.
 const BROWSER_MEM = "8";
-// The Android build: capped Gradle and Metro heaps plus the native compilers beside them.
+// Starting asks from recorded peaks on the build host: the archive peaked at 7.3 GiB, the Android build
+// at 10.4 GiB (both apps, two ABIs each). heavy-queue raises them once a step peaks higher.
+const ARCHIVE_MEM = "8";
 const ANDROID_MEM = "12";
 // check:changed's own measure of what a run needs, kept per profile on the build host. A
 // reservation below its peak lets heavy-queue admit it beside other jobs, and the OOM killer then
@@ -1414,7 +1416,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             workerHost,
             "--mem",
             archiveOnly
-              ? stringFlag(values, "mem", "5")
+              ? stringFlag(values, "mem", ARCHIVE_MEM)
               : kind === "browser"
                 ? BROWSER_MEM
                 : kind === "android"
@@ -1422,8 +1424,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
             String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
+            // One label per step, never per commit: heavy-queue learns a label's peak from its
+            // past runs and raises an ask below it, so each step's ask follows what it used.
             "--label",
-            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
+            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}`,
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
             ...(kind === "browser" ? ["--quiet"] : []),
