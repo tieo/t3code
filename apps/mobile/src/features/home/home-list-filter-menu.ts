@@ -11,7 +11,7 @@ import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly icon: (typeof ENVIRONMENT_MACHINE_SYMBOLS)[EnvironmentMachineKind];
+  readonly icon?: (typeof ENVIRONMENT_MACHINE_SYMBOLS)[EnvironmentMachineKind];
 }
 
 export function homeListFilterEnvironments(
@@ -67,7 +67,7 @@ export function buildHomeListFilterMenuItems(
         ...props.environments.map((environment) => ({
           id: `environment:${environment.environmentId}`,
           title: environment.label,
-          icon: environment.icon,
+          ...(environment.icon === undefined ? {} : { icon: environment.icon }),
           selected: props.shownEnvironmentIds.includes(environment.environmentId),
           onPress: () => props.onEnvironmentChange(environment.environmentId),
         })),

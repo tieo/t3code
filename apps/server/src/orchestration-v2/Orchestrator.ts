@@ -6508,50 +6508,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const isModelSelectionCommand =
       command.type === "thread.model-selection.set" || command.type === "provider.switch";
     let deferModelSelection = false;
-    const providerSwitchPlan = isModelSelectionCommand
-      ? yield* Effect.gen(function* () {
-          yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new OrchestratorProviderAdapterError({
-                  commandId: command.commandId,
-                  providerInstanceId: command.modelSelection.instanceId,
-                  cause,
-                }),
-            ),
-          );
-          const plan = yield* providerSwitchService
-            .plan({
-              projection: providerContext!,
-              targetModelSelection: command.modelSelection,
-            })
-            .pipe(mapDispatchError(command));
-          if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
-            const projection = yield* loadProjectionForCommand(command, ["runs"], {
-              turnItemTypes: [],
-            });
-            const latest = latestStartedRun(projection.runs);
-            if (
-              projection.runs.some(isActiveRun) ||
-              (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
-            ) {
-              deferModelSelection = true;
-            }
-          }
-          // A planned switch for an idle thread never waits as a pending selection for later turns.
-          if (
-            deferModelSelection &&
-            command.type === "provider.switch" &&
-            command.expectedModelSelection !== undefined
-          ) {
-            return yield* new OrchestratorDispatchError({
+    const planProviderSwitch = Effect.fnUntraced(function* (
+      modelSelection: Extract<
+        typeof command,
+        { type: "thread.model-selection.set" | "provider.switch" }
+      >["modelSelection"],
+    ) {
+      yield* providerAdapters.get(modelSelection.instanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              commandType: command.type,
-              cause: `Thread ${command.threadId} started a run since this switch was planned.`,
-            });
-          }
-          return plan;
+              providerInstanceId: modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      );
+      const plan = yield* providerSwitchService
+        .plan({
+          projection: providerContext!,
+          targetModelSelection: modelSelection,
         })
+        .pipe(mapDispatchError(command));
+      if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
+        const projection = yield* loadProjectionForCommand(command, ["runs"], {
+          turnItemTypes: [],
+        });
+        const latest = latestStartedRun(projection.runs);
+        if (
+          projection.runs.some(isActiveRun) ||
+          (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+        ) {
+          deferModelSelection = true;
+        }
+      }
+      // A planned switch for an idle thread never waits as a pending selection for later turns.
+      if (
+        deferModelSelection &&
+        command.type === "provider.switch" &&
+        command.expectedModelSelection !== undefined
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} started a run since this switch was planned.`,
+        });
+      }
+      return plan;
+    });
+    const providerSwitchPlan = isModelSelectionCommand
+      ? yield* planProviderSwitch(command.modelSelection)
       : null;
 
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
@@ -10277,7 +10283,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const failedRunToQueueBehind = yield* Effect.gen(function* () {
+    const findFailedRunToQueueBehind = Effect.fnUntraced(function* () {
       if (
         activeRun !== undefined ||
         worktreeMissingRun !== undefined ||
@@ -10339,6 +10345,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? { run: latestRun, resetAt: failure.resetAt, reason: "usageLimit" as const }
         : undefined;
     });
+    const failedRunToQueueBehind = yield* findFailedRunToQueueBehind();
     const limitedRunToQueueBehind =
       failedRunToQueueBehind?.reason === "usageLimit" ? failedRunToQueueBehind : undefined;
     const queueBehindRun =
@@ -12800,6 +12807,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // the original task.
     const continuedRunId =
       command.usageLimitContinuationOfRunId ?? command.manualContinuationOfRunId;
+    const readNotifiedFollowupId = Effect.fnUntraced(function* () {
+      const records = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .pipe(mapDispatchError(command));
+      const workRunIds = new Set(
+        records.providerThreads.flatMap((thread) =>
+          (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+            task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
+          ),
+        ),
+      );
+      const followups = records.runs
+        .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
+        .toSorted((a, b) => b.ordinal - a.ordinal);
+      return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])?.delegatedTaskId;
+    });
     const latestFollowupId =
       continuedRunId !== undefined
         ? (yield* projectionStore
@@ -12807,25 +12830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(mapDispatchError(command))).runs[0]?.delegatedTaskId
         : command.notification === undefined
           ? undefined
-          : yield* Effect.gen(function* () {
-              const records = yield* projectionStore
-                .getThreadRecords(command.threadId, ["runs", "providerThreads"])
-                .pipe(mapDispatchError(command));
-              const workRunIds = new Set(
-                records.providerThreads.flatMap((thread) =>
-                  (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                    task.runId !== undefined && backgroundWorkHoldsCompletion([task])
-                      ? [task.runId]
-                      : [],
-                  ),
-                ),
-              );
-              const followups = records.runs
-                .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
-                .toSorted((a, b) => b.ordinal - a.ordinal);
-              return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-                ?.delegatedTaskId;
-            });
+          : yield* readNotifiedFollowupId();
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.

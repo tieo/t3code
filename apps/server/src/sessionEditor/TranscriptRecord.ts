@@ -309,10 +309,11 @@ const make = Effect.gen(function* () {
       .message({ threadId: state.thread.id, ordinal: state.messages.length })
       .pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new SessionEditorError({
               reason: "failed",
               detail: "Could not allocate a message ID.",
+              cause,
             }),
         ),
       );

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - A terminal is a property of the raw file descriptor.
 import * as NodeTty from "node:tty";
 
 import {

@@ -238,7 +238,6 @@ const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
 const layerSessionEditor = SessionEditor.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      ProjectionStore.layer,
       layerSessionEditorRecord,
       ThreadCommandExecutor.layer,
       layerProviderSessionManagerProvided,
@@ -283,7 +282,6 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       ProviderSessionRuntime.layer,
       ThreadCommandExecutor.layer,
       layerProjectionMaintenanceProvided,
-      ProjectionStore.layer,
     ),
   ),
 );
@@ -295,7 +293,6 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
-      ProjectionStore.layer,
     ),
   ),
 );
@@ -467,7 +464,6 @@ export const layerProduction = Layer.mergeAll(
   NetworkRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         InfoItems.layerProvided,
@@ -479,7 +475,6 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         InfoItems.layerProvided,
@@ -493,9 +488,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerSessionEditor, layerOrchestratorProvided)),
   ),
   AgentSessionImporter.layerSessionThreadRepair.pipe(
-    Layer.provide(
-      Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
-    ),
+    Layer.provide(Layer.merge(layerOrchestratorProvided, OpenItems.layer)),
   ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(

@@ -3326,7 +3326,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!thread) return;
         const threadProjectGroup = projectGroupsRef.current.find((group) =>
           group.memberProjectRefs.some(
-            (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+            (ref) =>
+              ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
           ),
         );
         const threadWorkspacePath =
@@ -4041,7 +4042,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         thread={thread}
                         variant={rowVariant}
-                        showsModelName={outline?.differences.model}
                         lastInGroup={
                           outline?.collapsed === true || outline?.members.at(-1) === thread
                         }
@@ -4054,7 +4054,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : null
                         }
                         activeGroup={outline?.active}
-                        layout={outline?.differences.layout ?? rowLayout}
+                        layout={rowLayout}
                         navigationParent={
                           outline?.id ??
                           folderRow ??

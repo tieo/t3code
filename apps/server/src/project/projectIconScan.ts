@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids an lstat per child
+// oxlint-disable effecttsgo/node-builtin-import -- readdir with file types avoids an lstat per child
 import * as NodeFSP from "node:fs/promises";
 
 import { isProjectFaviconPath } from "@t3tools/shared/projectFavicon";

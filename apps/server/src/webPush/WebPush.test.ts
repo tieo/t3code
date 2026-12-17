@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test plays the browser, decrypting with raw ECDH and AES-GCM.
+// oxlint-disable effecttsgo/node-builtin-import -- The test plays the browser, decrypting with raw ECDH and AES-GCM.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";

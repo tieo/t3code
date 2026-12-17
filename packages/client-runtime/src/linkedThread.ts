@@ -282,7 +282,7 @@ export function waitForPresent<T>(
       stop();
       resolve(value);
     };
-    // @effect-diagnostics-next-line globalTimers:off - Called from event handlers, outside an Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Called from event handlers, outside an Effect runtime.
     const timer = setTimeout(() => finish(read()), waitMs);
     stop = subscribe(() => {
       const value = read();

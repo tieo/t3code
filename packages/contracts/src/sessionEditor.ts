@@ -121,6 +121,7 @@ export class SessionEditorError extends Schema.TaggedError<SessionEditorError>()
   {
     reason: SessionEditorErrorReason,
     detail: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {

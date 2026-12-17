@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalConsole:off - Mobile preference subscriptions run outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-console -- Mobile preference subscriptions run outside an Effect runtime.
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
   isValidPersonalValue,

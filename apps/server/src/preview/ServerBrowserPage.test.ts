@@ -16,7 +16,7 @@ import {
   vi,
 } from "vite-plus/test";
 
-// @effect-diagnostics-next-line nodeBuiltinImport:off - A real HTTP parser enforces the header limit.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real HTTP parser enforces the header limit.
 import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 

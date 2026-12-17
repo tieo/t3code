@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The temporary file, rename and per-path lock run inside the Promise-based stream rewrite.
+// oxlint-disable effecttsgo/node-builtin-import -- The temporary file, rename and per-path lock run inside the Promise-based stream rewrite.
 import * as NodeFSP from "node:fs/promises";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -10,7 +10,7 @@ export type RefusalReason =
   | "conflict"
   | "running";
 
-// @effect-diagnostics-next-line extendsNativeError:off - Thrown and caught by instanceof inside the Promise-based stream rewrite, never in an Effect failure channel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Thrown and caught by instanceof inside the Promise-based stream rewrite, never in an Effect failure channel.
 export class TranscriptEditRefusal extends Error {
   readonly reason: RefusalReason;
   readonly entry: string | null;

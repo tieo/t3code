@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- the default clock formatter reads the local time zone.
+// oxlint-disable effecttsgo/global-date -- the default clock formatter reads the local time zone.
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";

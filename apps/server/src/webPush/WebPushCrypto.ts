@@ -1,6 +1,6 @@
 // Web Push message encryption (RFC 8291, aes128gcm per RFC 8188) and VAPID (RFC 8292) with
 // node:crypto only, so the server pushes straight to a browser's push service.
-// @effect-diagnostics nodeBuiltinImport:off -- Web Push needs raw ECDH, HKDF and AES-GCM.
+// oxlint-disable effecttsgo/node-builtin-import -- Web Push needs raw ECDH, HKDF and AES-GCM.
 import * as NodeCrypto from "node:crypto";
 
 const P256_PRIVATE_KEY_BYTES = 32;
