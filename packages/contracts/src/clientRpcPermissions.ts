@@ -163,6 +163,26 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.sessionEditorMemoryList ||
+    (method === WS_METHODS.sessionEditorReadEntry &&
+      typeof input === "object" &&
+      input !== null &&
+      "reviewFile" in input)
+  )
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  if (
+    method === WS_METHODS.sessionEditorApply &&
+    typeof input === "object" &&
+    input !== null &&
+    "restoreFiles" in input
+  )
+    return [
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ];
   if (method === WS_METHODS.agendaCandidateDecide)
     return [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Snapshot writes share the provider file transaction.
 import {
+  isOrchestrationV2WorkActive,
   messageFromHistoryTurnItem,
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemJson,
@@ -7,6 +8,7 @@ import {
   type SessionEditorRow,
   type SessionEditorCopy,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -20,6 +22,7 @@ import { quoteSlashCommands } from "../orchestration-v2/ContextHandoffDelivery.t
 import { turnItemsSinceContextBoundary } from "../orchestration-v2/contextBoundary.ts";
 import { forEachLine } from "./transcriptEdit.ts";
 import {
+  activityField,
   pendingEditIds,
   type TranscriptRecordPlan,
   type TranscriptSnapshot,
@@ -89,52 +92,99 @@ export type EditorProjection = Pick<
   "thread" | "runs" | "turnItems" | "messages" | "providerThreads"
 >;
 export function timelineOf(state: EditorProjection) {
+  const providers = new Map(state.providerThreads?.map((thread) => [thread.id, thread.driver]));
   const messages = new Map(state.messages.map((message) => [message.id, message]));
   const rows: SessionEditorRow[] = [];
   const texts = new Map<string, string>();
-  const runOrder = new Map(
+  const runs = new Set(
     state.runs
       .filter((run) => run.status !== "rolled_back" && run.status !== "queued")
-      .map((run) => [run.id, run.ordinal]),
+      .map((run) => run.id),
   );
-  const items = state.turnItems
-    .filter((item) => item.runId == null || runOrder.has(item.runId))
-    .toSorted(
-      (a, b) =>
-        (a.runId ? (runOrder.get(a.runId) ?? 0) : 0) -
-          (b.runId ? (runOrder.get(b.runId) ?? 0) : 0) || a.ordinal - b.ordinal,
-    );
-  for (const item of items) {
+  // The projection's ordinal also orders runless activity between turns.
+  for (const item of state.turnItems) {
+    if (item.runId != null && !runs.has(item.runId)) continue;
     const message =
       item.type === "user_message" || item.type === "assistant_message"
         ? (messages.get(item.messageId) ?? messageFromHistoryTurnItem(item))
         : undefined;
-    if (item.status === "pending" || item.status === "running" || message?.streaming) continue;
-    const value =
-      message && message.role !== "system"
-        ? { kind: message.role, text: message.text, editable: true }
-        : item.type === "compaction"
-          ? { kind: "compaction" as const, text: item.summary ?? "", editable: true }
-          : item.type === "error"
-            ? { kind: "tool_result" as const, text: item.failure.message, editable: false }
-            : item.type === "command_execution"
-              ? { kind: "tool_call" as const, text: item.input, editable: false }
-              : item.type === "file_change"
-                ? { kind: "tool_call" as const, text: item.fileName, editable: false }
-                : item.type === "reasoning"
-                  ? { kind: "reasoning" as const, text: item.text, editable: false }
-                  : null;
-    if (!value) continue;
+    if (
+      isOrchestrationV2WorkActive(item.status) ||
+      message?.streaming ||
+      message?.role === "system"
+    )
+      continue;
+    const field = message ? undefined : activityField(item);
+    const value = message
+      ? { kind: message.role, text: message.text, editable: true }
+      : field
+        ? {
+            kind: item.type === "compaction" ? ("compaction" as const) : ("tool_call" as const),
+            text: field.text,
+            editable: true,
+          }
+        : item.type === "error"
+          ? { kind: "tool_result" as const, text: item.failure.message, editable: false }
+          : item.type === "file_change"
+            ? { kind: "tool_call" as const, text: item.fileName, editable: false }
+            : item.type === "reasoning"
+              ? { kind: "reasoning" as const, text: item.text, editable: false }
+              : {
+                  kind: "tool_call" as const,
+                  text:
+                    item.title ||
+                    (item.type === "dynamic_tool" && item.toolName) ||
+                    item.type.replaceAll("_", " "),
+                  editable: false,
+                };
     texts.set(item.id, value.text);
     rows.push({
       uuid: item.id,
       itemId: item.id,
+      itemOrdinal: item.ordinal,
+      ...(message?.senderThreadId || message?.linkedSender
+        ? {
+            delivery: {
+              direction: "received" as const,
+              at: DateTime.formatIso(message.createdAt),
+              ...(message.linkedSender?.title ? { title: message.linkedSender.title } : {}),
+            },
+          }
+        : field?.sent && item.status === "completed"
+          ? {
+              delivery: {
+                direction: "sent" as const,
+                at: DateTime.formatIso(item.completedAt ?? item.updatedAt),
+              },
+            }
+          : {}),
+
+      ...(item.type === "file_change" && item.status === "completed" && !item.toolNonExecutionKind
+        ? {
+            writes: {
+              at: DateTime.formatIso(item.completedAt ?? item.updatedAt),
+              provider: item.providerThreadId
+                ? (providers.get(item.providerThreadId) ?? null)
+                : null,
+              paths: item.changes?.length
+                ? item.changes.map((change) => change.path)
+                : [item.fileName],
+            },
+          }
+        : {}),
       ...(message ? { messageId: message.id } : {}),
       kind: value.kind,
       ...(value.text.length > 1500 ? { fingerprint: digest(value.text) } : {}),
       text: value.text.slice(0, 1500),
       textTruncated: value.text.length > 1500,
-      toolName: item.type === "error" ? "Error" : null,
+      toolName:
+        item.type === "error"
+          ? "Error"
+          : item.type === "dynamic_tool"
+            ? item.toolName
+            : field
+              ? item.type.replaceAll("_", " ")
+              : null,
       pairUuid: null,
       editable: value.editable,
       portable: true,
@@ -185,6 +235,18 @@ export function bindTimeline(
   const rows: SessionEditorRow[] = [];
   let cursor = 0;
   const index = new Map(timeline.rows.map((row, i) => [row.uuid, i]));
+  // Provider files can replay older messages. A backwards match would move a
+  // conversation item across the rewind boundary or onto a different page.
+  let previous = -1;
+  for (const entry of native) {
+    const row = byNative.get(entry.uuid);
+    if (!row) continue;
+    const position = index.get(row.uuid)!;
+    if (position <= previous) {
+      byNative.delete(entry.uuid);
+      matched.delete(row.uuid);
+    } else previous = position;
+  }
   for (const entry of native) {
     const row = byNative.get(entry.uuid);
     if (row) {
@@ -197,7 +259,13 @@ export function bindTimeline(
     }
     rows.push(
       row
-        ? { ...entry, itemId: row.uuid, ...(row.messageId ? { messageId: row.messageId } : {}) }
+        ? {
+            ...entry,
+            itemId: row.uuid,
+            itemOrdinal: row.itemOrdinal,
+            ...(row.delivery ? { delivery: row.delivery } : {}),
+            ...(row.messageId ? { messageId: row.messageId } : {}),
+          }
         : entry,
     );
   }

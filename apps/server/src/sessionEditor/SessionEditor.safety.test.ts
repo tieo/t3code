@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -17,7 +18,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { codexRollout } from "./fixtures/codexRollout.ts";
 import * as SessionEditor from "./SessionEditor.ts";
-import { SessionEditorRecord } from "./TranscriptRecord.ts";
+import { SessionEditorRecord, planTranscriptRecord } from "./TranscriptRecord.ts";
 import { registerLiveWorkProbe } from "./transcriptEditedSignal.ts";
 import { readSnapshot, writeSnapshot } from "./TimelineHistory.ts";
 import { revisionOf } from "./transcriptEdit.ts";
@@ -55,14 +56,36 @@ const editorLayer = (
   withoutFile = false,
   timeline = { sequence: 1, text: "hello" },
 ) => {
+  const at = DateTime.makeUnsafe("2026-12-10T10:00:00Z");
+  const source = {
+    threadId,
+    runId: null,
+    nodeId: null,
+    createdBy: "user",
+    creationSource: "server",
+    attachments: [],
+    updatedAt: at,
+  };
   const state = {
     runs: [],
-    thread: { activeProviderThreadId: "pt1" },
-    messages: withoutFile ? [{ id: "m1", role: "user", text: "hello" }] : [],
+    thread: { id: threadId, activeProviderThreadId: "pt1" },
+    messages: withoutFile
+      ? [{ ...source, id: "m1", role: "user", text: "hello", createdAt: at, streaming: false }]
+      : [],
     turnItems: withoutFile
       ? [
           {
+            ...source,
             id: "item1",
+            inputIntent: "turn_start",
+            status: "completed",
+            title: null,
+            providerThreadId: "pt1",
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            startedAt: at,
+            completedAt: at,
             type: "user_message",
             threadId,
             messageId: "m1",
@@ -85,6 +108,7 @@ const editorLayer = (
     getThreadRecords: () =>
       Effect.succeed({
         ...state,
+        turnItems: state.turnItems.map((entry) => ({ ...entry, text: timeline.text })),
         messages: state.messages.map((message) => ({ ...message, text: timeline.text })),
       }),
     getTurnItem: ({ itemId }: { itemId: string }) =>
@@ -110,9 +134,25 @@ const editorLayer = (
         Layer.succeed(
           SessionEditorRecord,
           SessionEditorRecord.of({
-            prepare: () => Effect.succeed({} as never),
+            prepare: (projection, operations, originals) =>
+              Effect.succeed(
+                planTranscriptRecord({
+                  messages: projection.messages,
+                  items: projection.turnItems,
+                  operations,
+                  originals,
+                  now: "2026-12-10T10:10:00.000Z",
+                  newMessageId: () => {
+                    throw new Error("Unexpected insert");
+                  },
+                }),
+              ),
             record: (input) =>
               Effect.sync(() => {
+                if (withoutFile && input.plan.messages[0]) {
+                  timeline.text = input.plan.messages[0].text;
+                  timeline.sequence++;
+                }
                 recorded.push(input);
                 return {} as never;
               }),
@@ -199,15 +239,35 @@ it.effect("a Claude apply is refused while the agent has background work", () =>
 );
 
 it.effect.each(BUILT_IN_DRIVERS.map((driver) => driver.driverKind))(
-  "%s without a local file opens the thread through the portable editor",
+  "%s without a local file can apply, reopen and restore through the portable editor",
   (driver) =>
     Effect.gen(function* () {
-      const editor = yield* SessionEditor.SessionEditor;
-      const page = yield* editor.read({ threadId });
-      expect(page.rows[0]?.uuid).toBe("item1");
-      expect((yield* editor.status(threadId)).route).toBe("fallback");
-      expect((yield* editor.readEntry({ threadId, uuid: "item1" })).text).toBe("hello");
-    }).pipe(Effect.provide(editorLayer(NodeOS.tmpdir(), [], false, driver, true))),
+      const home = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-portable-")),
+      );
+      yield* Effect.gen(function* () {
+        const editor = yield* SessionEditor.SessionEditor;
+        const page = yield* editor.read({ threadId });
+        expect(page.rows[0]?.uuid).toBe("item1");
+        expect((yield* editor.status(threadId)).route).toBe("fallback");
+        expect((yield* editor.readEntry({ threadId, uuid: "item1" })).text).toBe("hello");
+        const result = yield* editor.apply({
+          threadId,
+          revision: page.revision,
+          operations: [
+            { _tag: "edit", uuid: "item1", text: "changed", expected: page.rows[0]!.fingerprint! },
+          ],
+        });
+        const updated = yield* editor.read({ threadId });
+        expect(updated.rows[0]?.text).toBe("changed");
+        expect(updated.copies[0]?.id).toBe(result.copy.id);
+        yield* editor.putBack({ threadId, revision: updated.revision, copyId: result.copy.id });
+        expect((yield* editor.read({ threadId })).rows[0]?.text).toBe("hello");
+      }).pipe(
+        Effect.provide(editorLayer(home, [], false, driver, true)),
+        Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
+      );
+    }),
 );
 
 it.effect("a new projection sequence invalidates an unchanged providerless preview", () => {

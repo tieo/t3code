@@ -7,6 +7,8 @@ import {
   type SessionEditorRow,
   type SessionEditorReadResult,
   type MemoryFileEntry,
+  type MemoryListInput,
+  type SessionFileChange,
   type MemoryFileText,
   type ThreadMessageEntry,
 } from "@t3tools/contracts";
@@ -82,6 +84,8 @@ export function createSessionEditorCommands<R, E>(
 import { scopedThreadKey } from "../environment/scoped.ts";
 import {
   editorReducer,
+  oldestFirst,
+  uuidsAfter,
   NO_EDITOR_CHANGES,
   type EditorChanges,
   type EditorAction,
@@ -117,7 +121,9 @@ interface NativeEditor {
   readonly error: string | null;
   readonly running: boolean;
   readonly pending: string | null;
-  readonly panel: "history" | "changes" | "messages" | "memory" | null;
+  readonly panel: "history" | "changes" | "messages" | "memory" | "activity" | null;
+  readonly writes?: readonly SessionFileChange[];
+  readonly beforeWrite?: MemoryListInput["before"] | null;
   readonly memories: readonly MemoryFileEntry[];
   readonly scopes?: readonly ("project" | "global")[];
   readonly newFile?: { scope: "project" | "global"; name: string; editing: boolean } | null;
@@ -334,6 +340,7 @@ export function createNativeSessionEditor<R, E>(
         ...(current?.page && changeCount(current.changes.current) ? { page: current.page } : {}),
       };
       registry.set(atom, initial);
+      const newer: SessionEditorRow[] = [];
       const load = (before?: number, revision?: string) =>
         run(
           (signal) =>
@@ -366,11 +373,15 @@ export function createNativeSessionEditor<R, E>(
             }
             const row = page.rows.find((candidate) => candidate.messageId === messageId);
             if (!row && page.nextBefore !== null) {
+              newer.push(...page.rows);
               void load(page.nextBefore, page.revision);
               return;
             }
             if (!row) return error(m(msg("No results")));
-            update({ page, targets: new Map(initial.targets).set(row.uuid, row) });
+            update({
+              page: newer.length ? { ...page, rows: [...newer, ...page.rows] } : page,
+              targets: new Map(initial.targets).set(row.uuid, row),
+            });
             void status(row);
           },
           true,
@@ -470,6 +481,38 @@ export function createNativeSessionEditor<R, E>(
         },
       );
     };
+    const rewind = () => {
+      const current = read();
+      if (!current?.row || !current.page || current.busy || current.field || current.pending)
+        return;
+      const targets = new Map(current.targets);
+      const anchor = current.row.uuid;
+      const uuids = uuidsAfter(oldestFirst(current.page.rows), anchor);
+      const going = new Set(uuids);
+      for (const row of current.page.rows) if (going.has(row.uuid)) targets.set(row.uuid, row);
+      update({ targets });
+      change({ type: "rewind", anchor, uuids });
+    };
+    const moreWrites = () => {
+      const current = read();
+      const before = current?.beforeWrite;
+      if (!current || !before) return;
+      return run(
+        (signal) =>
+          runAtomCommand(
+            registry,
+            commands.memoryList,
+            { environmentId, input: { threadId, before } },
+            { signal },
+          ),
+        (result) =>
+          update({
+            writes: [...(current.writes ?? []), ...(result.writes ?? [])],
+            beforeWrite: result.before ?? null,
+          }),
+        true,
+      );
+    };
     const listMemory = () =>
       run(
         (signal) => runAtomCommand(registry, commands.memoryList, target, { signal }),
@@ -485,6 +528,8 @@ export function createNativeSessionEditor<R, E>(
                   )
                 : [],
             unknownMemory: result._tag === "unknown",
+            writes: result.writes ?? [],
+            beforeWrite: result.before ?? null,
             memories: result._tag === "known" ? result.groups.flatMap((group) => group.files) : [],
           }),
         true,
@@ -611,6 +656,8 @@ export function createNativeSessionEditor<R, E>(
       status,
       close,
       listMemory,
+      moreWrites,
+      rewind,
       readMemory,
       createMemory,
       saveMemory,
@@ -746,10 +793,40 @@ export function sessionEditorControls(
   } else if (panel) {
     add(
       m(msg("Back")),
-      () => editor.update({ panel: null, confirm: null, pageOffset: 0 }),
+      () =>
+        editor.update({
+          panel: panel === "activity" ? "memory" : null,
+          confirm: null,
+          pageOffset: 0,
+        }),
       "secondary",
     );
-    if (panel === "memory") {
+    if (panel === "activity") {
+      for (const write of state.writes ?? []) {
+        const label = [
+          DateTime.toDateUtc(DateTime.makeUnsafe(write.at)).toLocaleString(),
+          write.provider,
+          write.path,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const id = write.fileId;
+        add(
+          label,
+          () =>
+            id && state.memories.some((file) => file.id === id)
+              ? editor.readMemory(id)
+              : editor.update({ confirm: state.confirm === label ? null : label }),
+          "text",
+          "write:" + write.itemId + ":" + write.index,
+        );
+        if (state.confirm === label) lines.push(label);
+      }
+      if (state.beforeWrite) add(m(msg("Load more")), editor.moreWrites);
+    } else if (panel === "memory") {
+      if (state.writes?.length)
+        add(m(msg("Activity")), () => editor.update({ panel: "activity", pageOffset: 0 }));
+
       if (writable)
         for (const scope of state.scopes ?? [])
           add(
@@ -882,6 +959,8 @@ export function sessionEditorControls(
         editor.update({
           field: { uuid: row.uuid, role, insert: true, text: "", original: "" },
         });
+      if (page && (page.rows[0]?.uuid !== row.uuid || changes.current.inserts.length))
+        more("rewind", m(msg("Go back to here")), editor.rewind, "danger");
       more("insert-user", m(msg("Insert user message")), () => insert("user"));
       more("insert-agent", m(msg("Insert reply")), () => insert("assistant"));
       if (!changes.current.inserts.some((insert) => insert.afterUuid === row.uuid))

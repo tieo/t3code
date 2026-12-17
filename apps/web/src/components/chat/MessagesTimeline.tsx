@@ -144,7 +144,7 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
-import { SessionMessage } from "../sessionEditor/SessionEditorView";
+import { SessionTimelineRow } from "../sessionEditor/SessionEditorView";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -2020,51 +2020,51 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {isWorkLogRow ? (
-        <WorkLogBlock
-          continues={row.continuesWorkLog}
-          layout={
-            isExpandedToolGroup
-              ? "group-content"
-              : isExpandedToolGroupHeader
-                ? "group-header"
-                : "standalone"
-          }
-        >
-          {row.kind === "work" ? (
-            <WorkGroupSection
-              anchorKey={row.id}
-              groupedEntries={row.groupedEntries}
-              isExpandedToolGroup={row.isExpandedToolGroup}
-              displayLabel={row.displayLabel}
-            />
-          ) : null}
-          {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
-          {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
-          {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
-        </WorkLogBlock>
-      ) : null}
-      {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
-      {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
-      {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
-      {row.kind === "message" ? (
-        <SessionMessage messageId={row.message.id}>
-          {row.message.role === "user" ? (
+      <SessionTimelineRow row={row}>
+        {isWorkLogRow ? (
+          <WorkLogBlock
+            continues={row.continuesWorkLog}
+            layout={
+              isExpandedToolGroup
+                ? "group-content"
+                : isExpandedToolGroupHeader
+                  ? "group-header"
+                  : "standalone"
+            }
+          >
+            {row.kind === "work" ? (
+              <WorkGroupSection
+                anchorKey={row.id}
+                groupedEntries={row.groupedEntries}
+                isExpandedToolGroup={row.isExpandedToolGroup}
+                displayLabel={row.displayLabel}
+              />
+            ) : null}
+            {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
+            {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
+            {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
+          </WorkLogBlock>
+        ) : null}
+        {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
+        {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
+        {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
+        {row.kind === "message" ? (
+          row.message.role === "user" ? (
             <UserMessageRow row={row} />
           ) : row.message.role === "assistant" ? (
             <AssistantTimelineRow row={row} />
-          ) : null}
-        </SessionMessage>
-      ) : null}
-      {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
-      {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
-      {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
-      {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
-      {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
-      {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
-      {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
-      {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
-      {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+          ) : null
+        ) : null}
+        {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
+        {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
+        {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
+        {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+        {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
+        {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
+        {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
+        {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
+        {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      </SessionTimelineRow>
     </div>
   );
 });

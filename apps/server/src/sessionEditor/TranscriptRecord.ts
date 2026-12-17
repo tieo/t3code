@@ -10,6 +10,8 @@ import {
   type SessionEditorOperation,
   type ThreadId,
 } from "@t3tools/contracts";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -39,6 +41,69 @@ export interface TranscriptRecordPlan {
 
 const isMessageItem = (item: OrchestrationV2TurnItem): item is MessageItem =>
   item.type === "user_message" || item.type === "assistant_message";
+
+// Only the historical payload changes. Delivery receipts, child identities,
+// execution status and filesystem evidence remain authoritative.
+export function activityField(item: OrchestrationV2TurnItem) {
+  function field(text: string, set: (value: string) => OrchestrationV2TurnItem) {
+    return { text, set, sent: false };
+  }
+  switch (item.type) {
+    case "compaction":
+    case "handoff":
+      return field(item.summary ?? "", (summary) => ({ ...item, summary }));
+    case "run_interrupt_request":
+    case "run_interrupt_result":
+    case "system_notice":
+      return field(item.message, (message) => ({ ...item, message }));
+    case "command_execution":
+      return field(item.input, (input) => ({ ...item, input }));
+    case "proposed_plan":
+      return field(item.markdown, (markdown) => ({ ...item, markdown }));
+    case "subagent":
+      return item.result != null
+        ? field(item.result, (result) => ({ ...item, result }))
+        : field(item.prompt, (prompt) => ({ ...item, prompt }));
+    case "notification":
+      return field(item.detail ?? "", (detail) => ({ ...item, detail }));
+    case "dynamic_tool": {
+      const tool = resolveT3McpToolId(item.toolName);
+      if (tool === "t3_thread_send" || tool === "t3_thread_send_attachments") {
+        const { input } = item;
+        if (
+          !input ||
+          typeof input !== "object" ||
+          !("message" in input) ||
+          typeof input.message !== "string" ||
+          !("threadId" in input)
+        )
+          return undefined;
+        const receipt = compactDynamicToolOutput(item.output);
+        return {
+          ...field(input.message, (message) => ({
+            ...item,
+            input: { ...input, message },
+            editedMessage: message,
+          })),
+          sent:
+            item.status === "completed" &&
+            !item.toolNonExecutionKind &&
+            !!receipt?.messageId &&
+            !receipt.isError &&
+            receipt.threadId === input.threadId,
+        };
+      }
+      const sent = sentMessageFromToolItem(item);
+      if (sent !== undefined)
+        return { ...field(sent, (editedMessage) => ({ ...item, editedMessage })), sent: true };
+      if (typeof item.output === "string")
+        return field(item.output, (output) => ({ ...item, output }));
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
 
 export function planTranscriptRecord(input: {
   readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
@@ -114,10 +179,10 @@ export function planTranscriptRecord(input: {
     switch (operation._tag) {
       case "edit": {
         const source = byId.get(operation.uuid);
-        if (source?.type === "compaction") {
+        const field = source && activityField(source);
+        if (source && field) {
           changedItems.set(source.id, {
-            ...source,
-            summary: operation.text,
+            ...field.set(operation.text),
             editedAt: input.now,
             updatedAt: DateTime.makeUnsafe(input.now),
           });
@@ -271,7 +336,7 @@ export function restorePlan(
   const messages = saved.messages.filter(
     (message) => !Equal.equals(previousMessages.get(message.id), message),
   );
-  const inserted = messages.filter((message) => !previousMessages.has(message.id)).length;
+  const inserted = items.filter((item) => !previousItems.has(item.id)).length;
   const savedIds = new Set(saved.items.map((item) => item.id));
   const savedMessages = new Set(saved.messages.map((message) => message.id));
   const deletedMessageIds = current.messages
@@ -285,8 +350,8 @@ export function restorePlan(
     items,
     deletedMessageIds,
     deletedTurnItemIds,
-    edited: messages.length - inserted,
-    deleted: deletedMessageIds.length,
+    edited: items.length - inserted,
+    deleted: deletedTurnItemIds.length,
     inserted,
     unmatched: 0,
   };

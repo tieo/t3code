@@ -12,9 +12,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { timelineOf } from "./TimelineHistory.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  activityField,
   SessionEditorRecord,
   layer,
   planTranscriptRecord,
@@ -92,6 +94,89 @@ const plan = (operations: Parameters<typeof planTranscriptRecord>[0]["operations
     now: "2026-12-10T11:00:00.000Z",
     newMessageId: (ordinal) => `m-new-${ordinal}` as OrchestrationV2ConversationMessage["id"],
   });
+
+it("retains settled lifecycle identities in the editor and excludes live work", () => {
+  const kinds = ["dynamic_tool", "subagent", "run_interrupt_result", "handoff"] as const;
+  const activity = [...kinds, "subagent"].map((type, i) => ({
+    ...items[0],
+    id: "activity-" + i,
+    message: "Stopped",
+    prompt: "Task",
+    summary: "History",
+    result: "Done",
+    output: "OK",
+    toolName: "read",
+    type,
+    ordinal: i + 2,
+    status: i === kinds.length ? "waiting" : "completed",
+  })) as unknown as OrchestrationV2TurnItem[];
+  const { rows, texts } = timelineOf({
+    runs: [{ id: "run_1", status: "completed", ordinal: 1 }],
+    messages,
+    turnItems: [items[0], ...activity],
+  } as unknown as Parameters<typeof timelineOf>[0]);
+  assert.deepEqual(
+    rows.slice(1).map((row) => row.itemId),
+    activity.slice(0, -1).map((entry) => entry.id),
+  );
+  assert.isTrue(rows.slice(1).every((row) => row.editable === true));
+  const edits = planTranscriptRecord({
+    messages,
+    items: activity,
+    operations: rows.slice(1).map(({ uuid }) => ({ _tag: "edit", uuid, text: "revised" })),
+    originals: texts,
+    now: "2026-12-10T11:00:00.000Z",
+    newMessageId: () => messages[0]!.id,
+  });
+  assert.deepEqual(
+    edits.items.map((row) => activityField(row)?.text),
+    kinds.map(() => "revised"),
+  );
+  assert.deepEqual(
+    edits.items.map((row) => row.id),
+    activity.slice(0, -1).map((row) => row.id),
+  );
+  const result = planTranscriptRecord({
+    messages,
+    items: [items[0]!, ...activity],
+    operations: rows.slice(1).map(({ uuid }) => ({ _tag: "delete", uuid })),
+    originals: texts,
+    now: "2026-12-10T11:00:00.000Z",
+    newMessageId: () => messages[0]!.id,
+  });
+  assert.deepEqual(
+    result.deletedTurnItemIds,
+    activity.slice(0, -1).map((entry) => entry.id),
+  );
+  assert.deepEqual(result.deletedMessageIds, []);
+  const before = { lineage: "original", messages, items: activity.slice(0, -1) };
+  const after = { ...before, items: [] };
+  assert.equal(restorePlan(after, before).inserted, kinds.length);
+  assert.equal(restorePlan(before, after).deleted, kinds.length);
+});
+
+it("edits a thread send in the sender's history without rewriting the delivery receipt", () => {
+  const input = { threadId: "other", message: "recorded", mode: "queue" };
+  const receipt = { threadId: input.threadId, messageId: "delivery" };
+  for (const output of [receipt, JSON.stringify(receipt)]) {
+    const sent = {
+      ...items[0],
+      type: "dynamic_tool",
+      toolName: "t3_thread_send",
+      input,
+      output,
+    } as unknown as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+    const field = activityField(sent);
+    assert.equal(field?.text, input.message);
+    assert.isTrue(field?.sent);
+    assert.deepEqual(field?.set("changed"), {
+      ...sent,
+      editedMessage: "changed",
+      input: { ...input, message: "changed" },
+    });
+    assert.isFalse(activityField({ ...sent, status: "failed" })?.sent ?? false);
+  }
+});
 
 it.effect("keeps the active provider selected when an edit marks returning providers stale", () => {
   const threadId = ThreadId.make("thread_1");

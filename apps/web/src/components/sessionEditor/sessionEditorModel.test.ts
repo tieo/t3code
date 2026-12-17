@@ -31,6 +31,22 @@ describe("sessionEditorModel", () => {
     expect(uuidsBetween(rows, "d", "b")).toEqual(["b", "c", "d"]);
   });
 
+  it("rewinds a mixed conversation once, keeping the anchor and avoiding provider-only duplicates", () => {
+    const timeline = [
+      { ...row("a"), itemId: "first" },
+      row("native-tool", "tool_call"),
+      { ...row("activity", "tool_call"), portable: true, itemId: "activity" },
+      { ...row("b"), itemId: "last" },
+    ];
+    const uuids = uuidsAfter(timeline, "a");
+    expect(uuids).toEqual(["activity", "b"]);
+    expect(uuidsBetween(timeline, "b", "a")).toEqual(["a", "activity", "b"]);
+    const state = editorReducer(NO_EDITOR_CHANGES, { type: "rewind", anchor: "a", uuids });
+    expect(editorReducer(state, { type: "rewind", anchor: "a", uuids })).toBe(state);
+    expect([...state.current.deletes]).toEqual(uuids);
+    expect(editorReducer(state, { type: "undo" }).current.deletes.size).toBe(0);
+  });
+
   it("filters by kind and by text", () => {
     const tool = row("t", "tool_result", "Error: boom");
     expect(matchesFilter(tool, "tools", "")).toBe(true);
@@ -88,4 +104,17 @@ it("keeps an insertion anchored until it is undone", () => {
   const removed = editorReducer(added, { type: "delete", uuids: ["a", "b"] });
   expect([...removed.current.deletes]).toEqual(["b"]);
   expect(removed.current.inserts[0]?.text).toBe("keep this reply");
+});
+
+it("rewinds staged inserts after the anchor in the same undoable action", () => {
+  const withDraft = editorReducer(NO_EDITOR_CHANGES, {
+    type: "insert",
+    afterUuid: "b",
+    role: "assistant",
+    text: "draft",
+  });
+  const result = editorReducer(withDraft, { type: "rewind", anchor: "a", uuids: ["b", "c"] });
+  expect(result.current.inserts).toEqual([]);
+  expect([...result.current.deletes]).toEqual(["b", "c"]);
+  expect(editorReducer(result, { type: "undo" }).current).toBe(withDraft.current);
 });

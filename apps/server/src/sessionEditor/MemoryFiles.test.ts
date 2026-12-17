@@ -1,3 +1,6 @@
+import { SessionEditorError, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { inspectWrite, planRecovery, withRecoveredFiles } from "./FileRecovery.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -148,5 +151,53 @@ it.effect("undo leaves a newer memory save from another client intact", () =>
       .pipe(Effect.result);
     expect(attempted._tag).toBe("Failure");
     expect((yield* files.read(ctx, id)).text).toBe("gamma");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("only reverses a selected, verified update and compensates a failed record", () =>
+  Effect.gen(function* () {
+    const { fs, path, ctx, memoryDir } = yield* setup;
+    const file = path.join(memoryDir, "a.md");
+    const roots = {
+      workspace: undefined,
+      memory: ctx,
+      latest: new Map([[file, { itemId: "operation", index: 0, at: "2100-01-01T00:00:00Z" }]]),
+      stateDir: ctx.copiesDir,
+      home: path.dirname(memoryDir),
+    };
+    yield* fs.writeFileString(file, "alpha\n");
+    const item = {
+      id: "operation",
+      type: "file_change",
+      threadId: "thread",
+      status: "completed",
+      fileName: file,
+      completedAt: DateTime.makeUnsafe("2100-01-01T00:00:00Z"),
+      diffStr: "@@ -1 +1 @@\n-before\n+alpha\n",
+    } as unknown as OrchestrationV2TurnItem;
+    const inspect = () => Effect.promise(() => inspectWrite(roots, item, 0));
+    const proof = roots.latest.get(file)!;
+    roots.latest.set(file, { ...proof, itemId: "another-write" });
+    expect((yield* inspect()).preview).toEqual({ _tag: "unavailable", reason: "changed" });
+    roots.latest.set(file, proof);
+    const { preview } = yield* inspect();
+    if (preview._tag !== "ready") throw new Error("Missing reverse patch");
+    const choices = [{ itemId: item.id, index: 0, proof: preview.proof }];
+    const plan = (deleted: string[]) => planRecovery(roots, [item], deleted, choices);
+    expect((yield* Effect.flip(plan([]))).reason).toBe("conflict");
+    const changes = yield* plan([item.id]);
+    const backup = path.join(path.dirname(memoryDir), "save");
+    const record = Effect.gen(function* () {
+      expect(yield* fs.readFileString(file).pipe(Effect.orDie)).toBe("before\n");
+      return yield* new SessionEditorError({ reason: "failed", detail: "Record interrupted" });
+    }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+    expect((yield* Effect.flip(withRecoveredFiles(changes, backup, record))).detail).toBe(
+      "Record interrupted",
+    );
+    expect(yield* fs.readFileString(file)).toBe("alpha\n");
+    yield* fs.writeFileString(file, "elsewhere\nalpha\n");
+    expect((yield* inspect()).preview).toEqual({ _tag: "unavailable", reason: "changed" });
+    expect((yield* Effect.flip(plan([item.id]))).reason).toBe("conflict");
+    expect(yield* fs.readFileString(file)).toBe("elsewhere\nalpha\n");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

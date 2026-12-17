@@ -50,11 +50,33 @@ export const MemoryGroup = Schema.Struct({
 });
 export type MemoryGroup = typeof MemoryGroup.Type;
 
-export const MemoryListInput = Schema.Struct({ threadId: ThreadId });
+const FileChangeCursor = Schema.Struct({
+  at: IsoDateTime,
+  itemId: Schema.String,
+  index: NonNegativeInt,
+});
+export const SessionFileChange = Schema.Struct({
+  ...FileChangeCursor.fields,
+  path: Schema.String,
+  previousPath: Schema.NullOr(Schema.String),
+  operation: Schema.NullOr(Schema.String),
+  provider: Schema.NullOr(Schema.String),
+  fileId: Schema.NullOr(MemoryFileId),
+});
+export type SessionFileChange = typeof SessionFileChange.Type;
+const fileActivity = {
+  writes: Schema.optional(Schema.Array(SessionFileChange)),
+  before: Schema.optional(Schema.NullOr(FileChangeCursor)),
+};
+export const MemoryListInput = Schema.Struct({
+  threadId: ThreadId,
+  before: Schema.optional(FileChangeCursor),
+});
+export type MemoryListInput = typeof MemoryListInput.Type;
 export const MemoryListResult = Schema.Union([
-  Schema.TaggedStruct("known", { groups: Schema.Array(MemoryGroup) }),
+  Schema.TaggedStruct("known", { groups: Schema.Array(MemoryGroup), ...fileActivity }),
   /** The thread's provider keeps no memory files T3 knows. */
-  Schema.TaggedStruct("unknown", {}),
+  Schema.TaggedStruct("unknown", fileActivity),
 ]);
 export type MemoryListResult = typeof MemoryListResult.Type;
 

@@ -171,7 +171,26 @@ export function historicalMessage(
     case "error":
       text = item.failure.message;
       break;
+    case "handoff":
+      if (!item.editedAt) return null;
+      text = item.summary ?? "";
+      break;
+    case "subagent":
+      if (!item.editedAt) return null;
+      text = item.result ?? item.prompt;
+      break;
+    case "dynamic_tool":
+      if (!item.editedAt) return null;
+      text = item.editedMessage ?? (typeof item.output === "string" ? item.output : "");
+      break;
+    case "notification":
+      if (!item.editedAt) return null;
+      text = item.detail ?? "";
+      break;
+    case "system_notice":
+    case "run_interrupt_request":
     case "run_interrupt_result":
+      if (item.type !== "run_interrupt_result" && !item.editedAt) return null;
       text = item.message;
       break;
     case "file_change":

@@ -554,6 +554,8 @@ const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  /** Collapsed rows retain the exact members they represent, including deferred work. */
+  readonly foldedItems?: readonly OrchestrationV2ProjectedTurnItem[];
 };
 
 export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
@@ -1986,6 +1988,17 @@ export function deriveMessagesTimelineRows(
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
   const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
+  const foldedItems = (ids: ReadonlySet<string>) =>
+    [...ids].flatMap((id) => {
+      const entry = timelineEntryById.get(id);
+      const item =
+        entry?.kind === "work"
+          ? entry.entry.projectedItem
+          : entry?.kind === "event" || entry?.kind === "message"
+            ? entry.projectedItem
+            : undefined;
+      return item ? [item] : [];
+    });
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!input.expandedRunIds?.has(fold.runId)) {
@@ -2322,6 +2335,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
+        ...(!expanded ? { foldedItems: foldedItems(turnFold.hiddenEntryIds) } : {}),
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
         historyEndOrdinal: expanded
@@ -2363,6 +2377,7 @@ export function deriveMessagesTimelineRows(
         kind: "attempt-fold",
         deferredWorkItemIds: supersededFold.deferredWorkItemIds,
         id: `attempt-fold:${supersededFold.attemptId}`,
+        ...(!expanded ? { foldedItems: foldedItems(supersededFold.hiddenEntryIds) } : {}),
         createdAt: supersededFold.createdAt,
         historyEndOrdinal: expanded
           ? timelineEntryHistoryOrdinal(timelineEntry)
@@ -2566,6 +2581,9 @@ export function deriveMessagesTimelineRows(
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,
+            foldedItems: visibleGroupedEntries.flatMap((entry) =>
+              entry.projectedItem ? [entry.projectedItem] : [],
+            ),
             historyEndOrdinal: visibleGroupedEntries.at(-1)?.projectedItem?.item.ordinal,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
@@ -3198,7 +3216,13 @@ export function computeStableMessagesTimelineRows(
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
-  if (a.kind !== b.kind || a.id !== b.id || a.continuesWorkLog !== b.continuesWorkLog) return false;
+  if (
+    a.kind !== b.kind ||
+    a.id !== b.id ||
+    a.continuesWorkLog !== b.continuesWorkLog ||
+    !shallow(a.foldedItems, b.foldedItems)
+  )
+    return false;
 
   switch (a.kind) {
     case "working":

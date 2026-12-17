@@ -12,6 +12,8 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useGT } from "gt-react";
 import {
   ArchiveRestoreIcon,
+  ArrowUpRightIcon,
+  ArrowDownLeftIcon,
   BookOpenIcon,
   MessagesSquareIcon,
   PencilIcon,
@@ -22,8 +24,9 @@ import {
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
 import { openThreadFindOnQuery } from "../chat/threadFindStore";
-import { useSessionEditorMode } from "../../state/sessionEditorMode";
+import { sessionEditorModeKey, useSessionEditorMode } from "../../state/sessionEditorMode";
 import {
   EnvironmentId as EnvironmentIdSchema,
   ThreadId as ThreadIdSchema,
@@ -56,6 +59,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { FileEffects, type FileSelection } from "./FileEffects";
 import { MemoryTab } from "./MemoryTab";
 import { MessagesTab } from "./MessagesTab";
 import { PendingApplyBar } from "./PendingApplyBar";
@@ -118,16 +122,19 @@ const drafts = new Map<
 
 const FILTERS: ReadonlyArray<KindFilter> = ["all", "messages", "tools", "errors"];
 
-const SessionRows = createContext<((id: string, children: ReactNode) => ReactNode) | null>(null);
-export function SessionMessage({
-  messageId,
+type TimelineSource = MessagesTimelineRow | { kind: "message"; message: { id: string } };
+const SessionRows = createContext<((row: TimelineSource, children: ReactNode) => ReactNode) | null>(
+  null,
+);
+export function SessionTimelineRow({
+  row,
   children,
 }: {
-  messageId: string;
+  row: TimelineSource;
   children: ReactNode;
 }) {
   const render = use(SessionRows);
-  return render ? render(messageId, children) : children;
+  return render ? render(row, children) : children;
 }
 
 export function SessionEditorView(props: {
@@ -157,6 +164,7 @@ export function SessionEditorView(props: {
   const [field, setField] = useState<Field | null>(saved?.field ?? null);
   const [working, setWorking] = useState(false);
   const submitting = useRef(false);
+  const fileSelection = useRef<FileSelection>(null);
   const [route, setRoute] = useState<"in_place" | "fallback" | null>(saved?.route ?? null);
   const request = useRef<AbortController | null>(null);
   const pendingRequest = useRef(0);
@@ -178,6 +186,7 @@ export function SessionEditorView(props: {
   const anchorRef = useRef<string | null>(null);
   // Set at once by arrow keys so a fast second key reads the row the first one moved to.
   const focusedRef = useRef<string | null>(null);
+  const focusedGroup = useRef<readonly string[]>([]);
   const listRef = useRef<LegendListRef | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const changes = state.current;
@@ -208,7 +217,84 @@ export function SessionEditorView(props: {
   const stillEditing = useStableCallback(
     (original: Field | null, staged: typeof changes) => field === original && changes === staged,
   );
-  const load = async (before?: number, applied = false) => {
+  const all = oldestFirst(loaded?.rows ?? []);
+  const searching = panel === "search" || panel === "messages";
+  const rows = panel === "search" ? all.filter((row) => matchesFilter(row, filter, query)) : all;
+  const going = goingUuids(all, changes);
+  const unread = unreadUuids(all);
+  const count = changeCount(changes);
+  const rowByUuid = new Map(all.map((row) => [row.uuid, row] as const));
+
+  const byItem = new Map(
+    all.flatMap((row, index) => (row.itemId ? [[row.itemId, index] as const] : [])),
+  );
+  const byMessage = new Map(
+    all.flatMap((row) => (row.messageId ? [[row.messageId, row] as const] : [])),
+  );
+  const locked = working || waiting?.state === "armed" || waiting?.state === "firing";
+
+  const focusRow = (uuid: string) => {
+    const row = rowByUuid.get(uuid);
+    const element = editorRoot.current?.querySelector<HTMLElement>(
+      `[data-row-uuid="${CSS.escape(uuid)}"]`,
+    );
+    if (!row) return;
+    if (element) {
+      element.focus();
+      element.scrollIntoView({ block: "nearest" });
+    } else if (row.messageId) {
+      openThreadFindOnQuery(scopedThreadKey(scopeThreadRef(environmentId, threadId)), {
+        query: row.text.slice(0, 64),
+        start: { entryId: row.messageId, occurrence: 0 },
+      });
+    } else {
+      setPanel("search");
+      const index = rows.findIndex((item) => item.uuid === uuid);
+      if (index >= 0) void listRef.current?.scrollToIndex({ index, animated: false });
+    }
+    focusedRef.current = uuid;
+    setFocusedUuid(uuid);
+  };
+
+  const startEdit = async (row: SessionEditorRow, detached?: boolean) => {
+    if (
+      locked ||
+      field ||
+      going.has(row.uuid) ||
+      row.editable === false ||
+      (row.editable !== true && (row.kind === "reasoning" || row.kind.startsWith("tool")))
+    )
+      return;
+    const mine = ++fieldRequest.current;
+    const draft = changes.edits.get(row.uuid);
+    const value = {
+      kind: "edit" as const,
+      detached: detached ?? !row.messageId,
+      uuid: row.uuid,
+    };
+    const role = row.kind === "user" ? "user" : "assistant";
+    setField({
+      ...value,
+      draft: createFieldDraft(draft ?? row.text, role),
+      original: row.text,
+      loading: row.textTruncated,
+    });
+    if (!row.textTruncated) return;
+    const full = await readEntry({ environmentId, input: { threadId, uuid: row.uuid } });
+    if (mine !== fieldRequest.current) return;
+    if (full._tag === "Success")
+      setField({
+        ...value,
+        draft: createFieldDraft(draft ?? full.value.text, role),
+        original: full.value.text,
+        loading: false,
+      });
+    else {
+      setField(null);
+      setError(describeFailure(full));
+    }
+  };
+  const load = async (before?: number, applied = false, lookup?: string) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -264,6 +350,36 @@ export function SessionEditorView(props: {
         if (pages.length > 1) incoming = { ...incoming, rows: pages.flat() };
       }
     }
+    const mode = useSessionEditorMode.getState();
+    const requested =
+      lookup ??
+      (!applied &&
+      before === undefined &&
+      mode.activeKey === sessionEditorModeKey(environmentId, threadId)
+        ? mode.editMessageId
+        : null);
+    let target: SessionEditorRow | undefined;
+    if (requested && !field && !locked) {
+      const pages = [incoming.rows];
+      target = incoming.rows.find((row) => row.messageId === requested);
+      while (!target && incoming.nextBefore !== null) {
+        const next = await readPage(incoming.nextBefore);
+        if (signal.aborted || !stillEditing(field, changes)) return;
+        if (next._tag !== "Success") return setError(describeFailure(next));
+        if (
+          next.value.revision !== incoming.revision ||
+          (next.value.nextBefore ?? -1) >= incoming.nextBefore
+        )
+          return setError({ reason: "conflict", detail: gt`Changed meanwhile` });
+        pages.push(next.value.rows);
+        incoming = next.value;
+        target = incoming.rows.find((row) => row.messageId === requested);
+      }
+      if (pages.length > 1) incoming = { ...incoming, rows: pages.flat() };
+      if (!lookup && useSessionEditorMode.getState() === mode)
+        useSessionEditorMode.setState({ editMessageId: null });
+      if (!target) return setError({ reason: "unknown-entry", detail: gt`No results` });
+    }
     if (incoming.route) setRoute(incoming.route);
     setError(null);
     setLoaded((current) => ({
@@ -273,6 +389,7 @@ export function SessionEditorView(props: {
       copies: incoming.copies,
       unparseableLines: incoming.unparseableLines,
     }));
+    if (target) void startEdit(target, true);
   };
 
   const refresh = useEffectEvent((running?: boolean) => {
@@ -289,81 +406,6 @@ export function SessionEditorView(props: {
     return () => window.removeEventListener("online", onOnline);
   }, [enabled, props.running]);
 
-  const all = oldestFirst(loaded?.rows ?? []);
-  const searching = panel === "search" || panel === "messages";
-  const rows = panel === "search" ? all.filter((row) => matchesFilter(row, filter, query)) : all;
-  const going = goingUuids(all, changes);
-  const unread = unreadUuids(all);
-  const count = changeCount(changes);
-  const rowByUuid = new Map(all.map((row) => [row.uuid, row] as const));
-
-  const byMessage = new Map(
-    all.flatMap((row) => (row.messageId ? [[row.messageId, row] as const] : [])),
-  );
-  const locked = working || waiting?.state === "armed" || waiting?.state === "firing";
-
-  const focusRow = (uuid: string) => {
-    const row = rowByUuid.get(uuid);
-    const element = editorRoot.current?.querySelector<HTMLElement>(
-      `[data-row-uuid="${CSS.escape(uuid)}"]`,
-    );
-    if (!row) return;
-    if (element) {
-      element.focus();
-      element.scrollIntoView({ block: "nearest" });
-    } else if (row.messageId) {
-      openThreadFindOnQuery(scopedThreadKey(scopeThreadRef(environmentId, threadId)), {
-        query: row.text.slice(0, 64),
-        start: { entryId: row.messageId, occurrence: 0 },
-      });
-    } else {
-      setPanel("search");
-      const index = rows.findIndex((item) => item.uuid === uuid);
-      if (index >= 0) void listRef.current?.scrollToIndex({ index, animated: false });
-    }
-    focusedRef.current = uuid;
-    setFocusedUuid(uuid);
-  };
-
-  const startEdit = async (row: SessionEditorRow, detached?: boolean) => {
-    if (
-      locked ||
-      field ||
-      going.has(row.uuid) ||
-      row.editable === false ||
-      row.kind === "reasoning" ||
-      row.kind.startsWith("tool")
-    )
-      return;
-    const mine = ++fieldRequest.current;
-    const draft = changes.edits.get(row.uuid);
-    const value = {
-      kind: "edit" as const,
-      detached: detached ?? !row.messageId,
-      uuid: row.uuid,
-    };
-    const role = row.kind === "user" ? "user" : "assistant";
-    setField({
-      ...value,
-      draft: createFieldDraft(draft ?? row.text, role),
-      original: row.text,
-      loading: row.textTruncated,
-    });
-    if (!row.textTruncated) return;
-    const full = await readEntry({ environmentId, input: { threadId, uuid: row.uuid } });
-    if (mine !== fieldRequest.current) return;
-    if (full._tag === "Success")
-      setField({
-        ...value,
-        draft: createFieldDraft(draft ?? full.value.text, role),
-        original: full.value.text,
-        loading: false,
-      });
-    else {
-      setField(null);
-      setError(describeFailure(full));
-    }
-  };
   const reviseInsert = (insert: PendingInsert) => {
     if (locked || field) return;
     setField({
@@ -381,13 +423,21 @@ export function SessionEditorView(props: {
     setField(null);
     if (field && !field.detached) focusRow(field.uuid);
   };
-  const pick = (uuid: string, shift: boolean) => {
+  const pick = (uuid: string, shift: boolean, group?: readonly string[]) => {
+    const members = group ?? [uuid];
     const anchor = anchorRef.current;
     setPicked((current) => {
       const next = new Set(current);
-      if (shift && anchor !== null) for (const id of uuidsBetween(rows, anchor, uuid)) next.add(id);
-      else if (next.has(uuid)) next.delete(uuid);
-      else next.add(uuid);
+      if (shift && anchor !== null) {
+        for (const id of uuidsBetween(all, anchor, uuid)) next.add(id);
+        for (const id of members) next.add(id);
+      } else {
+        const remove = members.every((id) => next.has(id));
+        for (const id of members) {
+          if (remove) next.delete(id);
+          else next.add(id);
+        }
+      }
       return next;
     });
     anchorRef.current = uuid;
@@ -570,6 +620,8 @@ export function SessionEditorView(props: {
   };
   const applyChanges = async (batch = operations) => {
     if (!loaded || !batch.length || locked || missingTarget || submitting.current) return;
+    const restoreFiles = fileSelection.current?.choices;
+    if (restoreFiles?.length && (waiting || field || (props.running ?? turnRunning))) return;
     submitting.current = true;
     const submit = async () => {
       if (field && (props.running ?? turnRunning)) return await armChanges("after_turn", batch);
@@ -579,7 +631,12 @@ export function SessionEditorView(props: {
       setError(null);
       const result = await apply({
         environmentId,
-        input: { threadId, revision: loaded.revision, operations: batch },
+        input: {
+          threadId,
+          revision: loaded.revision,
+          operations: batch,
+          ...(restoreFiles?.length ? { restoreFiles } : {}),
+        },
       });
       if (result._tag !== "Success") return setError(describeFailure(result));
       await afterApply();
@@ -635,7 +692,7 @@ export function SessionEditorView(props: {
       locked ||
       field ||
       event.nativeEvent.isComposing ||
-      target.closest("textarea, input, button, a, [contenteditable=true]")
+      target.closest("textarea, input, button, a, summary, [role=checkbox], [contenteditable=true]")
     )
       return;
     const focusedNow = focusedRef.current ?? focusedUuid;
@@ -650,10 +707,16 @@ export function SessionEditorView(props: {
       focusRow(next.uuid);
     } else if (event.key === "Enter" && current) {
       event.preventDefault();
-      if (current.kind !== "tool_call" && current.kind !== "tool_result") void startEdit(current);
+      if (canEdit(current)) void startEdit(current);
     } else if ((event.key === "Delete" || event.key === "Backspace") && current) {
       event.preventDefault();
-      deleteRows(picked.size > 0 ? [...picked] : [current.uuid]);
+      deleteRows(
+        picked.size > 0
+          ? [...picked]
+          : focusedGroup.current.includes(current.uuid)
+            ? focusedGroup.current
+            : [current.uuid],
+      );
       setPicked(new Set());
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -677,47 +740,125 @@ export function SessionEditorView(props: {
     void load(loaded.nextBefore);
   };
 
-  const renderEntry = (row: SessionEditorRow, children?: ReactNode) => (
-    <EditorRow
-      row={row}
-      locked={locked || (field !== null && (field.detached || field.uuid !== row.uuid))}
-      focused={focusedUuid === row.uuid || (focusedUuid === null && row === all.at(-1))}
-      picked={picked.has(row.uuid)}
-      going={going.has(row.uuid)}
-      notRead={unread.has(row.uuid)}
-      editedText={changes.edits.get(row.uuid)}
-      inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
-      field={field?.uuid === row.uuid && !field.detached ? field : null}
-      onFocusRow={() => {
-        focusedRef.current = row.uuid;
-        setFocusedUuid(row.uuid);
-      }}
-      onPick={(shift) => pick(row.uuid, shift)}
-      onEdit={() => void startEdit(row)}
-      onDelete={() => deleteRows([row.uuid])}
-      onInsert={() =>
-        setField({
-          kind: "insert",
-          detached: !row.messageId,
-          uuid: row.uuid,
-          draft: createFieldDraft("", "user"),
-          loading: false,
-          original: null,
-        })
+  const renderEntry = (row: SessionEditorRow, children?: ReactNode, group?: readonly string[]) => {
+    const members = group ?? [row.uuid];
+    return (
+      <EditorRow
+        row={row}
+        locked={locked || (field !== null && (field.detached || field.uuid !== row.uuid))}
+        focused={focusedUuid === row.uuid || (focusedUuid === null && row === all.at(-1))}
+        picked={members.every((id) => picked.has(id))}
+        going={members.every((id) => going.has(id))}
+        groupSize={members.length}
+        notRead={unread.has(row.uuid)}
+        editedText={changes.edits.get(row.uuid)}
+        inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
+        field={field?.uuid === row.uuid && !field.detached ? field : null}
+        onFocusRow={() => {
+          focusedRef.current = row.uuid;
+          focusedGroup.current = members;
+          setFocusedUuid(row.uuid);
+        }}
+        onPick={(shift) => pick(row.uuid, shift, members)}
+        onEdit={() => void startEdit(row)}
+        onDelete={() => deleteRows(members)}
+        onInsert={() =>
+          setField({
+            kind: "insert",
+            detached: !row.messageId,
+            uuid: row.uuid,
+            draft: createFieldDraft("", "user"),
+            loading: false,
+            original: null,
+          })
+        }
+        onGoBackHere={() =>
+          dispatch({ type: "rewind", anchor: row.uuid, uuids: uuidsAfter(all, row.uuid) })
+        }
+        onUndo={() =>
+          members.length > 1
+            ? deleteRows(members)
+            : dispatch({ type: "undoRow", uuid: row.uuid, pairUuid: row.pairUuid })
+        }
+        onEditInsert={reviseInsert}
+        onUndoInsert={(key) => dispatch({ type: "undoInsert", key })}
+        onFieldCommit={commitField}
+        onFieldCancel={cancelField}
+      >
+        {children}
+      </EditorRow>
+    );
+  };
+  const renderTimelineRow = (source: TimelineSource, children: ReactNode) => {
+    if (source.kind === "message") {
+      if (
+        "projectedItem" in source &&
+        source.projectedItem &&
+        source.projectedItem.visibility !== "local"
+      )
+        return children;
+      const row = byMessage.get(source.message.id);
+      if (row) return renderEntry(row, children);
+    } else {
+      const items =
+        source.foldedItems ??
+        (source.kind === "event"
+          ? (source.subagents ?? [source.projectedItem])
+          : source.kind === "work" && !source.isExpandedToolGroup
+            ? source.groupedEntries.flatMap((entry) =>
+                entry.projectedItem ? [entry.projectedItem] : [],
+              )
+            : []);
+      if (
+        items.some(
+          (item) =>
+            item.visibility !== "local" ||
+            item.sourceThreadId !== threadId ||
+            item.item.status === "pending" ||
+            item.item.status === "running" ||
+            item.item.status === "waiting",
+        )
+      )
+        return children;
+      const indices = new Set<number>();
+      let missing = false;
+      for (const item of items) {
+        const index = byItem.get(item.sourceItemId);
+        if (index === undefined) {
+          missing = true;
+          break;
+        }
+        indices.add(index);
+        const end = item.item.deferredWork?.lastOrdinal;
+        if (end === undefined) continue;
+        for (let i = index + 1; i < all.length; i++) {
+          const ordinal = all[i]!.itemOrdinal;
+          if (ordinal === undefined) continue;
+          if (ordinal > end) break;
+          indices.add(i);
+        }
       }
-      onGoBackHere={() => deleteRows(uuidsAfter(all, row.uuid))}
-      onUndo={() => dispatch({ type: "undoRow", uuid: row.uuid, pairUuid: row.pairUuid })}
-      onEditInsert={reviseInsert}
-      onUndoInsert={(key) => dispatch({ type: "undoInsert", key })}
-      onFieldCommit={commitField}
-      onFieldCancel={cancelField}
-    >
-      {children}
-    </EditorRow>
-  );
-  const renderMessage = (id: string, children: ReactNode) => {
-    const row = byMessage.get(id);
-    if (row) return renderEntry(row, children);
+      if (!items.length) {
+        if (
+          source.kind !== "proposed-plan" &&
+          source.kind !== "sent-message" &&
+          source.kind !== "html-render" &&
+          source.kind !== "context-compaction"
+        )
+          return children;
+        const index = byItem.get(source.id);
+        if (index === undefined) missing = true;
+        else indices.add(index);
+      }
+      if (!missing && indices.size) {
+        const members = [...indices].sort((a, b) => a - b).map((i) => all[i]!);
+        return renderEntry(
+          members.at(-1)!,
+          children,
+          members.map((row) => row.uuid),
+        );
+      }
+    }
     if (loaded?.nextBefore == null) return children;
     return (
       <>
@@ -744,7 +885,10 @@ export function SessionEditorView(props: {
     !field &&
     !going.has(row.uuid) &&
     row.editable !== false &&
-    (row.kind === "user" || row.kind === "assistant" || row.kind === "compaction");
+    (row.editable === true ||
+      row.kind === "user" ||
+      row.kind === "assistant" ||
+      row.kind === "compaction");
   const compactResults = panel === "search" && rows.length < 4;
   const selectedIndex =
     panel === "search" && focusedUuid ? rows.findIndex((row) => row.uuid === focusedUuid) : -1;
@@ -929,7 +1073,11 @@ export function SessionEditorView(props: {
         >
           {memoryOpened ? (
             <div hidden={panel !== "memory" || !!field?.detached} className="h-72 min-h-0">
-              <MemoryTab environmentId={environmentId} threadId={threadId} />
+              <MemoryTab
+                environmentId={environmentId}
+                threadId={threadId}
+                active={panel === "memory"}
+              />
             </div>
           ) : null}
           {field?.detached ? (
@@ -958,6 +1106,23 @@ export function SessionEditorView(props: {
                   {gt`Undo all`}
                 </Button>
               </div>
+              {enabled && !waiting && !(props.running ?? turnRunning) && !field && count > 0 ? (
+                <FileEffects
+                  ref={fileSelection}
+                  key={JSON.stringify([
+                    key,
+                    loaded?.revision,
+                    operations.map((op) => (op._tag === "delete" ? op.uuid : null)),
+                  ])}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  disabled={locked}
+                  rows={operations.flatMap((op) => {
+                    const row = op._tag === "delete" ? rowByUuid.get(op.uuid) : undefined;
+                    return row?.writes ? [row] : [];
+                  })}
+                />
+              ) : null}
               {(count ? operations : (waiting?.operations ?? [])).map((operation, i) => {
                 const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
                 const row = rowByUuid.get(id);
@@ -991,6 +1156,30 @@ export function SessionEditorView(props: {
                             ? gt`Edit`
                             : gt`Delete`}
                       </span>
+                      {operation._tag !== "insert" && row?.delivery ? (
+                        <span
+                          className="ml-2 inline-flex max-w-full flex-wrap items-center gap-1 align-middle text-muted-foreground"
+                          data-testid="review-delivery"
+                        >
+                          {row.delivery.direction === "sent" ? (
+                            <>
+                              <ArrowUpRightIcon className="size-3.5" />
+                              {gt`Sent`}
+                            </>
+                          ) : (
+                            <>
+                              <ArrowDownLeftIcon className="size-3.5" />
+                              {gt`Received`}
+                            </>
+                          )}
+                          {row.delivery.title ? (
+                            <span className="wrap-anywhere">{row.delivery.title}</span>
+                          ) : null}
+                          <time dateTime={row.delivery.at}>
+                            {new Date(row.delivery.at).toLocaleString()}
+                          </time>
+                        </span>
+                      ) : null}
                       {unread.has(id) ? (
                         <span className="ml-2 text-muted-foreground">{gt`Not read`}</span>
                       ) : null}
@@ -1147,13 +1336,26 @@ export function SessionEditorView(props: {
                   threadId={threadId}
                   onShowInLog={showInLog}
                   editFor={(message) => {
+                    if (locked || field) return undefined;
+                    if (message.direction === "sent") {
+                      if (
+                        !message.otherThreadTitle ||
+                        message.linkedEnvironmentId ||
+                        message.hostThreadId !== message.otherThreadId
+                      )
+                        return undefined;
+                      return () => {
+                        useSessionEditorMode.setState({
+                          activeKey: sessionEditorModeKey(environmentId, message.hostThreadId),
+                          editMessageId: message.messageId,
+                        });
+                        openThread(message);
+                      };
+                    }
+                    if (message.hostThreadId !== threadId) return undefined;
                     const row = byMessage.get(message.messageId);
-                    return message.direction === "received" &&
-                      message.hostThreadId === threadId &&
-                      row &&
-                      canEdit(row)
-                      ? () => void startEdit(row, true)
-                      : undefined;
+                    if (!row) return () => void load(undefined, false, message.messageId);
+                    return canEdit(row) ? () => void startEdit(row, true) : undefined;
                   }}
                   onOpenThread={(message) => openThread(message, message.direction === "sent")}
                 />
@@ -1188,7 +1390,7 @@ export function SessionEditorView(props: {
         </div>
       ) : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <SessionRows value={enabled ? renderMessage : null}>{props.children}</SessionRows>
+        <SessionRows value={enabled ? renderTimelineRow : null}>{props.children}</SessionRows>
       </div>
     </div>
   );

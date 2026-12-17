@@ -35,7 +35,14 @@ export function unreadUuids(rows: ReadonlyArray<SessionEditorRow>): ReadonlySet<
 /** Rows oldest first. "Go back to here" removes everything after `uuid`. */
 export const uuidsAfter = (rows: ReadonlyArray<SessionEditorRow>, uuid: string) => {
   const index = rows.findIndex((row) => row.uuid === uuid);
-  return index < 0 ? [] : rows.slice(index + 1).map((row) => row.uuid);
+  if (index < 0) return [];
+  // Native tool records duplicate T3 activity. A mixed rewind uses the
+  // timeline handoff and must never submit unbound provider rows with it.
+  const timeline = rows[index]!.itemId !== undefined;
+  return rows
+    .slice(index + 1)
+    .filter((row) => timeline === (row.itemId !== undefined))
+    .map((row) => row.uuid);
 };
 
 /** Rows oldest first; both ends included, in either order. */
@@ -43,7 +50,11 @@ export const uuidsBetween = (rows: ReadonlyArray<SessionEditorRow>, a: string, b
   const from = rows.findIndex((row) => row.uuid === a);
   const to = rows.findIndex((row) => row.uuid === b);
   if (from < 0 || to < 0) return [];
-  return rows.slice(Math.min(from, to), Math.max(from, to) + 1).map((row) => row.uuid);
+  const timeline = rows[from]!.itemId !== undefined && rows[to]!.itemId !== undefined;
+  return rows
+    .slice(Math.min(from, to), Math.max(from, to) + 1)
+    .filter((row) => !timeline || row.itemId !== undefined)
+    .map((row) => row.uuid);
 };
 
 export interface EditorChanges {
@@ -64,6 +75,7 @@ export type EditorAction =
       readonly original: string | null;
     }
   | { readonly type: "delete"; readonly uuids: ReadonlyArray<string> }
+  | { readonly type: "rewind"; readonly uuids: ReadonlyArray<string>; readonly anchor: string }
   | {
       readonly type: "insert";
       readonly afterUuid: string;
@@ -99,6 +111,18 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
       if (action.original !== null && action.original === action.text) edits.delete(action.uuid);
       else edits.set(action.uuid, action.text);
       return push({ ...current, edits });
+    }
+    case "rewind": {
+      const after = new Set(action.uuids);
+      const inserts = current.inserts.filter(
+        ({ afterUuid }) => afterUuid !== action.anchor && !after.has(afterUuid),
+      );
+      if (
+        inserts.length === current.inserts.length &&
+        action.uuids.every((id) => current.deletes.has(id))
+      )
+        return state;
+      return push({ ...current, inserts, deletes: new Set([...current.deletes, ...after]) });
     }
     case "delete": {
       // Every picked row is going, or, when all of them already are, none is.
