@@ -235,6 +235,7 @@ export function agendaStageOf(view: AgendaDecideView, question: AgendaQuestionVi
 
 /** An answer to one of several questions names it first, so the thread can tell which it answers. */
 export function agendaAnswerPrefix(stage: Pick<AgendaStageView, "count" | "subject">) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- a prefix the thread's agent reads, not UI copy
   return stage.count > 1 ? `Re: ${stage.subject}\n` : "";
 }
 

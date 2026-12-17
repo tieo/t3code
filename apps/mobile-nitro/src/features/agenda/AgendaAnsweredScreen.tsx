@@ -1,7 +1,7 @@
 import {
   agendaAnsweredEntryView,
-  appendAgendaAnsweredPage,
-  emptyAgendaAnsweredList,
+  loadingAgendaAnswered,
+  settleAgendaAnswered,
   type AgendaAnsweredList,
 } from "@t3tools/client-runtime/state/agenda-answered";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -32,22 +32,28 @@ export function AgendaAnsweredScreen() {
   const insets = useSafeArea("bottom");
   const openThread = useOpenThread();
   const now = useSecondClock(true, (ms) => Math.floor(ms / 60000) * 60000);
-  const [list, setList] = useState<AgendaAnsweredList>(emptyAgendaAnsweredList);
-  const [phase, setPhase] = useState<"loading" | "idle" | "failed">("loading");
+  const [{ list, phase }, setView] = useState(loadingAgendaAnswered);
 
-  const load = async (from: AgendaAnsweredList) => {
-    setPhase("loading");
-    const result = await runAtomCommand(appAtomRegistry, serverEnvironment.agendaAnswered, {
+  const readFrom = (from: AgendaAnsweredList) =>
+    runAtomCommand(appAtomRegistry, serverEnvironment.agendaAnswered, {
       environmentId,
       input: from.next ? { before: from.next } : {},
     });
-    if (result._tag === "Success") {
-      setList(appendAgendaAnsweredPage(from, result.value));
-      setPhase("idle");
-    } else setPhase("failed");
+  const loadMore = () => {
+    setView({ list, phase: "loading" });
+    void readFrom(list).then((result) => setView(settleAgendaAnswered(list, result)));
   };
   useEffect(() => {
-    void load(emptyAgendaAnsweredList);
+    let current = true;
+    void runAtomCommand(appAtomRegistry, serverEnvironment.agendaAnswered, {
+      environmentId,
+      input: {},
+    }).then((result) => {
+      if (current) setView(settleAgendaAnswered(loadingAgendaAnswered.list, result));
+    });
+    return () => {
+      current = false;
+    };
   }, [environmentId]);
 
   return (
@@ -58,7 +64,7 @@ export function AgendaAnsweredScreen() {
         {phase === "failed" && (
           <Pressable
             layout={{ minHeight: 48, justifyContent: "center" }}
-            onPress={() => void load(list)}
+            onPress={() => loadMore()}
           >
             <Text fontSize={15} color={theme.primary}>
               {m(msg("The answered decisions could not be read. Retry"))}
@@ -124,7 +130,7 @@ export function AgendaAnsweredScreen() {
           <Pressable
             layout={{ minHeight: 48, justifyContent: "center", alignItems: "center" }}
             onPress={() => {
-              if (phase !== "loading") void load(list);
+              if (phase !== "loading") loadMore();
             }}
           >
             <Text fontSize={15} color={theme.primary}>

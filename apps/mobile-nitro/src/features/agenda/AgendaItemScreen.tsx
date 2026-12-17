@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/client-runtime/state/agenda-v3";
 import { isWebUrl, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
   GestureRecognizerState,
@@ -99,7 +99,6 @@ function DecisionBody(props: {
   readonly onTip: (text: string) => void;
   readonly swipe: ViewProps["gestureRecognizers"];
 }) {
-  const m = useMessages();
   const theme = useTheme();
   const [chosen, setChosen] = useState<string | null>(null);
   const { view } = props;
@@ -409,12 +408,14 @@ function RequestBody(props: {
     if (threadId !== null) openThread({ environmentId: view.environmentId, threadId, title });
   };
   // The new thread opens once its start answers; the row then shows it through its owner thread.
+  const openStarted = useEffectEvent((threadId: string | null) => {
+    clearThreadStart(view.environmentId, view.id);
+    open(threadId, view.title ?? "");
+  });
   useEffect(() => {
     if (start.phase !== "done" || opened.current) return;
     opened.current = true;
-    clearThreadStart(view.environmentId, view.id);
-    open(start.result, view.title ?? "");
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- open reads the latest navigation, the start's result is the trigger
+    openStarted(start.result);
   }, [start]);
   return (
     <ScrollPage paddingHorizontal={16} paddingBottom={insets.bottom + 24} gap={10}>
@@ -468,9 +469,9 @@ function RequestBody(props: {
       )}
       {view.lines.length > 0 && (
         <View layout={{ flexDirection: "row", gap: 3 }}>
-          {view.lines.map((line, index) => (
+          {view.lines.map((line) => (
             <View
-              key={index}
+              key={line.id}
               layout={{ flex: 1, height: 6 }}
               style={{
                 background:
@@ -665,9 +666,9 @@ export function AgendaItemScreen() {
   const live =
     list.sections.flatMap((section) => section.rows).find((row) => row.key === openKey) ?? null;
   // An item that leaves the list while open stays on screen until the user moves on.
-  const held = useRef<AgendaRowViewV3 | null>(null);
-  if (live) held.current = live;
-  const row = live ?? (held.current?.key === openKey ? held.current : null);
+  const [held, setHeld] = useState<AgendaRowViewV3 | null>(null);
+  if (live && live !== held) setHeld(live);
+  const row = live ?? (held?.key === openKey ? held : null);
   useEffect(() => {
     if (row === null && order.length === 0) navigation.goBack();
   }, [row, order.length, navigation]);
@@ -689,11 +690,13 @@ export function AgendaItemScreen() {
   };
   const rawRow = row ? raw.get(row.key) : undefined;
   // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
-  const stepper = useRef({ step, index, order });
-  stepper.current = { step, index, order };
+  const [stepper] = useState(() => ({ current: { step } }));
+  useEffect(() => {
+    stepper.current = { step };
+  });
   // One recognizer per view it is attached to.
-  const swipe = useMemo(() => [makeSwipe(stepper)], []);
-  const bodySwipe = useMemo(() => [makeSwipe(stepper)], []);
+  const swipe = useMemo(() => [makeSwipe(stepper)], [stepper]);
+  const bodySwipe = useMemo(() => [makeSwipe(stepper)], [stepper]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

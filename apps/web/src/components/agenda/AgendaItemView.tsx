@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -518,17 +519,18 @@ function AnswerPanel({
     { phase: "loading" } | { phase: "error" } | { phase: "ready"; text: string; truncated: boolean }
   >({ phase: "loading" });
   const message = row.message;
+  const loadAnswer = useStableCallback(actions.loadAnswer);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the answering message from the server when the answer opens and on Retry
   useEffect(() => {
     if (!message) return;
     let current = true;
-    void actions.loadAnswer(message).then((result) => {
+    void loadAnswer(message).then((result) => {
       if (current) setLoaded(result ? { phase: "ready", ...result } : { phase: "error" });
     });
     return () => {
       current = false;
     };
-  }, [message, attempt]);
+  }, [message, attempt, loadAnswer]);
   const text = loaded.phase === "ready" ? loaded.text : null;
   return (
     <>

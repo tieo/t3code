@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { CallPortError, createCallDriver, type CallCapture } from "./callDriver.ts";
 import {
   latestFocus,
@@ -6,6 +7,8 @@ import {
   type ReplyItem,
   type ReplyRun,
 } from "./callText.ts";
+
+const isCallPortError = Schema.is(CallPortError);
 
 /** How long a turn may wait for the assistant's reply before the call counts as dropped. */
 export const REPLY_TIMEOUT_MS = 5 * 60_000;
@@ -140,7 +143,7 @@ export function createAgendaCallAdapter(deps: AgendaCallDeps) {
         });
       } catch (cause) {
         settle(turn, entry);
-        if (cause instanceof CallPortError) throw cause;
+        if (isCallPortError(cause)) throw cause;
         throw new CallPortError({ kind: "unreachable", message: deps.words.notTaken });
       }
       check();

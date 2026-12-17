@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { lastQuestionSentence } from "./agendaV3.ts";
+import type { AtomCommandResult } from "./runtime.ts";
 
 export type AgendaAnsweredList = {
   readonly items: readonly AgendaAnsweredDecision[];
@@ -19,6 +20,27 @@ export const emptyAgendaAnsweredList: AgendaAnsweredList = {
   next: null,
   loaded: false,
 };
+
+/** What the answered list shows: its entries and whether a page is in flight or failed. */
+export type AgendaAnsweredView = {
+  readonly list: AgendaAnsweredList;
+  readonly phase: "loading" | "idle" | "failed";
+};
+
+export const loadingAgendaAnswered: AgendaAnsweredView = {
+  list: emptyAgendaAnsweredList,
+  phase: "loading",
+};
+
+/** The view once a page read for `from` has answered: the page appended, or the failure with the entries kept. */
+export function settleAgendaAnswered<E>(
+  from: AgendaAnsweredList,
+  result: AtomCommandResult<AgendaAnsweredPage, E>,
+): AgendaAnsweredView {
+  return result._tag === "Success"
+    ? { list: appendAgendaAnsweredPage(from, result.value), phase: "idle" }
+    : { list: from, phase: "failed" };
+}
 
 /** Appends a page after the entries held, dropping any a later page repeats. */
 export function appendAgendaAnsweredPage(

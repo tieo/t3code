@@ -1,7 +1,8 @@
 import {
   agendaAnsweredEntryView,
-  appendAgendaAnsweredPage,
   emptyAgendaAnsweredList,
+  loadingAgendaAnswered,
+  settleAgendaAnswered,
   type AgendaAnsweredList,
 } from "@t3tools/client-runtime/state/agenda-answered";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -26,26 +27,25 @@ export function AgendaAnswered({
 }) {
   const gt = useGT();
   const read = useAtomCommand(serverEnvironment.agendaAnswered);
-  const [list, setList] = useState<AgendaAnsweredList>(emptyAgendaAnsweredList);
-  const [phase, setPhase] = useState<"loading" | "idle" | "failed">("loading");
+  const [{ list, phase }, setView] = useState(loadingAgendaAnswered);
   const header = useRef<HTMLButtonElement>(null);
 
-  const load = async (list: AgendaAnsweredList) => {
-    setPhase("loading");
-    const result = await read({
-      environmentId,
-      input: list.next ? { before: list.next } : {},
-    });
-    if (result._tag === "Success") {
-      setList(appendAgendaAnsweredPage(list, result.value));
-      setPhase("idle");
-    } else setPhase("failed");
+  const readFrom = (from: AgendaAnsweredList) =>
+    read({ environmentId, input: from.next ? { before: from.next } : {} });
+  const loadMore = () => {
+    setView({ list, phase: "loading" });
+    void readFrom(list).then((result) => setView(settleAgendaAnswered(list, result)));
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the first page when the panel opens
   useEffect(() => {
-    void load(emptyAgendaAnsweredList);
+    let current = true;
+    void read({ environmentId, input: {} }).then((result) => {
+      if (current) setView(settleAgendaAnswered(emptyAgendaAnsweredList, result));
+    });
     header.current?.focus();
-  }, [environmentId]);
+    return () => {
+      current = false;
+    };
+  }, [read, environmentId]);
 
   return (
     <section
@@ -70,7 +70,7 @@ export function AgendaAnswered({
       {phase === "failed" ? (
         <div role="alert" className="flex items-center gap-2 p-3 text-sm">
           <span className="min-w-0 flex-1">{gt`The answered decisions could not be read`}</span>
-          <Button size="xs" variant="outline" onClick={() => void load(list)}>
+          <Button size="xs" variant="outline" onClick={() => loadMore()}>
             {gt`Retry`}
           </Button>
         </div>
@@ -123,7 +123,7 @@ export function AgendaAnswered({
               className="w-full"
               variant="ghost"
               disabled={phase === "loading"}
-              onClick={() => void load(list)}
+              onClick={() => loadMore()}
             >
               {gt`Show more`}
             </Button>

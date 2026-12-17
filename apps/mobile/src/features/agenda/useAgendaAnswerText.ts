@@ -19,15 +19,18 @@ export function useAgendaAnswerText(
   quote: { readonly threadId: string; readonly messageId: string } | null,
 ) {
   const registry = useContext(RegistryContext);
-  const [state, setState] = useState<AgendaAnswerTextState>({ phase: "loading" });
+  const [settled, setSettled] = useState<{
+    readonly key: string;
+    readonly state: AgendaAnswerTextState;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const threadId = quote?.threadId ?? null;
   const messageId = quote?.messageId ?? null;
+  const readKey = `${threadId}:${messageId}:${attempt}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the answer's text from the server when the row opens, and again on Retry
   useEffect(() => {
     if (threadId === null || messageId === null) return;
     const controller = new AbortController();
-    setState({ phase: "loading" });
     void runAtomCommand(
       registry,
       serverEnvironment.agendaAnswerText,
@@ -38,13 +41,17 @@ export function useAgendaAnswerText(
       { signal: controller.signal },
     ).then((result) => {
       if (controller.signal.aborted) return;
-      setState(
-        result._tag === "Success"
-          ? { phase: "ready", text: result.value.text, truncated: result.value.truncated }
-          : { phase: "failed", reason: agendaFailureWords(result.cause) },
-      );
+      setSettled({
+        key: readKey,
+        state:
+          result._tag === "Success"
+            ? { phase: "ready", text: result.value.text, truncated: result.value.truncated }
+            : { phase: "failed", reason: agendaFailureWords(result.cause) },
+      });
     });
     return () => controller.abort();
-  }, [registry, environmentId, threadId, messageId, attempt]);
+  }, [registry, environmentId, threadId, messageId, readKey]);
+  const state: AgendaAnswerTextState =
+    settled?.key === readKey ? settled.state : { phase: "loading" };
   return { state, retry: () => setAttempt(attempt + 1) };
 }

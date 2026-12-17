@@ -9,9 +9,10 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import { agendaAnswerPrefix, type AgendaStageView } from "@t3tools/client-runtime/state/agenda-v3";
 import { msg } from "gt-i18n";
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import {
   addPastedImages,
@@ -70,55 +71,53 @@ export function DecisionDock(props: {
   const send = (event: AnswerFlowEvent) => dispatch({ event });
   const editor = useRef<ComposerEditorHandle | null>(null);
   const note = useRef(flow.note);
-  note.current = flow.note;
+  useEffect(() => {
+    note.current = flow.note;
+  }, [flow.note]);
 
   const labels = new Map(view.options.map((option) => [option.id, option.label]));
-  const post = useCallback(
-    async (posted: AnswerFlowEffect) => {
-      const composed = answerComposeMessage(labels, posted.pick, posted.note);
-      const text = composed === null ? null : `${agendaAnswerPrefix(view)}${composed}`;
-      if (text === null || view.threadId === null)
-        return dispatch({
-          event: { type: "failed", reason: m(msg("The answer could not be written")) },
-        });
-      const drafts = readDraftAttachments(draftKey);
-      let references: Parameters<typeof sendMessage>[0]["attachments"] = [];
-      if (drafts.length > 0) {
-        const uploaded = await uploadAttachmentsForSend(view.environmentId, drafts);
-        if (uploaded._tag === "Failed") {
-          dispatch({ event: { type: "failed", reason: uploaded.message } });
-          return;
-        }
-        references = uploaded.references;
-      }
-      const result = await sendMessage({
-        environmentId: view.environmentId,
-        threadId: view.threadId as never,
-        text,
-        attachments: references,
+  const post = useEffectEvent(async (posted: AnswerFlowEffect) => {
+    const composed = answerComposeMessage(labels, posted.pick, posted.note);
+    const text = composed === null ? null : `${agendaAnswerPrefix(view)}${composed}`;
+    if (text === null || view.threadId === null)
+      return dispatch({
+        event: { type: "failed", reason: m(msg("The answer could not be written")) },
       });
-      if (result !== null && result._tag !== "Failure") {
-        clearDraftAttachments(draftKey, view.environmentId);
-        dispatch({ event: { type: "posted" } });
-        props.onAnswered();
-      } else {
-        dispatch({
-          event: {
-            type: "failed",
-            reason:
-              result === null
-                ? m(msg("This thread is still loading."))
-                : m(msg("The message did not reach the thread")),
-          },
-        });
+    const drafts = readDraftAttachments(draftKey);
+    let references: Parameters<typeof sendMessage>[0]["attachments"] = [];
+    if (drafts.length > 0) {
+      const uploaded = await uploadAttachmentsForSend(view.environmentId, drafts);
+      if (uploaded._tag === "Failed") {
+        dispatch({ event: { type: "failed", reason: uploaded.message } });
+        return;
       }
-    },
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- labels and view change with the row, the post reads them once per effect
-    [view.environmentId, view.threadId, props.onAnswered],
-  );
+      references = uploaded.references;
+    }
+    const result = await sendMessage({
+      environmentId: view.environmentId,
+      threadId: view.threadId as never,
+      text,
+      attachments: references,
+    });
+    if (result !== null && result._tag !== "Failure") {
+      clearDraftAttachments(draftKey, view.environmentId);
+      dispatch({ event: { type: "posted" } });
+      props.onAnswered();
+    } else {
+      dispatch({
+        event: {
+          type: "failed",
+          reason:
+            result === null
+              ? m(msg("This thread is still loading."))
+              : m(msg("The message did not reach the thread")),
+        },
+      });
+    }
+  });
   useEffect(() => {
     if (effect) void post(effect);
-  }, [effect, post]);
+  }, [effect]);
   // The 5 s Undo ring runs on a timer while the answer waits.
   useEffect(() => {
     if (flow.phase !== "undoable") return;
@@ -144,16 +143,21 @@ export function DecisionDock(props: {
     },
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the flow's pick to the stage that shows it
-  useEffect(() => props.onPick(flow.pick), [flow.pick]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pick tapped on the mock stage is one event for the flow
+  const onPick = useEffectEvent(props.onPick);
   useEffect(() => {
-    if (props.pickCommand) send({ type: "pick", optionId: props.pickCommand.id });
-  }, [props.pickCommand?.n]);
+    onPick(flow.pick);
+  }, [flow.pick]);
+  const pickN = props.pickCommand?.n;
+  const pickId = props.pickCommand?.id;
+  useEffect(() => {
+    if (pickN !== undefined && pickId !== undefined)
+      dispatch({ event: { type: "pick", optionId: pickId } });
+  }, [pickN, pickId]);
 
   const editable = flow.phase === "draft" || flow.phase === "failed";
   const sendable = (flow.pick !== null || flow.note.trim() !== "") && editable;
-  const remaining = Math.ceil(answerUndoRemainingMs(flow, Date.now()) / 1000);
+  const undoNow = useSecondClock(flow.phase === "undoable");
+  const remaining = Math.ceil(answerUndoRemainingMs(flow, undoNow) / 1000);
   const recording = dictation.state.phase === "recording";
 
   if (flow.phase === "undoable" || flow.phase === "posting" || flow.phase === "done") {

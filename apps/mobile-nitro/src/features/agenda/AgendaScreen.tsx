@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/agenda-v3";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { GestureRecognizerState, PanGestureRecognizer, Text, View } from "nitro-ui-renderer";
 
@@ -230,18 +230,22 @@ export function AgendaScreen() {
   const [scrubbed, setScrubbed] = useState<string | null>(null);
   const { height } = useScreenSize();
   const ticks = list.track.ticks;
-  const flat = list.sections
-    .filter((section) => section.total > 0)
-    .flatMap((section) => [
-      { key: `head:${section.id}`, head: true },
-      ...section.rows.map((row) => ({ key: row.key, head: false })),
-    ]);
+  const flat = list.sections.flatMap((section) =>
+    section.total > 0
+      ? [
+          { key: `head:${section.id}`, head: true },
+          ...section.rows.map((row) => ({ key: row.key, head: false })),
+        ]
+      : [],
+  );
   const marks = agendaTrackMarks(list.track, scrubbed ?? firstVisibleKey(flat, offset));
   const pitch = trackPitch(ticks.length, height - 260);
   // The finger rests on a tick first; the drag then moves from that tick.
-  const anchor = useRef(0);
-  const latest = useRef({ ticks, pitch, open });
-  latest.current = { ticks, pitch, open };
+  const [anchor] = useState(() => ({ current: 0 }));
+  const [latest] = useState(() => ({ current: { ticks, pitch, open } }));
+  useEffect(() => {
+    latest.current = { ticks, pitch, open };
+  });
   const scrub = useMemo(() => {
     const pan = new PanGestureRecognizer();
     pan.minimumNumberOfTouches = 1;
@@ -265,7 +269,7 @@ export function AgendaScreen() {
       }
     };
     return [pan];
-  }, []);
+  }, [anchor, latest]);
   const empty = order.length === 0;
 
   return (

@@ -6,6 +6,7 @@ import { EDGE_SWIPE_DP, ZOOM_MAX, ZOOM_MIN } from "./agendaStage.ts";
  * Both report to the app, which decides what to show, and neither picks.
  */
 export function mockPageScript(percent: number) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- script source run in the page, not copy
   return `(function(){
 var w=window;
 if(w.__t3Stage){w.__t3Stage.set(${percent});return;}

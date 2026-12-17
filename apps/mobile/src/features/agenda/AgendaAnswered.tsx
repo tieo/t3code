@@ -1,8 +1,7 @@
 import {
   agendaAnsweredEntryView,
-  appendAgendaAnsweredPage,
-  emptyAgendaAnsweredList,
-  type AgendaAnsweredList,
+  loadingAgendaAnswered,
+  settleAgendaAnswered,
 } from "@t3tools/client-runtime/state/agenda-answered";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { LegendList } from "@legendapp/list/react-native";
@@ -13,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useHardwareBack } from "../../lib/backHandler";
+import { useNowMinuteMs } from "../../lib/clock";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -31,30 +31,29 @@ export function AgendaAnswered(props: {
   const insets = useSafeAreaInsets();
   const compactAge = useCompactAge();
   const read = useAtomCommand(serverEnvironment.agendaAnswered);
-  const [list, setList] = useState<AgendaAnsweredList>(emptyAgendaAnsweredList);
-  const [phase, setPhase] = useState<"loading" | "idle" | "failed">("loading");
+  const [{ list, phase }, setView] = useState(loadingAgendaAnswered);
   useHardwareBack(true, () => {
     back();
     return true;
   });
 
-  const load = async (from: AgendaAnsweredList) => {
-    setPhase("loading");
-    const result = await read({
-      environmentId,
-      input: from.next ? { before: from.next } : {},
-    });
-    if (result._tag === "Success") {
-      setList(appendAgendaAnsweredPage(from, result.value));
-      setPhase("idle");
-    } else setPhase("failed");
+  const loadMore = () => {
+    setView({ list, phase: "loading" });
+    void read({ environmentId, input: list.next ? { before: list.next } : {} }).then((result) =>
+      setView(settleAgendaAnswered(list, result)),
+    );
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the first page when the screen opens
   useEffect(() => {
-    void load(emptyAgendaAnsweredList);
-  }, [environmentId]);
+    let current = true;
+    void read({ environmentId, input: {} }).then((result) => {
+      if (current) setView(settleAgendaAnswered(loadingAgendaAnswered.list, result));
+    });
+    return () => {
+      current = false;
+    };
+  }, [read, environmentId]);
 
-  const now = Date.now();
+  const now = useNowMinuteMs();
   return (
     <View className="absolute inset-0" style={{ backgroundColor: colors.bg }}>
       <AppBar title={gt`Answered`} onBack={back} />
@@ -63,7 +62,7 @@ export function AgendaAnswered(props: {
         <Pressable
           accessibilityRole="button"
           className="min-h-[48px] justify-center px-4"
-          onPress={() => void load(list)}
+          onPress={() => loadMore()}
         >
           <Text
             style={{ color: colors.gold }}
@@ -88,7 +87,7 @@ export function AgendaAnswered(props: {
               accessibilityRole="button"
               disabled={phase === "loading"}
               className="min-h-[48px] items-center justify-center"
-              onPress={() => void load(list)}
+              onPress={() => loadMore()}
             >
               <Text style={{ color: colors.zen }}>{gt`Show more`}</Text>
             </Pressable>
