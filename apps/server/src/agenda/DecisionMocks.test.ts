@@ -150,6 +150,32 @@ it.layer(layer)("DecisionMocks", (it) => {
         assert.notDeepEqual(after[OPTION_IDS[1]], before?.[OPTION_IDS[1]]);
       }),
   );
+  it.effect("retries a missing mock once its page exists, and leaves a stored one alone", () =>
+    Effect.gen(function* () {
+      const s = yield* setup;
+      const later = s.path.join(s.directory, "later.html");
+      yield* s.mocks.ingest({
+        entryId: s.itemId,
+        threadId: s.threadId,
+        options: s.options([s.files[0], later, undefined]),
+      });
+      const [stored, absent] = [OPTION_IDS[0], OPTION_IDS[1]];
+      const before = (yield* s.row)?.decisionMocks ?? {};
+      assert.property(before[absent]!, "missing");
+      const stillMissing = yield* s.mocks.retry({ entryId: s.itemId, optionId: absent });
+      assert.property(stillMissing, "missing");
+      yield* s.fileSystem.writeFileString(later, page("later"));
+      const retried = yield* s.mocks.retry({ entryId: s.itemId, optionId: absent });
+      assert.property(retried, "attachmentId");
+      assert.deepStrictEqual((yield* s.row)?.decisionMocks?.[absent], retried);
+      const kept = yield* s.mocks.retry({ entryId: s.itemId, optionId: stored });
+      assert.deepStrictEqual(kept, before[stored]);
+      const unknown = yield* Effect.flip(
+        s.mocks.retry({ entryId: s.itemId, optionId: "msg-tree:999" }),
+      );
+      assert.strictEqual(unknown._tag, "DecisionMocksNotFoundError");
+    }),
+  );
 });
 
 const ServerConfigDir = ServerConfig.ServerConfig.pipe(

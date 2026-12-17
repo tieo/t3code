@@ -141,6 +141,15 @@ export class Requests extends Context.Service<
       readonly from: ThreadId;
       readonly to: ThreadId;
     }) => Effect.Effect<number, OpenItemsStorageError>;
+    /** The thread started for a request, if one was. */
+    readonly boundThread: (
+      itemId: OpenItemId,
+    ) => Effect.Effect<ThreadId | null, OpenItemsStorageError>;
+    /** Binds a request to the thread started for it and makes that thread what it waits on. */
+    readonly bindThread: (input: {
+      readonly itemId: OpenItemId;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<void, OpenItemNotFoundError | OpenItemsStorageError>;
     /** The open items now, then again whenever they change, bounded for clients. */
     readonly subscribeChanges: () => ReturnType<typeof PubSub.subscribe<void>>;
     readonly subscribeOpen: () => Stream.Stream<OpenItemsListResult, OpenItemsStorageError>;
@@ -215,6 +224,9 @@ const make = Effect.gen(function* () {
       item_id TEXT NOT NULL, at TEXT NOT NULL, by_thread_id TEXT, note TEXT NOT NULL
     )`,
     sql`CREATE INDEX IF NOT EXISTS open_item_notes_item_idx ON open_item_notes(item_id)`,
+    sql`CREATE TABLE IF NOT EXISTS agenda_request_threads (
+      item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL
+    ) WITHOUT ROWID`,
     sql`CREATE TABLE IF NOT EXISTS open_item_waits (
       item_id TEXT NOT NULL, eta TEXT NOT NULL, stated_at TEXT NOT NULL,
       replaced_at TEXT NOT NULL, note TEXT NOT NULL
@@ -465,6 +477,36 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("list")),
   );
 
+  const boundThread = Effect.fn("Requests.boundThread")(
+    function* (itemId: OpenItemId) {
+      const [row] = yield* sql<{ readonly threadId: ThreadId }>`
+        SELECT thread_id AS "threadId" FROM agenda_request_threads WHERE item_id = ${itemId}`;
+      return row?.threadId ?? null;
+    },
+    Effect.mapError(storageError("read the thread of")),
+  );
+
+  const bindThread = Effect.fn("Requests.bindThread")(function* ({
+    itemId,
+    threadId,
+  }: Parameters<Requests["Service"]["bindThread"]>[0]) {
+    const found = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql`
+            UPDATE open_items SET blocked_on_thread_id = ${threadId}, remote_blocker = NULL
+            WHERE item_id = ${itemId} RETURNING item_id`;
+          if (rows.length === 0) return false;
+          yield* sql`INSERT OR REPLACE INTO agenda_request_threads (item_id, thread_id)
+            VALUES (${itemId}, ${threadId})`;
+          return true;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("bind a thread to")));
+    if (!found) return yield* new OpenItemNotFoundError({ itemId });
+    yield* changed;
+  });
+
   const moveThread = Effect.fn("Requests.moveThread")(
     function* ({ from, to }: Parameters<Requests["Service"]["moveThread"]>[0]) {
       const moved = yield* sql.withTransaction(
@@ -513,6 +555,8 @@ const make = Effect.gen(function* () {
     close,
     reopen,
     list,
+    boundThread,
+    bindThread,
     moveThread,
     subscribeChanges: Effect.fn("Requests.subscribeChanges")(() => PubSub.subscribe(changes)),
     subscribeOpen,

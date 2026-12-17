@@ -6,11 +6,11 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   NonBlankString,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 import { AgendaRemoteBlocker, OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
 
 /**
