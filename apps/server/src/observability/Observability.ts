@@ -3,6 +3,7 @@ import * as HttpObservability from "@t3tools/shared/httpObservability";
 import { makeLocalFileTracer, makeTraceSink } from "@t3tools/shared/observability";
 import * as SharedObservability from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -19,6 +20,7 @@ import * as BrowserTraceCollector from "./BrowserTraceCollector.ts";
 import * as ErrorReporting from "./ErrorReporting.ts";
 import * as HeapAttribution from "./HeapAttribution.ts";
 import * as OtlpExportFailures from "./OtlpExportFailures.ts";
+import * as SpanCpu from "./SpanCpu.ts";
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -78,9 +80,16 @@ export const layer = Layer.unwrap(
 
         const heapAttribution = yield* HeapAttribution.make(tracer);
         yield* heapAttribution.run;
+        const spanCpuFile = yield* Config.String("T3CODE_SPAN_CPU_FILE").pipe(Config.option);
+        let serverTracer = heapAttribution.tracer;
+        if (spanCpuFile._tag === "Some") {
+          const spanCpu = yield* SpanCpu.make(serverTracer, spanCpuFile.value);
+          yield* spanCpu.run;
+          serverTracer = spanCpu.tracer;
+        }
 
         return Layer.mergeAll(
-          Layer.succeed(Tracer.Tracer, heapAttribution.tracer),
+          Layer.succeed(Tracer.Tracer, serverTracer),
           BrowserTraceCollector.layer(sink, { sampleRoutineSpans }),
         );
       }),
