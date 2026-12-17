@@ -69,10 +69,12 @@ const setup = Effect.gen(function* () {
     (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
     VALUES (${threadId},'project','Codeguard','codex','full-access','default',${at},${at},'{}')`;
   // The decide entry of the assistant's store, under the id its Agenda row has.
-  const itemId = `shadow:msg-tree:${(entries += 1)}`;
+  const messageId = `msg-tree-${(entries += 1)}`;
+  const itemId = `shadow:${messageId}:0`;
+  const rowId = `shadow:${messageId}`;
   yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,end_offset,
       quote,options_json,decision_state,created_at)
-    VALUES (${itemId},'decide',${threadId},'msg-tree',0,10,${ENTRY_TEXT(files)},
+    VALUES (${itemId},'decide',${threadId},${messageId},0,10,${ENTRY_TEXT(files)},
       ${JSON.stringify(
         LABELS.map((label, index) => ({
           id: OPTION_IDS[index],
@@ -89,7 +91,7 @@ const setup = Effect.gen(function* () {
     }));
   const row = Effect.gen(function* () {
     const first = yield* infos.subscribeAgenda().pipe(Stream.runHead);
-    return Option.getOrThrow(first).items.find((item) => item.id === itemId);
+    return Option.getOrThrow(first).items.find((item) => item.id === rowId);
   });
   return { itemId, threadId, files, directory, options, row, mocks, fileSystem, path };
 });
