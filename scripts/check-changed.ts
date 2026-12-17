@@ -113,15 +113,16 @@ const defaultPeakGiB = (kind: string) =>
 const RUN_OVERHEAD_BYTES = 0.5 * GiB;
 const PEAK_HISTORY = 5;
 
-// The memory a run of these steps needs: a step that takes every slot runs alone, the
-// others up to one per slot side by side. Each kind counts at the highest of its recent
-// measured peaks, or its default before any.
-const PEAKS_FILE = "node_modules/.cache/check-changed/peaks.json";
-// T3_CHECK_PEAKS_FILE moves the history elsewhere, for tests of the defaults.
-const peaksFile = Effect.fn("checkChanged.peaksFile")(function* (root: string) {
+// The history is the user's, not the checkout's: a fresh worktree or a build host's fresh copy
+// starts on the peaks other checkouts measured instead of the cautious defaults, which run a
+// web change's steps one after another. T3_CHECK_PEAKS_FILE moves it, for tests of the defaults.
+const peaksFile = Effect.fn("checkChanged.peaksFile")(function* () {
   const path = yield* Path.Path;
+  const cacheHome = Option.getOrElse(yield* Config.option(Config.String("XDG_CACHE_HOME")), () =>
+    path.join(NodeOS.homedir(), ".cache"),
+  );
   return Option.getOrElse(yield* Config.option(Config.String("T3_CHECK_PEAKS_FILE")), () =>
-    path.join(root, PEAKS_FILE),
+    path.join(cacheHome, "t3code", "check-changed-peaks.json"),
   );
 });
 
@@ -150,6 +151,9 @@ export const checkKinds = (
 // client-runtime change reaching web, mobile and desktop peaked at 9.3 GiB, web alone at 7.6.
 const PER_FURTHER_PACKAGE_BYTES = 0.5 * GiB;
 
+// The memory a run of these steps needs: a step that takes every slot runs alone, the
+// others up to one per slot side by side. Each kind counts at the highest of its recent
+// measured peaks, or its default before any.
 export const memoryNeed = (
   steps: ReadonlyArray<{
     readonly memoryKinds?: ReadonlyArray<string> | undefined;
@@ -190,9 +194,9 @@ const decodePeakHistory = Schema.decodeEffect(PeakHistory);
 const encodePeakHistory = Schema.encodeEffect(PeakHistory);
 
 // A missing or unreadable history means no measurements yet, so defaults apply.
-export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* (root: string) {
+export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* () {
   const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(yield* peaksFile(root)).pipe(
+  return yield* fs.readFileString(yield* peaksFile()).pipe(
     Effect.flatMap(decodePeakHistory),
     Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
   );
@@ -201,7 +205,6 @@ export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* (root: st
 // Adds measured peaks to each kind's recent history. Losing them only leaves the next run
 // on older figures or defaults, so a failed write is a warning.
 export const recordPeaks = Effect.fn("checkChanged.recordPeaks")(function* (
-  root: string,
   peaks: Readonly<Record<string, ReadonlyArray<number>>>,
   measured: ReadonlyArray<{ readonly kind: string; readonly bytes: number }>,
 ) {
@@ -212,7 +215,7 @@ export const recordPeaks = Effect.fn("checkChanged.recordPeaks")(function* (
   for (const { kind, bytes } of measured) {
     next[kind] = [...(next[kind] ?? []), bytes].slice(-PEAK_HISTORY);
   }
-  const file = yield* peaksFile(root);
+  const file = yield* peaksFile();
   yield* Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}`;
@@ -1361,7 +1364,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       return result;
     }),
   });
-  const peaks = yield* readPeaks(root);
+  const peaks = yield* readPeaks();
   const available = yield* availableMemory(platform);
   const cores = NodeOS.availableParallelism();
   const concurrency = Option.getOrElse(concurrencyOverride, () =>
@@ -1394,7 +1397,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ];
 
   yield* recordPeaks(
-    root,
     peaks,
     results.flatMap((result) =>
       result.peakBytes === undefined

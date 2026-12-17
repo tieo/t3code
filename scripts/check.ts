@@ -57,7 +57,7 @@ export const check = Effect.fn("check")(function* (input: {
             path.relative(root, path.resolve(file)).replaceAll("\\", "/").replace(/\/$/, ""),
           ),
         );
-  const peaks = yield* readPeaks(root);
+  const peaks = yield* readPeaks();
   yield* memoryGate({
     command: "vp run check",
     needBytes: memoryNeed([{ memoryKinds: kinds }], peaks, 1),
@@ -72,7 +72,6 @@ export const check = Effect.fn("check")(function* (input: {
   const peak = Math.max(memory.peakOf(astro.pid) ?? 0, memory.peakOf(lint.pid) ?? 0);
   if (lint.code === 0 && peak > 0) {
     yield* recordPeaks(
-      root,
       peaks,
       kinds.map((kind) => ({ kind, bytes: peak })),
     );
