@@ -157,6 +157,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
   [WS_METHODS.agendaSource]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaAnswered]: AuthOrchestrationReadScope,
   [WS_METHODS.infoItemsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.infoItemsMarkDelivered]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsMarkSeen]: AuthOrchestrationOperateScope,

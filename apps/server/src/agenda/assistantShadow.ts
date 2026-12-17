@@ -166,6 +166,7 @@ export const applyShadow = Effect.fnUntraced(function* (
   for (const answer of result.answers) {
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered',answer_message_id=${answer.messageId},
       answer_option_id=${answer.option ?? null},
+      answer_start=${answer.start},answer_end=${answer.end},
       ended_at=${at},end_reason=${answer.verdict} WHERE entry_id=${answer.decisionId} AND decision_state='open'`;
   }
   for (const done of result.done) {
