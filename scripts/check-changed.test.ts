@@ -15,8 +15,10 @@ import {
   compactStepOutput,
   dependentTests,
   exportSpecifiers,
+  parseProcStatus,
   runSteps,
   splitTests,
+  treeBytes,
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
@@ -163,7 +165,7 @@ const env = {
   ),
 };
 
-function launcherFixture() {
+function launcherFixture(files: Record<string, string> = {}) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -187,6 +189,7 @@ function launcherFixture() {
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
+  for (const [file, content] of Object.entries(files)) write(file, content);
   write(
     "node_modules/vite-plus/package.json",
     JSON.stringify({ type: "module", exports: { "./bin": "./cli.js" } }),
@@ -318,6 +321,36 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
+it("runs the whole suite a changed setup file reaches, and every suite for the root config's", () => {
+  using project = launcherFixture({
+    "vite.config.ts": `export default { test: { setupFiles: [new URL("./packages/example/rootEnv.ts", import.meta.url).pathname] } };\n`,
+    "packages/example/rootEnv.ts": "export {};\n",
+    "packages/web/vite.config.ts": `export default { test: { setupFiles: ["./test/setup.ts"] } };\n`,
+    "packages/web/test/setup.ts": `import { env } from "../src/env.ts";\nenv();\n`,
+    "packages/web/src/env.ts": "export const env = () => 1;\n",
+    "packages/web/src/other.ts": "export const other = 1;\n",
+    "packages/web/src/other.test.ts": "export {};\n",
+  });
+  const testArgs = () => project.calls().find(({ args }) => args[0] === "test")?.args;
+
+  // The setup file only imports env.ts, and no test sits beside it.
+  project.write("packages/web/src/env.ts", "export const env = () => 2;\n");
+  let result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests", "packages/web/"]);
+  expect(result.stdout).toContain(
+    "whole packages/web suite ran: every test loads packages/web/src/env.ts",
+  );
+
+  NodeFS.rmSync(NodePath.join(project.root, "records"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(project.root, "records"));
+  project.write("packages/example/rootEnv.ts", "export const changed = 1;\n");
+  result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests"]);
+  expect(result.stdout).toContain("every suite ran: every test loads packages/example/rootEnv.ts");
+});
+
 it("checks the standalone fork launcher and propagates a failing selection test", () => {
   using project = launcherFixture();
   project.write("fork/README.md", "Release changes");
@@ -407,6 +440,20 @@ it("names changed cache categories", () => {
     "generated files",
     "declarations",
   ]);
+});
+
+it("sums a step's memory over its whole process tree and nothing outside it", () => {
+  const entry = (status: string) => parseProcStatus(status)!;
+  const table = new Map([
+    [10, entry("Name:\tvp\nPPid:\t1\nVmRSS:\t  1024 kB\n")],
+    [11, entry("Name:\tnode\nPPid:\t10\nVmRSS:\t  2048 kB\n")],
+    [12, entry("Name:\tchrome\nPPid:\t11\nVmRSS:\t  4096 kB\n")],
+    [13, entry("Name:\tkthreadd\nPPid:\t11\n")],
+    [20, entry("Name:\tother\nPPid:\t1\nVmRSS:\t  8192 kB\n")],
+  ]);
+  expect(treeBytes(table, 10)).toBe(7168 * 1024);
+  expect(treeBytes(table, 12)).toBe(4096 * 1024);
+  expect(treeBytes(table, 99)).toBe(0);
 });
 
 it("--compact omits passing step output, shows failing diagnostics, preserves exit code, and reports cache status", () => {

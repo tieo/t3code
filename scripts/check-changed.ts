@@ -2,9 +2,9 @@
 // Runs CI's fast checks for this branch's changes: format of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, lint and type check of the
 // affected packages and their dependents, the test files beside the changed files (and
-// beside the files of other packages that import a changed packages/ module), and
-// the cross-file checks those miss (agent context budget, React Compiler
-// coverage of the changed client files).
+// beside the files of other packages that import a changed packages/ module), the
+// whole suites a changed test setup file reaches, and the cross-file checks those
+// miss (agent context budget, React Compiler coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
 // runs the full test suites and the jobs listed in the summary.
 //
@@ -20,8 +20,9 @@
 // The steps run side by side within a budget derived from the machine's cores
 // and available memory, and each prints its output when it finishes. A step
 // running past the timeout is killed with its process group and reported as
-// TIMEOUT. A rerun on exactly the files of the last passing run prints that
-// run's summary.
+// TIMEOUT. On Linux each step's peak memory and the run's peak are printed, so a
+// caller can size a memory limit for the next run. A rerun on exactly the files of
+// the last passing run prints that run's summary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
@@ -53,6 +54,91 @@ export const defaultConcurrency = (cores: number, availableBytes: number) =>
   Math.max(1, Math.min(Math.floor(cores / 2), Math.floor(availableBytes / (6 * GiB))));
 
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
+
+const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
+
+export interface ProcessEntry {
+  readonly parent: number;
+  readonly bytes: number;
+}
+
+// Resident memory of a process and every descendant. Shared pages count once per
+// process, so the sum errs high, which is the safe side for sizing a memory limit.
+export const treeBytes = (table: ReadonlyMap<number, ProcessEntry>, root: number) => {
+  const children = new Map<number, Array<number>>();
+  for (const [pid, entry] of table) {
+    const siblings = children.get(entry.parent);
+    if (siblings) siblings.push(pid);
+    else children.set(entry.parent, [pid]);
+  }
+  let total = 0;
+  const pending = [root];
+  while (pending.length > 0) {
+    const pid = pending.pop()!;
+    total += table.get(pid)?.bytes ?? 0;
+    pending.push(...(children.get(pid) ?? []));
+  }
+  return total;
+};
+
+export const parseProcStatus = (status: string): ProcessEntry | undefined => {
+  const parent = /^PPid:\s+(\d+)/m.exec(status);
+  if (!parent) return undefined;
+  // Kernel threads have no VmRSS line.
+  const rss = /^VmRSS:\s+(\d+) kB/m.exec(status);
+  return { parent: Number(parent[1]), bytes: rss ? Number(rss[1]) * 1024 : 0 };
+};
+
+const readProcessTable = Effect.fn("checkChanged.readProcessTable")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const table = new Map<number, ProcessEntry>();
+  for (const name of yield* fs.readDirectory("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    // A process can exit between the listing and the read.
+    const status = yield* Effect.option(fs.readFileString(`/proc/${name}/status`));
+    const entry = Option.isSome(status) ? parseProcStatus(status.value) : undefined;
+    if (entry) table.set(Number(name), entry);
+  }
+  return table;
+});
+
+// Samples the memory of each step's process tree and of the whole run, so the
+// summary can say how much memory a run of this change needs. Linux only: other
+// platforms report no figure rather than a guessed one.
+const makeMemoryMonitor = Effect.fn("checkChanged.makeMemoryMonitor")(function* (
+  platform: NodeJS.Platform,
+) {
+  const roots = new Map<number, number>();
+  let runPeak = 0;
+  const enabled = platform === "linux";
+  if (enabled) {
+    const sample = readProcessTable().pipe(
+      Effect.map((table) => {
+        runPeak = Math.max(runPeak, treeBytes(table, process.pid));
+        for (const [pid, peak] of roots) roots.set(pid, Math.max(peak, treeBytes(table, pid)));
+      }),
+      Effect.ignore,
+    );
+    yield* sample.pipe(
+      Effect.andThen(Effect.sleep("500 millis")),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+  }
+  return {
+    enabled,
+    track: (pid: number) => {
+      if (enabled) roots.set(pid, -1);
+    },
+    // Undefined where nothing was measured (another platform, or a step that ended
+    // before the first sample), never a zero that reads as "no memory".
+    peakOf: (pid: number) => {
+      const peak = roots.get(pid);
+      return peak !== undefined && peak > 0 ? peak : undefined;
+    },
+    runPeak: () => (enabled ? runPeak : undefined),
+  };
+});
 
 // Matches ANSI CSI sequences so diagnostic detection works when FORCE_COLOR=1.
 const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
@@ -96,7 +182,12 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
 export interface Step<R> {
   readonly name: string;
   readonly run: Effect.Effect<
-    { readonly ok: boolean; readonly output: string; readonly cached?: true },
+    {
+      readonly ok: boolean;
+      readonly output: string;
+      readonly cached?: true;
+      readonly peakBytes?: number | undefined;
+    },
     never,
     R
   >;
@@ -132,11 +223,13 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           onNone: () => "TIMEOUT",
           onSome: ({ ok }) => (ok ? "pass" : "FAIL"),
         });
+        const peakBytes = Option.getOrUndefined(result)?.peakBytes;
         const time = Option.getOrUndefined(result)?.cached
           ? "cached"
           : outcome === "TIMEOUT"
             ? `killed after ${options.timeoutSeconds}s`
-            : `${seconds.toFixed(1)}s`;
+            : `${seconds.toFixed(1)}s` +
+              (peakBytes === undefined ? "" : `  peak ${formatGiB(peakBytes)}`);
         if (!options.compact || outcome !== "pass") {
           yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
           const output = Option.getOrUndefined(result)?.output.trimEnd();
@@ -391,6 +484,85 @@ export const exportSpecifiers = (
   });
 };
 
+// Relative paths a config or module names: setupFiles entries and import specifiers.
+const RELATIVE_SPECIFIER = /["'](\.\.?\/[^"'\n]+)["']/g;
+const SOURCE_EXTENSIONS = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx"];
+
+// Files every test of a suite loads, mapped to the suites that load them: the
+// setupFiles of each Vite config with everything they import relatively, and a
+// package's own config. "." is the repo root config, whose setup files reach the
+// root project and so every package without a config of its own.
+const suiteWideInputs = Effect.fn("checkChanged.suiteWideInputs")(function* (
+  root: string,
+  packageDirs: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resolve = Effect.fnUntraced(function* (from: string, specifier: string) {
+    const base = path.join(path.dirname(from), specifier);
+    for (const extension of SOURCE_EXTENSIONS) {
+      const candidate = base + extension;
+      const info = yield* Effect.option(fs.stat(path.join(root, candidate)));
+      if (Option.isSome(info) && info.value.type === "File") return candidate.replaceAll("\\", "/");
+    }
+    return undefined;
+  });
+  const owners = new Map<string, Set<string>>();
+  for (const dir of [".", ...packageDirs]) {
+    const config = path.join(dir, "vite.config.ts").replaceAll("\\", "/");
+    if (!(yield* fs.exists(path.join(root, config)))) continue;
+    const text = yield* fs.readFileString(path.join(root, config));
+    const setup = /setupFiles\s*:\s*\[([\s\S]*?)\]/g;
+    const pending: Array<string> = dir === "." ? [] : [config];
+    for (const block of text.matchAll(setup)) {
+      for (const [, specifier] of block[1]!.matchAll(RELATIVE_SPECIFIER)) {
+        const file = yield* resolve(config, specifier!);
+        if (file) pending.push(file);
+      }
+    }
+    const seen = new Set<string>();
+    while (pending.length > 0) {
+      const file = pending.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const set = owners.get(file) ?? new Set<string>();
+      set.add(dir);
+      owners.set(file, set);
+      if (file === config) continue;
+      const source = yield* fs.readFileString(path.join(root, file));
+      for (const [, specifier] of source.matchAll(RELATIVE_SPECIFIER)) {
+        const imported = yield* resolve(file, specifier!);
+        if (imported && CODE.test(imported)) pending.push(imported);
+      }
+    }
+  }
+  return owners;
+});
+
+// What the Vitest step runs: the selected test files, except where a changed file is
+// loaded by every test of a suite. Then that whole suite runs (its directory as the
+// filter), and a setup file of the root config runs every suite, since its root
+// project holds every package without a config of its own.
+const vitestSelection = (
+  files: ReadonlyArray<string>,
+  tests: ReadonlyArray<string>,
+  suiteInputs: ReadonlyMap<string, ReadonlySet<string>>,
+) => {
+  const suites = new Map<string, Array<string>>();
+  for (const file of files) {
+    for (const dir of suiteInputs.get(file) ?? []) {
+      suites.set(dir, [...(suites.get(dir) ?? []), file]);
+    }
+  }
+  if (suites.has(".")) return { filters: [], suites, every: true };
+  const dirs = [...suites.keys()].sort();
+  const filters = [
+    ...dirs.map((dir) => `${dir}/`),
+    ...tests.filter((test) => !dirs.some((dir) => test.startsWith(`${dir}/`))),
+  ];
+  return { filters, suites, every: false };
+};
+
 // Tests import the code that imports a shared package (ChatView.logic.test.ts
 // -> ChatView.logic.ts -> @t3tools/shared/...), so this selects the importing
 // files' own tests, one hop: vitest's `related` would pull in most of a package.
@@ -555,6 +727,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     return true;
   }
 
+  const memory = yield* makeMemoryMonitor(platform);
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
@@ -569,11 +742,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             forceKillAfter: "5 seconds",
           }),
         );
+        memory.track(handle.pid);
         const [output, exitCode] = yield* Effect.all(
           [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
           { concurrency: 2 },
         );
-        return { ok: exitCode === 0, output };
+        return { ok: exitCode === 0, output, peakBytes: memory.peakOf(handle.pid) };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
@@ -630,6 +804,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
+  const vitest = vitestSelection(
+    files,
+    vitestTests,
+    yield* suiteWideInputs(
+      root,
+      packages.map((pkg) => pkg.dir),
+    ),
+  );
+  const vitestName = vitest.every
+    ? "test (every suite)"
+    : vitest.suites.size > 0
+      ? `test (${[...vitest.suites.keys()].sort().join(", ")} whole, ${
+          vitest.filters.length - vitest.suites.size
+        } more files)`
+      : `test (${vitestTests.length} files)`;
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -785,15 +974,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0 && !input.skipTests
+    ...((vitestTests.length > 0 || vitest.suites.size > 0) && !input.skipTests
       ? [
           {
-            ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              ...vitestTests,
-            ]),
+            ...command(vitestName, ["test", "run", "--passWithNoTests", ...vitest.filters]),
+            // A whole suite starts as many workers as the machine has cores.
+            ...(vitest.suites.size > 0 ? { weight: concurrency } : {}),
             serial: true,
           },
         ]
@@ -868,6 +1054,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const result of results) {
     summary.push(`  ${result.outcome}  ${result.name}  ${result.time}`);
   }
+  const runPeak = memory.runPeak();
+  if (runPeak !== undefined) {
+    // Rounded up with a spare GiB: the sample interval can miss a short spike.
+    summary.push(
+      `  peak memory ${formatGiB(runPeak)} with ${concurrency} parallel slots; ` +
+        `give a run of this change at least ${Math.ceil(runPeak / GiB) + 1} GiB`,
+    );
+  }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
     summary.push(
       `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; this is not a check failure. ` +
@@ -881,6 +1075,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "mobile native lint": outputs.mobile_native,
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
+  const wholeSuites = vitest.every
+    ? [[".", vitest.suites.get(".")!] as const]
+    : [...vitest.suites].sort(([a], [b]) => a.localeCompare(b));
+  for (const [dir, causes] of input.skipTests ? [] : wholeSuites) {
+    summary.push(
+      `  ${dir === "." ? "every suite" : `whole ${dir} suite`} ran: every test loads ${causes.join(", ")}`,
+    );
+  }
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
@@ -958,6 +1160,7 @@ export const checkChangedCommand = Command.make(
   },
   (input) =>
     checkChanged(input).pipe(
+      Effect.scoped,
       Effect.catch((message) => Console.error(message).pipe(Effect.as(false))),
       // exitCode, not a failed exit: runMain calls process.exit() on failure, and
       // piped stdout is asynchronous on macOS, so it would cut off step output.
