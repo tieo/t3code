@@ -767,14 +767,28 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Thread lists compare `confirmedResumes` with the count they saw last, so every later state
   // keeps it.
   let confirmedResumes = 0;
+  let wasConnected = false;
+  let disconnectedAt: number | undefined;
   // These and `reportProgress` are untraced: they run per event inside the attempt's span, and
   // a traced call captures a stack each time.
   const setState = (next: SupervisorConnectionState) =>
-    setIfChanged(
-      state,
-      confirmedResumes === 0 ? next : { ...next, confirmedResumes },
-      sameConnectionState,
-    );
+    Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      if (next.phase === "connected") {
+        wasConnected = true;
+        disconnectedAt = undefined;
+      } else if (wasConnected && disconnectedAt === undefined) {
+        disconnectedAt = now;
+      }
+      return setIfChanged(
+        state,
+        {
+          ...next,
+          ...(confirmedResumes === 0 ? {} : { confirmedResumes }),
+          ...(disconnectedAt === undefined ? {} : { disconnectedAt }),
+        },
+        sameConnectionState,
+      );
+    });
   const confirmResume = Effect.suspend(() => {
     confirmedResumes += 1;
     return SubscriptionRef.update(state, (current) => ({ ...current, confirmedResumes }));

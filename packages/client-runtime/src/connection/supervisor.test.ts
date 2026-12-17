@@ -868,18 +868,23 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(harness.dependencies));
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect((yield* SubscriptionRef.get(supervisor.state)).disconnectedAt).toBeUndefined();
+      yield* TestClock.adjust("5 seconds");
+      const closedAt = yield* Clock.currentTimeMillis;
       yield* harness.closeLatestSession();
       yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff" && state.attempt === 1,
       );
       expect(Option.isNone(yield* SubscriptionRef.get(supervisor.prepared))).toBe(true);
+      expect((yield* SubscriptionRef.get(supervisor.state)).disconnectedAt).toBe(closedAt);
 
       yield* TestClock.adjust("250 millis");
       yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 2,
       );
+      expect((yield* SubscriptionRef.get(supervisor.state)).disconnectedAt).toBeUndefined();
 
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
       expect(Option.isSome(yield* SubscriptionRef.get(supervisor.prepared))).toBe(true);
