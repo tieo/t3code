@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 // Builds and publishes a fork release like .github/workflows/fork-release.yml
 // (same gates, archive, checksums and tag) without GitHub Actions, in an Ubuntu
 // 24.04 container on a heavy host; fork/README.md has usage. Modes: none (publish,
@@ -1178,7 +1180,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     "mem",
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
-  const checkMem = values.has("validate-only") ? mem : stringFlag(values, "check-mem", mem);
+  const checkMem = stringFlag(values, "check-mem", mem);
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && profile !== "safe") {
     throw new Error("Post-publication validation requires the safe profile");
@@ -1384,7 +1386,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           ["profile", "safe"],
           ["validate-only", true],
         ]),
-        values.has("mem") ? undefined : gate.validationKey,
+        values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
       );
     }
   } finally {
