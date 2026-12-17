@@ -563,9 +563,8 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
       if (result.error || result.rejected) setError(result.error ?? gt`Too many attachments.`);
     } catch {
       setError(gt`Could not attach file`);
-    } finally {
-      setPicking(false);
     }
+    setPicking(false);
   };
   const voice = useVoiceInputController({
     ownerKey,
