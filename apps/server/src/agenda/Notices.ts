@@ -33,10 +33,13 @@ import {
   isWebUrl,
   openItemWaitUntilInstant,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -2001,15 +2004,13 @@ const make = Effect.gen(function* () {
 
   // Subscribed before the first list, so a change made while it runs is never missed. Open items
   // closing changes which results are live, so their changes count too.
-  // Every subscriber reads the same list after a change, so it is read once per change.
-  let cached: { readonly key: string; readonly value: InfoItemsListResult } | undefined;
-  const liveFor = Effect.fnUntraced(function* (openKey: string) {
-    const key = `${version}|${openKey}`;
-    if (cached?.key === key) return cached.value;
-    const value = yield* listLive();
-    cached = { key, value };
-    return value;
+  // Every subscriber reads the same list after a change, so it is read once per change, also by
+  // subscribers that ask while that read still runs. A failed read is not kept.
+  const liveReads = yield* Cache.makeWith((_key: string) => listLive(), {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
+  const liveFor = (openKey: string) => Cache.get(liveReads, `${version}|${openKey}`);
 
   // A subscriber gets the list once, then only the items that changed and the ids that left.
   const subscribeLive = () =>

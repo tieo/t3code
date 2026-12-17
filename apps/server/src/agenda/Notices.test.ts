@@ -11,9 +11,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as Requests from "./Requests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -1766,6 +1768,54 @@ it.effect("newer routine reports cannot evict a decision or an answer while it i
     assert.strictEqual(reading?.state, "seen");
     assert.strictEqual(reading?.zenContext, "Did the retry pass?");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("subscribers that react to one change share one read of the list", () =>
+  Effect.gen(function* () {
+    // A file database answers on worker threads, so subscribers' reads overlap as on a server.
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "live-read-",
+    });
+    const database = SqlitePersistence.layerFromPath(
+      (yield* Path.Path).join(directory, "statev2.sqlite"),
+    );
+    yield* Effect.gen(function* () {
+      const infos = yield* Notices.Notices;
+      let reads = 0;
+      const tracer = Tracer.make({
+        span: (options) => {
+          if (options.name === "Notices.listLive") reads += 1;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const subscribers = 4;
+      const snapshots = yield* Queue.unbounded<void>();
+      const fibers = yield* Effect.forEach(Array.from({ length: subscribers }), () =>
+        Effect.forkChild(
+          infos.subscribeLive().pipe(
+            Stream.tap((event) =>
+              event.kind === "snapshot" ? Queue.offer(snapshots, undefined) : Effect.void,
+            ),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.withTracer(tracer),
+          ),
+        ),
+      );
+      yield* Effect.forEach(Array.from({ length: subscribers }), () => Queue.take(snapshots));
+      reads = 0;
+      yield* infos.tell({ threadId: worker, input: { kind: "result", text: "Read once" } });
+      yield* Effect.forEach(fibers, Fiber.join);
+      assert.strictEqual(reads, 1);
+    }).pipe(
+      Effect.provide(
+        Notices.layer.pipe(
+          Layer.provideMerge(Requests.layer),
+          Layer.provideMerge(Layer.merge(database, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(
