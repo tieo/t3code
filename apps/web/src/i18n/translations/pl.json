@@ -2505,6 +2505,7 @@
   "1c0ea80db888744e": "Nie znaleziono modeli",
   "1c17416799e52ded": "Wybieraj okno za każdym razem",
   "1c1929d5704758d3": "Powiązane środowiska",
+  "1c19f743fba1f9a3": "Scan sessions",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter zawsze"],
   "1c1cbabb98e59c7d": "Sprawdzanie pełnego dostępu do dysku.",
   "1c26f62937f27d39": "Klucze SSH mogą zastąpić hasło, ale Twój serwer może nadal wymagać kodu weryfikacyjnego.",
@@ -10825,6 +10826,16 @@
   "6cb5f2443c1202cc": "Nie ma jeszcze generatorów tekstu",
   "6cbed79da5c82edb": "Podsumuj swój przegląd (wymagane przy żądaniu zmian)",
   "6cc017d9a8cb9ab3": "Squash i scal",
+  "6cc0c735decebf59": [
+    ["read"],
+    " of ",
+    ["passes"],
+    " read, ",
+    ["failed"],
+    " failed, ",
+    ["changed"],
+    " changed"
+  ],
   "6cc1a79bf33c4cad": "Transkrypcja działa na",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
   "6cd3e5943e8d66ff": "Odczyt",
@@ -12498,6 +12509,7 @@
   "7aed2deab99c1f43": "Steruj",
   "7af7238975f15a8f": "Wczytywanie kodu...",
   "7b05d792ad825483": "Ten folder jest pusty.",
+  "7b0aa21dde485b57": "Open",
   "7b0f8e7797f72fc3": ["Przywraca rozmowę do stanu sprzed ", ["time"]],
   "7b10d40dd15938e5": "Twój telefon ma dostęp do tego komputera. Zaloguj się do aplikacji tym samym kontem.",
   "7b11edc242a29002": "Recenzowanie",
@@ -14581,6 +14593,7 @@
   "9223c987b1aa4fd1": [["section"], ": pliki"],
   "922783a6b2755f58": "Instalacja nie powiodła się.",
   "922ad738dc8c3f75": "Przechwyć okno i dołącz je do bieżącego szkicu.",
+  "922d6ef80c108382": "The answered decisions could not be read",
   "92331a279d905231": "Punkt końcowy logów",
   "923433741e1c10a2": "Połączono",
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
@@ -15498,6 +15511,7 @@
       "v": "v"
     }
   ],
+  "9c774c025c34022c": "Untitled",
   "9c7f39f0755f6d53": "Wykonano checkout, ale bez potwierdzenia na najnowszym commicie",
   "9c81bb6cea0a08fa": [
     "zaktualizowano",
@@ -17194,6 +17208,7 @@
   "ac786bcaa3edca41": "Proces",
   "ac7de7ef2de8a7ff": "Skonfiguruj snapshoty",
   "ac8133513996336f": "Sortuj motywy",
+  "ac87500031369aca": "No answered decisions",
   "ac9167d5a510730a": "Rozpocznij",
   "ac96ea66e02257ee": "Testowanie połączenia",
   "ac99fecad4de5994": [
@@ -18267,6 +18282,7 @@
   "b52d5696e3dd83ca": "Wprowadź ręcznie",
   "b534d4cd528ede39": "Preferencje modeli i modele niestandardowe są zapisywane na wybranym środowisku i współdzielone między połączonymi urządzeniami.",
   "b539d9ac22f1d10e": "Ponów sprawdzanie statusu konfiguracji",
+  "b53e6df678374022": "Scan progress",
   "b542cf2e60ab1a0a": "Zostało",
   "b54d5742ca89d371": "Aktualizuj",
   "b54f5b24c2e54e66": [["names"], " zareagowali emoji oczu"],
@@ -19540,6 +19556,7 @@
   "c3b53d05717c10dd": "Kontrola wersji",
   "c3b9d0afcb711282": "Próbki procesów trzymane w pamięci przez serwer. Serwer zbiera próbki tylko podczas otwartej diagnostyki, a dane resetują się po ponownym uruchomieniu serwera.",
   "c3bdc69d53bbc007": "Polityka prywatności",
+  "c3bf899676308f4b": "The scan failed",
   "c3d067503b300cdb": "Sugestie",
   "c3d277e832247945": "Połączone środowiska",
   "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
@@ -21828,6 +21845,7 @@
       "c": "”"
     }
   ],
+  "d761ddb7659115b5": "Scanning sessions",
   "d76439d85a38e5fe": "Realizacja celu",
   "d7671e975097e9e4": "Osiągnięto limit profili",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
@@ -22932,6 +22950,7 @@
   "e33e526a47f7ef55": "Gałąź",
   "e33f5a16ee881741": "No connected environment can transcribe right now.",
   "e3423ee388bf3849": "Resetuj domyślny model do wartości domyślnej",
+  "e342e92b1a461272": "Scan finished",
   "e34b2579eebf8f8f": ["Wynik komórki ", ["number"]],
   "e34c0cf9c4be0faf": ["„", ["label"], "” ma już jasną paletę."],
   "e35363e1e444e3b5": [

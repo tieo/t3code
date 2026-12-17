@@ -2394,6 +2394,7 @@
   "1c0ea80db888744e": "No se encontraron modelos",
   "1c17416799e52ded": "Elige una ventana cada vez",
   "1c1929d5704758d3": "Entornos vinculados",
+  "1c19f743fba1f9a3": "Scan sessions",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
   "1c1cbabb98e59c7d": "Comprobando el acceso total al disco.",
   "1c26f62937f27d39": "Las claves SSH pueden sustituir a una contraseña, pero tu servidor puede seguir pidiendo un código de verificación.",
@@ -10181,6 +10182,16 @@
   "6cb5f2443c1202cc": "Aún no hay generadores de texto",
   "6cbed79da5c82edb": "Resume tu revisión (obligatorio para solicitar cambios)",
   "6cc017d9a8cb9ab3": "Squash y fusionar",
+  "6cc0c735decebf59": [
+    ["read"],
+    " of ",
+    ["passes"],
+    " read, ",
+    ["failed"],
+    " failed, ",
+    ["changed"],
+    " changed"
+  ],
   "6cc1a79bf33c4cad": "La transcripción se ejecuta en",
   "6cc80e231e32f6d3": "Atajos de teclado",
   "6cd3e5943e8d66ff": "Lectura",
@@ -11759,6 +11770,7 @@
   "7aed2deab99c1f43": "Redirección",
   "7af7238975f15a8f": "Cargando código...",
   "7b05d792ad825483": "Esta carpeta está vacía.",
+  "7b0aa21dde485b57": "Open",
   "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]],
   "7b10d40dd15938e5": "Tu teléfono puede acceder a este equipo. Inicia sesión en la app con la misma cuenta.",
   "7b11edc242a29002": "Revisando",
@@ -13746,6 +13758,7 @@
   "9223c987b1aa4fd1": ["Archivos de ", ["section"]],
   "922783a6b2755f58": "Falló la instalación.",
   "922ad738dc8c3f75": "Captura una ventana y adjúntala a tu borrador actual.",
+  "922d6ef80c108382": "The answered decisions could not be read",
   "92331a279d905231": "Endpoint de registros",
   "923433741e1c10a2": "Conectado",
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
@@ -14605,6 +14618,7 @@
       "v": "v"
     }
   ],
+  "9c774c025c34022c": "Untitled",
   "9c7f39f0755f6d53": "Checkout hecho, pero no confirmado en el último commit",
   "9c81bb6cea0a08fa": [
     "actualizado",
@@ -16177,6 +16191,7 @@
   "ac786bcaa3edca41": "Proceso",
   "ac7de7ef2de8a7ff": "Configurar capturas",
   "ac8133513996336f": "Ordenar temas",
+  "ac87500031369aca": "No answered decisions",
   "ac9167d5a510730a": "Empezar",
   "ac96ea66e02257ee": "Probando conexión",
   "ac99fecad4de5994": [
@@ -17140,6 +17155,7 @@
   "b52d5696e3dd83ca": "Introducir manualmente",
   "b534d4cd528ede39": "Las preferencias de modelos y los modelos personalizados se guardan en el entorno seleccionado y se comparten entre los dispositivos conectados.",
   "b539d9ac22f1d10e": "Reintentar estado de la configuración",
+  "b53e6df678374022": "Scan progress",
   "b542cf2e60ab1a0a": "Restante",
   "b54d5742ca89d371": "Actualizar",
   "b54f5b24c2e54e66": [["names"], " reaccionó con el emoji de ojos"],
@@ -18315,6 +18331,7 @@
   "c3b53d05717c10dd": "Control de versiones",
   "c3b9d0afcb711282": "Muestras de procesos que el servidor guarda en memoria. El servidor solo toma muestras mientras el diagnóstico está abierto, y se reinician cuando el servidor se reinicia.",
   "c3bdc69d53bbc007": "Política de privacidad",
+  "c3bf899676308f4b": "The scan failed",
   "c3d067503b300cdb": "Sugerencias",
   "c3d277e832247945": "Entornos vinculados",
   "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
@@ -20409,6 +20426,7 @@
       "c": "”"
     }
   ],
+  "d761ddb7659115b5": "Scanning sessions",
   "d76439d85a38e5fe": "Persiguiendo el objetivo",
   "d7671e975097e9e4": "Has alcanzado el límite de perfiles",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
@@ -21435,6 +21453,7 @@
   "e33e526a47f7ef55": "Rama",
   "e33f5a16ee881741": "No connected environment can transcribe right now.",
   "e3423ee388bf3849": "Restablecer el modelo predeterminado al valor predeterminado",
+  "e342e92b1a461272": "Scan finished",
   "e34b2579eebf8f8f": ["Salida de la celda ", ["number"]],
   "e34c0cf9c4be0faf": ["«", ["label"], "» ya tiene una paleta clara."],
   "e35363e1e444e3b5": [

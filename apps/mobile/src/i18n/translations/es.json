@@ -1395,6 +1395,8 @@
   "1c044052eb832c83": ["Inicia sesión en ", ["product"], " para conectar este entorno."],
   "1c0a01f61338cfd9": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "1c0b60942485e277": [["organization"], " gestiona las actualizaciones de T3 Code."],
+  "1c0ff364403af9e4": ["Question ", ["number"]],
+  "1c19f743fba1f9a3": "Scan sessions",
   "1c3550ca6f3e631a": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code.",
   "1c4e8f979f5fe1f0": "Escuchando",
   "1c4e9b198e796a3b": "Lista",
@@ -2559,6 +2561,7 @@
   ],
   "2fe165f267edbf80": "El servidor de este entorno aún no permite posponer hilos. Actualiza el servidor para usar Posponer.",
   "2fe2e8bfed08e676": "Página no disponible",
+  "2fe49bc97d102d69": "The answered decisions could not be read. Retry",
   "301b6a247f93d3b3": "Buscar autores",
   "30276660969a337e": "Seguir editando",
   "302a342c960809a4": "Esta conexión no puede explorar las carpetas del host.",
@@ -3508,6 +3511,7 @@
   "3f9292c8eec80d91": "solo respuestas finales",
   "3f9563182b529c14": "No se pudo firmar la prueba DPoP.",
   "3f9acc5454c131bc": "No se pudo comprobar el acceso a la terminal",
+  "3fa8f2db539948b2": "Loading",
   "3fc6b9c6e30c7af2": "Seguimiento",
   "3fd00c81db91d7e3": ["Quitar filtro ", ["number"]],
   "3fe3ed10f2e15d49": [
@@ -5864,6 +5868,16 @@
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "6cb5e268412dbce5": [["count"], " KB"],
   "6cc017d9a8cb9ab3": "Squash y fusionar",
+  "6cc0c735decebf59": [
+    ["read"],
+    " of ",
+    ["passes"],
+    " read, ",
+    ["failed"],
+    " failed, ",
+    ["changed"],
+    " changed"
+  ],
   "6cc242028d58834f": [
     [
       "term",
@@ -7642,6 +7656,7 @@
       }
     ]
   ],
+  "8add4081e25298b3": "Answered",
   "8ae0bbf23e82945a": "Checkouts",
   "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
   "8af7774f81b1b3f0": "Abrir respuesta",
@@ -8942,6 +8957,7 @@
     ["host"],
     "."
   ],
+  "9c774c025c34022c": "Untitled",
   "9c8411f7f834de25": "¿Dar de baja el servidor?",
   "9ca21d8f7622f31a": "Los adjuntos no están listos",
   "9ca614fdc51fd59d": "Esta conexión no puede cambiar el control de versiones.",
@@ -9869,6 +9885,7 @@
     "). Inténtalo de nuevo."
   ],
   "ac73cf5a2fe2e009": [["name"], " casi no tiene espacio en disco"],
+  "ac87500031369aca": "No answered decisions",
   "acb2dde56f6e0bf1": "Ocultar",
   "acc03b4574ee55a1": "Pendiente",
   "acceb71163899fef": "Borrador",
@@ -10383,6 +10400,7 @@
     ]
   ],
   "b53051b56dba06cd": ["Pila, ", ["position"], " de ", ["total"]],
+  "b53e6df678374022": "Scan progress",
   "b54f5b24c2e54e66": [["names"], " reaccionó con el emoji de ojos"],
   "b550d04490078bda": "Así los agentes de aquí podrán iniciar hilos en cada máquina que elijas, enviarles mensajes y esperarlos. Cada vínculo aparece en Clientes autorizados, en Compartir y acceso de esa máquina, donde se puede revocar.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -11021,6 +11039,7 @@
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "c3ae82e703d6e80b": "No hay nada ejecutándose en segundo plano.",
   "c3b53d05717c10dd": "Control de versiones",
+  "c3bf899676308f4b": "The scan failed",
   "c3ceec490d628d41": "Revisión no disponible",
   "c3d067503b300cdb": "Sugerencias",
   "c3df902b7fb471d4": "Abrir en el gestor de issues",
@@ -11692,6 +11711,7 @@
     ]
   ],
   "cf8945adc42c2347": "Archivo parcial",
+  "cf89c8609f7d9be1": "Questions",
   "cf8ae88059c0f90f": "Pull request",
   "cf8e529baceed0b9": "No se pudo desvincular el entorno del relay:",
   "cf93d7faa23297bd": "Crear un repositorio Git nuevo a partir de un nombre",
@@ -12126,6 +12146,7 @@
   ],
   "d74be79bf76cf53f": "No se pudieron listar los dispositivos cliente del relay:",
   "d7607321ec3bd1a8": "Guardar",
+  "d761ddb7659115b5": "Scanning sessions",
   "d76439d85a38e5fe": "Persiguiendo el objetivo",
   "d771ac9f7be68c82": "Asistentes de IA",
   "d775066d1e25943a": "No se pudo restaurar el borrador",
@@ -12982,6 +13003,7 @@
       }
     ]
   ],
+  "e342e92b1a461272": "Scan finished",
   "e350a6fa48c9b2f8": "Arrastra un elemento aquí.",
   "e35363e1e444e3b5": [
     "No hay token guardado; el servidor usa ",

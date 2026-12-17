@@ -1398,6 +1398,8 @@
   "1c044052eb832c83": ["Logga in på ", ["product"], " för att ansluta den här miljön."],
   "1c0a01f61338cfd9": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "1c0b60942485e277": [["organization"], " hanterar uppdateringar av T3 Code."],
+  "1c0ff364403af9e4": ["Question ", ["number"]],
+  "1c19f743fba1f9a3": "Scan sessions",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
   "1c4e8f979f5fe1f0": "Lyssnar",
   "1c4e9b198e796a3b": "Lista",
@@ -2535,6 +2537,7 @@
   ],
   "2fe165f267edbf80": "Den här miljöns server stöder inte snooze än. Uppdatera servern för att använda Snooza.",
   "2fe2e8bfed08e676": "Sidan är inte tillgänglig",
+  "2fe49bc97d102d69": "The answered decisions could not be read. Retry",
   "301b6a247f93d3b3": "Sök författare",
   "30276660969a337e": "Fortsätt redigera",
   "302a342c960809a4": "Den här anslutningen kan inte bläddra i värdens mappar.",
@@ -3479,6 +3482,7 @@
   "3f9292c8eec80d91": "endast slutliga svar",
   "3f9563182b529c14": "Kunde inte signera DPoP-beviset.",
   "3f9acc5454c131bc": "Kunde inte kontrollera terminalåtkomst",
+  "3fa8f2db539948b2": "Loading",
   "3fc6b9c6e30c7af2": "Uppföljning",
   "3fd00c81db91d7e3": ["Ta bort filter ", ["number"]],
   "3fe3ed10f2e15d49": [
@@ -5801,6 +5805,16 @@
   "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
   "6cb5e268412dbce5": [["count"], " kB"],
   "6cc017d9a8cb9ab3": "Squasha och merga",
+  "6cc0c735decebf59": [
+    ["read"],
+    " of ",
+    ["passes"],
+    " read, ",
+    ["failed"],
+    " failed, ",
+    ["changed"],
+    " changed"
+  ],
   "6cc242028d58834f": [
     [
       "term",
@@ -7570,6 +7584,7 @@
       }
     ]
   ],
+  "8add4081e25298b3": "Answered",
   "8ae0bbf23e82945a": "Utcheckningar",
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "8af7774f81b1b3f0": "Öppna svaret",
@@ -8867,6 +8882,7 @@
     ["host"],
     "."
   ],
+  "9c774c025c34022c": "Untitled",
   "9c8411f7f834de25": "Avregistrera servern?",
   "9ca21d8f7622f31a": "Bilagorna är inte klara",
   "9ca614fdc51fd59d": "Den här anslutningen kan inte ändra versionshantering.",
@@ -9779,6 +9795,7 @@
   "ac651a03d06afa23": "Kunde inte uppdatera API-nyckeln",
   "ac6e291d0364e865": ["Kunde inte kontrollera versioner (", ["status"], "). Försök igen."],
   "ac73cf5a2fe2e009": [["name"], " har nästan slut på diskutrymme"],
+  "ac87500031369aca": "No answered decisions",
   "acb2dde56f6e0bf1": "Dölj",
   "acc03b4574ee55a1": "Väntar",
   "acceb71163899fef": "Utkast",
@@ -10290,6 +10307,7 @@
     ]
   ],
   "b53051b56dba06cd": ["Stack, ", ["position"], " av ", ["total"]],
+  "b53e6df678374022": "Scan progress",
   "b54f5b24c2e54e66": [["names"], " reagerade med ögon-emoji"],
   "b550d04490078bda": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar på varje dator du väljer. Varje länk visas under Auktoriserade klienter i den datorns Delning och åtkomst, där den kan återkallas.",
   "b554ce38015db36b": "Miljön avvisade autentiseringsbegäran.",
@@ -10916,6 +10934,7 @@
   "c3a48b9bbe9004ae": "Visa förbrukad användning",
   "c3ae82e703d6e80b": "Inget körs i bakgrunden.",
   "c3b53d05717c10dd": "Versionshantering",
+  "c3bf899676308f4b": "The scan failed",
   "c3ceec490d628d41": "Granskningen är inte tillgänglig",
   "c3d067503b300cdb": "Förslag",
   "c3df902b7fb471d4": "Öppna i ärendehanteraren",
@@ -11574,6 +11593,7 @@
     ]
   ],
   "cf8945adc42c2347": "Ofullständig fil",
+  "cf89c8609f7d9be1": "Questions",
   "cf8ae88059c0f90f": "Pull request",
   "cf8e529baceed0b9": "Kunde inte ta bort länken till relämiljön:",
   "cf93d7faa23297bd": "Starta ett nytt Git-repo från ett namn",
@@ -12008,6 +12028,7 @@
   ],
   "d74be79bf76cf53f": "Kunde inte lista reläets klientenheter:",
   "d7607321ec3bd1a8": "Spara",
+  "d761ddb7659115b5": "Scanning sessions",
   "d76439d85a38e5fe": "Arbetar mot målet",
   "d771ac9f7be68c82": "AI-hjälpare",
   "d775066d1e25943a": "Kunde inte återställa utkastet",
@@ -12854,6 +12875,7 @@
       }
     ]
   ],
+  "e342e92b1a461272": "Scan finished",
   "e350a6fa48c9b2f8": "Dra hit ett objekt.",
   "e35363e1e444e3b5": [
     "Ingen token sparad; servern använder ",
