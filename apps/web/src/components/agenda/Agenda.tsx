@@ -38,6 +38,7 @@ import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope, environmentSession } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { randomUUID } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
@@ -51,7 +52,16 @@ import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem }
 import { CandidateReview } from "./CandidateReview";
 import { AgendaItemView, type DecisionAnswer, type ItemActions } from "./AgendaItemView";
 import { AgendaListView } from "./AgendaList";
-import { CallRow, MiniBar, Orb, ReviewPill, ScopeSegments } from "./AgendaChrome";
+import {
+  CallOrb,
+  CallRow,
+  MiniBar,
+  ReviewPill,
+  ScopeSegments,
+  isCallLive,
+  useCallState,
+} from "./AgendaChrome";
+import { useAgendaCall } from "~/speech/useAgendaCall";
 import { KIND_ICON, type RowActions } from "./AgendaRows";
 import {
   answerFlowFor,
@@ -66,7 +76,6 @@ import {
   laterAgendaItem,
   loadMoreAgenda,
   openAgendaItem,
-  setAgendaCall,
   setAgendaScope,
   useAgenda,
 } from "./agendaStore";
@@ -106,6 +115,19 @@ function AgendaPanel({ current }: AgendaProps) {
   const flows = useAnswers((s) => s.flows);
   const images = useAnswerImages((s) => s.images);
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn);
+  const startRequestThread = useAtomCommand(serverEnvironment.agendaStartRequestThread);
+  const retryDecisionMock = useAtomCommand(serverEnvironment.agendaRetryDecisionMock);
+  const readAnswerText = useAtomCommand(serverEnvironment.agendaAnswerText);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [mocks, setMocks] = useState<
+    Readonly<
+      Record<string, Readonly<Record<string, NonNullable<AgendaRowV3["decisionMocks"]>[string]>>>
+    >
+  >({});
+  const callEnvironment =
+    current?.environmentId ?? environments.find((env) => env.isEnabled)?.environmentId ?? null;
+  const { driver, unavailable } = useAgendaCall({ environmentId: callEnvironment });
+  const call = useCallState(driver);
   const openUrl = useOpenItemUrl(current?.environmentId ?? ("" as never));
   const desktop = useMediaQuery("md");
   const [width, setWidth] = useState(0);
@@ -127,7 +149,9 @@ function AgendaPanel({ current }: AgendaProps) {
 
   const scope = store.scope ?? agendaInitialScope(current);
   const list = agendaListV3({
-    rows: data.rows,
+    rows: data.rows.map((row) =>
+      mocks[row.key] ? { ...row, decisionMocks: { ...row.decisionMocks, ...mocks[row.key] } } : row,
+    ),
     scope,
     current,
     shells,
@@ -147,7 +171,6 @@ function AgendaPanel({ current }: AgendaProps) {
   const openedIndex =
     store.opened === null ? -1 : queue.findIndex((row) => row.key === store.opened);
   const opened = openedIndex < 0 ? null : queue[openedIndex]!;
-  const call = store.call;
   const iconOnly = opened !== null || (desktop && width < 480);
 
   const go = (thread: ScopedThreadRef) => {
@@ -182,49 +205,43 @@ function AgendaPanel({ current }: AgendaProps) {
   };
 
   const startThread = async (row: Extract<AgendaRowViewV3, { kind: "request" }>) => {
-    const source = shells.find(
-      (shell) => shell.environmentId === row.environmentId && shell.id === row.threadId,
-    );
-    if (!source || started[row.key]?.phase === "pending") return;
+    if (started[row.key]?.phase === "pending") return;
     setStarted((s) => ({ ...s, [row.key]: { phase: "pending" } }));
-    const threadId = ThreadId.make(randomUUID());
-    const createdAt = new Date().toISOString();
-    const result = await startTurn({
+    const result = await startRequestThread({
       environmentId: row.environmentId,
-      input: {
-        threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: row.subject,
-          attachments: [],
-        },
-        modelSelection: source.modelSelection,
-        titleSeed: row.subject,
-        runtimeMode: source.runtimeMode,
-        interactionMode: source.interactionMode,
-        bootstrap: {
-          createThread: {
-            projectId: source.projectId,
-            title: row.subject.slice(0, 80),
-            modelSelection: source.modelSelection,
-            runtimeMode: source.runtimeMode,
-            interactionMode: source.interactionMode,
-            branch: source.branch,
-            worktreePath: null,
-            createdAt,
-          },
-        },
-        createdAt,
-      },
-    } as never);
+      input: { itemId: row.id as never },
+    });
+    if (result._tag !== "Success") {
+      setStarted((s) => ({
+        ...s,
+        [row.key]: { phase: "failed", failure: gt`Could not start the thread` },
+      }));
+      return;
+    }
     setStarted((s) => ({
       ...s,
-      [row.key]:
-        result._tag === "Success"
-          ? { phase: "started", threadId, name: row.subject.slice(0, 80) }
-          : { phase: "failed", failure: gt`Could not start the thread` },
+      [row.key]: {
+        phase: "started",
+        threadId: result.value.threadId,
+        name: row.subject.slice(0, 80),
+      },
     }));
+    go(scopeThreadRef(row.environmentId, result.value.threadId));
+  };
+
+  const retryMock = async (row: AgendaRowViewV3, optionId: string) => {
+    setRetrying(optionId);
+    const result = await retryDecisionMock({
+      environmentId: row.environmentId,
+      input: { itemId: row.id, optionId },
+    });
+    setRetrying(null);
+    if (result._tag === "Success") {
+      setMocks((all) => ({
+        ...all,
+        [row.key]: { ...all[row.key], [optionId]: result.value.mock },
+      }));
+    }
   };
 
   const sendMessage = async (
@@ -260,6 +277,13 @@ function AgendaPanel({ current }: AgendaProps) {
     openBlocked: (blocked) => goBlocked(row, blocked),
     openUrl,
     startThread: () => row.kind === "request" && void startThread(row),
+    loadAnswer: async (quote) => {
+      const result = await readAnswerText({
+        environmentId: row.environmentId,
+        input: { threadId: quote.threadId, messageId: quote.messageId },
+      });
+      return result._tag === "Success" ? result.value : null;
+    },
     sendFollowUp: (text) => {
       const source = raw.get(row.key);
       if (source) void sendMessage(source, text);
@@ -419,12 +443,8 @@ function AgendaPanel({ current }: AgendaProps) {
           </>
         ) : (
           <>
-            {showOrbInHeader && call.phase === "idle" ? (
-              <Orb
-                size="md"
-                label={gt`Talk it through: the assistant reads each open item and takes your spoken answers`}
-                onClick={() => void navigate({ to: "/zen" })}
-              />
+            {showOrbInHeader && !isCallLive(call) ? (
+              <CallOrb driver={driver} disabled={callEnvironment === null} />
             ) : null}
             <h2 className="px-1 text-sm font-medium">{gt`Agenda`}</h2>
           </>
@@ -460,7 +480,8 @@ function AgendaPanel({ current }: AgendaProps) {
                 <MenuItem onClick={() => setSuggestions(true)}>{gt`Suggestions`}</MenuItem>
               ) : null}
               <MenuItem
-                onClick={() => void navigate({ to: "/zen" })}
+                disabled={callEnvironment === null || isCallLive(call)}
+                onClick={() => void driver.start()}
               >{gt`Conversation mode`}</MenuItem>
               {hosts.length > 1 ? (
                 <MenuRadioGroup
@@ -533,7 +554,10 @@ function AgendaPanel({ current }: AgendaProps) {
             }
             starting={started[opened.key]?.phase === "pending"}
             startFailure={started[opened.key]?.failure}
-            onRetryMock={() => undefined}
+            desktop={desktop}
+            retrying={retrying}
+            onSwipe={step}
+            onRetryMock={(optionId) => void retryMock(opened, optionId)}
           />
         ) : (
           <>
@@ -554,29 +578,17 @@ function AgendaPanel({ current }: AgendaProps) {
           </>
         )}
       </div>
-      {call.phase !== "idle" ? (
+      {isCallLive(call) ? (
         opened || call.phase === "failed" ? (
-          <CallRow
-            call={call}
-            levels={[0, 0, 0, 0, 0, 0, 0, 0]}
-            onType={() =>
-              setAgendaCall({ ...(call as Extract<typeof call, { phase: "live" }>), typing: true })
-            }
-            onPause={() =>
-              setAgendaCall({
-                ...(call as Extract<typeof call, { phase: "live" }>),
-                paused: !(call as Extract<typeof call, { phase: "live" }>).paused,
-              })
-            }
-            onEnd={() => setAgendaCall({ phase: "idle" })}
-            onFix={() => void navigate({ to: "/zen" })}
-            onPickVoice={() => void navigate({ to: "/zen" })}
-          />
+          <CallRow driver={driver} state={call} unavailable={unavailable} />
         ) : (
           <MiniBar
-            call={call}
-            onReturn={() => void navigate({ to: "/zen" })}
-            onToggle={() => setAgendaCall({ ...call, paused: !call.paused })}
+            driver={driver}
+            state={call}
+            onReturn={() => {
+              const item = call.subject && queue.find((row) => row.id === call.subject!.itemId);
+              if (item) openAgendaItem(item.key);
+            }}
           />
         )
       ) : null}

@@ -47818,5 +47818,96 @@
   "8a7fde7c3ead39fc": "Гид по ревью готов",
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
-  "f105ebba00bd4f07": "Не удалось запустить гид по ревью"
+  "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
+  "0c74d1bfbb308dbd": "Answer",
+  "24d9eed339b3d2ff": "No environment to talk to",
+  "cd9ab792aa36c2ca": "Cannot reach the assistant",
+  "89d274fd78cde002": "T3 Code could not open the assistant",
+  "9e7efc7aa9e65225": "Assistant",
+  "7098214a8c91070e": "The assistant did not take the message",
+  "63ea24ce5d2720d6": "Call dropped",
+  "3dd64add04890cd5": [
+    "Item ",
+    [
+      "index"
+    ],
+    " of ",
+    [
+      "total"
+    ],
+    ": ",
+    [
+      "title"
+    ]
+  ],
+  "5acca1ba87880a88": [
+    "Item ",
+    [
+      "index"
+    ],
+    " of ",
+    [
+      "total"
+    ]
+  ],
+  "cc542f625db37f50": "End call",
+  "ebe2fff8a6e26f9b": "Compare",
+  "a227eea5ea2a3ac2": "Other options",
+  "6cc1a79bf33c4cad": "Transcription runs on",
+  "c1c98c00735c6dbe": "Needs access",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": [
+    "Running on ",
+    [
+      "label"
+    ],
+    " GPU"
+  ],
+  "e4353c9df1c13f66": [
+    "Running on ",
+    [
+      "label"
+    ]
+  ],
+  "ae88a0fefc0eea0c": "Last recording: this machine",
+  "d908d0709683ce83": [
+    [
+      "label"
+    ],
+    " not answering · using this machine"
+  ],
+  "b154e486a14bf953": [
+    "Open ",
+    [
+      "label"
+    ],
+    " in Connections"
+  ],
+  "abe537aacdb87add": [
+    "Last recordings: ",
+    [
+      "remote"
+    ],
+    " on ",
+    [
+      "label"
+    ],
+    ", ",
+    [
+      "local"
+    ],
+    " on this machine"
+  ],
+  "1c073837192ba96e": "Runs on",
+  "c3d277e832247945": "Linked environments",
+  "d551f6223b16f499": "Could not change where transcription runs",
+  "f164c9289b344ca4": [
+    "on ",
+    [
+      "label"
+    ]
+  ],
+  "9684f670d6cded03": "Transcription host",
+  "926e6fe34e465a63": "speech voice stt advanced runs on gpu linked environment remote host"
 }

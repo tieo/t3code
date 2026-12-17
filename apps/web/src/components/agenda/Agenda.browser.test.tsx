@@ -233,6 +233,7 @@ const itemActions = (): ItemActions => ({
   openUrl: vi.fn(),
   startThread: vi.fn(),
   sendFollowUp: vi.fn(),
+  loadAnswer: vi.fn().mockResolvedValue({ text: "It shipped at noon.", truncated: false }),
 });
 
 function viewOf(source: AgendaRowV3): AgendaRowViewV3 {
@@ -275,6 +276,9 @@ it("a decision whose mock is missing stays answerable and offers Retry", async (
       threadRef={{ environmentId: env, threadId: ThreadId.make("t-1") }}
       starting={false}
       startFailure={undefined}
+      desktop={false}
+      retrying={null}
+      onSwipe={() => undefined}
       onRetryMock={onRetryMock}
     />,
   );
@@ -385,4 +389,79 @@ it("very full list: 300 rows scrolled never overlap or cut text at 960, 1440 and
     }
     void screen;
   }
+});
+
+function answerFixture() {
+  const source = row({
+    kind: "answer",
+    id: "ans",
+    text: "Did it deploy?",
+    section: "answers",
+    answer: { message: quote("t-9", "m-9"), question: quote("t-1", "m-1") },
+  } as never);
+  return { source, view: viewOf(source) };
+}
+
+async function renderAnswer(actions: ItemActions) {
+  const { source, view } = answerFixture();
+  return render(
+    <AgendaItemView
+      row={view}
+      raw={source}
+      actions={actions}
+      answer={null}
+      environmentId={env}
+      threadRef={null}
+      starting={false}
+      startFailure={undefined}
+      desktop={false}
+      retrying={null}
+      onSwipe={() => undefined}
+      onRetryMock={() => undefined}
+    />,
+  );
+}
+
+it("an answer row reads the answering message from the server and opens it by message id", async () => {
+  const actions = itemActions();
+  await using screen = await renderAnswer(actions);
+  await expect.element(screen.getByText("It shipped at noon.")).toBeVisible();
+  await screen.getByRole("button", { name: "Open thread" }).click();
+  expect(actions.openQuote).toHaveBeenCalledWith(
+    expect.objectContaining({ messageId: MessageId.make("m-9") }),
+    "It shipped at noon.",
+  );
+});
+
+it("an answer that cannot be read shows the failure with Retry, then the text", async () => {
+  const actions = itemActions();
+  vi.mocked(actions.loadAnswer)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ text: "Second try", truncated: true });
+  await using screen = await renderAnswer(actions);
+  await expect.element(screen.getByText("The answer could not be read")).toBeVisible();
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await expect.element(screen.getByText("Second try")).toBeVisible();
+  await expect.element(screen.getByText("The thread holds the rest.")).toBeVisible();
+});
+
+it("the track lights the first Needs you row that is scrolled to", async () => {
+  const rows = Array.from({ length: 60 }, (_, index) =>
+    row({
+      kind: "decide",
+      id: `n-${index}`,
+      text: `Decision ${index}?`,
+      section: "needs_you",
+      priority: index,
+    }),
+  );
+  await using screen = await render(
+    <ListHarness list={listOf(rows, { pageSize: 60 })} actions={rowActions()} />,
+  );
+  const scroller = document.querySelector<HTMLElement>("[data-agenda-scroll]")!;
+  scroller.scrollTop = 1500;
+  await expect
+    .poll(() => document.querySelector("[data-agenda-track]")?.getAttribute("aria-valuenow"))
+    .not.toBe("1");
+  void screen;
 });

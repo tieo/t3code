@@ -17,11 +17,12 @@ import {
   QuoteIcon,
   SendHorizontalIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
 import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
@@ -34,6 +35,8 @@ export type ItemActions = {
   openUrl: (url: string) => void;
   startThread: () => void;
   sendFollowUp: (text: string) => void;
+  /** The text of the message that answers an answer row. */
+  loadAnswer: (quote: AgendaQuote) => Promise<{ text: string; truncated: boolean } | null>;
 };
 
 export type DecisionAnswer = {
@@ -108,8 +111,12 @@ function Decision({
   environmentId,
   threadRef,
   projectId,
+  desktop,
+  retrying,
   onRetryMock,
 }: {
+  desktop: boolean;
+  retrying: string | null;
   row: AgendaDecideView;
   raw: AgendaRowV3;
   answer: DecisionAnswer;
@@ -122,6 +129,7 @@ function Decision({
   const gt = useGT();
   const [shown, setShown] = useState<string | null>(null);
   const [full, setFull] = useState(false);
+  const [stageOpen, setStageOpen] = useState(true);
   const { flow } = answer;
   const hasMock = row.options.some((o) => o.mock.state !== "none");
   const recommended = row.options.find((o) => o.recommendation)?.id ?? null;
@@ -159,7 +167,7 @@ function Decision({
           {raw.context ? <p className="text-sm text-muted-foreground">{raw.context}</p> : null}
           <Fold title={gt`Full message from ${{ thread: row.title ?? "" }}`} text={raw.text} />
         </div>
-        {hasMock && shownId !== null && threadRef ? (
+        {hasMock && shownId !== null && threadRef && (!desktop || stageOpen) ? (
           <AgendaMockViewer
             environmentId={environmentId}
             threadRef={threadRef}
@@ -167,15 +175,25 @@ function Decision({
             shownId={shownId}
             pickedId={flow.pick}
             full={full}
+            span={desktop}
             footer={dock}
+            retrying={retrying}
             onShow={setShown}
             onPick={(id) => {
               setShown(id);
               answer.onEvent({ type: "pick", optionId: id });
             }}
             onFull={setFull}
+            onClose={desktop ? () => setStageOpen(false) : null}
             onRetry={onRetryMock}
           />
+        ) : null}
+        {hasMock && desktop && !stageOpen ? (
+          <div className="px-3">
+            <Button size="sm" variant="outline" onClick={() => setStageOpen(true)}>
+              {gt`Show the mocks`}
+            </Button>
+          </div>
         ) : null}
       </div>
       {dock}
@@ -337,7 +355,7 @@ function FollowUp({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
-export function AgendaItemView({
+function ItemBody({
   row,
   raw,
   actions,
@@ -346,8 +364,12 @@ export function AgendaItemView({
   threadRef,
   starting,
   startFailure,
+  desktop,
+  retrying,
   onRetryMock,
 }: {
+  desktop: boolean;
+  retrying: string | null;
   row: AgendaRowViewV3;
   raw: AgendaRowV3;
   actions: ItemActions;
@@ -369,6 +391,8 @@ export function AgendaItemView({
         environmentId={environmentId}
         threadRef={threadRef}
         projectId={raw.projectId}
+        desktop={desktop}
+        retrying={retrying}
         onRetryMock={onRetryMock}
       />
     );
@@ -399,11 +423,7 @@ export function AgendaItemView({
             {quote}
           </blockquote>
         ) : null}
-        {row.kind === "answer" ? (
-          <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {raw.context ?? raw.progress ?? ""}
-          </p>
-        ) : raw.context ? (
+        {row.kind === "answer" ? null        ) : raw.context ? (
           <p className="text-sm whitespace-pre-wrap">{raw.context}</p>
         ) : null}
       </div>
@@ -415,22 +435,122 @@ export function AgendaItemView({
           </Button>
         </div>
       ) : null}
-      {row.kind === "answer" ? (
-        <>
-          <div className="border-t p-2">
-            <Button
-              className="w-full"
-              variant="outline"
-              disabled={!row.message}
-              onClick={() => row.message && actions.openQuote(row.message, null)}
-            >
-              <MessagesSquareIcon />
-              {gt`Open thread`}
-            </Button>
-          </div>
-          <FollowUp onSend={actions.sendFollowUp} />
-        </>
-      ) : null}
+      {row.kind === "answer" ? <AnswerPanel row={row} actions={actions} /> : null}
     </>
+  );
+}
+
+/** The message that answers, read whole from the server, with its loading and failure states. */
+function AnswerPanel({
+  row,
+  actions,
+}: {
+  row: Extract<AgendaRowViewV3, { kind: "answer" }>;
+  actions: ItemActions;
+}) {
+  const gt = useGT();
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<
+    | { phase: "loading" }
+    | { phase: "error" }
+    | { phase: "ready"; text: string; truncated: boolean }
+  >({ phase: "loading" });
+  const message = row.message;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the answering message from the server when the answer opens and on Retry
+  useEffect(() => {
+    if (!message) return;
+    let current = true;
+    void actions.loadAnswer(message).then((result) => {
+      if (current) setLoaded(result ? { phase: "ready", ...result } : { phase: "error" });
+    });
+    return () => {
+      current = false;
+    };
+  }, [message, attempt]);
+  const text = loaded.phase === "ready" ? loaded.text : null;
+  return (
+    <>
+      <div className="min-h-0 overflow-y-auto px-3 pb-3">
+        {loaded.phase === "loading" && message ? (
+          <div role="status" aria-busy className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner tone="muted" className="size-4" />
+            {gt`Loading the answer`}
+          </div>
+        ) : null}
+        {loaded.phase === "error" || !message ? (
+          <div role="alert" className="flex items-center gap-2 text-sm text-destructive-foreground">
+            <span className="min-w-0 flex-1">{gt`The answer could not be read`}</span>
+            {message ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setLoaded({ phase: "loading" });
+                  setAttempt(attempt + 1);
+                }}
+              >
+                {gt`Retry`}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {text !== null ? (
+          <p data-agenda-answer-text="" className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {text}
+          </p>
+        ) : null}
+        {loaded.phase === "ready" && loaded.truncated ? (
+          <p className="pt-2 text-xs text-muted-foreground">{gt`The thread holds the rest.`}</p>
+        ) : null}
+      </div>
+      <div className="border-t p-2">
+        <Button
+          className="w-full"
+          variant="outline"
+          disabled={!message}
+          onClick={() => message && actions.openQuote(message, text)}
+        >
+          <MessagesSquareIcon />
+          {gt`Open thread`}
+        </Button>
+      </div>
+      <FollowUp onSend={actions.sendFollowUp} />
+    </>
+  );
+}
+
+/** A vertical touch swipe at the edge of the scrolled content: up goes to the next item, down to the previous. */
+export function AgendaItemView(props: Parameters<typeof ItemBody>[0] & {
+  onSwipe: (direction: 1 | -1) => void;
+}) {
+  const { onSwipe, ...body } = props;
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return (
+    <div
+      data-agenda-item=""
+      className="flex min-h-0 flex-1 flex-col"
+      onPointerDown={(event) => {
+        start.current =
+          event.pointerType === "touch" ? { x: event.clientX, y: event.clientY } : null;
+      }}
+      onPointerUp={(event) => {
+        const from = start.current;
+        start.current = null;
+        if (!from) return;
+        const dx = event.clientX - from.x;
+        const dy = event.clientY - from.y;
+        if (Math.abs(dy) < 80 || Math.abs(dx) > Math.abs(dy) / 2) return;
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest("textarea,input,[data-agenda-viewer]")) return;
+        const scroller = target?.closest<HTMLElement>(".overflow-y-auto");
+        const atEnd =
+          !scroller || scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+        const atStart = !scroller || scroller.scrollTop <= 0;
+        if (dy < 0 && atEnd) onSwipe(1);
+        else if (dy > 0 && atStart) onSwipe(-1);
+      }}
+    >
+      <ItemBody {...body} />
+    </div>
   );
 }

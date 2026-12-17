@@ -4,6 +4,7 @@ import {
   type AgendaSectionIdV3,
 } from "@t3tools/client-runtime/state/agendaV3";
 import { useGT, useMessages } from "gt-react";
+import { useState } from "react";
 import { HandIcon, InboxIcon, SplitIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
@@ -102,17 +103,28 @@ export function AgendaListView({
   const gt = useGT();
   const m = useMessages();
   const holding = list.sections.some((s) => s.total > 0);
+  const [seen, setSeen] = useState<string | null>(null);
   return (
     <div className="flex min-h-0 flex-1">
       {holding ? (
         <AgendaTrack
           list={list}
-          lit={currentKey ?? list.track.ticks[0] ?? null}
+          lit={currentKey ?? seen ?? list.track.ticks[0] ?? null}
           onOpen={actions.open}
         />
       ) : null}
       <div
         data-agenda-scroll=""
+        onScroll={(event) => {
+          const box = event.currentTarget.getBoundingClientRect();
+          const first = [
+            ...event.currentTarget.querySelectorAll<HTMLElement>(
+              '[data-agenda-section="needs"] [data-agenda-row]',
+            ),
+          ].find((row) => row.getBoundingClientRect().bottom > box.top);
+          const key = first?.dataset.agendaRow ?? null;
+          if (key !== seen) setSeen(key);
+        }}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
         {list.backlog.shown ? (

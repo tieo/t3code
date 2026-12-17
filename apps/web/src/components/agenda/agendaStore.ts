@@ -1,25 +1,6 @@
 import type { AgendaScopeV3, AgendaSectionIdV3 } from "@t3tools/client-runtime/state/agendaV3";
 import { create } from "zustand";
 
-export type AgendaFailure = "mic_denied" | "unreachable" | "voice_unavailable" | "dropped";
-/** The conversation with the assistant, as the voice engine reports it. */
-export type AgendaCall =
-  | { readonly phase: "idle" }
-  | {
-      readonly phase: "live";
-      readonly paused: boolean;
-      readonly typing: boolean;
-      readonly subject: string;
-      readonly position: { readonly n: number; readonly of: number } | null;
-    }
-  | {
-      readonly phase: "failed";
-      readonly failure: AgendaFailure;
-      /** The source's own words. */
-      readonly words: string;
-      readonly retrying: boolean;
-    };
-
 type AgendaState = {
   open: boolean;
   /** Null until the user picks one; the open chat decides the default. */
@@ -32,7 +13,6 @@ type AgendaState = {
   /** Keys moved to the end of the queue with Later, oldest first. */
   later: readonly string[];
   loaded: Partial<Record<AgendaSectionIdV3, number>>;
-  call: AgendaCall;
 };
 
 export const useAgenda = create<AgendaState>(() => ({
@@ -44,7 +24,6 @@ export const useAgenda = create<AgendaState>(() => ({
   opened: null,
   later: [],
   loaded: {},
-  call: { phase: "idle" },
 }));
 
 export function closeAgenda() {
@@ -70,8 +49,4 @@ export function laterAgendaItem(key: string) {
 }
 export function loadMoreAgenda(section: AgendaSectionIdV3, shown: number, page = 50) {
   useAgenda.setState((s) => ({ loaded: { ...s.loaded, [section]: shown + page } }));
-}
-/** The voice engine reports its state here; the screen draws only what it is told. */
-export function setAgendaCall(call: AgendaCall) {
-  useAgenda.setState({ call });
 }

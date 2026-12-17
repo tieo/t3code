@@ -3,7 +3,12 @@ import {
   type AgendaScopeV3,
   type agendaScopeSegments,
 } from "@t3tools/client-runtime/state/agendaV3";
+import type { CallDriver } from "@t3tools/client-runtime/conversation/callDriver";
+import type { CallPhase, CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { useGT, useMessages } from "gt-react";
+import { useState, useSyncExternalStore } from "react";
+import type { VoiceUnavailable } from "~/speech/useEnvironmentSpeechInput";
+import { ComposerSpeechUnavailableButton } from "../chat/ComposerSpeechButton";
 import {
   ChevronDownIcon,
   FolderIcon,
@@ -15,17 +20,17 @@ import {
   PhoneOffIcon,
   PlayIcon,
   PlayIcon as ReviewIcon,
+  RotateCcwIcon,
   WifiOffIcon,
   VolumeXIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { cn } from "~/lib/utils";
 import { KIND_ICON } from "./AgendaRows";
 import { Tip } from "./Tip";
-import type { AgendaCall } from "./agendaStore";
 
-const LEVEL_BARS = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"] as const;
 const SCOPE_ICON = { chat: MessageSquareIcon, project: FolderIcon, all: GlobeIcon } as const;
 
 /** Three equal segments under the label Scope; icon-only where the header has no width, the full label as the name. */
@@ -120,18 +125,49 @@ export function ReviewPill({ count, onClick }: { count: number; onClick: () => v
   );
 }
 
-/** Shown on the list and in chats only while a call runs; replaces nothing, covers no control. */
+const LIVE_PHASES: ReadonlySet<CallPhase> = new Set([
+  "starting",
+  "listening",
+  "hearing",
+  "transcribing",
+  "thinking",
+  "speaking",
+  "paused",
+  "typing",
+  "failed",
+]);
+export const isCallLive = (state: CallState) => LIVE_PHASES.has(state.phase);
+
+export function useCallState(driver: CallDriver) {
+  return useSyncExternalStore(driver.subscribe, driver.getState, driver.getState);
+}
+
+/** The idle orb: one tap starts the spoken conversation about every open item. */
+export function CallOrb({ driver, disabled }: { driver: CallDriver; disabled: boolean }) {
+  const gt = useGT();
+  return (
+    <Orb
+      size="md"
+      label={gt`Talk it through: the assistant reads each open item and takes your spoken answers`}
+      onClick={disabled ? undefined : () => void driver.start()}
+    />
+  );
+}
+
+/** Shown on the list and in chats only while a call runs; covers no control. */
 export function MiniBar({
-  call,
+  driver,
+  state,
   onReturn,
-  onToggle,
 }: {
-  call: Extract<AgendaCall, { phase: "live" | "failed" }>;
+  driver: CallDriver;
+  state: CallState;
   onReturn: () => void;
-  onToggle: () => void;
 }) {
   const gt = useGT();
-  const live = call.phase === "live";
+  const failed = state.phase === "failed";
+  const paused = state.phase === "paused";
+  const subject = state.subject;
   return (
     <div
       data-agenda-minibar=""
@@ -139,9 +175,9 @@ export function MiniBar({
     >
       <Orb
         size="sm"
-        dim={!live}
-        label={gt`Pause or resume the call`}
-        onClick={live ? onToggle : undefined}
+        dim={failed || paused}
+        label={paused ? gt`Resume` : gt`Pause`}
+        onClick={failed ? undefined : () => (paused ? void driver.resume() : driver.pause())}
       />
       <button
         type="button"
@@ -149,12 +185,12 @@ export function MiniBar({
         onClick={onReturn}
       >
         <span className="line-clamp-2 min-w-0 flex-1 text-sm">
-          {live ? call.subject.slice(0, 80) : call.words}
+          {failed ? (state.failure?.message ?? "") : (subject?.title ?? "").slice(0, 80)}
         </span>
-        {live && call.position ? (
+        {subject && subject.total > 0 && !failed ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
             <KIND_ICON.decide className="size-3.5" />
-            {gt`${{ n: call.position.n }} of ${{ of: call.position.of }}`}
+            {gt`${{ n: subject.index }} of ${{ of: subject.total }}`}
           </span>
         ) : null}
         <ChevronDownIcon className="size-4 shrink-0" />
@@ -167,99 +203,144 @@ const FAILURE_ICON = {
   mic_denied: MicOffIcon,
   unreachable: WifiOffIcon,
   voice_unavailable: VolumeXIcon,
-  dropped: PhoneOffIcon,
+  call_dropped: PhoneOffIcon,
 } as const;
 
 /** The call row that replaces the note row while a call runs, or the one control that fixes a failure. */
 export function CallRow({
-  call,
-  levels,
-  onType,
-  onPause,
-  onEnd,
-  onFix,
-  onPickVoice,
+  driver,
+  state,
+  unavailable,
 }: {
-  call: Extract<AgendaCall, { phase: "live" | "failed" }>;
-  /** Eight values from 0 to 1, moving only while sound is heard. */
-  levels: readonly number[];
-  onType: () => void;
-  onPause: () => void;
-  onEnd: () => void;
-  onFix: () => void;
-  onPickVoice: () => void;
+  driver: CallDriver;
+  state: CallState;
+  unavailable?: VoiceUnavailable | null | undefined;
 }) {
   const gt = useGT();
-  const end = (
-    <Tip label={gt`End the call`}>
-      <Button size="icon" variant="destructive" aria-label={gt`End`} onClick={onEnd}>
-        <PhoneOffIcon />
-      </Button>
-    </Tip>
-  );
-  if (call.phase === "failed") {
-    const Icon = FAILURE_ICON[call.failure];
-    return (
-      <div
-        data-agenda-call={call.failure}
-        role="status"
-        className="flex min-h-19 items-center gap-3 px-3"
+  const [typed, setTyped] = useState("");
+  const failed = state.phase === "failed";
+  const paused = state.phase === "paused";
+  const status = (
+    {
+      idle: "",
+      ended: "",
+      starting: gt`Starting…`,
+      listening: gt`Listening`,
+      hearing: gt`Listening`,
+      transcribing: gt`Transcribing`,
+      thinking: gt`Thinking`,
+      speaking: gt`Speaking`,
+      paused: gt`Paused`,
+      typing: gt`Type your answer`,
+      failed: state.failure?.message ?? "",
+    } satisfies Record<CallPhase, string>
+  )[state.phase];
+  const FailureIcon = state.failure ? FAILURE_ICON[state.failure.kind] : MicOffIcon;
+  const subject = state.subject;
+  return (
+    <div
+      role="group"
+      aria-label={gt`Conversation`}
+      data-agenda-call={state.phase}
+      data-agenda-call-failure={state.failure?.kind}
+      className="flex min-h-19 shrink-0 items-center gap-2 border-t px-3"
+    >
+      <Orb
+        size={failed ? "md" : "lg"}
+        ring={!failed}
+        dim={failed || paused}
+        label={gt`Conversation`}
       >
-        <Orb size="md" dim label={gt`Conversation`}>
-          <Icon className="size-5" />
-        </Orb>
-        <span className="min-w-0 flex-1 text-sm">{call.words}</span>
-        {call.failure === "voice_unavailable" ? (
-          <Button size="sm" variant="outline" onClick={onPickVoice}>
-            {gt`Pick another voice`}
-          </Button>
+        {failed ? <FailureIcon className="size-5" /> : null}
+      </Orb>
+      <div className="min-w-0 flex-1">
+        <p role="status" className="truncate text-sm">
+          {status}
+        </p>
+        {subject && subject.total > 0 && !failed ? (
+          <p className="line-clamp-2 text-xs text-muted-foreground">
+            {subject.title
+              ? gt`Item ${{ index: subject.index }} of ${{ total: subject.total }}: ${{ title: subject.title }}`
+              : gt`Item ${{ index: subject.index }} of ${{ total: subject.total }}`}
+          </p>
         ) : null}
-        {call.failure === "mic_denied" ? (
-          <Button size="sm" variant="default" onClick={onFix}>
-            {gt`Allow`}
-          </Button>
-        ) : (
-          <Button
+      </div>
+      {state.phase === "typing" ? (
+        <form
+          className="flex items-center gap-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const text = typed;
+            setTyped("");
+            void driver.typed(text);
+          }}
+        >
+          <Input
+            autoFocus
             size="sm"
-            variant="default"
-            disabled={call.retrying}
-            aria-busy={call.retrying}
-            onClick={onFix}
-          >
+            value={typed}
+            aria-label={gt`Type your answer`}
+            onChange={(event) => setTyped(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setTyped("");
+                void driver.typedClosed();
+              }
+            }}
+          />
+          <Button type="submit" size="sm" disabled={typed.trim() === ""}>
+            {gt`Send`}
+          </Button>
+        </form>
+      ) : failed ? (
+        <>
+          {state.failure?.kind === "voice_unavailable" ? (
+            <Button size="sm" variant="outline" onClick={() => void driver.start()}>
+              {gt`Pick another voice`}
+            </Button>
+          ) : null}
+          {state.failure?.kind === "mic_denied" && unavailable ? (
+            <ComposerSpeechUnavailableButton unavailable={unavailable} size="compact" />
+          ) : null}
+          <Button size="sm" variant="secondary" onClick={() => void driver.start()}>
+            <RotateCcwIcon />
             {gt`Retry`}
           </Button>
-        )}
-        {end}
-      </div>
-    );
-  }
-  return (
-    <div data-agenda-call="live" className="flex min-h-19 items-center gap-3 px-3">
-      <Orb size="lg" ring dim={call.paused} label={gt`Conversation`} />
-      <div className="flex h-8 flex-1 items-center justify-center gap-1" aria-hidden>
-        {LEVEL_BARS.map((id, index) => (
-          <span
-            key={id}
-            className="w-1 rounded-full bg-success"
-            style={{ height: `${Math.max(12, Math.round((levels[index] ?? 0) * 100))}%` }}
-          />
-        ))}
-      </div>
-      <Tip label={gt`Type your answer`}>
-        <Button size="icon" variant="outline" aria-label={gt`Type`} onClick={onType}>
-          <KeyboardIcon />
+        </>
+      ) : (
+        <>
+          <Tip label={gt`Type your answer`}>
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label={gt`Type`}
+              onClick={() => driver.type()}
+            >
+              <KeyboardIcon />
+            </Button>
+          </Tip>
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label={paused ? gt`Resume` : gt`Pause`}
+            aria-pressed={paused}
+            onClick={() => (paused ? void driver.resume() : driver.pause())}
+          >
+            {paused ? <PlayIcon /> : <PauseIcon />}
+          </Button>
+        </>
+      )}
+      <Tip label={gt`End the call`}>
+        <Button
+          size="icon"
+          variant="destructive"
+          aria-label={gt`End call`}
+          onClick={() => driver.end()}
+        >
+          <PhoneOffIcon />
         </Button>
       </Tip>
-      <Button
-        size="icon"
-        variant="outline"
-        aria-label={call.paused ? gt`Resume` : gt`Pause`}
-        aria-pressed={call.paused}
-        onClick={onPause}
-      >
-        {call.paused ? <PlayIcon /> : <PauseIcon />}
-      </Button>
-      {end}
     </div>
   );
 }
