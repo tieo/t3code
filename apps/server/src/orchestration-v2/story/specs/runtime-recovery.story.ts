@@ -102,17 +102,37 @@ describe("Spec: Provider Runtime Recovery", () => {
     },
   );
 
-  it.effect("holds queued messages across process loss until explicitly resumed", () => {
+  it.effect(
+    "replays an unsent queued message after process loss without continuing the cut run",
+    () => {
+      const t1 = Thread.ref("recovery-queued-replay");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "queued-after-crash")),
+        Story.runs(t1, ["running", "queued"]),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(t1, "queued-after-crash"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "completed"]),
+      );
+    },
+  );
+
+  it.effect("keeps a queue held by Stop across process loss until explicitly resumed", () => {
     const t1 = Thread.ref("recovery-queued-hold");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "queued-after-crash")),
+      Story.when(Thread.queue(t1, "queued-before-stop")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.runs(t1, ["running", "queued:held"]),
 
-      Story.reconcile("startup"),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
       Story.runs(t1, ["cancelled", "queued:held"]),
 
       Story.when(Thread.resumeQueue(t1)),
-      Story.turnStarts(t1, "queued-after-crash"),
+      Story.turnStarts(t1, "queued-before-stop"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["cancelled", "completed"]),
     );

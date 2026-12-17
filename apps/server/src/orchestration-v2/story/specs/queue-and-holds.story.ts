@@ -34,13 +34,13 @@ describe("Spec: Queue and Holds", () => {
             ]
           : [
               Story.resumeQueuedRuns(),
-              Story.runs(t1, ["failed", "queued"]),
+              Story.runs(t1, ["failed", "queued:held"]),
               Story.projection(t1, (p) => {
                 assert.isFalse(p.turnItems.some((item) => item.runId === p.runs[1]?.id));
               }),
               Story.when(Thread.resumeQueue(t1)),
               Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
-              Story.runs(t1, ["failed", "queued"]),
+              Story.runs(t1, ["failed", "queued:held"]),
             ]),
       );
     },
@@ -84,7 +84,6 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.create(t1, { modelSelection: codexModel })),
         Story.when(Thread.send(t1, "limited")),
         Story.turnStarts(t1, "limited"),
-        Story.when(Thread.queue(t1, "queued-codex", { modelSelection: codexModel })),
         Story.emit(
           Provider.turnFailed(t1, {
             message: "Usage limit reached",
@@ -101,9 +100,11 @@ describe("Spec: Queue and Holds", () => {
         Story.call(story.providers.codex_alt.startTurn, { threadId: t1, text: /alt-turn/ }),
         Story.succeed(story.providers.codex_alt.startTurn),
         Story.emit(Provider.turnRunning(t1)),
+        // This explicit pick comes after leaving the limited seat, so it remains on Codex.
+        Story.when(Thread.queue(t1, "queued-codex", { modelSelection: codexModel })),
         Story.emit(Provider.turnCompleted(t1)),
         Story.resumeQueuedRuns(),
-        Story.runs(t1, ["failed", "queued", "completed"]),
+        Story.runs(t1, ["failed", "completed", "queued:held"]),
 
         ...(release === "the reset passes"
           ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]
