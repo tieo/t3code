@@ -1,0 +1,162 @@
+// Per-test receipts of the release gate: one file per stage run, kept next to the
+// release's logs so the cost and catch rate of each test can be measured later.
+// A receipt holds case ids, outcomes and durations only, never output or payloads.
+const NodeCrypto = require("node:crypto");
+const NodeChildProcess = require("node:child_process");
+const NodeFS = require("node:fs");
+const NodeOS = require("node:os");
+const NodePath = require("node:path");
+
+const SCHEMA = 1;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const OUTCOMES = { passed: "pass", failed: "fail" };
+
+/** Vitest's JSON reporter output as cases: id is "<file relative to root>::<full test name>". */
+function casesFromVitestJson(text, root) {
+  const report = JSON.parse(text);
+  if (!report || !Array.isArray(report.testResults)) throw new Error("not a vitest JSON report");
+  return report.testResults.flatMap((file) => {
+    const path = NodePath.relative(root, file.name).split(NodePath.sep).join("/");
+    const results = Array.isArray(file.assertionResults) ? file.assertionResults : [];
+    if (results.length === 0 && file.status === "failed") {
+      // The file failed before any case ran (import or setup error).
+      return [{ id: `${path}::(file)`, outcome: "fail", durationMs: 0 }];
+    }
+    return results.map((test) => ({
+      id: `${path}::${test.fullName ?? [...(test.ancestorTitles ?? []), test.title].join(" ")}`,
+      outcome: OUTCOMES[test.status] ?? "skip",
+      durationMs: Math.round(test.duration ?? 0),
+    }));
+  });
+}
+
+/** Reads every report a stage's vitest processes wrote into `dir`. */
+function collectCases(dir, root) {
+  const files = NodeFS.existsSync(dir)
+    ? NodeFS.readdirSync(dir)
+        .filter((name) => name.endsWith(".json"))
+        .sort()
+    : [];
+  const cases = [];
+  const unreadable = [];
+  for (const name of files) {
+    try {
+      cases.push(
+        ...casesFromVitestJson(NodeFS.readFileSync(NodePath.join(dir, name), "utf8"), root),
+      );
+    } catch {
+      unreadable.push(name);
+    }
+  }
+  return { cases, unreadable };
+}
+
+function tally(cases) {
+  const count = (outcome) => cases.filter((item) => item.outcome === outcome).length;
+  return { pass: count("pass"), fail: count("fail"), skip: count("skip") };
+}
+
+/** Writes the receipt under a name no other run shares, so repeated runs of one tag all stay. */
+function writeReceipt(receiptsDir, receipt) {
+  NodeFS.mkdirSync(receiptsDir, { recursive: true });
+  const stage = receipt.stage.replace(/[^\w.-]+/g, "_");
+  const name = `${receipt.finishedAt.replace(/[:.]/g, "-")}-${stage}-${NodeCrypto.randomUUID().slice(0, 8)}.json`;
+  const file = NodePath.join(receiptsDir, name);
+  const tmp = `${file}.tmp`;
+  NodeFS.writeFileSync(
+    tmp,
+    JSON.stringify({ schema: SCHEMA, ...receipt, counts: tally(receipt.cases) }),
+  );
+  NodeFS.renameSync(tmp, file);
+  return file;
+}
+
+/** Removes the receipt folders of releases older than `days`. */
+function pruneReceipts(root, days, now = Date.now()) {
+  if (!NodeFS.existsSync(root)) return;
+  for (const name of NodeFS.readdirSync(root)) {
+    const dir = NodePath.join(root, name);
+    if (now - NodeFS.statSync(dir).mtimeMs > days * DAY_MS) {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Runs one gate stage with its output in `log` and a receipt of its cases in `receiptsDir`.
+ * `reportArgs(file)` gives the extra arguments that make the command's vitest write its JSON report
+ * to `file`; `reportEnv(dir)` gives the same through the environment for commands that spawn
+ * many vitest processes. Answers the exit code.
+ */
+async function runStage({
+  stage,
+  command,
+  args,
+  cwd,
+  env,
+  log,
+  receiptsDir,
+  root,
+  meta,
+  reportArgs,
+  reportEnv,
+}) {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "stage-receipt-"));
+  const started = new Date();
+  try {
+    const out = NodeFS.openSync(log, "w");
+    const code = await new Promise((resolve, reject) => {
+      const child = NodeChildProcess.spawn(
+        command,
+        [...args, ...(reportArgs ? reportArgs(NodePath.join(scratch, "report.json")) : [])],
+        {
+          cwd,
+          env: { ...env, ...(reportEnv ? reportEnv(scratch) : {}) },
+          stdio: ["ignore", out, out],
+        },
+      );
+      child.on("error", reject);
+      child.on("exit", (status) => resolve(status ?? 1));
+    }).finally(() => NodeFS.closeSync(out));
+    const { cases, unreadable } = collectCases(scratch, root);
+    writeReceipt(receiptsDir, {
+      ...meta,
+      stage,
+      reused: false,
+      exitCode: code,
+      startedAt: started.toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: Date.now() - started.getTime(),
+      ...(unreadable.length > 0 ? { unreadableReports: unreadable.length } : {}),
+      cases,
+    });
+    return code;
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** A stage whose last passing result stood in for a run: no cases, marked as reused. */
+function writeReusedReceipt(receiptsDir, { stage, meta, reusedFromSha }) {
+  const now = new Date().toISOString();
+  return writeReceipt(receiptsDir, {
+    ...meta,
+    stage,
+    reused: true,
+    reusedFromSha,
+    exitCode: null,
+    startedAt: now,
+    finishedAt: now,
+    durationMs: 0,
+    cases: [],
+  });
+}
+
+module.exports = {
+  casesFromVitestJson,
+  collectCases,
+  pruneReceipts,
+  runStage,
+  writeReceipt,
+  writeReusedReceipt,
+};

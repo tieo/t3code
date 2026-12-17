@@ -20,7 +20,7 @@ const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
 const WEB = "@t3tools/web";
 // Four Chromium workers peaked at 6.8 GiB in the release image.
 const BROWSER_MEM = "8";
-const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs"];
+const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -35,6 +35,11 @@ const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
+const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire(import.meta.url)(
+  "./receipts.cjs",
+);
+// Receipts of releases older than this are removed when a build starts.
+const RECEIPT_DAYS = 180;
 const {
   archiveFromReceipts,
   matchingReleaseImage,
@@ -238,6 +243,12 @@ const SUITE_COMMANDS: Record<
     root,
   ],
 };
+/** Where this run's stage receipts go and the facts they share; the suite plan adds its own. */
+interface ReceiptContext {
+  readonly dir: string;
+  readonly meta: Record<string, unknown>;
+}
+
 const ANSI = /\u001b\[[0-9;]*m/g;
 
 function releaseSuites(cwd: string) {
@@ -295,6 +306,7 @@ async function runSuites(
   cwd: string,
   env: NodeJS.ProcessEnv,
   logDir: string,
+  receipts: ReceiptContext,
   webProject?: "unit" | "browser",
 ): Promise<Array<string>> {
   const failures: Array<string> = [];
@@ -311,7 +323,28 @@ async function runSuites(
             path,
           ] as const)
         : (SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path]);
-    const code = await runLogged(command, args, { cwd: dir, env, log: file });
+    const code = await runStage({
+      stage: name === WEB && webProject ? `${name}:${webProject}` : name,
+      command,
+      args,
+      cwd: dir,
+      env,
+      log: file,
+      root: cwd,
+      receiptsDir: receipts.dir,
+      meta: receipts.meta,
+      // The server command starts many Vitest processes, which read the report folder from the
+      // environment; the other suites take the reporter flags.
+      ...(SUITE_COMMANDS[name]
+        ? { reportEnv: (scratch: string) => ({ T3_TEST_RECEIPT_DIR: scratch }) }
+        : {
+            reportArgs: (report: string) => [
+              "--reporter=default",
+              "--reporter=json",
+              `--outputFile.json=${report}`,
+            ],
+          }),
+    });
     log(`  ${name}: ${code === 0 ? "passed" : `failed (${code})`} in ${elapsed(start)}`);
     if (code === 0) continue;
     const failed = [
@@ -333,6 +366,7 @@ function suitePlan(
   suites: ReturnType<typeof releaseSuites>,
   values: Map<string, string | true>,
   config: Record<string, string>,
+  receipts: ReceiptContext,
 ) {
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const fallback = {
@@ -364,6 +398,7 @@ function suitePlan(
         ]),
       )
       .digest("hex");
+    receipts.meta.inputFingerprint = fingerprint;
     const partial = file + "." + sha;
     const save = (destination: string, passed: string[]) => {
       if (!clean() || git("rev-parse", "HEAD") !== sha) {
@@ -427,6 +462,13 @@ function suitePlan(
       const runNames: string[] = selectSuites(names, receipt, fingerprint, changed, ci);
       const selected = suites.filter((suite) => runNames.includes(suite.name));
       if (selected.length < suites.length) {
+        for (const { name } of suites.filter((suite) => !selected.includes(suite))) {
+          writeReusedReceipt(receipts.dir, {
+            stage: name,
+            meta: receipts.meta,
+            reusedFromSha: receipt.sha,
+          });
+        }
         log(
           `Reusing ${suites.length - selected.length} of ${suites.length} suites from ${receipt.sha}. Running: ${runNames.join(", ") || "none"}.`,
         );
@@ -457,6 +499,18 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const logDir = stringFlag(values, "logs");
   const checkBase = stringFlag(values, "check-base", base);
   const cwd = process.cwd();
+  const receipts: ReceiptContext = {
+    dir: stringFlag(values, "receipts"),
+    meta: {
+      tag: stringFlag(values, "tag"),
+      sha: read("git", ["rev-parse", "HEAD"], cwd),
+      mode: values.has("validate-only") ? "validation" : "gate",
+      worker: stringFlag(values, "worker"),
+      lease: stringFlag(values, "lease"),
+      control: values.has("control") ? stringFlag(values, "control") : null,
+      inputFingerprint: null,
+    },
+  };
   const publicConfig = connectConfig.publicBuildEnv({
     configFile: NodePath.join(cwd, "fork/connect.config.json"),
     envExample: NodePath.join(cwd, ".env.example"),
@@ -485,7 +539,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
 
   if (values.has("browser-only")) {
     const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
-    const failed = await runSuites(web, cwd, env, logDir, "browser");
+    const failed = await runSuites(web, cwd, env, logDir, receipts, "browser");
     if (failed.length > 0) throw new Error(`Release gate failed:\n${failed.join("\n")}`);
     log(`Web browser tests passed on CPUs ${stringFlag(values, "cpus", "unknown")}`);
     return;
@@ -497,7 +551,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     const failures: Array<string> = [];
     const suites = releaseSuites(cwd);
     if (values.has("validate-only")) {
-      const plan = suitePlan(suites, values, publicConfig);
+      const plan = suitePlan(suites, values, publicConfig, receipts);
       if (
         values.has("validation-key") &&
         (!("validationKey" in plan) || plan.validationKey !== stringFlag(values, "validation-key"))
@@ -505,7 +559,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
         return;
       }
-      const failed = await runSuites(plan.selected, cwd, env, logDir, webProject);
+      const failed = await runSuites(plan.selected, cwd, env, logDir, receipts, webProject);
       if (failed.length > 0) {
         throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
       }
@@ -550,8 +604,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     }
     log(`Check our changes against the base done in ${elapsed(checkStart)}`);
 
-    const plan = suitePlan(suites, values, publicConfig);
-    failures.push(...(await runSuites(plan.selected, cwd, env, logDir, webProject)));
+    const plan = suitePlan(suites, values, publicConfig, receipts);
+    failures.push(...(await runSuites(plan.selected, cwd, env, logDir, receipts, webProject)));
     if (failures.length > 0) {
       throw new Error(`Release gate failed:\n${failures.join("\n")}`);
     }
@@ -824,6 +878,7 @@ function build(values: Map<string, string | true>): void {
   log(
     `${browserOnly ? "Browser tests" : "Batch build"} on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
   );
+  pruneReceipts(NodePath.join(root, "receipts"), RECEIPT_DAYS);
   const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
   try {
     run("podman", [
@@ -868,6 +923,15 @@ function build(values: Map<string, string | true>): void {
       outDir,
       "--logs",
       logs,
+      "--receipts",
+      NodePath.join(root, "receipts", tag),
+      "--tag",
+      tag,
+      "--worker",
+      NodeOS.hostname(),
+      "--lease",
+      NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim(),
+      ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
       ...(values.has("validation-key")
         ? ["--validation-key", stringFlag(values, "validation-key")]
         : []),
@@ -1313,6 +1377,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
             ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
+            ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
           ],
           { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
         );

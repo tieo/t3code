@@ -2,7 +2,11 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import {
+  cachedTestInclude,
+  cachedTestTasks,
+  receiptReporters,
+} from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
@@ -300,6 +304,7 @@ export default defineConfig({
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
     retry: 0,
+    ...receiptReporters(),
     fakeTimers: {
       toFake: [
         "setTimeout",
