@@ -649,13 +649,21 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       }),
     });
     const calls: Array<unknown> = [];
+    let compactWindowTokens: number | null = null;
     let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, args) => {
           if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
           calls.push(args);
-          const input = args as { readonly modelSelection?: unknown };
+          const input = args as {
+            readonly modelSelection?: unknown;
+            readonly compactWindowTokens?: number | null;
+          };
+          if (input.compactWindowTokens !== undefined) {
+            compactWindowTokens = input.compactWindowTokens;
+            return Effect.succeed({ structuredContent: { sequence: 4 } });
+          }
           if (input.modelSelection !== undefined) {
             modelSelection = input.modelSelection;
             return Effect.succeed({ structuredContent: { sequence: 3 } });
@@ -664,6 +672,7 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
             structuredContent: {
               threadId,
               modelSelection,
+              compactWindowTokens,
               runtimeMode: "full-access",
               interactionMode: "default",
             },
@@ -694,7 +703,37 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       },
       { threadId },
     ]);
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "codex/gpt-5.5  reasoningEffort=high");
+    assert.strictEqual(
+      (yield* TestConsole.logLines).at(-1),
+      "codex/gpt-5.5  reasoningEffort=high  compact-window=provider default",
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--compact-window",
+      "196000",
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]);
+    assert.deepStrictEqual(calls.slice(2), [
+      { threadId, compactWindowTokens: 196_000 },
+      { threadId },
+    ]);
+    assert.strictEqual(
+      JSON.parse(String((yield* TestConsole.logLines).at(-1))).compactWindowTokens,
+      196_000,
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--clear-compact-window",
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]);
+    assert.deepStrictEqual(calls.slice(4), [{ threadId, compactWindowTokens: null }, { threadId }]);
+    assert.isNull(JSON.parse(String((yield* TestConsole.logLines).at(-1))).compactWindowTokens);
   }).pipe(
     Effect.scoped,
     Effect.provide(

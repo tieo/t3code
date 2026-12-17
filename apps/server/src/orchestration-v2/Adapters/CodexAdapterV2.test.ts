@@ -903,6 +903,8 @@ function withConfigReadBeforeTurnStart(
   let clientIds = new Map<number, number>();
   let namedThreads = new Set<unknown>();
   let transcriptReads = 0;
+  // A turn that reloads its thread reads config before thread/unsubscribe, not before turn/start.
+  let turnRead = false;
   let previousOutbound: { readonly method: string; readonly id: number } | undefined;
   let failedMethod: string | undefined;
   for (const entry of entries) {
@@ -924,8 +926,11 @@ function withConfigReadBeforeTurnStart(
         frame.method === "thread/start" ||
         frame.method === "thread/resume" ||
         frame.method === "thread/fork";
-      if (frame.method === "config/read") transcriptReads += 1;
-      else if (isThreadRequest && transcriptReads > 0) transcriptReads -= 1;
+      if (isThreadRequest && previousOutbound?.method !== "thread/unsubscribe") turnRead = false;
+      if (frame.method === "config/read") {
+        transcriptReads += 1;
+        turnRead = true;
+      } else if (isThreadRequest && transcriptReads > 0) transcriptReads -= 1;
       else if (
         isThreadRequest &&
         failedMethod !== frame.method &&
@@ -942,11 +947,14 @@ function withConfigReadBeforeTurnStart(
           namedThreads.add(params.threadId);
           exchanges.push(["thread/name/set", { threadId: params.threadId, name: threadName }, {}]);
         }
-        exchanges.push([
-          "config/read",
-          { cwd: params.cwd, includeLayers: false },
-          { config: {}, origins: {} },
-        ]);
+        if (!turnRead) {
+          exchanges.push([
+            "config/read",
+            { cwd: params.cwd, includeLayers: false },
+            { config: {}, origins: {} },
+          ]);
+        }
+        turnRead = false;
       }
       for (const [method, requestParams, response] of exchanges) {
         const id = frame.id + offset;
@@ -5013,6 +5021,89 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         };
         assert.equal(compactingThreadStart.config?.["features.async_compaction"], true);
         assert.equal(compactingThreadStart.config?.["suppress_unstable_features_warning"], true);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    ),
+  );
+
+  it.effect("reloads a loaded thread with its compaction window before the next turn", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scenario = "codex-thread-compact-window";
+        const nativeThreadId = `native-${scenario}`;
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: `turn-${scenario}`,
+          prompt: "work",
+        });
+        const exchange = (
+          id: number,
+          method: string,
+          params: unknown,
+          result: unknown,
+        ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+          { type: "expect_outbound", label: method, frame: { id, method, params } },
+          { type: "emit_inbound", label: method, frame: { id, result } },
+        ];
+        const requests = new Map<string, unknown>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 5),
+              ...exchange(
+                3,
+                "thread/name/set",
+                { threadId: nativeThreadId, name: CODEX_TEST_THREAD_TITLE },
+                {},
+              ),
+              ...exchange(
+                4,
+                "config/read",
+                { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+                { config: {}, origins: {} },
+              ),
+              ...exchange(
+                5,
+                "thread/unsubscribe",
+                { threadId: nativeThreadId },
+                { status: "unsubscribed" },
+              ),
+              ...exchange(
+                6,
+                "thread/resume",
+                {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  config: {
+                    ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                    model_auto_compact_token_limit: 196_000,
+                  },
+                },
+                { thread: { id: nativeThreadId, updatedAt: 1782622450, turns: [] } },
+              ),
+              ...preamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 7)),
+              ...preamble.slice(7),
+            ],
+          }),
+          undefined,
+          (method, params) => Effect.sync(() => requests.set(method, params)),
+        );
+        const input = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`${scenario}-attempt`),
+          text: "work",
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          appThread: { ...input.appThread, compactWindowTokens: 196_000 },
+        });
+        const configOf = (method: string) =>
+          (requests.get(method) as { readonly config?: Record<string, unknown> }).config;
+        assert.notProperty(configOf("thread/start"), "model_auto_compact_token_limit");
+        assert.equal(configOf("thread/resume")?.["model_auto_compact_token_limit"], 196_000);
+        assert.isTrue(requests.has("turn/start"));
       }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );

@@ -818,6 +818,23 @@ it.effect(
         assert.ok(shell);
         assert.equal(shell.autoSettleDisabledAt == null, enabled);
       }
+      for (const [step, compactWindowTokens, expected] of [
+        ["set", 196_000, 196_000],
+        ["keep", undefined, 196_000],
+        ["clear", null, null],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`compact-window-${step}`),
+          threadId,
+          ...(compactWindowTokens === undefined ? { title: "Before" } : { compactWindowTokens }),
+        });
+        assert.equal(
+          (yield* projections.getThread(threadId)).compactWindowTokens ?? null,
+          expected,
+          step,
+        );
+      }
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;

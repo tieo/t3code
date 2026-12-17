@@ -4487,6 +4487,52 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("launches Claude with the thread's compaction window from the next turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        freshQueueOnReopen: true,
+        close: (queue) => Queue.shutdown(queue),
+        settings: AUTO_COMPACT_CLAUDE_SETTINGS,
+      });
+      const launchedWindow = () => {
+        const settings = harness.getOpenedOptions()?.settings;
+        return typeof settings === "object"
+          ? settings.env?.["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
+          : undefined;
+      };
+      const turn = (ordinal: number, compactWindowTokens: number | null) => {
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: DateTime.makeUnsafe(0),
+          attemptId: RunAttemptId.make(`compact-window-${ordinal}`),
+          text: "Continue.",
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+        });
+        return { ...input, appThread: { ...input.appThread, compactWindowTokens } };
+      };
+      const finish = Effect.gen(function* () {
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+      });
+      yield* harness.runtime.startTurn(turn(1, 196_000));
+      assert.equal(launchedWindow(), "196000");
+      yield* finish;
+      yield* harness.runtime.startTurn(turn(2, 196_000));
+      assert.equal(harness.processQueues.length, 1);
+      yield* finish;
+      yield* harness.runtime.startTurn(turn(3, 450_000));
+      assert.equal(harness.processQueues.length, 2);
+      assert.equal(launchedWindow(), "450000");
+      yield* finish;
+      // Cleared, the instance's own setting applies again.
+      yield* harness.runtime.startTurn(turn(4, null));
+      assert.equal(harness.processQueues.length, 3);
+      assert.equal(launchedWindow(), AUTO_COMPACT_CLAUDE_SETTINGS.autoCompactWindow);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   const attachmentBudgetOutcomes = [
     "resume",
     "legacy",

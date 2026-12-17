@@ -35,6 +35,18 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
+// Claude Code and Codex take a compaction window per session; no other driver offers one.
+const COMPACT_WINDOW_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+
+/** Whether the instance's driver applies a thread's compaction window; null for an unknown instance. */
+const compactWindowSupported = Effect.fn("mcp.compactWindowSupported")(function* (
+  instanceId: string,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  return driver === undefined ? null : COMPACT_WINDOW_DRIVERS.has(driver);
+});
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
 
@@ -316,7 +328,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.compactWindowTokens === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -324,6 +336,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } = yield* readThread(input.threadId);
         return {
           threadId: thread.id,
+          compactWindowTokens: thread.compactWindowTokens ?? null,
+          compactWindowSupported: yield* compactWindowSupported(thread.modelSelection.instanceId),
           modelSelection: thread.modelSelection,
           pendingModelSelection: thread.pendingModelSelection ?? null,
           runtimeMode: thread.runtimeMode,
@@ -333,11 +347,42 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
+        const { modelSelection, compactWindowTokens } = input;
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const targetInstanceId = modelSelection?.instanceId ?? thread.modelSelection.instanceId;
+        if (
+          typeof compactWindowTokens === "number" &&
+          (yield* compactWindowSupported(targetInstanceId)) === false
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${targetInstanceId} has no compaction window T3 can set; it compacts at its own point.`,
+          });
+        }
+        const updateWindow = Effect.fnUntraced(function* () {
+          return yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              compactWindowTokens,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+        });
+        if (modelSelection === undefined) {
+          const result = yield* updateWindow();
+          return {
+            sequence: result.sequence,
+            status: "applied" as const,
+            modelSelection: thread.modelSelection,
+            pendingModelSelection: thread.pendingModelSelection ?? null,
+            compactWindowTokens: compactWindowTokens ?? null,
+            message: "Compaction window saved.",
+          };
+        }
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
@@ -354,6 +399,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
           .pipe(Effect.mapError(dispatchFailure));
+        const windowResult = compactWindowTokens === undefined ? undefined : yield* updateWindow();
         const updatedEvent = (result.storedEvents ?? []).findLast(
           (stored) =>
             stored.event.type === "thread.model-selection-updated" ||
@@ -372,7 +418,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           thread.pendingModelSelection != null &&
           modelSelectionsEqual(thread.modelSelection, activeModelSelection);
         return {
-          sequence: result.sequence,
+          sequence: windowResult?.sequence ?? result.sequence,
+          compactWindowTokens:
+            compactWindowTokens === undefined
+              ? (thread.compactWindowTokens ?? null)
+              : compactWindowTokens,
           status: pending ? ("pending" as const) : ("applied" as const),
           modelSelection: activeModelSelection,
           pendingModelSelection,

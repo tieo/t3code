@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   OrchestrationV2DispatchCommandResult,
+  ThreadCompactWindowTokens,
   ProjectId,
   RunId,
   ThreadId,
@@ -1373,6 +1374,24 @@ const threadSendCommand = Command.make("send", {
   ),
 );
 
+/** Unset leaves the provider's own default, which only the provider knows. */
+const compactWindowLabel = (configuration: {
+  readonly compactWindowTokens?: number | null | undefined;
+  readonly compactWindowSupported?: boolean | null | undefined;
+}) =>
+  configuration.compactWindowTokens == null
+    ? "provider default"
+    : configuration.compactWindowSupported === false
+      ? `${configuration.compactWindowTokens} (not applied by this provider)`
+      : String(configuration.compactWindowTokens);
+
+const ThreadConfiguration = Schema.Struct({
+  threadId: ThreadId,
+  modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  compactWindowSupported: Schema.optional(Schema.NullOr(Schema.Boolean)),
+});
+
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
   environment: environmentFlag,
@@ -1398,14 +1417,28 @@ const threadShowCommand = Command.make("show", {
           );
           const messages = yield* shownMessages(tools, threadId, latest);
           const error = yield* latestRunError(tools, thread);
+          const { compactWindowTokens = null, compactWindowSupported = null } = yield* tools.call(
+            "t3_thread_configure",
+            { threadId },
+            ThreadConfiguration,
+          );
           if (flags.json) {
-            return yield* printJson({ thread, messages, error });
+            return yield* printJson({
+              thread,
+              messages,
+              error,
+              compactWindowTokens,
+              compactWindowSupported,
+            });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
-            [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join(
-              "  ",
-            ),
+            [
+              thread.threadId,
+              thread.status,
+              `${thread.providerInstanceId}/${thread.model}`,
+              `compact-window=${compactWindowLabel({ compactWindowTokens, compactWindowSupported })}`,
+            ].join("  "),
           );
           if (thread.worktreePath !== null) {
             yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
@@ -1568,7 +1601,6 @@ const threadStopRetryingCommand = Command.make("stop-retrying", {
   ),
 );
 
-const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
 const ThreadConfigured = Schema.Struct({
   sequence: NonNegativeInt,
   // A busy thread keeps the change pending until it is free.
@@ -1592,14 +1624,33 @@ const threadConfigureCommand = Command.make("configure", {
     Flag.optional,
   ),
   option: modelOptionFlag,
+  compactWindow: Flag.Int("compact-window").pipe(
+    Flag.withSchema(ThreadCompactWindowTokens),
+    Flag.withDescription(
+      "Compact this thread's context once it reaches this many tokens (100000 to 1000000).",
+    ),
+    Flag.optional,
+  ),
+  clearCompactWindow: Flag.Boolean("clear-compact-window").pipe(
+    Flag.withDescription("Compact this thread at its provider's default size again."),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a thread's provider, model, and options, or change them with --model. A busy thread keeps the change pending until it is free; the next message then runs on it.",
+    "Show a thread's provider, model, options, and compaction window, or change them with --model or --compact-window. A busy thread keeps a model change pending until it is free; the next message then runs on it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
+      if (flags.clearCompactWindow && Option.isSome(flags.compactWindow)) {
+        return yield* new ThreadUsageError({
+          detail: "Pass one of --compact-window or --clear-compact-window.",
+        });
+      }
+      const compactWindowTokens = flags.clearCompactWindow
+        ? null
+        : Option.getOrUndefined(flags.compactWindow);
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.configure")(function* (tools) {
@@ -1616,17 +1667,25 @@ const threadConfigureCommand = Command.make("configure", {
             option: flags.option,
           });
           let pending: string | undefined;
-          if (modelSelection !== undefined) {
+          if (modelSelection !== undefined || compactWindowTokens !== undefined) {
             const written = yield* tools.call(
               "t3_thread_configure",
-              { threadId, modelSelection },
+              {
+                threadId,
+                ...(modelSelection === undefined ? {} : { modelSelection }),
+                ...(compactWindowTokens === undefined ? {} : { compactWindowTokens }),
+              },
               ThreadConfigured,
             );
             if (written.status === "pending") pending = written.message;
           }
           const configuration = yield* read;
           if (flags.json) {
-            return yield* printJson(configuration.modelSelection);
+            return yield* printJson({
+              ...configuration.modelSelection,
+              compactWindowTokens: configuration.compactWindowTokens ?? null,
+              compactWindowSupported: configuration.compactWindowSupported ?? null,
+            });
           }
           if (pending !== undefined) yield* Console.log(pending);
           const { instanceId, model, options = [] } = configuration.modelSelection;
@@ -1634,6 +1693,7 @@ const threadConfigureCommand = Command.make("configure", {
             [
               `${instanceId}/${model}`,
               ...options.map((option) => `${option.id}=${option.value}`),
+              `compact-window=${compactWindowLabel(configuration)}`,
             ].join("  "),
           );
         }),

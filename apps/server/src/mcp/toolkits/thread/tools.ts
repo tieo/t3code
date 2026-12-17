@@ -22,6 +22,7 @@ import {
   ThreadId,
   RunId,
   NonNegativeInt,
+  ThreadCompactWindowTokens,
   ProjectId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
@@ -167,6 +168,9 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  /** Whether the thread's provider applies the window; null when the provider is unknown. */
+  compactWindowSupported: Schema.optional(Schema.NullOr(Schema.Boolean)),
   pendingModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -175,17 +179,19 @@ const threadConfigureWriteResult = Schema.Struct({
   sequence: NonNegativeInt,
   status: Schema.Literals(["applied", "pending"]),
   modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
   pendingModelSelection: Schema.NullOr(ModelSelection),
   message: Schema.String,
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, pending selection, and modes, or set its `modelSelection`. Omit `threadId` for this thread. If busy, the change stays pending until free before the next turn. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, pending selection, and modes, or set its `modelSelection`, or `compactWindowTokens` (context size it compacts at; null: provider default). Omit `threadId` for this thread. If busy, the change stays pending until free before the next turn. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
   }),
   success: Schema.Union([
     threadConfiguration,
