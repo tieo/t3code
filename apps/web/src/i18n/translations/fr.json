@@ -24270,5 +24270,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "Impossible de changer où la transcription s’exécute",
+  "6cc1a79bf33c4cad": "La transcription s’exécute sur",
+  "c1c98c00735c6dbe": "Accès requis",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": ["Sur le GPU de ", ["label"]],
+  "e4353c9df1c13f66": ["Sur ", ["label"]],
+  "ae88a0fefc0eea0c": "Dernier enregistrement : cette machine",
+  "d908d0709683ce83": [["label"], " ne répond pas · cette machine prend le relais"],
+  "b154e486a14bf953": ["Ouvrir ", ["label"], " dans Connexions"],
+  "abe537aacdb87add": [
+    "Derniers enregistrements : ",
+    ["remote"],
+    " sur ",
+    ["label"],
+    ", ",
+    ["local"],
+    " sur cette machine"
+  ],
+  "1c073837192ba96e": "S’exécute sur",
+  "c3d277e832247945": "Environnements liés",
+  "f164c9289b344ca4": ["sur ", ["label"]],
+  "9684f670d6cded03": "Hôte de transcription",
+  "926e6fe34e465a63": "voix parole stt avancé s’exécute sur gpu environnement lié distant hôte"
 }

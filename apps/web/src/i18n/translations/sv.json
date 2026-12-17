@@ -23998,5 +23998,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "Kunde inte ändra var transkriberingen körs",
+  "6cc1a79bf33c4cad": "Transkriberingen körs på",
+  "c1c98c00735c6dbe": "Behöver åtkomst",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": ["Körs på GPU:n i ", ["label"]],
+  "e4353c9df1c13f66": ["Körs på ", ["label"]],
+  "ae88a0fefc0eea0c": "Senaste inspelningen: den här datorn",
+  "d908d0709683ce83": [["label"], " svarar inte · använder den här datorn"],
+  "b154e486a14bf953": ["Öppna ", ["label"], " i Anslutningar"],
+  "abe537aacdb87add": [
+    "Senaste inspelningar: ",
+    ["remote"],
+    " på ",
+    ["label"],
+    ", ",
+    ["local"],
+    " på den här datorn"
+  ],
+  "1c073837192ba96e": "Körs på",
+  "c3d277e832247945": "Länkade miljöer",
+  "f164c9289b344ca4": ["på ", ["label"]],
+  "9684f670d6cded03": "Transkriberingsvärd",
+  "926e6fe34e465a63": "röst tal stt avancerat körs på gpu länkad miljö fjärr värd"
 }

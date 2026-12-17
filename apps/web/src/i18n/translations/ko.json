@@ -22953,5 +22953,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "받아쓰기 실행 위치를 바꾸지 못했습니다",
+  "6cc1a79bf33c4cad": "받아쓰기 실행 위치",
+  "c1c98c00735c6dbe": "접근 권한 필요",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": [["label"], " GPU에서 실행 중"],
+  "e4353c9df1c13f66": [["label"], "에서 실행 중"],
+  "ae88a0fefc0eea0c": "마지막 녹음: 이 컴퓨터",
+  "d908d0709683ce83": [["label"], " 응답 없음 · 이 컴퓨터 사용 중"],
+  "b154e486a14bf953": ["연결에서 ", ["label"], " 열기"],
+  "abe537aacdb87add": [
+    "최근 녹음: ",
+    ["label"],
+    "에서 ",
+    ["remote"],
+    "개, 이 컴퓨터에서 ",
+    ["local"],
+    "개"
+  ],
+  "1c073837192ba96e": "실행 위치",
+  "c3d277e832247945": "연결된 환경",
+  "f164c9289b344ca4": [["label"], "에서"],
+  "9684f670d6cded03": "받아쓰기 호스트",
+  "926e6fe34e465a63": "음성 스피치 stt 고급 실행 위치 gpu 연결된 환경 원격 호스트"
 }

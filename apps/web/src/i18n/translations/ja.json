@@ -23121,5 +23121,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "文字起こしの実行先を変更できませんでした",
+  "6cc1a79bf33c4cad": "文字起こしの実行先",
+  "c1c98c00735c6dbe": "アクセスが必要",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": [["label"], " の GPU で実行中"],
+  "e4353c9df1c13f66": [["label"], " で実行中"],
+  "ae88a0fefc0eea0c": "前回の録音: このマシン",
+  "d908d0709683ce83": [["label"], " が応答しません · このマシンを使用中"],
+  "b154e486a14bf953": ["接続で ", ["label"], " を開く"],
+  "abe537aacdb87add": [
+    "最近の録音: ",
+    ["label"],
+    " で ",
+    ["remote"],
+    " 件、このマシンで ",
+    ["local"],
+    " 件"
+  ],
+  "1c073837192ba96e": "実行先",
+  "c3d277e832247945": "リンクされた環境",
+  "f164c9289b344ca4": [["label"], " 上"],
+  "9684f670d6cded03": "文字起こしの実行先",
+  "926e6fe34e465a63": "音声 スピーチ stt 詳細 実行先 gpu リンク 環境 リモート ホスト"
 }

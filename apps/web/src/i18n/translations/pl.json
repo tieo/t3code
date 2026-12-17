@@ -25805,5 +25805,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "Nie udało się zmienić miejsca transkrypcji",
+  "6cc1a79bf33c4cad": "Transkrypcja działa na",
+  "c1c98c00735c6dbe": "Wymaga dostępu",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": ["Działa na GPU ", ["label"]],
+  "e4353c9df1c13f66": ["Działa na ", ["label"]],
+  "ae88a0fefc0eea0c": "Ostatnie nagranie: ten komputer",
+  "d908d0709683ce83": [["label"], " nie odpowiada · używany ten komputer"],
+  "b154e486a14bf953": ["Otwórz ", ["label"], " w Połączeniach"],
+  "abe537aacdb87add": [
+    "Ostatnie nagrania: ",
+    ["remote"],
+    " na ",
+    ["label"],
+    ", ",
+    ["local"],
+    " na tym komputerze"
+  ],
+  "1c073837192ba96e": "Działa na",
+  "c3d277e832247945": "Połączone środowiska",
+  "f164c9289b344ca4": ["na ", ["label"]],
+  "9684f670d6cded03": "Host transkrypcji",
+  "926e6fe34e465a63": "głos mowa stt zaawansowane działa na gpu połączone środowisko zdalny host"
 }

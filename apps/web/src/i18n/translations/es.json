@@ -24162,5 +24162,29 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "No se pudo cambiar dónde se transcribe",
+  "6cc1a79bf33c4cad": "La transcripción se ejecuta en",
+  "c1c98c00735c6dbe": "Necesita acceso",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": ["En la GPU de ", ["label"]],
+  "e4353c9df1c13f66": ["En ", ["label"]],
+  "ae88a0fefc0eea0c": "Última grabación: este equipo",
+  "d908d0709683ce83": [["label"], " no responde · usando este equipo"],
+  "b154e486a14bf953": ["Abrir ", ["label"], " en Conexiones"],
+  "abe537aacdb87add": [
+    "Últimas grabaciones: ",
+    ["remote"],
+    " en ",
+    ["label"],
+    ", ",
+    ["local"],
+    " en este equipo"
+  ],
+  "1c073837192ba96e": "Se ejecuta en",
+  "c3d277e832247945": "Entornos vinculados",
+  "f164c9289b344ca4": ["en ", ["label"]],
+  "9684f670d6cded03": "Equipo de transcripción",
+  "926e6fe34e465a63": "voz habla stt avanzado se ejecuta en gpu entorno vinculado remoto equipo"
 }

@@ -7,6 +7,7 @@ import {
   type AuthEnvironmentScope,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
+  EnvironmentId,
   type EnvironmentSpeechModels,
   type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
@@ -479,6 +480,19 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.updateAcceleration")(function* (args) {
           yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
           return yield* speech.updateAcceleration(args.payload.acceleration).pipe(mapSpeechError);
+        }),
+      )
+      .handle(
+        "updateHost",
+        Effect.fn("environment.voice.updateHost")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          return yield* speech
+            .updateHost(
+              args.payload.environmentId === null
+                ? null
+                : EnvironmentId.make(args.payload.environmentId),
+            )
+            .pipe(mapSpeechError);
         }),
       )
       .handle(

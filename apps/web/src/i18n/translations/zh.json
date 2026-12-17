@@ -22582,5 +22582,21 @@
   "9ce9d9ddd821f25e": ["Show ", ["names"]],
   "0469eca547353e90": [["provider"], " access unknown since ", ["time"]],
   "687bda61dd5472ad": [["provider"], " access refused"],
-  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]]
+  "8e76df3bc68fe032": [["provider"], " access refused, last seen ", ["time"]],
+  "d551f6223b16f499": "无法更改转写的运行位置",
+  "6cc1a79bf33c4cad": "转写运行于",
+  "c1c98c00735c6dbe": "需要访问权限",
+  "ec273db6014faf51": "GPU",
+  "f75f561d87b74821": "CPU",
+  "361b020646b39a9a": ["在 ", ["label"], " 的 GPU 上运行"],
+  "e4353c9df1c13f66": ["在 ", ["label"], " 上运行"],
+  "ae88a0fefc0eea0c": "上次录音：本机",
+  "d908d0709683ce83": [["label"], " 无响应 · 正在使用本机"],
+  "b154e486a14bf953": ["在“连接”中打开 ", ["label"]],
+  "abe537aacdb87add": ["最近录音：", ["label"], " 上 ", ["remote"], " 条，本机 ", ["local"], " 条"],
+  "1c073837192ba96e": "运行于",
+  "c3d277e832247945": "已关联的环境",
+  "f164c9289b344ca4": ["在 ", ["label"], " 上"],
+  "9684f670d6cded03": "转写主机",
+  "926e6fe34e465a63": "语音 说话 stt 高级 运行于 gpu 关联 环境 远程 主机"
 }

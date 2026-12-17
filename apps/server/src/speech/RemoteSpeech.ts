@@ -3,6 +3,7 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
   type EnvironmentId,
+  type PeerLinkName,
   SPEECH_STREAM_PATH,
   type SpeechAudioEncoding,
   SpeechStreamCommand,
@@ -23,6 +24,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { upstreamWebSocketConstructor } from "../device/DeviceHubProxy.ts";
 import * as PeerEnvironmentForward from "../peer/PeerEnvironmentForward.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 
 /**
  * Why a linked environment did not transcribe: it cannot be reached or refused this one's session
@@ -61,6 +63,8 @@ export type RemoteSpeechWire = {
 export class RemoteSpeech extends Context.Service<
   RemoteSpeech,
   {
+    /** The linked environments that could transcribe. */
+    readonly links: Effect.Effect<ReadonlyArray<PeerLinkName>, RemoteSpeechError>;
     readonly status: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
@@ -123,6 +127,7 @@ const decodeTranscription = Schema.decodeUnknownEffect(EnvironmentSpeechTranscri
 
 const make = Effect.gen(function* () {
   const forward = yield* PeerEnvironmentForward.PeerEnvironmentForward;
+  const peerLinks = yield* PeerLinks.PeerLinks;
   // The session's token goes only to the address that answered as the linked environment.
   const httpClient = HttpClient.transform(yield* HttpClient.HttpClient, (response) =>
     Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
@@ -326,7 +331,13 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return RemoteSpeech.of({ status, openStream, transcribe });
+  const links = peerLinks.names.pipe(
+    Effect.mapError(
+      (cause) => new RemoteSpeechError({ reason: "failed", message: cause.message, cause }),
+    ),
+  );
+
+  return RemoteSpeech.of({ links, status, openStream, transcribe });
 });
 
 export const layer = Layer.effect(RemoteSpeech, make);
