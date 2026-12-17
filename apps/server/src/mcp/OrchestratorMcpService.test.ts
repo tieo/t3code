@@ -2623,6 +2623,112 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("delegation gives the child the server's compaction window or the call's own", () =>
+    Effect.gen(function* () {
+      const openCodeInstanceId = ProviderInstanceId.make("opencode");
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexInstanceId,
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "Summarize the diff.",
+        title: null,
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      let delegated = false;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(delegated ? [task] : [])
+                : childProjection,
+            ),
+          isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          assertProviderInstanceEnabled: () => Effect.void,
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  delegated = true;
+                }),
+              ),
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+          providerSnapshot({
+            instanceId: openCodeInstanceId,
+            driver: ProviderDriverKind.make("opencode"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId, openCodeInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest({ delegateCompactWindowTokens: 300_000 }),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const delegate = (
+          instanceId: ProviderInstanceId,
+          clientRequestId: string,
+          compactWindowTokens?: number,
+        ) =>
+          service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { providerInstanceId: instanceId, model: "gpt-5.4" },
+            mode: "async",
+            clientRequestId,
+            ...(compactWindowTokens === undefined ? {} : { compactWindowTokens }),
+          });
+        yield* delegate(codexInstanceId, "delegate-window-default");
+        yield* delegate(codexInstanceId, "delegate-window-override", 150_000);
+        yield* delegate(openCodeInstanceId, "delegate-window-unsupported-default");
+        const refused = yield* Effect.flip(
+          delegate(openCodeInstanceId, "delegate-window-unsupported-override", 150_000),
+        );
+        assert.equal(refused.code, "invalid_request");
+        const windows = (yield* Ref.get(dispatched)).map(
+          (command) => (command as { compactWindowTokens?: number }).compactWindowTokens,
+        );
+        assert.deepStrictEqual(windows, [300_000, 150_000, undefined]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
   it.effect(
     "lists each model's usage and refuses a task or a prompted thread on a full model",
     () =>

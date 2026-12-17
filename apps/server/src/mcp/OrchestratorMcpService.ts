@@ -73,6 +73,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
+  driverSupportsCompactWindow,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import {
@@ -3574,6 +3575,31 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      const targetDriver = providers.find(
+        (provider) => provider.instanceId === target.modelSelection.instanceId,
+      )?.driver;
+      const windowSupported =
+        targetDriver !== undefined && driverSupportsCompactWindow(targetDriver);
+      if (
+        input.compactWindowTokens !== undefined &&
+        targetDriver !== undefined &&
+        !windowSupported
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `${target.modelSelection.instanceId} has no compaction window T3 can set; omit compactWindowTokens.`,
+        );
+      }
+      // The server default only reaches children whose provider applies it.
+      const compactWindowTokens =
+        input.compactWindowTokens ??
+        (windowSupported
+          ? ((yield* serverSettings.getSettings.pipe(
+              Effect.mapError(() =>
+                failure("orchestration_error", "Unable to read server settings."),
+              ),
+            )).delegateCompactWindowTokens ?? undefined)
+          : undefined);
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
         input.isolation === "worktree" &&
@@ -3667,6 +3693,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(compactWindowTokens === undefined ? {} : { compactWindowTokens }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.

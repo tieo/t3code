@@ -20,6 +20,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   SecretRef,
+  ThreadCompactWindowTokens,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -224,6 +225,11 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  compactWindowTokens: Schema.optional(
+    ThreadCompactWindowTokens.annotate({
+      description: "Context size the child compacts at. Omit for the server default.",
+    }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 

@@ -1427,10 +1427,12 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
+      compactWindowTokens: 150_000,
       createdBy: "agent",
       creationSource: "mcp",
     });
     const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+    assert.equal((yield* projections.getThread(task.childThreadId!)).compactWindowTokens, 150_000);
     const childRun = (yield* projections.getThreadRecords(task.childThreadId!, ["runs"])).runs[0]!;
     const now = yield* DateTime.now;
     const requestEvent = (

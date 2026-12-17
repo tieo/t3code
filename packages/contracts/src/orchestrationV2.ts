@@ -35,6 +35,7 @@ import {
   NonNegativeInt,
   PlanId,
   PositiveInt,
+  ThreadCompactWindowTokens,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -591,11 +592,6 @@ export const ThreadGroup = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
-
-/** Tokens of context after which a thread's agent compacts; Claude Code reads only this range. */
-export const ThreadCompactWindowTokens = Schema.Int.check(
-  Schema.isBetween({ minimum: 100_000, maximum: 1_000_000 }),
-);
 
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
@@ -4224,6 +4220,7 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+    compactWindowTokens: Schema.optional(ThreadCompactWindowTokens),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),

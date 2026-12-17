@@ -21,6 +21,7 @@ import {
   ForwardCompatibleOptional,
   OmittedWhenNull,
   ProjectId,
+  ThreadCompactWindowTokens,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -1625,6 +1626,10 @@ export const ServerSettings = Schema.Struct({
   limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
     Schema.withDecodingDefault(Effect.succeed(60)),
   ),
+  /** The compaction window `delegate_task` gives each new child; null keeps its provider's own. */
+  delegateCompactWindowTokens: Schema.NullOr(ThreadCompactWindowTokens).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2384,6 +2389,7 @@ export const ServerSettingsPatch = Schema.Struct({
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
   continueLimitedThreadsDownModelChain: Schema.optionalKey(Schema.Boolean),
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
+  delegateCompactWindowTokens: Schema.optionalKey(Schema.NullOr(ThreadCompactWindowTokens)),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),

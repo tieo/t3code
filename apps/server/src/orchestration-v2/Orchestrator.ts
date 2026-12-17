@@ -12586,6 +12586,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.compactWindowTokens === undefined
+          ? {}
+          : { compactWindowTokens: command.compactWindowTokens }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,

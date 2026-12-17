@@ -7,6 +7,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  driverSupportsCompactWindow,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,16 +36,13 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
-// Claude Code and Codex take a compaction window per session; no other driver offers one.
-const COMPACT_WINDOW_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
-
 /** Whether the instance's driver applies a thread's compaction window; null for an unknown instance. */
 const compactWindowSupported = Effect.fn("mcp.compactWindowSupported")(function* (
   instanceId: string,
 ) {
   const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
   const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
-  return driver === undefined ? null : COMPACT_WINDOW_DRIVERS.has(driver);
+  return driver === undefined ? null : driverSupportsCompactWindow(driver);
 });
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
