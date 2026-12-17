@@ -4,7 +4,6 @@ import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { showTooltip } from "./agendaPresentation";
 
 export function OrbDisc(props: { readonly size: number; readonly dimmed?: boolean }) {
   const colors = useZenColors();
@@ -47,7 +46,7 @@ export function AgendaOrbButton(props: {
       accessibilityState={{ busy: props.call.phase === "failed" && props.call.pending }}
       className="h-12 w-12 items-center justify-center"
       onPress={props.onPress}
-      onLongPress={() => showTooltip(hover)}
+      accessibilityHint={hover}
     >
       <OrbDisc size={40} dimmed={props.call.phase === "failed"} />
     </Pressable>
@@ -76,7 +75,7 @@ export function AgendaMiniBar(props: {
         accessibilityLabel={gt`Toggle the call`}
         className="h-12 w-12 items-center justify-center"
         onPress={props.onToggle}
-        onLongPress={() => showTooltip(gt`Toggle the call`)}
+        accessibilityHint={gt`Toggle the call`}
       >
         <OrbDisc size={32} dimmed={failed !== null} />
       </Pressable>
@@ -84,7 +83,7 @@ export function AgendaMiniBar(props: {
         accessibilityRole="button"
         className="min-h-[48px] flex-1 flex-row items-center gap-2"
         onPress={props.onOpen}
-        onLongPress={() => showTooltip(gt`Back to the item being spoken`)}
+        accessibilityHint={gt`Back to the item being spoken`}
       >
         <Text
           numberOfLines={2}
@@ -152,7 +151,7 @@ export function AgendaCallRow(props: {
         className="h-12 w-12 items-center justify-center rounded-full"
         style={{ backgroundColor: colors.red }}
         onPress={props.onEnd}
-        onLongPress={() => showTooltip(gt`End the call`)}
+        accessibilityHint={gt`End the call`}
       >
         <SymbolView name="xmark" size={20} tintColor={colors.bg} />
       </Pressable>
@@ -173,7 +172,7 @@ function CallButton(props: {
       className="h-12 w-12 items-center justify-center rounded-full"
       style={{ backgroundColor: colors.panel }}
       onPress={props.onPress}
-      onLongPress={() => showTooltip(props.label)}
+      accessibilityHint={props.label}
     >
       <SymbolView name={props.icon} size={20} tintColor={colors.ink} />
     </Pressable>
@@ -221,7 +220,7 @@ export function AgendaCallFailureRow(props: {
         className="h-12 w-12 items-center justify-center rounded-full"
         style={{ backgroundColor: colors.red }}
         onPress={props.onEnd}
-        onLongPress={() => showTooltip(gt`End the call`)}
+        accessibilityHint={gt`End the call`}
       >
         <SymbolView name="xmark" size={20} tintColor={colors.bg} />
       </Pressable>

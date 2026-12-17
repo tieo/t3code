@@ -141,3 +141,10 @@ export function agendaMockFrame(mock: AgendaOptionV3["mock"]): AgendaMockFrame {
       return { kind: "none" };
   }
 }
+
+/** The whole answer text of an answer row, where the server sends it. */
+export function readAnswerText(row: unknown): string | null {
+  if (typeof row !== "object" || row === null || !("answerText" in row)) return null;
+  const { answerText } = row;
+  return typeof answerText === "string" && answerText.trim() !== "" ? answerText : null;
+}

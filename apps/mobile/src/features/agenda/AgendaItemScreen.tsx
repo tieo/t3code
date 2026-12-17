@@ -30,14 +30,14 @@ import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaStreamKeys } from "./agendaFlatItems";
 import { agendaCallStore, useAgendaCall } from "./agendaCallStore";
-import { agendaTargetThread, useOpenAgendaThread } from "./AgendaNavigation";
+import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaActDetail, AgendaAnswerDetail } from "./AgendaAnswerActDetail";
 import { AgendaDecisionView } from "./AgendaDecisionView";
 import { AgendaCallRow, AgendaCallFailureRow } from "./AgendaOrb";
 import { AgendaRequestDetail } from "./AgendaRequestDetail";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { AgendaTrack } from "./AgendaTrack";
-import { formatClock } from "./agendaModel";
+import { formatClock, readAnswerText } from "./agendaModel";
 import { useAgendaV3 } from "./useAgendaV3";
 import { Linking } from "react-native";
 
@@ -100,7 +100,11 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
     />
   );
   if (view && raw) {
-    const base = { thread: threadLine(view) };
+    const swipe = {
+      onNext: () => next && setActiveKey(next),
+      onPrevious: () => previous && setActiveKey(previous),
+    };
+    const base = { thread: threadLine(view), swipe };
     if (view.kind === "decide")
       body = <AgendaDecisionView key={view.key} row={view} raw={raw} {...base} />;
     else if (view.kind === "request") {
@@ -119,30 +123,43 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
           asks={(raw.asks ?? []).map((ask) => ({
             at: ask.at,
             label: formatClock(ask.at, now),
-            open: () => openThread(EnvironmentId.make(view.environmentId), ask.quote.threadId),
+            open: () =>
+              openThread(
+                EnvironmentId.make(view.environmentId),
+                ask.quote.threadId,
+                ask.quote.messageId,
+              ),
           }))}
           onEta={() => {
             const quote = raw.etaState?.quote;
-            if (quote) openThread(EnvironmentId.make(view.environmentId), quote.threadId);
+            if (quote) {
+              openThread(EnvironmentId.make(view.environmentId), quote.threadId, quote.messageId);
+            }
           }}
           onBlocked={(target) => {
-            const threadId = agendaTargetThread(target);
-            if (threadId) openThread(EnvironmentId.make(view.environmentId), threadId);
+            const ref = agendaTargetRef(target);
+            if (ref) {
+              openThread(EnvironmentId.make(view.environmentId), ref.threadId, ref.messageId);
+            }
           }}
           onOpenThread={(threadId) => openThread(EnvironmentId.make(view.environmentId), threadId)}
-          onStartThread={() => navigation.dispatch(StackActions.push("NewTaskProject"))}
-          onOpenSource={(threadId) => openThread(EnvironmentId.make(view.environmentId), threadId)}
+          onOpenSource={(threadId, messageId) =>
+            openThread(EnvironmentId.make(view.environmentId), threadId, messageId)
+          }
           {...base}
         />
       );
     } else if (view.kind === "answer") {
       const answeringThread = view.message?.threadId ?? view.threadId;
+      const answeringMessage = view.message?.messageId ?? null;
       body = (
         <AgendaAnswerDetail
           key={view.key}
           row={view}
+          answerText={readAnswerText(raw)}
           onOpenThread={() =>
-            answeringThread && openThread(EnvironmentId.make(view.environmentId), answeringThread)
+            answeringThread &&
+            openThread(EnvironmentId.make(view.environmentId), answeringThread, answeringMessage)
           }
           onFollowUp={(text) => {
             if (!answeringThread) return;

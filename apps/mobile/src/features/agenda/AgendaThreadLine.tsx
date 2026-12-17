@@ -1,9 +1,9 @@
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { showTooltip } from "./agendaPresentation";
 
 export type ThreadLineProps = {
   readonly threadTitle: string | null;
@@ -16,6 +16,7 @@ export type ThreadLineProps = {
 export function ThreadLine(props: ThreadLineProps) {
   const gt = useGT();
   const colors = useZenColors();
+  const [absolute, setAbsolute] = useState(false);
   return (
     <View className="flex-row items-center gap-2">
       {props.threadTitle ? (
@@ -26,7 +27,7 @@ export function ThreadLine(props: ThreadLineProps) {
           className="min-h-[48px] max-w-[70%] flex-row items-center gap-1 rounded-full px-3"
           style={{ backgroundColor: colors.panel }}
           onPress={() => props.onOpenThread?.()}
-          onLongPress={() => showTooltip(gt`Open ${{ name: props.threadTitle ?? "" }}`)}
+          accessibilityHint={gt`Open ${{ name: props.threadTitle ?? "" }}`}
         >
           <SymbolView name="bubble.left" size={14} tintColor={colors.zen} />
           <Text numberOfLines={1} style={{ color: colors.ink, fontSize: 13, flexShrink: 1 }}>
@@ -38,9 +39,11 @@ export function ThreadLine(props: ThreadLineProps) {
         accessibilityRole="button"
         accessibilityLabel={props.absoluteTime}
         className="min-h-[48px] justify-center"
-        onPress={() => showTooltip(props.absoluteTime)}
+        onPress={() => setAbsolute(!absolute)}
       >
-        <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
+        <Text style={{ color: colors.muted, fontSize: 12 }}>
+          {absolute ? props.absoluteTime : props.age}
+        </Text>
       </Pressable>
     </View>
   );

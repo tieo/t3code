@@ -7,7 +7,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaDockModel } from "./agendaModel";
-import { showTooltip } from "./agendaPresentation";
 import { TextButton } from "./AgendaOrb";
 
 export const MAX_OPTIONS = 6;
@@ -57,7 +56,7 @@ function OptionRows(props: {
             className="min-h-[48px] flex-row items-center gap-3 rounded-xl px-3 py-2"
             style={{ backgroundColor: picked ? colors.selected : undefined }}
             onPress={() => props.onPick(option.id)}
-            onLongPress={() => showTooltip(option.label)}
+            accessibilityHint={option.label}
           >
             <SymbolView
               name={picked ? "checkmark.circle.fill" : "circle"}
@@ -109,7 +108,7 @@ function OptionSwitch(props: {
               backgroundColor: picked ? colors.selected : undefined,
             }}
             onPress={() => props.onShow(option.id)}
-            onLongPress={() => showTooltip(option.label)}
+            accessibilityHint={option.label}
           >
             <View className="flex-row items-center gap-1">
               {picked ? <SymbolView name="checkmark" size={14} tintColor={colors.mint} /> : null}
@@ -256,7 +255,7 @@ export function AgendaDock(props: {
           accessibilityLabel={gt`Attach`}
           className="h-12 w-12 items-center justify-center"
           onPress={props.onAttach}
-          onLongPress={() => showTooltip(gt`Attach a picture`)}
+          accessibilityHint={gt`Attach a picture`}
         >
           <SymbolView name="plus" size={22} tintColor={colors.muted} />
         </Pressable>
@@ -280,9 +279,7 @@ export function AgendaDock(props: {
           className="h-12 w-12 items-center justify-center rounded-full"
           style={{ backgroundColor: canSend ? colors.zen : colors.line }}
           onPress={props.onSend}
-          onLongPress={() =>
-            showTooltip(gt`Send the picked option and your note as a message in the thread`)
-          }
+          accessibilityHint={gt`Send the picked option and your note as a message in the thread`}
         >
           <SymbolView
             name="arrow.up"

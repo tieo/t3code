@@ -7,6 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
+import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
 
 /**
  * An answer: his question in his words and, under it, a dock with Open thread, which opens the
@@ -14,7 +15,10 @@ import { TextButton } from "./AgendaOrb";
  */
 export function AgendaAnswerDetail(props: {
   readonly row: AgendaAnswerView;
+  /** The whole answer, as the server sends it; absent from servers that do not. */
+  readonly answerText: string | null;
   readonly thread: ThreadLineProps;
+  readonly swipe: AgendaSwipe;
   readonly onOpenThread: () => void;
   readonly onFollowUp: (text: string) => void;
 }) {
@@ -24,12 +28,19 @@ export function AgendaAnswerDetail(props: {
   return (
     <View className="flex-1">
       <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-        <View className="gap-2 px-4 pb-2 pt-1">
-          <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
-            {props.row.subject}
-          </Text>
-          <ThreadLine {...props.thread} />
-        </View>
+        <AgendaSwipeNav swipe={props.swipe}>
+          <View className="gap-2 px-4 pb-2 pt-1">
+            <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
+              {props.row.subject}
+            </Text>
+            <ThreadLine {...props.thread} />
+            {props.answerText ? (
+              <Text selectable style={{ color: colors.ink }}>
+                {props.answerText}
+              </Text>
+            ) : null}
+          </View>
+        </AgendaSwipeNav>
       </ScrollView>
       <View
         className="flex-row items-center gap-2 border-t px-3 py-2"
@@ -92,6 +103,7 @@ function FollowUpField(props: {
 export function AgendaActDetail(props: {
   readonly row: AgendaActView;
   readonly thread: ThreadLineProps;
+  readonly swipe: AgendaSwipe;
   readonly host: string | null;
   readonly onOpenHost: (() => void) | null;
 }) {
@@ -100,12 +112,14 @@ export function AgendaActDetail(props: {
   return (
     <View className="flex-1">
       <ScrollView className="flex-1">
-        <View className="gap-2 px-4 pb-2 pt-1">
-          <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
-            {props.row.subject}
-          </Text>
-          <ThreadLine {...props.thread} />
-        </View>
+        <AgendaSwipeNav swipe={props.swipe}>
+          <View className="gap-2 px-4 pb-2 pt-1">
+            <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
+              {props.row.subject}
+            </Text>
+            <ThreadLine {...props.thread} />
+          </View>
+        </AgendaSwipeNav>
       </ScrollView>
       {props.onOpenHost ? (
         <View className="border-t px-3 py-2" style={{ borderColor: colors.line }}>

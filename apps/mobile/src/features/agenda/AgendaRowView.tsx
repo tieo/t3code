@@ -6,9 +6,13 @@ import type { AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useZenColors } from "../zen-overview/ZenStyle";
+import { useAgendaAction } from "./agendaActions";
+import { agendaRetryStartThread, agendaStartThread, startThreadKey } from "./agendaRequestActions";
+import { TextButton } from "./AgendaOrb";
 import {
   BLOCKED_ICON,
   THREAD_STATE_ICON,
@@ -16,14 +20,12 @@ import {
   etaText,
   formatClock,
 } from "./agendaModel";
-import { showTooltip } from "./agendaPresentation";
 
 export type AgendaRowActions = {
   readonly onOpen: () => void;
   readonly onOpenThread: (threadId: string) => void;
   readonly onBlocked: (target: AgendaBlockedTarget) => void;
   readonly onEta: () => void;
-  readonly onStartThread: () => void;
 };
 
 export function useEtaWords() {
@@ -40,31 +42,59 @@ export function useEtaWords() {
 
 export function ThreadChip(props: {
   readonly thread: Extract<AgendaRowViewV3, { kind: "request" }>["thread"];
+  readonly request: { readonly key: string; readonly environmentId: string; readonly id: string };
   readonly onOpenThread: (threadId: string) => void;
-  readonly onStartThread: () => void;
 }) {
   const gt = useGT();
   const colors = useZenColors();
-  const { thread } = props;
-  if (thread.state === "none") {
+  const { thread, request } = props;
+  const start = useAgendaAction(startThreadKey(request));
+  if (thread.state === "none" && start.phase === "done") {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Start thread`}
-        className="min-h-[48px] justify-center self-start"
-        onPress={props.onStartThread}
-        onLongPress={() =>
-          showTooltip(gt`Start a thread for this request; your text is its first message`)
-        }
-      >
-        <View
-          className="h-7 flex-row items-center gap-1 rounded-full border px-3"
-          style={{ borderColor: colors.line }}
+      <ThreadChip
+        thread={{
+          state: "unknown",
+          threadId: start.result,
+          name: gt`New thread`,
+          startable: false,
+        }}
+        request={request}
+        onOpenThread={props.onOpenThread}
+      />
+    );
+  }
+  if (thread.state === "none") {
+    const pending = start.phase === "pending";
+    return (
+      <View className="flex-row flex-wrap items-center gap-x-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Start thread`}
+          accessibilityState={{ busy: pending, disabled: pending }}
+          accessibilityHint={gt`Start a thread for this request; your text is its first message`}
+          disabled={pending}
+          className="min-h-[48px] justify-center self-start"
+          onPress={() => agendaStartThread(request)}
         >
-          <SymbolView name={THREAD_STATE_ICON.none} size={14} tintColor={colors.muted} />
-          <Text style={{ color: colors.muted, fontSize: 13 }}>{gt`Start thread`}</Text>
-        </View>
-      </Pressable>
+          <View
+            className="h-7 flex-row items-center gap-1 rounded-full border px-3"
+            style={{ borderColor: colors.line }}
+          >
+            {pending ? (
+              <AppActivityIndicator />
+            ) : (
+              <SymbolView name={THREAD_STATE_ICON.none} size={14} tintColor={colors.muted} />
+            )}
+            <Text style={{ color: colors.muted, fontSize: 13 }}>{gt`Start thread`}</Text>
+          </View>
+        </Pressable>
+        {start.phase === "failed" ? (
+          <>
+            <Text style={{ color: colors.red, fontSize: 13 }}>{start.reason}</Text>
+            <TextButton label={gt`Retry`} onPress={() => agendaRetryStartThread(request)} />
+          </>
+        ) : null}
+      </View>
     );
   }
   const tint =
@@ -87,7 +117,6 @@ export function ThreadChip(props: {
       accessibilityLabel={hover}
       className="min-h-[48px] justify-center self-start"
       onPress={() => props.onOpenThread(thread.threadId)}
-      onLongPress={() => showTooltip(hover)}
     >
       <View
         className="h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
@@ -117,7 +146,7 @@ export function EtaChip(props: {
       accessibilityRole="button"
       className="min-h-[48px] justify-center"
       onPress={props.onPress}
-      onLongPress={() => showTooltip(text)}
+      accessibilityHint={text}
     >
       <View
         className="h-7 flex-row items-center gap-1 rounded-full px-3"
@@ -145,7 +174,7 @@ export function BlockedChip(props: {
       accessibilityRole="button"
       className="min-h-[48px] justify-center"
       onPress={props.onPress}
-      onLongPress={() => showTooltip(props.label)}
+      accessibilityHint={props.label}
     >
       <View
         className="h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
@@ -183,7 +212,7 @@ export function AgendaRowView(
         accessibilityLabel={row.subject}
         className="min-h-[48px] flex-row items-start gap-3 px-4 pt-2"
         onPress={props.onOpen}
-        onLongPress={() => showTooltip(hover)}
+        accessibilityHint={hover}
       >
         <View className="pt-0.5">
           <SymbolView
@@ -226,11 +255,7 @@ export function AgendaRowView(
               onPress={() => props.onBlocked(chips.blocked!.target)}
             />
           ) : null}
-          <ThreadChip
-            thread={row.thread}
-            onOpenThread={props.onOpenThread}
-            onStartThread={props.onStartThread}
-          />
+          <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
         </View>
       ) : null}
     </View>

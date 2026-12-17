@@ -1,10 +1,11 @@
+import { agendaScopeStep } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import type { AgendaScopeV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { showTooltip } from "./agendaPresentation";
+import { agendaKeyProps } from "./agendaKeys";
 
 const SCOPE_ICON = { chat: "bubble.left", project: "folder", all: "globe" } as const;
 
@@ -47,6 +48,15 @@ export function AgendaScopeSegments(props: {
             accessibilityLabel={labels[scope]}
             accessibilityState={{ selected, disabled }}
             disabled={disabled}
+            {...agendaKeyProps(["ArrowLeft", "ArrowRight", "Enter", " "], (key) => {
+              const target =
+                key === "ArrowLeft"
+                  ? agendaScopeStep(props.segments, scope, -1)
+                  : key === "ArrowRight"
+                    ? agendaScopeStep(props.segments, scope, 1)
+                    : scope;
+              if (target !== null && target !== props.selected) props.onSelect(target);
+            })}
             className="min-h-[40px] flex-1 flex-row items-center justify-center gap-1 rounded-full px-3"
             style={{
               backgroundColor: selected ? colors.zen : undefined,
@@ -55,10 +65,8 @@ export function AgendaScopeSegments(props: {
             onPress={() => {
               if (!selected) props.onSelect(scope);
             }}
-            onLongPress={() =>
-              showTooltip(
-                disabled ? gt`No chat is open` : props.iconOnly ? labels[scope] : hover[scope],
-              )
+            accessibilityHint={
+              disabled ? gt`No chat is open` : props.iconOnly ? labels[scope] : hover[scope]
             }
           >
             {props.iconOnly ? (

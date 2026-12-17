@@ -5,11 +5,17 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useHardwareBack } from "../../lib/backHandler";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
+import { useAgendaAction } from "./agendaActions";
+import { agendaKeyProps } from "./agendaKeys";
+import { agendaRetryMock, mockRetryKey } from "./agendaRequestActions";
 import { AgendaDock } from "./AgendaDock";
 import { AgendaMockStage } from "./AgendaMockViewer";
 import { TextButton } from "./AgendaOrb";
+import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { useAgendaAnswerDock } from "./useAgendaAnswerDock";
 import { useAgendaSource } from "./useAgendaSource";
@@ -22,6 +28,7 @@ export function AgendaDecisionView(props: {
   readonly row: AgendaDecideView;
   readonly raw: AgendaRow;
   readonly thread: ThreadLineProps;
+  readonly swipe: AgendaSwipe;
 }) {
   const gt = useGT();
   const colors = useZenColors();
@@ -30,7 +37,12 @@ export function AgendaDecisionView(props: {
   const hasMocks = ordered.some((option) => option.mock.state !== "none");
   const [shown, setShown] = useState<string | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
-  const [, setRetries] = useState(0);
+  const [chatFront, setChatFront] = useState(false);
+  // Back leaves the chat view before it leaves the item; a full screen mock closes itself first.
+  useHardwareBack(chatFront, () => {
+    setChatFront(false);
+    return true;
+  });
   const shownId = shown ?? ordered[0]?.id ?? null;
   const shownIndex = Math.max(
     0,
@@ -43,23 +55,85 @@ export function AgendaDecisionView(props: {
     shownOption: shownId,
     onShow: setShown,
   });
+  const retry = useAgendaAction(mockRetryKey(row, option?.id ?? ""));
   const source = useAgendaSource(raw);
   const dockNode = <AgendaDock {...dock} />;
+  // Esc: the chat gives the stage back, then an unfocused pick is dropped.
+  const escape = agendaKeyProps(["Escape"], () => {
+    if (chatFront) setChatFront(false);
+    else if (flow.pick !== null) dock.onPick(flow.pick);
+  });
   const heading = (
-    <View className="gap-1 px-4 pb-2 pt-1">
-      <Text
-        numberOfLines={hasMocks ? 3 : undefined}
-        className="font-t3-medium"
-        style={{ color: colors.ink, fontSize: 18 }}
-      >
-        {row.subject}
-      </Text>
-      <ThreadLine {...props.thread} />
-    </View>
+    <AgendaSwipeNav swipe={props.swipe}>
+      <View className="gap-1 px-4 pb-2 pt-1">
+        <View className="flex-row items-start gap-2">
+          <Text
+            numberOfLines={hasMocks ? 3 : undefined}
+            className="flex-1 font-t3-medium"
+            style={{ color: colors.ink, fontSize: 18 }}
+          >
+            {row.subject}
+          </Text>
+          {hasMocks ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={chatFront ? gt`Show the mocks` : gt`Show the chat`}
+              accessibilityHint={
+                chatFront
+                  ? gt`Brings the mocks back over the chat`
+                  : gt`Shrinks the mocks to one row and brings the chat forward`
+              }
+              accessibilityState={{ expanded: !chatFront }}
+              className="h-12 w-12 items-center justify-center"
+              onPress={() => setChatFront(!chatFront)}
+            >
+              <SymbolView
+                name="bubble.left"
+                size={20}
+                tintColor={chatFront ? colors.zen : colors.muted}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+        <ThreadLine {...props.thread} />
+      </View>
+    </AgendaSwipeNav>
   );
   if (hasMocks) {
+    if (chatFront) {
+      return (
+        <View className="flex-1" {...escape}>
+          {heading}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Show the mocks`}
+            className="min-h-[56px] flex-row items-center gap-3 px-4"
+            style={{ backgroundColor: colors.panel }}
+            onPress={() => setChatFront(false)}
+          >
+            <SymbolView name="photo" size={22} tintColor={colors.zen} />
+            <View className="flex-1">
+              <Text numberOfLines={1} style={{ color: colors.ink }}>
+                {option?.label ?? row.subject}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>
+                {gt`${{ count: ordered.length }} mocks`}
+              </Text>
+            </View>
+            <SymbolView name="chevron.down" size={18} tintColor={colors.muted} />
+          </Pressable>
+          <View className="flex-1 items-center justify-center">
+            <TextButton
+              label={gt`Open ${{ name: row.title ?? gt`the thread` }}`}
+              onPress={() => props.thread.onOpenThread?.()}
+            />
+          </View>
+          {dockNode}
+        </View>
+      );
+    }
     return (
-      <View className="flex-1">
+      <View className="flex-1" {...escape}>
         {fullScreen ? null : heading}
         <AgendaMockStage
           option={option}
@@ -75,14 +149,15 @@ export function AgendaDecisionView(props: {
             const next = ordered[shownIndex + direction];
             if (next) setShown(next.id);
           }}
-          onRetry={() => setRetries((count) => count + 1)}
+          retry={retry}
+          onRetry={() => option && agendaRetryMock(row, option.id)}
           onFullScreen={setFullScreen}
         />
       </View>
     );
   }
   return (
-    <View className="flex-1">
+    <View className="flex-1" {...escape}>
       <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
         {heading}
         {raw.context ? (

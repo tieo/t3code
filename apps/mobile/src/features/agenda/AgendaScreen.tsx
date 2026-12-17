@@ -17,7 +17,7 @@ import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { KIND_ICON } from "./agendaModel";
 import { useAgendaCall, agendaCallStore } from "./agendaCallStore";
-import { agendaTargetThread, useOpenAgendaThread } from "./AgendaNavigation";
+import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaListView } from "./AgendaListView";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
@@ -193,15 +193,18 @@ export function AgendaScreen() {
         }}
         onBlocked={(key, target) => {
           const environmentId = environmentOf(key);
-          const threadId = agendaTargetThread(target);
-          if (environmentId && threadId) openThread(EnvironmentId.make(environmentId), threadId);
+          const ref = agendaTargetRef(target);
+          if (environmentId && ref) {
+            openThread(EnvironmentId.make(environmentId), ref.threadId, ref.messageId);
+          }
         }}
         onEta={(key) => {
           const environmentId = environmentOf(key);
           const quote = rows.get(key)?.etaState?.quote;
-          if (environmentId && quote) openThread(EnvironmentId.make(environmentId), quote.threadId);
+          if (environmentId && quote) {
+            openThread(EnvironmentId.make(environmentId), quote.threadId, quote.messageId);
+          }
         }}
-        onStartThread={() => navigation.dispatch(StackActions.push("NewTaskProject"))}
       />
       <View
         className="absolute inset-x-0 bottom-0"

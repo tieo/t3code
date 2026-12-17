@@ -10,6 +10,7 @@ import { useZenColors } from "../zen-overview/ZenStyle";
 import { BlockedChip, EtaChip, ThreadChip } from "./AgendaRowView";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
+import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
 
 const LINE_ICON = {
   met: "checkmark.circle.fill",
@@ -37,8 +38,8 @@ export function AgendaRequestDetail(props: {
   readonly onEta: () => void;
   readonly onBlocked: (target: AgendaBlockedTarget) => void;
   readonly onOpenThread: (threadId: string) => void;
-  readonly onStartThread: () => void;
-  readonly onOpenSource: (threadId: string) => void;
+  readonly swipe: AgendaSwipe;
+  readonly onOpenSource: (threadId: string, messageId: string) => void;
 }) {
   const gt = useGT();
   const colors = useZenColors();
@@ -46,37 +47,37 @@ export function AgendaRequestDetail(props: {
   const [open, setOpen] = useState(false);
   return (
     <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-      <View className="gap-2 px-4 pb-2 pt-1">
-        <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
-          {row.subject}
-        </Text>
-        <ThreadLine {...props.thread} />
-        <View className="flex-row flex-wrap items-center gap-x-2">
-          <ThreadChip
-            thread={row.thread}
-            onOpenThread={props.onOpenThread}
-            onStartThread={props.onStartThread}
-          />
-          {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
-          {row.blockedOn ? (
-            <BlockedChip
-              kind={row.blockedOn.kind}
-              label={row.blockedOn.label}
-              onPress={() => props.onBlocked(props.blockedTarget)}
-            />
+      <AgendaSwipeNav swipe={props.swipe}>
+        <View className="gap-2 px-4 pb-2 pt-1">
+          <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
+            {row.subject}
+          </Text>
+          <ThreadLine {...props.thread} />
+          <View className="flex-row flex-wrap items-center gap-x-2">
+            <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
+            {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
+            {row.blockedOn ? (
+              <BlockedChip
+                kind={row.blockedOn.kind}
+                label={row.blockedOn.label}
+                onPress={() => props.onBlocked(props.blockedTarget)}
+              />
+            ) : null}
+          </View>
+          {row.owner ? (
+            <Text style={{ color: colors.muted, fontSize: 13 }}>{row.owner}</Text>
+          ) : null}
+          {row.reopened > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView name="arrow.uturn.backward" size={14} tintColor={colors.gold} />
+              <Text style={{ color: colors.gold, fontSize: 13 }}>{row.reopened}</Text>
+            </View>
+          ) : null}
+          {row.stall?.kind === "waiting" && row.stall.waitingFor ? (
+            <Text style={{ color: colors.muted }}>{row.stall.waitingFor}</Text>
           ) : null}
         </View>
-        {row.owner ? <Text style={{ color: colors.muted, fontSize: 13 }}>{row.owner}</Text> : null}
-        {row.reopened > 0 ? (
-          <View className="flex-row items-center gap-1">
-            <SymbolView name="arrow.uturn.backward" size={14} tintColor={colors.gold} />
-            <Text style={{ color: colors.gold, fontSize: 13 }}>{row.reopened}</Text>
-          </View>
-        ) : null}
-        {row.stall?.kind === "waiting" && row.stall.waitingFor ? (
-          <Text style={{ color: colors.muted }}>{row.stall.waitingFor}</Text>
-        ) : null}
-      </View>
+      </AgendaSwipeNav>
       {row.lines.length > 0 ? (
         <View>
           <Pressable
@@ -109,7 +110,9 @@ export function AgendaRequestDetail(props: {
                   accessibilityRole="button"
                   disabled={line.source === null}
                   className="min-h-[48px] flex-row items-center gap-3 px-4 py-2"
-                  onPress={() => line.source && props.onOpenSource(line.source.threadId)}
+                  onPress={() =>
+                    line.source && props.onOpenSource(line.source.threadId, line.source.messageId)
+                  }
                 >
                   <SymbolView
                     name={LINE_ICON[line.status]}

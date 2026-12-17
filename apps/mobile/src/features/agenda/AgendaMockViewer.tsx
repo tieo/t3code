@@ -1,16 +1,18 @@
 import {
   ZOOM_MAX,
   ZOOM_MIN,
+  agendaEdgeOvershoot,
   agendaEdgeSwitch,
   agendaZoomClamp,
   agendaZoomStep,
   agendaZoomToggleFit,
 } from "@t3tools/client-runtime/state/agenda-stage-v3";
+import type { AgendaActionState } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react-native";
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
@@ -20,7 +22,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaMockFrame } from "./agendaModel";
-import { showTooltip } from "./agendaPresentation";
 import { TextButton } from "./AgendaOrb";
 
 type ReadyMock = Extract<AgendaOptionV3["mock"], { state: "ready" }>;
@@ -36,6 +37,7 @@ function MockPlaceholder(props: {
   readonly width: number;
   readonly height: number;
   readonly mock: AgendaOptionV3["mock"];
+  readonly retry: AgendaActionState;
   readonly onRetry: () => void;
 }) {
   const gt = useGT();
@@ -54,7 +56,16 @@ function MockPlaceholder(props: {
           <Text className="px-4 text-center" style={{ color: colors.ink }}>
             {frame.reason}
           </Text>
-          <TextButton label={gt`Retry`} onPress={props.onRetry} />
+          {props.retry.phase === "failed" ? (
+            <Text className="px-4 text-center" style={{ color: colors.red, fontSize: 13 }}>
+              {props.retry.reason}
+            </Text>
+          ) : null}
+          <TextButton
+            label={gt`Retry`}
+            disabled={props.retry.phase === "pending"}
+            onPress={props.onRetry}
+          />
         </>
       ) : (
         <Text style={{ color: colors.muted }}>{gt`This option has no mock`}</Text>
@@ -83,9 +94,21 @@ function ZoomableFrame(props: {
     base.set(zoom);
   }, [base, zoom]);
   const commitZoom = useEffectEvent((value: number) => props.onZoom(agendaZoomClamp(value)));
-  const commitSwitch = useEffectEvent((direction: -1 | 0 | 1) => {
-    // A zoomed page pans; only a page that fits switches by a swipe.
-    if (direction !== 0 && width * zoom <= props.viewport.width + 1) props.onSwitch(direction);
+  const offset = useRef({ start: 0, now: 0 });
+  const markStart = useEffectEvent(() => {
+    offset.current.start = offset.current.now;
+  });
+  // A drag counts toward switching only past the page edge: what the scroll consumed is panning.
+  const commitPan = useEffectEvent((translationX: number) => {
+    const direction = agendaEdgeSwitch(
+      agendaEdgeOvershoot({
+        translationX,
+        startOffset: offset.current.start,
+        endOffset: offset.current.now,
+        maxOffset: Math.max(0, width * zoom - props.viewport.width),
+      }),
+    );
+    if (direction !== 0) props.onSwitch(direction);
   });
   const [gesture] = useState(() =>
     Gesture.Simultaneous(
@@ -100,27 +123,25 @@ function ZoomableFrame(props: {
       Gesture.Pan()
         .activeOffsetX([-24, 24])
         .failOffsetY([-16, 16])
+        .onBegin(() => {
+          runOnJS(markStart)();
+        })
         .onEnd((event) => {
-          runOnJS(commitSwitch)(agendaEdgeSwitch(-event.translationX));
+          runOnJS(commitPan)(event.translationX);
         }),
     ),
   );
   const live = useAnimatedStyle(() => ({ transform: [{ scale: pinch.get() }] }));
-  const overflowsX = width * zoom > props.viewport.width + 1;
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View style={[{ flex: 1, backgroundColor: colors.bg }, live]}>
         <ScrollView
           horizontal
           style={{ flex: 1 }}
-          scrollEnabled={overflowsX}
           showsHorizontalScrollIndicator={false}
-          onScrollEndDrag={(event) => {
-            const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-            const right = contentOffset.x + layoutMeasurement.width - contentSize.width;
-            const overshoot = contentOffset.x < 0 ? contentOffset.x : right;
-            const direction = agendaEdgeSwitch(overshoot);
-            if (direction !== 0) props.onSwitch(direction);
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            offset.current.now = event.nativeEvent.contentOffset.x;
           }}
         >
           <ScrollView
@@ -175,7 +196,7 @@ export function MockZoomBar(props: {
         accessibilityLabel={gt`Fit the whole page`}
         className="h-12 min-w-[52px] items-center justify-center"
         onPress={props.onToggleFit}
-        onLongPress={() => showTooltip(gt`Fit the whole page`)}
+        accessibilityHint={gt`Fit the whole page`}
       >
         <Text
           style={{ color: colors.ink, fontSize: 13 }}
@@ -213,7 +234,7 @@ function IconControl(props: {
       disabled={props.disabled}
       className="h-12 w-12 items-center justify-center"
       onPress={props.onPress}
-      onLongPress={() => showTooltip(props.label)}
+      accessibilityHint={props.label}
     >
       <SymbolView
         name={props.icon}
@@ -239,6 +260,7 @@ export function AgendaMockStage(props: {
   readonly dock: ReactNode;
   readonly onPick: () => void;
   readonly onSwitch: (direction: -1 | 1) => void;
+  readonly retry: AgendaActionState;
   readonly onRetry: () => void;
   readonly onFullScreen: (open: boolean) => void;
   readonly toolbar?: ReactNode;
@@ -283,6 +305,7 @@ export function AgendaMockStage(props: {
         width={width}
         height={Math.max(120, viewport.height)}
         mock={mock}
+        retry={props.retry}
         onRetry={props.onRetry}
       />
     ) : null;
@@ -317,7 +340,7 @@ export function AgendaMockStage(props: {
           accessibilityLabel={props.picked ? gt`Unpick this option` : gt`Pick this option`}
           className="h-12 w-12 items-center justify-center"
           onPress={props.onPick}
-          onLongPress={() => showTooltip(gt`Pick this option`)}
+          accessibilityHint={gt`Pick this option`}
         >
           <SymbolView
             name={props.picked ? "checkmark.circle.fill" : "circle"}

@@ -73,12 +73,11 @@ export type AgendaListViewProps = {
   readonly blockedTarget: (key: string) => AgendaBlockedTarget;
   readonly age: (at: string) => string;
   readonly onLoadMore: (section: AgendaSectionIdV3, count: number) => void;
-} & Omit<AgendaRowActions, "onOpen" | "onOpenThread" | "onBlocked" | "onEta" | "onStartThread"> & {
+} & Omit<AgendaRowActions, "onOpen" | "onOpenThread" | "onBlocked" | "onEta"> & {
     readonly onOpenRow: (key: string) => void;
     readonly onOpenThread: (key: string, threadId: string) => void;
     readonly onBlocked: (key: string, target: AgendaBlockedTarget) => void;
     readonly onEta: (key: string) => void;
-    readonly onStartThread: (key: string) => void;
   };
 
 /** The four sections as one scrolling list; a 300 row section pages through "n more". */
@@ -126,7 +125,6 @@ export function AgendaListView(props: AgendaListViewProps) {
             onOpenThread={(threadId) => props.onOpenThread(row.key, threadId)}
             onBlocked={(target) => props.onBlocked(row.key, target)}
             onEta={() => props.onEta(row.key)}
-            onStartThread={() => props.onStartThread(row.key)}
           />
         );
       }}
