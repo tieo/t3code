@@ -12,6 +12,11 @@ import {
   openItemFailureCode,
   progressItem,
 } from "./openItemCalls.ts";
+import {
+  agendaConversationAnswer,
+  agendaConversationFocus,
+  agendaConversationRead,
+} from "./agendaConversationCalls.ts";
 import { infoItemList, infoMissRates, tellUser } from "./infoItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
@@ -302,6 +307,9 @@ const handlers = {
   tell_user: McpToolAccess.writes(tellUser, { linkedCallers: "allowed" }),
   info_item_list: McpToolAccess.reads(infoItemList),
   info_miss_rates: McpToolAccess.reads(infoMissRates),
+  agenda_read: McpToolAccess.reads(agendaConversationRead),
+  agenda_answer: McpToolAccess.actsAsCaller(agendaConversationAnswer),
+  agenda_focus: McpToolAccess.reads(agendaConversationFocus),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

@@ -1,4 +1,10 @@
 import {
+  AgendaConversationAnswerInput,
+  AgendaConversationAnswerResult,
+  AgendaConversationFocusInput,
+  AgendaConversationFocusResult,
+  AgendaConversationReadInput,
+  AgendaConversationReadResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -71,6 +77,7 @@ import * as Jobs from "../../../jobs/Jobs.ts";
 import * as Requests from "../../../agenda/Requests.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
@@ -352,6 +359,47 @@ const InfoItemListTool = Tool.make("info_item_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const AgendaReadTool = Tool.make("agenda_read", {
+  description:
+    "The user's Agenda items that wait on him, decisions first then oldest, each with its `itemId` and, for decisions, option `id`s. Only the workspace assistant's conversation may call it.",
+  parameters: AgendaConversationReadInput,
+  success: AgendaConversationReadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Read the user's Agenda")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const AgendaAnswerTool = Tool.make("agenda_answer", {
+  description:
+    "Answer an Agenda decision for the user with the user's own words: `optionId` from agenda_read plus his `note`, or his free `reply`. It reaches the deciding thread as his chat message. Call it only for what the user said.",
+  parameters: AgendaConversationAnswerInput,
+  success: AgendaConversationAnswerResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...infoItemDependencies, Orchestrator.OrchestratorV2],
+})
+  .annotate(Tool.Title, "Answer an Agenda decision")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false);
+
+const AgendaFocusTool = Tool.make("agenda_focus", {
+  description:
+    "Show the user's screen the Agenda item you are discussing (`itemId`, with its 1-based `position` of `total`). Call it each time you move to another item.",
+  parameters: AgendaConversationFocusInput,
+  success: AgendaConversationFocusResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Show an Agenda item")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
   description:
     "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, result checks used today of the daily cap with their estimated cost, and whether inferred items show.",
@@ -584,6 +632,9 @@ export const OrchestratorToolkit = Toolkit.make(
   TellUserTool,
   InfoItemListTool,
   InfoMissRatesTool,
+  AgendaReadTool,
+  AgendaAnswerTool,
+  AgendaFocusTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

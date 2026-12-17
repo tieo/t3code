@@ -169,9 +169,9 @@ const anyEvent: fc.Arbitrary<CallEvent> = fc.oneof(
 
 /** Events that make sense in a phase, so most of a random sequence moves the call along. */
 const rare: CallEvent[] = [
-    { type: "end" },
-    { type: "focus", itemId: "x", index: 1, total: 2 },
-    { type: "failed", kind: "call_dropped", message: "Call dropped" },
+  { type: "end" },
+  { type: "focus", itemId: "x", index: 1, total: 2 },
+  { type: "failed", kind: "call_dropped", message: "Call dropped" },
 ];
 
 function applicable(state: CallState): CallEvent[] {

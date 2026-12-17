@@ -32,13 +32,16 @@ describe("turn detector", () => {
   it("fires speechStart after sustained sound, then speechEnd after the silence window", () => {
     const fired = feed([...repeat(QUIET, 100), ...repeat(LOUD, 600), ...repeat(QUIET, 1500)], 10);
     expect(fired.map((e) => e.type)).toEqual(["speechStart", "speechEnd"]);
-    const [start, end] = fired as [{ at: number }, { at: number }];
+    const start = fired[0]!;
+    const end = fired[1]!;
     expect(start.at).toBeGreaterThanOrEqual(100 + startMs);
     expect(end.at - 700).toBeGreaterThanOrEqual(endSilenceMs - 20);
   });
 
   it("ignores a click shorter than the start window", () => {
-    expect(feed([...repeat(QUIET, 100), ...repeat(LOUD, startMs - 30), ...repeat(QUIET, 2000)], 10)).toEqual([]);
+    expect(
+      feed([...repeat(QUIET, 100), ...repeat(LOUD, startMs - 30), ...repeat(QUIET, 2000)], 10),
+    ).toEqual([]);
   });
 
   it("aborts a sound that ends before it could be a word", () => {
@@ -49,7 +52,12 @@ describe("turn detector", () => {
 
   it("does not end a turn on a short pause inside it", () => {
     const fired = feed(
-      [...repeat(LOUD, 500), ...repeat(QUIET, endSilenceMs - 200), ...repeat(LOUD, 500), ...repeat(QUIET, 1500)],
+      [
+        ...repeat(LOUD, 500),
+        ...repeat(QUIET, endSilenceMs - 200),
+        ...repeat(LOUD, 500),
+        ...repeat(QUIET, 1500),
+      ],
       10,
     );
     expect(fired.map((e) => e.type)).toEqual(["speechStart", "speechEnd"]);
@@ -69,9 +77,16 @@ describe("turn detector", () => {
   it("fires speechEnd or speechAbort only after a start, and at most one start per turn", () => {
     fc.assert(
       fc.property(
-        fc.array(fc.tuple(fc.integer({ min: 5, max: 400 }), fc.double({ min: 0, max: 0.4, noNaN: true }), fc.boolean()), {
-          maxLength: 200,
-        }),
+        fc.array(
+          fc.tuple(
+            fc.integer({ min: 5, max: 400 }),
+            fc.double({ min: 0, max: 0.4, noNaN: true }),
+            fc.boolean(),
+          ),
+          {
+            maxLength: 200,
+          },
+        ),
         (samples) => {
           let state = initialTurnDetector;
           let at = 0;

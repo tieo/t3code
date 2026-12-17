@@ -1,0 +1,161 @@
+import {
+  type AgendaConversationAnswerInput,
+  type AgendaConversationFocusInput,
+  type AgendaConversationItem,
+  type AgendaConversationReadInput,
+  type AgendaItem,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+import { deliverAnswer } from "../../../agenda/Delivery.ts";
+import * as Notices from "../../../agenda/Notices.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import { isAssistantThread } from "../../../orchestration-v2/workspaceAssistant.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+/** The assistant reads items aloud, so a text longer than this is cut where a sentence can end. */
+const SPOKEN_TEXT_LENGTH = 700;
+const DEFAULT_ITEMS = 40;
+
+const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
+  new OrchestratorMcpFailure({ code, message });
+
+const storageFailure = (error: Notices.InfoItemsStorageError | Notices.InfoItemRefusedError) =>
+  failure(
+    error._tag === "InfoItemRefusedError" ? "invalid_request" : "orchestration_error",
+    error.message,
+  );
+
+/** Only the workspace assistant speaks for the user, so only its threads may use these tools. */
+const requireAssistant = Effect.gen(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined || !isAssistantThread(scope.thread.threadId)) {
+    return yield* failure(
+      "capability_denied",
+      "Only the workspace assistant's conversation may read or answer the user's Agenda.",
+    );
+  }
+});
+
+const cut = (text: string) => {
+  if (text.length <= SPOKEN_TEXT_LENGTH) return text;
+  const head = text.slice(0, SPOKEN_TEXT_LENGTH);
+  const end = Math.max(head.lastIndexOf(". "), head.lastIndexOf("\n"));
+  return (end > 200 ? head.slice(0, end + 1) : head) + " ...";
+};
+
+const waitsOnUser = (item: AgendaItem) => {
+  if (item.kind === "secret" || item.kind === "answer") return false;
+  if (item.kind === "decide")
+    return item.decisionState === undefined || item.decisionState === "open";
+  if (item.requestState === "closed") return false;
+  if (item.cardState === "done") return false;
+  return (
+    item.kind === "act" ||
+    item.kind === "request" ||
+    item.kind === "failure" ||
+    item.kind === "result"
+  );
+};
+
+const kindOrder: Record<string, number> = { decide: 0, act: 1, failure: 2, result: 3, request: 4 };
+
+const readAgenda = Effect.fn("Agenda.conversation.read")(function* () {
+  const infos = yield* Notices.Notices;
+  const pages = yield* infos.subscribeAgenda().pipe(
+    Stream.takeUntil((page) => page.complete),
+    Stream.runCollect,
+    Effect.mapError(storageFailure),
+  );
+  const items = new Map<string, AgendaItem>();
+  for (const page of pages) for (const item of page.items) items.set(item.id, item);
+  return [...items.values()];
+});
+
+/** A decision without stored option ids still answers by place: "1" is its first option. */
+const optionsOf = (item: AgendaItem) =>
+  item.decisionOptions?.map((option) => ({
+    id: option.id,
+    label: option.label,
+    ...(option.recommended === undefined ? {} : { certainty: option.recommended.certainty }),
+  })) ??
+  item.options?.map((label, index) => ({ id: String(index + 1), label })) ??
+  [];
+
+const project = (item: AgendaItem): AgendaConversationItem => ({
+  itemId: item.id as AgendaConversationItem["itemId"],
+  kind: item.kind === "secret" || item.kind === "answer" ? "status" : item.kind,
+  threadId: item.threadId,
+  title: item.title,
+  text: cut(item.text),
+  at: item.at,
+  ...(item.decisionState === undefined ? {} : { decisionState: item.decisionState }),
+  ...(item.kind === "decide" ? { options: optionsOf(item) } : {}),
+});
+
+export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")(function* (
+  input: AgendaConversationReadInput,
+) {
+  yield* requireAssistant;
+  const waiting = (yield* readAgenda())
+    .filter(waitsOnUser)
+    .toSorted(
+      (a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9) || a.at.localeCompare(b.at),
+    );
+  return {
+    items: waiting.slice(0, input.limit ?? DEFAULT_ITEMS).map(project),
+    total: waiting.length,
+  };
+});
+
+export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(function* (
+  input: AgendaConversationAnswerInput,
+) {
+  yield* requireAssistant;
+  if ((input.optionId === undefined) === (input.reply === undefined)) {
+    return yield* failure(
+      "invalid_request",
+      "Answer with optionId or with reply, not both or neither.",
+    );
+  }
+  const infos = yield* Notices.Notices;
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const item = (yield* readAgenda()).find((row) => row.id === input.itemId);
+  if (item === undefined)
+    return yield* failure("invalid_request", `No Agenda item has the id ${input.itemId}.`);
+  let choice: { readonly option: string; readonly note?: string } | { readonly reply: string };
+  if (input.optionId !== undefined) {
+    const option = optionsOf(item).find((candidate) => candidate.id === input.optionId);
+    if (option === undefined) {
+      return yield* failure(
+        "invalid_request",
+        `${input.optionId} is not an option of this item. Read the Agenda again for its option ids.`,
+      );
+    }
+    choice = { option: option.label, ...(input.note === undefined ? {} : { note: input.note }) };
+  } else {
+    choice = { reply: input.reply! };
+  }
+  const answered = yield* infos.answer(input.itemId, choice).pipe(Effect.mapError(storageFailure));
+  const [pending] = yield* infos.pendingAnswers(input.itemId).pipe(Effect.mapError(storageFailure));
+  // A failed delivery stays queued: the delivery sweep sends the stored answer again.
+  if (pending) {
+    yield* deliverAnswer(infos, engine, pending).pipe(
+      Effect.catchCause((cause) => Effect.logError("assistant answer delivery failed", cause)),
+    );
+  }
+  return { itemId: input.itemId, threadId: answered.threadId, words: answered.words };
+});
+
+export const agendaConversationFocus = Effect.fn("Agenda.conversation.focus")(function* (
+  input: AgendaConversationFocusInput,
+) {
+  yield* requireAssistant;
+  return {
+    itemId: input.itemId,
+    position: input.position ?? null,
+    total: input.total ?? null,
+  };
+});

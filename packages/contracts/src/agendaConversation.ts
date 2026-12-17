@@ -1,0 +1,76 @@
+import * as Schema from "effect/Schema";
+
+import { NonBlankString, ThreadId } from "./baseSchemas.ts";
+import { InfoItemId } from "./infoItems.ts";
+
+/**
+ * What the Agenda assistant reads to talk a user through his open items. It carries each item
+ * as a spoken-sized record: the text is cut, the options keep the ids `agenda_answer` takes.
+ */
+export const AgendaConversationItem = Schema.Struct({
+  itemId: InfoItemId,
+  kind: Schema.Literals(["request", "decide", "act", "result", "failure", "status", "held"]),
+  /** The thread that asked or owns the item; an answer is delivered there. */
+  threadId: Schema.NullOr(ThreadId),
+  title: Schema.NullOr(Schema.String),
+  text: Schema.String,
+  at: Schema.String,
+  decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        label: Schema.String,
+        certainty: Schema.optional(Schema.NullOr(Schema.Number)),
+      }),
+    ),
+  ),
+});
+export type AgendaConversationItem = typeof AgendaConversationItem.Type;
+
+export const AgendaConversationReadInput = Schema.Struct({
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type AgendaConversationReadInput = typeof AgendaConversationReadInput.Type;
+
+export const AgendaConversationReadResult = Schema.Struct({
+  /** Items waiting on the user, decisions first, then the oldest. */
+  items: Schema.Array(AgendaConversationItem),
+  /** All open items, including those cut by `limit`. */
+  total: Schema.Number,
+});
+export type AgendaConversationReadResult = typeof AgendaConversationReadResult.Type;
+
+/** A decision is answered by one of its option ids, with an optional note, or by a free reply. */
+export const AgendaConversationAnswerInput = Schema.Struct({
+  itemId: InfoItemId,
+  optionId: Schema.optional(Schema.String),
+  note: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
+  reply: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
+});
+export type AgendaConversationAnswerInput = typeof AgendaConversationAnswerInput.Type;
+
+export const AgendaConversationAnswerResult = Schema.Struct({
+  itemId: InfoItemId,
+  /** The deciding thread the answer was sent to as a chat message. */
+  threadId: Schema.NullOr(ThreadId),
+  /** What the thread was told, in the user's words. */
+  words: Schema.String,
+});
+export type AgendaConversationAnswerResult = typeof AgendaConversationAnswerResult.Type;
+
+/** The assistant names the item it is discussing; the call's screen shows it. */
+export const AgendaConversationFocusInput = Schema.Struct({
+  itemId: InfoItemId,
+  /** Place in the order it was read, 1-based, with the count of items. */
+  position: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  total: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type AgendaConversationFocusInput = typeof AgendaConversationFocusInput.Type;
+
+export const AgendaConversationFocusResult = Schema.Struct({
+  itemId: InfoItemId,
+  position: Schema.NullOr(Schema.Number),
+  total: Schema.NullOr(Schema.Number),
+});
+export type AgendaConversationFocusResult = typeof AgendaConversationFocusResult.Type;
