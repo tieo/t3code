@@ -2246,12 +2246,23 @@ export function createServerEnvironmentAtoms<R, E>(
       transform: (events) =>
         events.pipe(
           Stream.mapAccum(
-            () => new Map<string, AgendaItem>(),
-            (items, page) => {
-              if (page.reset) items.clear();
-              for (const id of page.removed) items.delete(id);
-              for (const item of page.items) items.set(item.id, item);
-              return [items, page.complete ? [Array.from(items.values())] : []] as const;
+            () => ({ items: new Map<string, AgendaItem>(), assistantBacklog: 0 }),
+            (state, page) => {
+              if (page.reset) state.items.clear();
+              for (const id of page.removed) state.items.delete(id);
+              for (const item of page.items) state.items.set(item.id, item);
+              state.assistantBacklog = page.assistantBacklog ?? 0;
+              return [
+                state,
+                page.complete
+                  ? [
+                      {
+                        items: Array.from(state.items.values()),
+                        assistantBacklog: state.assistantBacklog,
+                      },
+                    ]
+                  : [],
+              ] as const;
             },
           ),
         ),
