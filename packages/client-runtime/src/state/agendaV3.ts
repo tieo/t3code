@@ -1,4 +1,4 @@
-import type { AgendaItem, AgendaQuote, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AgendaItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { AgendaRow } from "./agenda.ts";
 
@@ -24,32 +24,11 @@ export type AgendaDecisionMock =
       readonly thumbnailAttachmentId?: string;
     }
   | { readonly missing: boolean | string; readonly reason: string };
-export type AgendaRequestState = "needs_user" | "in_progress" | "blocked" | "done";
-export type AgendaEta = {
-  /** The assistant's time; the client never computes one. */
-  readonly at: string | null;
-  readonly status: "stated" | "overdue" | "asked" | "none";
-  readonly since?: string | null;
-  readonly quote?: AgendaQuote | null;
-};
-export type AgendaBlockedOn = {
-  readonly label: string;
-  readonly kind: "user" | "session" | "external" | "job";
-  readonly ref?: { readonly threadId?: string; readonly jobId?: string } | null;
-  readonly quote?: AgendaQuote | null;
-};
-/**
- * A row as the server sends it, plus the fields it has not sent yet (per-option
- * mocks, request state, eta, blockedOn, priority, ownerThreadId), all read as optional.
- */
+export type AgendaEta = NonNullable<AgendaItem["eta"]>;
+export type AgendaBlockedOn = NonNullable<AgendaItem["blockedOn"]>;
+/** A row as the server sends it, plus the per-option mocks once it sends them. */
 export type AgendaRowV3 = AgendaRow & {
   readonly decisionMocks?: Readonly<Record<string, AgendaDecisionMock>>;
-  readonly state?: AgendaRequestState;
-  readonly eta?: AgendaEta;
-  readonly blockedOn?: AgendaBlockedOn | null;
-  /** Server rank inside a section, higher first; repeats raise it. */
-  readonly priority?: number;
-  readonly ownerThreadId?: string | null;
 };
 
 type Kind = "request" | "decide" | "answer" | "act";
@@ -192,9 +171,10 @@ export type AgendaRequestView = Common & {
   readonly subject: string;
   readonly owner: string | null;
   readonly lastProgressAt: string | null;
-  readonly state: Exclude<AgendaRequestState, "done">;
+  readonly state: Exclude<NonNullable<AgendaItem["state"]>, "done"> | null;
   readonly eta: AgendaEta;
   readonly blockedOn: AgendaBlockedOn | null;
+  readonly priority: number | null;
   readonly lines: NonNullable<AgendaItem["lines"]>;
   readonly stall:
     | { readonly kind: "stalled"; readonly since: string; readonly ageHours: number }
@@ -309,16 +289,17 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
       };
     default: {
       const stalledSince = row.stalledSince ?? null;
-      const ownerThread = row.ownerThreadId ?? row.threadId;
+      const ownerThread: string | null = row.ownerThreadId ?? row.threadId;
       return {
         ...common,
         kind: "request",
         subject: row.text.trim(),
         owner: row.title,
         lastProgressAt: row.progressAt,
-        state: row.state && row.state !== "done" ? row.state : "in_progress",
-        eta: row.eta ?? { at: null, status: "none" },
+        state: row.state && row.state !== "done" ? row.state : null,
+        eta: row.eta ?? { at: null, status: "none", since: null, quote: null },
         blockedOn: row.blockedOn ?? null,
+        priority: row.priority ?? null,
         lines: row.lines ?? [],
         stall: stalledSince
           ? {
@@ -350,26 +331,36 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
 const newest = (a: AgendaRow, b: AgendaRow) =>
   b.at.localeCompare(a.at) || a.key.localeCompare(b.key);
 
-const priorityOf = (row: AgendaRowV3) => row.priority ?? 0;
-/**
- * The server's rank decides inside a section (repeats raise it). Rows from a
- * server that sends no rank fall back to stalled first, then the latest ask.
- */
-function compareRequests(a: AgendaRowV3, b: AgendaRowV3) {
-  const stalled = Number(!!b.stalledSince) - Number(!!a.stalledSince);
-  const lastAsk = (row: AgendaRow) => row.asks?.at(-1)?.at ?? row.at;
-  return (
-    priorityOf(b) - priorityOf(a) ||
-    stalled ||
-    (a.stalledSince ?? "9").localeCompare(b.stalledSince ?? "9") ||
-    lastAsk(b).localeCompare(lastAsk(a)) ||
-    a.key.localeCompare(b.key)
-  );
-}
-const requestState = (row: AgendaRowV3) =>
-  row.state && row.state !== "done" ? row.state : "in_progress";
-
 export type AgendaSectionIdV3 = "needs" | "works" | "blocked" | "answers";
+const SECTION_OF = {
+  needs_you: "needs",
+  in_the_works: "works",
+  blocked: "blocked",
+  answers: "answers",
+} as const;
+const SECTION_ORDER: readonly AgendaSectionIdV3[] = ["needs", "works", "blocked", "answers"];
+/**
+ * The server's section decides. LEGACY(request-tracking): a row without a
+ * section, from a server that predates it, files by kind; delete the fallback
+ * once every server sends sections.
+ */
+function sectionOf(row: AgendaRowV3): AgendaSectionIdV3 {
+  if (row.section) return SECTION_OF[row.section];
+  if (row.kind === "decide" || row.kind === "act") return "needs";
+  return row.kind === "answer" ? "answers" : "works";
+}
+const KIND_RANK: Record<string, number> = { decide: 0, request: 1, act: 2 };
+/** Server rank, lower first; rows without one fall back to the open chat, kind, stall, then newest. */
+function compareRows(mine: (row: AgendaRow) => boolean) {
+  return (a: AgendaRowV3, b: AgendaRowV3) =>
+    (a.priority ?? Infinity) - (b.priority ?? Infinity) ||
+    (KIND_RANK[a.kind] ?? 3) - (KIND_RANK[b.kind] ?? 3) ||
+    Number(mine(b)) - Number(mine(a)) ||
+    Number(!!b.stalledSince) - Number(!!a.stalledSince) ||
+    (a.stalledSince ?? "").localeCompare(b.stalledSince ?? "") ||
+    newest(a, b);
+}
+
 export type AgendaSectionV3 = {
   readonly id: AgendaSectionIdV3;
   /** Rows held in this section, however many are loaded. */
@@ -418,19 +409,15 @@ export function agendaListV3(params: AgendaListParams) {
   const mine = (row: AgendaRow) =>
     !!current && row.environmentId === current.environmentId && row.threadId === current.threadId;
 
-  const decisions = rows
-    .filter((r) => r.kind === "decide")
-    .sort((a, b) => Number(mine(b)) - Number(mine(a)) || newest(a, b));
-  const requestRows = rows.filter((r) => r.kind === "request").sort(compareRequests);
-  const steps = rows.filter((r) => r.kind === "act").sort(newest);
-  const needs = [
-    ...decisions,
-    ...requestRows.filter((r) => requestState(r) === "needs_user"),
-    ...steps,
-  ];
-  const works = requestRows.filter((r) => requestState(r) === "in_progress");
-  const blocked = requestRows.filter((r) => requestState(r) === "blocked");
-  const answers = rows.filter((r) => r.kind === "answer").sort(newest);
+  const order = compareRows(mine);
+  const filed: Record<AgendaSectionIdV3, AgendaRowV3[]> = {
+    needs: [],
+    works: [],
+    blocked: [],
+    answers: [],
+  };
+  for (const row of [...rows].sort(order)) filed[sectionOf(row)].push(row);
+  filed.answers.sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity) || newest(a, b));
 
   const states = params.threadStates ?? new Map();
   const section = (id: AgendaSectionIdV3, ordered: readonly AgendaRowV3[]): AgendaSectionV3 => {
@@ -448,12 +435,8 @@ export function agendaListV3(params: AgendaListParams) {
       },
     };
   };
-  const sections = [
-    section("needs", needs),
-    section("works", works),
-    section("blocked", blocked),
-    section("answers", answers),
-  ];
+  const sections = SECTION_ORDER.map((id) => section(id, filed[id]));
+  const needs = filed.needs;
   const reviewKeys = needs.filter((r) => r.available).map((r) => r.key);
   const backlog = params.assistantBacklog ?? 0;
   return {

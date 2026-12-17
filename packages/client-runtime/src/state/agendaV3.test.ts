@@ -151,7 +151,7 @@ describe("order", () => {
     const twice = row({
       kind: "request",
       stalledSince: at(60),
-      priority: 5,
+      priority: 1,
     });
     const longer = row({ kind: "request", stalledSince: at(90) });
     const shorter = row({ kind: "request", stalledSince: at(50) });
@@ -213,46 +213,69 @@ describe("order", () => {
   });
 
   it("collapses the same entry to one row, a repeat only raises its priority", () => {
-    const base = row({ kind: "request", id: "same", at: at(5), priority: 0 });
+    const base = row({ kind: "request", id: "same", at: at(5), priority: 2 });
     const other = row({ kind: "request", id: "other", at: at(1), priority: 1 });
-    const again = { ...base, priority: 2 } as AgendaRowV3;
+    const again = { ...base, priority: 0 } as AgendaRowV3;
     expect(list([base, other]).sections[1]!.rows.map((r) => r.id)).toEqual(["other", "same"]);
     const second = list([base, other, again]).sections[1]!.rows;
     expect(second.map((r) => r.id)).toEqual(["same", "other"]);
     expect(second[0]).not.toHaveProperty("asks");
   });
 
-  it("files requests by state and keeps done ones off the list", () => {
-    const decision = row({ kind: "decide" });
-    const asks = row({ kind: "request", state: "needs_user" });
-    const step = row({ kind: "act" });
-    const working = row({ kind: "request", state: "in_progress" });
-    const unstated = row({ kind: "request" });
+  it("files rows in the section the server names, ordered by its priority, lower first", () => {
+    const decision = row({ kind: "decide", section: "needs_you", priority: 2 });
+    const asks = row({ kind: "request", section: "needs_you", state: "needs_user", priority: 1 });
+    const step = row({ kind: "act", section: "needs_you", priority: 3 });
+    const working = row({ kind: "request", section: "in_the_works", state: "in_progress" });
     const stuck = row({
       kind: "request",
+      section: "blocked",
       state: "blocked",
-      blockedOn: { label: "dotfiles", kind: "session", ref: { threadId: "t-2" } },
+      blockedOn: { label: "dotfiles", kind: "session", ref: "t-2", quote: null },
+    });
+    const onYou = row({
+      kind: "request",
+      section: "needs_you",
+      state: "blocked",
+      blockedOn: { label: "your key", kind: "user", ref: null, quote: null },
+      priority: 0,
     });
     const finished = row({ kind: "request", state: "done" });
-    const view = list([finished, stuck, step, unstated, working, asks, decision]);
+    const view = list([finished, stuck, step, working, asks, decision, onYou]);
     const ids = (i: number) => view.sections[i]!.rows.map((r) => r.key);
-    expect(ids(0)).toEqual([decision.key, asks.key, step.key]);
-    expect(view.sections[0]!.counts).toEqual({ decide: 1, request: 1, act: 1 });
-    expect(ids(1).sort()).toEqual([working.key, unstated.key].sort());
+    expect(ids(0)).toEqual([onYou.key, asks.key, decision.key, step.key]);
+    expect(view.sections[0]!.counts).toEqual({ decide: 1, request: 2, act: 1 });
+    expect(ids(1)).toEqual([working.key]);
     expect(ids(2)).toEqual([stuck.key]);
-    expect(view.review.keys).toEqual([decision.key, asks.key, step.key]);
-    const blockedView = view.sections[2]!.rows[0]!;
-    expect(blockedView).toMatchObject({
+    expect(view.review.keys).toEqual(ids(0));
+    expect(view.sections[2]!.rows[0]).toMatchObject({
       state: "blocked",
       blockedOn: { label: "dotfiles", kind: "session" },
     });
   });
 
+  it("files rows without a section by kind", () => {
+    const decision = row({ kind: "decide" });
+    const step = row({ kind: "act" });
+    const request = row({ kind: "request", state: "blocked" });
+    const answer = row({ kind: "answer" });
+    const view = list([answer, request, step, decision]);
+    expect(view.sections.map((s) => s.rows.map((r) => r.key))).toEqual([
+      [decision.key, step.key],
+      [request.key],
+      [],
+      [answer.key],
+    ]);
+  });
+
   it("passes the eta through as the server sent it and reads none when absent", () => {
-    const stated = row({ kind: "request", eta: { at: at(-4), status: "stated" } });
+    const stated = row({
+      kind: "request",
+      eta: { at: at(-4), status: "stated", since: null, quote: null },
+    });
     const late = row({
       kind: "request",
-      eta: { at: at(5), status: "overdue", since: at(5) },
+      eta: { at: at(5), status: "overdue", since: at(5), quote: null },
     });
     const bare = row({ kind: "request" });
     const rows = list([stated, late, bare]).sections[1]!.rows;
@@ -261,9 +284,9 @@ describe("order", () => {
       if (r.kind !== "request") throw new Error("kind");
       return r.eta;
     };
-    expect(eta(stated.key)).toEqual({ at: at(-4), status: "stated" });
-    expect(eta(late.key)).toEqual({ at: at(5), status: "overdue", since: at(5) });
-    expect(eta(bare.key)).toEqual({ at: null, status: "none" });
+    expect(eta(stated.key)).toEqual({ at: at(-4), status: "stated", since: null, quote: null });
+    expect(eta(late.key)).toEqual({ at: at(5), status: "overdue", since: at(5), quote: null });
+    expect(eta(bare.key)).toEqual({ at: null, status: "none", since: null, quote: null });
   });
 });
 
@@ -327,7 +350,7 @@ describe("row views", () => {
     const delegated = row({
       kind: "request",
       threadId: ThreadId.make("t-1"),
-      ownerThreadId: "t-2",
+      ownerThreadId: ThreadId.make("t-2"),
     });
     const states = new Map([[JSON.stringify([env, "t-2"]), "running" as const]]);
     const rows = list([running, unreadable, bare, delegated], { threadStates: states }).sections[1]!
