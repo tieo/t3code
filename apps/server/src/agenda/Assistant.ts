@@ -2,8 +2,11 @@
 // fixed pack, and turns it into requests, decisions and evidence. Replay runs a pack over stored
 // messages and returns what a pass would apply, so a pack is calibrated on exactly what T3 sends.
 import {
+  type AgendaAnsweredInput,
+  type AgendaAnsweredPage,
   AgendaAssistantPack,
   AgendaAssistantResult,
+  type AgendaAssistantScan,
   type AgendaAssistantInput,
   type AgendaAssistantReplayInput,
   type AgendaAssistantReplayPass,
@@ -24,6 +27,8 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
+import * as Semaphore from "effect/Semaphore";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -33,6 +38,7 @@ import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.
 import { forkParked } from "../serverActivation.ts";
 import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assistantQueue.ts";
 import { applyShadow } from "./assistantShadow.ts";
+import { answeredDecisions } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as Notices from "./Notices.ts";
@@ -55,6 +61,7 @@ import {
   resolveAnswer,
   type StoredMessage,
 } from "./assistantPrompt.ts";
+import { installAssistantChanges } from "./Changes.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const CALL_TIMEOUT = "60 seconds";
@@ -93,6 +100,7 @@ const TURN_TEXT_LIMIT = 200_000;
 const SWEEP_EVERY = "1 minute";
 const decodePack = Schema.decodeEffect(Schema.fromJsonString(AgendaAssistantPack));
 const encodeResult = Schema.encodeSync(Schema.fromJsonString(AgendaAssistantResult));
+const encodeQueueIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 const encodeSuggestion = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -115,6 +123,15 @@ export class AgendaAssistant extends Context.Service<
     readonly status: () => Effect.Effect<AgendaAssistantStatus, AgendaAssistantStorageError>;
     /** Drains after every commit that can queue a pass, and on a sweep for retries. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * Reads every thread again for passes not run yet and retries the failed ones; joins the scan
+     * already running. Streams its state until it ends.
+     */
+    readonly scan: () => Stream.Stream<AgendaAssistantScan, AgendaAssistantStorageError>;
+    /** The deciding messages the user answered, newest answer first. */
+    readonly answered: (
+      input: AgendaAnsweredInput,
+    ) => Effect.Effect<AgendaAnsweredPage, AgendaAssistantStorageError>;
   }
 >()("t3/agenda/Assistant/AgendaAssistant") {}
 
@@ -669,9 +686,16 @@ const make = Effect.gen(function* () {
     onSome: (service) => Effect.asVoid(service.notifyAgenda()),
   });
   yield* installAgendaSchema(sql).pipe(Effect.orDie);
+  // A scan counts the Agenda rows it changed from the change log.
+  yield* installAssistantChanges(sql).pipe(Effect.orDie);
   const { replay, buildInput, readPass, modelOf, threadMessages } = yield* makeReader("store");
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+  const wake = yield* Queue.sliding<void>(1);
+  const scanState = yield* SubscriptionRef.make<AgendaAssistantScan | null>(null);
+  const scanStart = yield* Semaphore.make(1);
+  let scanRows = "[]";
+  let scanMark = 0;
   // Why the assistant is not reading: no pack, a pack it cannot read, the daily budget, or a
   // model it cannot use. Reported once per change, with the model named.
   let paused: AgendaAssistantPause | null = null;
@@ -744,6 +768,28 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Queues every pass due over the threads with messages since `since`; returns the new rows. */
+  const queueSince = Effect.fn("AgendaAssistant.queueSince")(function* (since: string) {
+    const threads = yield* sql<{ readonly threadId: string }>`
+      SELECT DISTINCT thread_id AS "threadId" FROM orchestration_v2_projection_messages WHERE created_at>=${since}`;
+    const at = yield* now;
+    const queued: number[] = [];
+    for (const { threadId } of threads) {
+      const passes = planThreadPasses(yield* threadMessages(threadId, { since }), 0);
+      for (const pass of passes) {
+        const own = pass.messages.at(-1);
+        const key = pass.pass === "ask" ? own?.id : own?.runId;
+        if (key === undefined || key === null) continue;
+        const added = yield* sql<{ readonly queueId: number }>`
+          INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+          VALUES(${threadId},${pass.pass},${key},${pass.uptoSequence},${pass.at},'waiting',${at},${at})
+          ON CONFLICT(thread_id,pass,key) DO NOTHING RETURNING queue_id AS "queueId"`;
+        queued.push(...added.map((row) => row.queueId));
+      }
+    }
+    return { threads: threads.length, queued };
+  });
+
   /**
    * Queues the passes the assistant would have run over every thread's messages since `since`,
    * once: they drain like live ones, oldest first per thread, so each thread's offset ends where
@@ -752,28 +798,12 @@ const make = Effect.gen(function* () {
   const backfill = Effect.fn("AgendaAssistant.backfill")(function* (since: string) {
     const done = yield* sql`SELECT 1 FROM agenda_checkpoint WHERE source='assistant-backfill'`;
     if (done.length > 0) return;
-    const threads = yield* sql<{ readonly threadId: string }>`
-      SELECT DISTINCT thread_id AS "threadId" FROM orchestration_v2_projection_messages WHERE created_at>=${since}`;
-    const at = yield* now;
-    let queued = 0;
-    for (const { threadId } of threads) {
-      const passes = planThreadPasses(yield* threadMessages(threadId, { since }), 0);
-      for (const pass of passes) {
-        const own = pass.messages.at(-1);
-        const key = pass.pass === "ask" ? own?.id : own?.runId;
-        if (key === undefined || key === null) continue;
-        const added =
-          yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
-          VALUES(${threadId},${pass.pass},${key},${pass.uptoSequence},${pass.at},'waiting',${at},${at})
-          ON CONFLICT(thread_id,pass,key) DO NOTHING RETURNING queue_id`;
-        queued += added.length;
-      }
-    }
+    const { threads, queued } = yield* queueSince(since);
     yield* sql`INSERT INTO agenda_checkpoint(source,first_sequence) VALUES('assistant-backfill',1)`;
     yield* Effect.logInfo("Agenda assistant queued its backfill", {
       since,
-      threads: threads.length,
-      passes: queued,
+      threads,
+      passes: queued.length,
     });
   });
 
@@ -1075,14 +1105,115 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Counts the running scan's passes; it ends when none waits, or when the assistant stops. */
+  const refreshScan = Effect.fn("AgendaAssistant.refreshScan")(function* () {
+    const current = yield* SubscriptionRef.get(scanState);
+    if (current === null || current.state !== "running") return;
+    const counts = yield* sql<{
+      readonly read: number | null;
+      readonly failed: number | null;
+      readonly open: number | null;
+    }>`
+      SELECT sum(q.state IN ('done','dropped')) AS read, sum(q.state='failed') AS failed,
+        sum(q.state IN ('waiting','running')) AS open
+      FROM agenda_assistant_queue q JOIN json_each(${scanRows}) j ON j.value=q.queue_id`;
+    const changed = yield* sql<{ readonly changed: number }>`
+      SELECT count(*) AS changed FROM agenda_changes WHERE sequence>${scanMark}`;
+    const at = yield* now;
+    const open = counts[0]?.open ?? 0;
+    const stopped =
+      paused === null
+        ? null
+        : `${paused.reason}${paused.detail === null ? "" : `: ${paused.detail}`}`;
+    yield* SubscriptionRef.set(scanState, {
+      ...current,
+      read: counts[0]?.read ?? 0,
+      failed: counts[0]?.failed ?? 0,
+      changed: changed[0]?.changed ?? 0,
+      ...(open === 0
+        ? { state: "done" as const, endedAt: at }
+        : stopped !== null
+          ? { state: "failed" as const, endedAt: at, reason: stopped }
+          : {}),
+    });
+  });
+
+  const startScan = Effect.fn("AgendaAssistant.startScan")(function* () {
+    const { agendaAssistant } = yield* settings.getSettings.pipe(
+      Effect.mapError(storageError("read the assistant's settings")),
+    );
+    const at = yield* now;
+    // From the backfill's start, else from the oldest pass the assistant ever queued.
+    const since =
+      agendaAssistant.backfillSince !== ""
+        ? agendaAssistant.backfillSince
+        : ((yield* sql<{ readonly since: string | null }>`
+            SELECT min(upto_at) AS since FROM agenda_assistant_queue`)[0]?.since ?? null);
+    const queued = since === null ? [] : (yield* queueSince(since)).queued;
+    const retried = yield* sql<{ readonly queueId: number }>`
+      UPDATE agenda_assistant_queue SET state='waiting',attempts=0,next_at=NULL,updated_at=${at}
+      WHERE state='failed' OR (state='waiting' AND next_at IS NOT NULL)
+      RETURNING queue_id AS "queueId"`;
+    const mark = yield* sql<{ readonly sequence: number | null }>`
+      SELECT max(sequence) AS sequence FROM agenda_changes`;
+    scanRows = encodeQueueIds([...queued, ...retried.map((row) => row.queueId)]);
+    scanMark = mark[0]?.sequence ?? 0;
+    // A model held back after failures is tried again now.
+    resumeAt = null;
+    failures = 0;
+    yield* SubscriptionRef.set(scanState, {
+      state: "running",
+      startedAt: at,
+      endedAt: null,
+      passes: queued.length + retried.length,
+      read: 0,
+      failed: 0,
+      changed: 0,
+      reason: null,
+    });
+    yield* Effect.logInfo("Agenda assistant scan started", {
+      since,
+      queued: queued.length,
+      retried: retried.length,
+    });
+    yield* Queue.offer(wake, undefined);
+  });
+
+  const scan: AgendaAssistant["Service"]["scan"] = () =>
+    Stream.unwrap(
+      scanStart
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(scanState);
+            if (current?.state !== "running") yield* startScan();
+          }),
+        )
+        .pipe(
+          Effect.catchTags({
+            SqlError: (cause) => Effect.fail(storageError("start a scan")(cause)),
+          }),
+          Effect.as(
+            SubscriptionRef.changes(scanState).pipe(
+              Stream.filter((state): state is AgendaAssistantScan => state !== null),
+              Stream.takeUntil((state) => state.state !== "running"),
+            ),
+          ),
+        ),
+    );
+
+  const answered: AgendaAssistant["Service"]["answered"] = (input) =>
+    answeredDecisions(sql, input).pipe(
+      Effect.mapError(storageError("read the answered decisions")),
+    );
+
   const drain: AgendaAssistant["Service"]["drain"] = Effect.fn("AgendaAssistant.drain")(
     function* () {
       const loaded = yield* loadPack();
-      if (loaded === null) return;
+      if (loaded === null) return yield* refreshScan();
       const at = yield* now;
       if ((yield* markOverdue(sql, at)) > 0) yield* notifyAgenda;
       if (loaded.askForEtas && Option.isSome(engine)) yield* askForEtas(engine.value, at);
-      if (resumeAt !== null && at < resumeAt) return;
+      if (resumeAt !== null && at < resumeAt) return yield* refreshScan();
       const spent = yield* sql<{ readonly usd: number | null }>`SELECT sum(cost_usd) AS usd
         FROM agenda_assistant_calls WHERE at>${isoPlus(at, -DAY_MS)}`;
       if ((spent[0]?.usd ?? 0) >= loaded.budget) {
@@ -1090,7 +1221,7 @@ const make = Effect.gen(function* () {
           { reason: "budget", detail: `$${loaded.budget} a day`, model: null, instance: null },
           false,
         );
-        return;
+        return yield* refreshScan();
       }
       if (paused?.reason === "budget" || paused?.reason === "pack" || paused?.reason === "off") {
         yield* pause(null, false);
@@ -1128,6 +1259,7 @@ const make = Effect.gen(function* () {
       if (outcomes.includes("done")) yield* notifyAgenda;
       // More is due: go again at once unless the model is down.
       if (due.length === loaded.concurrency && !outcomes.includes("down")) yield* drain();
+      else yield* refreshScan();
     },
     (effect) =>
       effect.pipe(
@@ -1162,7 +1294,6 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE agenda_assistant_queue SET state='waiting' WHERE state='running'`.pipe(
         Effect.ignore,
       );
-      const wake = yield* Queue.sliding<void>(1);
       yield* forkParked(
         Stream.runForEach(
           Stream.unwrap(
@@ -1196,7 +1327,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return AgendaAssistant.of({ replay, drain, status, start });
+  return AgendaAssistant.of({ replay, drain, status, start, scan, answered });
 });
 
 export const layer = Layer.effect(AgendaAssistant, make);

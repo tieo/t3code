@@ -4,10 +4,12 @@ import { assert, it } from "@effect/vitest";
 import { type AgendaAssistantPack, TextGenerationError, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
@@ -550,4 +552,33 @@ it.effect(
         assert.strictEqual((yield* sql`SELECT * FROM agenda_assistant_queue`).length, 4);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("runs one scan at a time and reports it until every pass is read", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup(
+      () => Effect.succeed("{}"),
+      yield* packOn({ backfillSince: "2026-12-15T00:00:00.000Z" }),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const assistant = yield* AgendaAssistant.AgendaAssistant;
+      const first = yield* Stream.runHead(assistant.scan());
+      assert.deepInclude(first._tag === "Some" ? first.value : null, {
+        state: "running",
+        passes: 3,
+        read: 0,
+      });
+      // A second request while it runs follows the same scan and queues nothing.
+      const watching = yield* Effect.forkChild(Stream.runCollect(assistant.scan()));
+      yield* Effect.yieldNow;
+      assert.strictEqual((yield* sql`SELECT * FROM agenda_assistant_queue`).length, 3);
+      for (let round = 0; round < 4; round++) yield* drain;
+      const states = yield* Fiber.join(watching);
+      const last = states.at(-1);
+      assert.strictEqual(last?.startedAt, first._tag === "Some" ? first.value.startedAt : null);
+      assert.deepInclude(last, { state: "done", passes: 3, read: 3, failed: 0 });
+    }).pipe(Effect.provide(layer));
+  }),
 );

@@ -149,6 +149,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.agendaSource]: "infoItems",
   [WS_METHODS.agendaSubscribe]: "infoItems",
   [WS_METHODS.agendaAssistantReplay]: "infoItems",
+  [WS_METHODS.agendaAssistantScan]: "infoItems",
+  [WS_METHODS.agendaAnswered]: "infoItems",
   [WS_METHODS.infoItemsSubscribe]: "infoItems",
   [WS_METHODS.infoItemsMarkDelivered]: "infoItems",
   [WS_METHODS.infoItemsMarkSeen]: "infoItems",
