@@ -1,0 +1,452 @@
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import { describe, expect, it } from "vite-plus/test";
+import type { AgendaRow } from "./agenda.ts";
+import { createAgendaAtom } from "./agenda.ts";
+import {
+  agendaEffectiveScope,
+  agendaInitialScope,
+  agendaListV3,
+  agendaReviewQueueV3,
+  agendaScopeCounts,
+  agendaScopeRows,
+  agendaScopeSegments,
+  lastQuestionSentence,
+  type AgendaRowV3,
+} from "./agendaV3.ts";
+
+const env = EnvironmentId.make("env-1");
+const other = EnvironmentId.make("env-2");
+const proj = ProjectId.make("project-a");
+const projB = ProjectId.make("project-b");
+const NOW = Date.parse("2026-12-17T12:00:00.000Z");
+const at = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+const quote = (thread = "t-1", message = "m-1") => ({
+  threadId: ThreadId.make(thread),
+  messageId: MessageId.make(message),
+  start: 0,
+  end: 4,
+});
+
+let counter = 0;
+function row(patch: Partial<AgendaRowV3> & Pick<AgendaRowV3, "kind">): AgendaRowV3 {
+  const id = patch.id ?? `item-${++counter}`;
+  const environmentId = patch.environmentId ?? env;
+  const base: AgendaRow = {
+    id,
+    key: JSON.stringify([environmentId, id]),
+    environmentId,
+    host: "host",
+    available: true,
+    at: at(1),
+    text: "Do the thing?",
+    threadId: ThreadId.make("t-1"),
+    projectId: proj,
+    title: "Session",
+    options: null,
+    url: null,
+    step: null,
+    visuals: [],
+    jobState: null,
+    exitCode: null,
+    deliveryFailures: null,
+    requestState: null,
+    progressAt: null,
+    waitUntil: null,
+    sourceRevision: null,
+    original: null,
+    requestId: null,
+    requestThreadId: null,
+    messageId: null,
+    context: null,
+    progress: null,
+    waitingFor: null,
+    ...patch,
+  };
+  return base as AgendaRowV3;
+}
+const shells = [
+  { environmentId: env, id: ThreadId.make("t-1"), projectId: proj },
+  { environmentId: env, id: ThreadId.make("t-2"), projectId: proj },
+  { environmentId: env, id: ThreadId.make("t-3"), projectId: projB },
+  { environmentId: other, id: ThreadId.make("t-1"), projectId: proj },
+];
+const current = { environmentId: env, threadId: ThreadId.make("t-1") };
+const list = (
+  rows: readonly AgendaRowV3[],
+  extra: Partial<Parameters<typeof agendaListV3>[0]> = {},
+) => agendaListV3({ rows, scope: "all", current, shells, now: NOW, ...extra });
+const flat = (view: ReturnType<typeof agendaListV3>) =>
+  view.sections.flatMap((section) => section.rows.map((r) => r.key));
+
+describe("scope", () => {
+  it("disables This chat without an open chat and falls back to All projects", () => {
+    expect(agendaScopeSegments(null)).toEqual([
+      { scope: "chat", disabled: true },
+      { scope: "project", disabled: true },
+      { scope: "all", disabled: false },
+    ]);
+    expect(agendaScopeSegments(current).every((s) => !s.disabled)).toBe(true);
+    expect(agendaEffectiveScope("chat", null)).toBe("all");
+    expect(agendaEffectiveScope("project", null)).toBe("all");
+    expect(agendaEffectiveScope("chat", current)).toBe("chat");
+    expect(agendaInitialScope(current)).toBe("project");
+    expect(agendaInitialScope(null)).toBe("all");
+  });
+
+  it("keeps only the open chat in This chat, matching the environment too", () => {
+    const mine = row({ kind: "decide", threadId: ThreadId.make("t-1") });
+    const sibling = row({ kind: "decide", threadId: ThreadId.make("t-2") });
+    const sameIdElsewhere = row({
+      kind: "decide",
+      environmentId: other,
+      threadId: ThreadId.make("t-1"),
+    });
+    const outside = row({ kind: "decide", threadId: ThreadId.make("t-3"), projectId: projB });
+    const rows = [mine, sibling, sameIdElsewhere, outside];
+    expect(agendaScopeRows(rows, "chat", current, shells)).toEqual([mine]);
+    expect(agendaScopeRows(rows, "project", current, shells)).toEqual([mine, sibling]);
+    expect(agendaScopeRows(rows, "all", current, shells)).toEqual(rows);
+    expect(agendaScopeRows(rows, "chat", null, shells)).toEqual([]);
+    expect(agendaScopeCounts(rows, current, shells)).toEqual({ chat: 1, project: 2, all: 4 });
+    expect(agendaScopeCounts(rows, null, shells)).toEqual({ chat: 0, project: 0, all: 4 });
+  });
+
+  it("drops retired kinds from every scope", () => {
+    const gone = (["result", "failure", "status", "secret", "held"] as const).map((kind) =>
+      row({ kind }),
+    );
+    const kept = row({ kind: "request" });
+    expect(flat(list([...gone, kept]))).toEqual([kept.key]);
+    expect(agendaScopeCounts([...gone, kept], current, shells).all).toBe(1);
+  });
+});
+
+describe("order", () => {
+  it("puts a decision above a stalled request and sections in Needs you, Answers, Requests", () => {
+    const stalled = row({
+      kind: "request",
+      at: at(1),
+      stalledSince: at(100),
+      asks: [
+        { at: at(200), quote: quote() },
+        { at: at(150), quote: quote("t-2", "m-2") },
+      ],
+    });
+    const plain = row({ kind: "request", at: at(2) });
+    const answer = row({ kind: "answer", at: at(3) });
+    const decision = row({ kind: "decide", at: at(50) });
+    const step = row({ kind: "act", at: at(60), url: "https://example.test" });
+    const view = list([stalled, plain, answer, decision, step]);
+    expect(view.sections.map((s) => s.id)).toEqual(["needs", "answers", "requests"]);
+    expect(flat(view)).toEqual([decision.key, step.key, answer.key, stalled.key, plain.key]);
+    expect(view.sections[0]!.counts).toEqual({ decide: 1, act: 1 });
+  });
+
+  it("ranks the open chat's decisions first, then newest, and stalled requests by asks then stall age", () => {
+    const old = row({ kind: "decide", at: at(10), threadId: ThreadId.make("t-2") });
+    const fresh = row({ kind: "decide", at: at(1), threadId: ThreadId.make("t-2") });
+    const mine = row({ kind: "decide", at: at(30), threadId: ThreadId.make("t-1") });
+    const twice = row({
+      kind: "request",
+      stalledSince: at(60),
+      asks: [
+        { at: at(9), quote: quote() },
+        { at: at(8), quote: quote() },
+      ],
+    });
+    const longer = row({ kind: "request", stalledSince: at(90) });
+    const shorter = row({ kind: "request", stalledSince: at(50) });
+    const view = list([shorter, old, longer, twice, fresh, mine]);
+    expect(flat(view)).toEqual([mine.key, fresh.key, old.key, twice.key, longer.key, shorter.key]);
+  });
+
+  it("answered or acted decisions and closed requests leave the list", () => {
+    const answered = row({ kind: "decide", decisionState: "answered" });
+    const acted = row({ kind: "decide", decisionState: "acted" });
+    const open = row({ kind: "decide", decisionState: "open" });
+    const closed = row({ kind: "request", requestState: "closed" });
+    expect(flat(list([answered, acted, open, closed]))).toEqual([open.key]);
+  });
+
+  it("keeps order, counts and pages with 300 rows in any input order", () => {
+    const rows: AgendaRowV3[] = [];
+    for (let i = 0; i < 100; i++) {
+      rows.push(
+        row({ kind: "decide", id: `d-${i}`, at: at(i + 1), threadId: ThreadId.make("t-2") }),
+      );
+      rows.push(row({ kind: "answer", id: `a-${i}`, at: at(i + 1) }));
+      rows.push(
+        row({
+          kind: "request",
+          id: `r-${i}`,
+          at: at(i + 1),
+          ...(i % 4 === 0 ? { stalledSince: at(100 + i) } : {}),
+        }),
+      );
+    }
+    const forward = list(rows, { pageSize: 40 });
+    const reversed = list([...rows].reverse(), { pageSize: 40 });
+    expect(forward).toEqual(reversed);
+    expect(forward.sections.map((s) => [s.total, s.rows.length, s.more])).toEqual([
+      [100, 40, 60],
+      [100, 40, 60],
+      [100, 40, 60],
+    ]);
+    const full = list(rows, { pageSize: 1000 });
+    expect(flat(full)).toHaveLength(300);
+    expect(full.sections[0]!.rows.map((r) => r.key).slice(0, 3)).toEqual([
+      JSON.stringify([env, "d-0"]),
+      JSON.stringify([env, "d-1"]),
+      JSON.stringify([env, "d-2"]),
+    ]);
+    const requests = full.sections[2]!.rows;
+    const firstPlain = requests.findIndex((r) => r.kind === "request" && r.stall === null);
+    expect(
+      requests.slice(0, firstPlain).every((r) => r.kind === "request" && r.stall !== null),
+    ).toBe(true);
+    expect(requests.slice(firstPlain).every((r) => r.kind === "request" && r.stall === null)).toBe(
+      true,
+    );
+    expect(full.track.ticks).toHaveLength(100);
+    expect(full.review.count).toBe(100);
+    expect(full.counts).toEqual({ chat: 200, project: 300, all: 300 });
+  });
+
+  it("collapses the same entry to one row, a repeated request only adds an ask", () => {
+    const base = row({
+      kind: "request",
+      id: "same",
+      asks: [{ at: at(5), quote: quote() }],
+    });
+    const again = {
+      ...base,
+      asks: [...base.asks!, { at: at(1), quote: quote("t-2", "m-9") }],
+    } as AgendaRowV3;
+    const first = list([base]);
+    const second = list([base, again]);
+    expect(second.sections[2]!.rows).toHaveLength(1);
+    const view = (v: typeof first) => v.sections[2]!.rows[0]!;
+    expect(view(first)).toMatchObject({ asks: { count: 1, shown: false } });
+    expect(view(second)).toMatchObject({ asks: { count: 2, shown: true } });
+  });
+});
+
+describe("row views", () => {
+  it("shows a request with asks, one segment per line, stall, wait and reopened", () => {
+    const lines = (["met", "claimed", "open", "open", "rejected", "waived"] as const).map(
+      (status, id) => ({
+        id,
+        quote: `line ${id}`,
+        status,
+        statusAt: at(2),
+        source: quote(),
+        evidence: [],
+      }),
+    );
+    const stalled = row({
+      kind: "request",
+      asks: [1, 2, 3, 4].map((n) => ({ at: at(n * 10), quote: quote("t-1", `m-${n}`) })),
+      lines,
+      stalledSince: at(72),
+      reopened: 2,
+      progressAt: at(5),
+      title: "Owner session",
+    });
+    const view = list([stalled]).sections[2]!.rows[0]!;
+    expect(view).toMatchObject({
+      kind: "request",
+      owner: "Owner session",
+      lastProgressAt: at(5),
+      asks: { count: 4, shown: true },
+      stall: { kind: "stalled", since: at(72), ageHours: 72 },
+      reopened: 2,
+    });
+    if (view.kind !== "request") throw new Error("kind");
+    expect(view.lines.map((l) => l.status)).toEqual([
+      "met",
+      "claimed",
+      "open",
+      "open",
+      "rejected",
+      "waived",
+    ]);
+    expect(view.lines).toHaveLength(6);
+
+    const waiting = row({
+      kind: "request",
+      waitUntil: at(-3),
+      waitingFor: "dotfiles",
+      stalledSince: null,
+    });
+    const waitView = list([waiting]).sections[2]!.rows[0]!;
+    expect(waitView).toMatchObject({
+      stall: { kind: "waiting", until: at(-3), waitingFor: "dotfiles" },
+      reopened: 0,
+      asks: { count: 0, shown: false },
+    });
+  });
+
+  it("reads the thread state per request and offers Start thread only without a thread", () => {
+    const running = row({ kind: "request", threadId: ThreadId.make("t-2") });
+    const unreadable = row({ kind: "request", threadId: ThreadId.make("t-3") });
+    const bare = row({ kind: "request", threadId: null });
+    const states = new Map([[JSON.stringify([env, "t-2"]), "running" as const]]);
+    const rows = list([running, unreadable, bare], { threadStates: states }).sections[2]!.rows;
+    const chip = (key: string) => {
+      const r = rows.find((x) => x.key === key)!;
+      if (r.kind !== "request") throw new Error("kind");
+      return r.thread;
+    };
+    expect(chip(running.key)).toMatchObject({ state: "running", startable: false });
+    expect(chip(unreadable.key)).toMatchObject({ state: "unknown", startable: false });
+    expect(chip(bare.key)).toMatchObject({ state: "none", startable: true, threadId: null });
+  });
+
+  it("shows a decision with its options, recommendation and answer state", () => {
+    const decision = row({
+      kind: "decide",
+      text: "Context first. Build it now or plan it first?",
+      decisionOptions: [
+        { id: "o1", label: "Build", recommended: { certainty: 85 } },
+        { id: "o2", label: "Plan", recommended: { certainty: null } },
+        { id: "o3", label: "Skip" },
+      ],
+    });
+    const view = list([decision]).sections[0]!.rows[0]!;
+    if (view.kind !== "decide") throw new Error("kind");
+    expect(view.subject).toBe("Build it now or plan it first?");
+    expect(view.answerable).toBe(true);
+    expect(view.options.map((o) => [o.id, o.recommendation])).toEqual([
+      ["o1", { percent: 85, cells: 4 }],
+      ["o2", { percent: null, cells: 0 }],
+      ["o3", null],
+    ]);
+  });
+
+  it("keeps an option answerable when its mock is missing and shows the reason", () => {
+    const decision = row({
+      kind: "decide",
+      decisionOptions: [
+        {
+          id: "a",
+          label: "A",
+          mock: { href: "file:///a", quote: quote() },
+        },
+        { id: "b", label: "B", mock: { href: "file:///b", quote: quote() } },
+        { id: "c", label: "C", mock: { href: "file:///c", quote: quote() } },
+        { id: "d", label: "D" },
+      ],
+      decisionMocks: {
+        a: { attachmentId: "att-a", title: "A page", bytes: 1200, height: 800 },
+        b: { missing: true, reason: "net::ERR_CONNECTION_TIMED_OUT" },
+      },
+    });
+    const view = list([decision]).sections[0]!.rows[0]!;
+    if (view.kind !== "decide") throw new Error("kind");
+    expect(view.answerable).toBe(true);
+    expect(view.options.map((o) => o.mock)).toEqual([
+      { state: "ready", attachmentId: "att-a", title: "A page", bytes: 1200, height: 800 },
+      { state: "missing", reason: "net::ERR_CONNECTION_TIMED_OUT", retry: true },
+      { state: "loading" },
+      { state: "none" },
+    ]);
+  });
+
+  it("reads plain option strings as options and marks an unavailable row unanswerable", () => {
+    const plain = row({ kind: "decide", options: ["Yes", "No"] });
+    const offline = row({ kind: "decide", options: ["Yes"], available: false });
+    const rows = list([plain, offline]).sections[0]!.rows;
+    const [a, b] = rows.map((r) => {
+      if (r.kind !== "decide") throw new Error("kind");
+      return r;
+    });
+    expect(a!.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+    expect(a!.answerable).toBe(true);
+    expect(b!.answerable).toBe(false);
+    expect(b!.available).toBe(false);
+  });
+
+  it("shows an answer with the link to the message that answers", () => {
+    const answer = row({
+      kind: "answer",
+      text: "Where is the config?",
+      answer: { message: quote("t-2", "m-7"), question: quote("t-1", "m-3") },
+    });
+    const view = list([answer]).sections[1]!.rows[0]!;
+    expect(view).toMatchObject({
+      kind: "answer",
+      subject: "Where is the config?",
+      message: { threadId: "t-2", messageId: "m-7" },
+    });
+  });
+
+  it("cuts a subject to the last question sentence of at most 140 characters", () => {
+    expect(lastQuestionSentence("Intro. Which one? Because reasons.")).toBe("Which one?");
+    expect(lastQuestionSentence("No question here")).toBe("No question here");
+    const long = "x".repeat(300) + "?";
+    expect(lastQuestionSentence(long).length).toBeLessThanOrEqual(140);
+  });
+});
+
+describe("filters, backlog and review", () => {
+  it("filters by host and query inside the scope", () => {
+    const a = row({ kind: "decide", text: "Alpha plan?" });
+    const b = row({ kind: "decide", text: "Beta plan?", environmentId: other, threadId: null });
+    expect(flat(list([a, b], { query: "alpha" }))).toEqual([a.key]);
+    expect(flat(list([a, b], { host: other }))).toEqual([b.key]);
+  });
+
+  it("queues only decisions and steps that can be answered, rotated from a start row", () => {
+    const d1 = row({ kind: "decide", at: at(1) });
+    const d2 = row({ kind: "decide", at: at(2) });
+    const off = row({ kind: "decide", at: at(3), available: false });
+    const s = row({ kind: "act", at: at(4) });
+    const answer = row({ kind: "answer" });
+    const rows = [answer, s, off, d2, d1];
+    const view = list(rows);
+    expect(view.review.keys).toEqual([d1.key, d2.key, s.key]);
+    expect(view.review.count).toBe(3);
+    expect(agendaReviewQueueV3(view.review.keys, d2.key)).toEqual([d2.key, s.key, d1.key]);
+    expect(agendaReviewQueueV3(view.review.keys, "missing")).toEqual([]);
+  });
+});
+
+describe("subscription", () => {
+  it("asks for answers and reports the assistant backlog across hosts", () => {
+    const inputs: unknown[] = [];
+    const registry = AtomRegistry.make();
+    const atom = createAgendaAtom(
+      Atom.make([
+        {
+          environmentId: env,
+          environmentLabel: "a",
+          isEnabled: true,
+          connectionState: "connected" as const,
+        },
+        {
+          environmentId: other,
+          environmentLabel: "b",
+          isEnabled: true,
+          connectionState: "connected" as const,
+        },
+      ]),
+      {
+        agendaLive: ({ environmentId, input }) => {
+          inputs.push(input);
+          return Atom.make(
+            AsyncResult.success({
+              items: [],
+              assistantBacklog: environmentId === env ? 3 : 4,
+            }),
+          );
+        },
+      } as never,
+      { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+    );
+    expect(registry.get(atom).assistantBacklog).toBe(7);
+    expect(inputs.length).toBe(2);
+    for (const input of inputs) expect(input).toMatchObject({ includeAnswers: true });
+    registry.dispose();
+  });
+});

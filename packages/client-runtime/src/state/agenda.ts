@@ -128,7 +128,7 @@ export function createAgendaAtom(
   server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "agendaLive">,
   session: Pick<ReturnType<typeof createEnvironmentSessionAtoms>, "sessionStateAtom">,
 ) {
-  const last = new Map<EnvironmentId, readonly AgendaItem[]>();
+  const last = new Map<EnvironmentId, { items: readonly AgendaItem[]; backlog: number }>();
   return Atom.make((get) => {
     const rows: AgendaRow[] = [];
     const hosts = new Map<EnvironmentId, string>();
@@ -148,19 +148,22 @@ export function createAgendaAtom(
           ? get(
               server.agendaLive({
                 environmentId,
-                input: { includeLapsedSecrets: true, includeHeldRuns: true },
+                input: { includeLapsedSecrets: true, includeHeldRuns: true, includeAnswers: true },
               }),
             )
           : null;
       const available = result !== null && AsyncResult.isSuccess(result);
       if (available) {
-        last.set(environmentId, result.value);
+        last.set(environmentId, {
+          items: result.value.items,
+          backlog: result.value.assistantBacklog,
+        });
         hosts.set(environmentId, host);
       } else {
         unavailable.push({ environmentId, host });
         if (result && AsyncResult.isFailure(result)) last.delete(environmentId);
       }
-      for (const item of last.get(environmentId) ?? [])
+      for (const item of last.get(environmentId)?.items ?? [])
         rows.push({
           ...item,
           key: JSON.stringify([environmentId, item.id]),
@@ -170,7 +173,15 @@ export function createAgendaAtom(
         });
     }
     rows.sort(compareAgenda);
-    return { rows, hosts, unavailable, known: enabled.length > 0 && unavailable.length === 0 };
+    let assistantBacklog = 0;
+    for (const { backlog } of last.values()) assistantBacklog += backlog;
+    return {
+      rows,
+      hosts,
+      unavailable,
+      assistantBacklog,
+      known: enabled.length > 0 && unavailable.length === 0,
+    };
   });
 }
 function compareAgenda(a: AgendaRow, b: AgendaRow) {
@@ -294,6 +305,7 @@ type Shell = Partial<Pick<EnvironmentThreadShell, "pendingBackgroundTasks">> &
     | "deletedAt"
     | "updatedAt"
   >;
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaView(
   rows: readonly AgendaRow[],
   scope: AgendaScope | NamedAgendaProject,
@@ -332,12 +344,14 @@ export function agendaView(
   return { visible, source };
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaSecret(row: AgendaRow) {
   return row.kind === "secret" && !row.runtime && row.available
     ? { environmentId: row.environmentId, itemId: InfoItemId.make(row.id) }
     : null;
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
   const eta = row.eta ?? (row.kind === "request" ? row.waitUntil : null);
   const original = row.kind === "request" ? row.text : row.original;
@@ -374,6 +388,7 @@ export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
   };
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export const agendaLabels = {
   question: msg({ context: "an agent asks the user something" })`Question`,
   approval: msg({ context: "an agent asks to run something" })`Approval`,
@@ -386,6 +401,7 @@ export const agendaLabels = {
   status: msg("Status"),
   held: msg("Paused"),
 };
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export const agendaScopes = {
   all: msg("All projects"),
   project: msg("Current project"),
@@ -422,6 +438,7 @@ export function agendaMenu(
   };
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaSwitch(m: M, current: ScopedThreadRef | null, selected: "project" | "all") {
   const scope = current ? selected : "all";
   const options = (["project", "all"] as const).map((value) => ({
@@ -431,6 +448,7 @@ export function agendaSwitch(m: M, current: ScopedThreadRef | null, selected: "p
   return { scope, options };
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export const agendaSections = [
   msg("On you"),
   msg("New answers"),
@@ -438,6 +456,7 @@ export const agendaSections = [
   msg("In progress"),
   msg("Paused"),
 ];
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaSection(row: AgendaRow) {
   if (row.deliveryFailures !== null)
     return row.kind === "failure" && row.deliveryFailures > 0 ? 2 : 3;
@@ -449,6 +468,7 @@ export function agendaSection(row: AgendaRow) {
   return rank[row.kind];
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaVisualIndex(row: AgendaRow, option?: string) {
   const pages = row.visuals;
   if (!row.available || !row.threadId || pages.length === 0) return -1;
@@ -459,6 +479,7 @@ export function agendaVisualIndex(row: AgendaRow, option?: string) {
   return option === undefined ? 0 : -1;
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaAnswer(
   row: AgendaRow,
   option: string | undefined,
@@ -480,6 +501,7 @@ export function agendaAnswer(
   return reply.trim() ? { itemId, reply } : null;
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaSubmission(
   row: AgendaRow,
   option: string | undefined,
@@ -490,6 +512,7 @@ export function agendaSubmission(
   return row.deliveryFailures > 0 ? { itemId: InfoItemId.make(row.id), retryDelivery: true } : null;
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function reviewStep(
   rows: readonly AgendaRow[],
   keys: readonly string[],
@@ -505,6 +528,7 @@ export function reviewStep(
   return null;
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function reviewQueue(rows: readonly AgendaRow[], start?: string) {
   const keys = rows.filter((row) => row.available && agendaSection(row) <= 1).map((row) => row.key);
   if (start === undefined) return keys;
@@ -516,6 +540,7 @@ type Commands = Pick<
   ReturnType<typeof createServerEnvironmentAtoms>,
   "answerInfoItem" | "markInfoItemsDone" | "markInfoItemsSeen" | "agendaSource"
 >;
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function createAgendaControls(
   server: Commands,
   reading: ReturnType<typeof createZenReadingStore>,
