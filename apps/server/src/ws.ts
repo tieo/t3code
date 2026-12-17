@@ -2112,7 +2112,7 @@ export const layerWsRpc = (
         new InfoItemsError({ message: error.message });
       const decisionMocks = yield* DecisionMocks.DecisionMocks;
       const requestThreadContext = yield* Effect.context<
-        | Requests.Requests
+        | SqlClient.SqlClient
         | ThreadLaunchService.ThreadLaunchService
         | ThreadManagementService.ThreadManagementService
         | ProjectService.ProjectService

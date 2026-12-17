@@ -528,22 +528,19 @@ export const AgendaSourceInput = Schema.Struct({
 export type AgendaSourceInput = typeof AgendaSourceInput.Type;
 
 /**
- * Starts the one thread of a request. Its first message quotes the request's asks and the request
- * is bound to it: the item's `ownerThreadId` is the new thread. A second call returns that thread.
+ * Starts the one thread of a request. Its first message quotes the request's asks, read from the
+ * assistant's store, and the request is bound to it: the row's `ownerThreadId` is the new thread.
+ * A second call returns that thread.
  */
 export const AgendaStartRequestThreadInput = Schema.Struct({
-  itemId: OpenItemId,
+  /** The `id` of the request's Agenda row. */
+  itemId: TrimmedNonEmptyString,
   /** Default: the project of the thread where the request was asked. */
   projectId: Schema.optional(ProjectId),
   /** Default: the project's default provider instance. */
   provider: Schema.optional(ProviderInstanceId),
   /** Default: the project's default model. */
   model: Schema.optional(TrimmedNonEmptyString),
-  /**
-   * The asks of the row (`AgendaItem.asks` quotes). The first message quotes each one as the
-   * message wrote it; with none the request text is quoted.
-   */
-  asks: Schema.optional(Schema.Array(AgendaQuote).check(Schema.isMaxLength(20))),
 });
 export type AgendaStartRequestThreadInput = typeof AgendaStartRequestThreadInput.Type;
 
