@@ -245,7 +245,7 @@ it.effect(
         const infos = yield* InfoItems.InfoItems;
         const initial = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
         const running = Array.from(initial).flatMap((page) => page.items);
-        assert.deepEqual(running.map((row) => row.text).sort(), ["Build", "Test"]);
+        assert.isFalse(running.some((row) => row.id.startsWith("info:job:")));
         return [one, two] as const;
       }).pipe(Effect.provide(layer));
       const finish = (outputPath: string, exitCode: number, timedOut = false) =>
@@ -278,25 +278,14 @@ it.effect(
         assert.deepEqual(yield* active, [{ text: "Deployment" }]);
         const delivered = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
         const rows = Array.from(delivered).flatMap((page) => page.items);
-        assert.strictEqual(
-          rows.find((row) => row.id === "info:job:" + first.jobId)?.kind,
-          "result",
-        );
-        assert.strictEqual(
-          rows.find((row) => row.id === "info:job:" + second.jobId)?.kind,
-          "failure",
-        );
-        assert.isFalse(
-          rows.some((row) => row.text === "Quiet check" || row.text.includes("private")),
-        );
-        const receipt = InfoItemId.make("info:job:" + first.jobId);
-        yield* infos.markSeen([receipt]);
-        const remaining = Array.from(
-          yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect),
-        ).flatMap((p) => p.items);
-        assert.isFalse(remaining.some((r) => r.id === receipt));
-        assert.isTrue(
-          remaining.some((r) => r.id === "info:job:" + second.jobId && r.exitCode === 1),
+        assert.isFalse(rows.some((row) => row.id.startsWith("info:job:")));
+        assert.deepEqual(
+          yield* sql`SELECT label,state,exit_code FROM agenda_jobs WHERE item_id IN
+            (${"info:job:" + first.jobId},${"info:job:" + second.jobId}) ORDER BY label`,
+          [
+            { label: "Build", state: "exited", exit_code: 0 },
+            { label: "Test", state: "failed", exit_code: 1 },
+          ],
         );
         assert.lengthOf(dispatched, 2);
         const retry = () =>
@@ -306,15 +295,12 @@ it.effect(
         yield* jobs.sweep;
         const fallback = yield* retry();
         const attempts = () =>
-          infos.subscribeAgenda().pipe(
-            Stream.take(1),
-            Stream.runCollect,
-            Effect.map((pages) =>
-              Array.from(pages)
-                .flatMap((page) => page.items)
-                .filter((row) => row.text === "Build")
-                .map((row) => [row.id, row.jobState]),
-            ),
+          sql<{
+            item_id: string;
+            state: string;
+          }>`SELECT item_id,state FROM agenda_jobs WHERE item_id IN
+            (${"info:job:" + expired.jobId},${"info:job:" + fallback.jobId})`.pipe(
+            Effect.map((rows) => rows.map((row) => [row.item_id, row.state])),
           );
         const timeout = ["info:job:" + expired.jobId, "timed_out"];
         assert.sameDeepMembers(yield* attempts(), [
@@ -538,12 +524,10 @@ it.live("removes ended jobs and their folders after seven days", () =>
             .filter((item) => item.id === id),
         ),
       );
-      assert.deepEqual(
-        (yield* receipt).map((item) => [item.kind, item.exitCode]),
-        [["result", 0]],
-      );
-      assert.equal(yield* infos.markSeen([id]), 1);
       assert.isEmpty(yield* receipt);
+      assert.deepEqual(yield* sql`SELECT state,exit_code FROM agenda_jobs WHERE item_id=${id}`, [
+        { state: "exited", exit_code: 0 },
+      ]);
       yield* sql`UPDATE agenda_jobs SET ended_at = ${daysAgo(31)} WHERE item_id = ${id}`;
       yield* infos.prune();
       assert.isEmpty(yield* sql`SELECT item_id FROM agenda_jobs WHERE item_id = ${id}`);

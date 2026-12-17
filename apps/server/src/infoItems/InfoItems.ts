@@ -1007,10 +1007,10 @@ const make = Effect.gen(function* () {
         FROM info_items WHERE ${availableCard} ${filter} AND is_end = 0 AND done_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM agenda_jobs job WHERE job.item_id=info_items.item_id)
           AND source != 'inferred' AND withdrawn_at IS NULL AND answer IS NULL
-          AND (kind IN ('decide','act','status','secret') OR (kind IN ('result','failure') AND seen_at IS NULL))
-        UNION ALL
-        SELECT item_id,CASE state WHEN 'running' THEN 'status' WHEN 'exited' THEN 'result' ELSE 'failure' END,
-         label,COALESCE(ended_at,created_at),thread_id,NULL,NULL,NULL,NULL,NULL FROM agenda_jobs WHERE seen_at IS NULL ${filter}
+          AND (kind IN ('decide','act','status','secret') OR (
+            kind IN ('result','failure') AND seen_at IS NULL
+            AND (about_item_id IS NOT NULL OR zen_context IS NOT NULL)
+          ))
         UNION ALL
         SELECT item_id,CASE WHEN failures=0 THEN 'status' ELSE 'failure' END,text,done_at,
          thread_id,about_item_id,NULL,NULL,NULL,NULL
@@ -1023,7 +1023,7 @@ const make = Effect.gen(function* () {
          SELECT json_group_array(json_object('attachmentId',attachment_id,'title',title,'height',height))
           FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner ORDER BY ordinal LIMIT 24)
         ) END AS "visualsJson",
-        j.state AS "jobState",j.exit_code AS "exitCode",
+        NULL AS "jobState",NULL AS "exitCode",
         card.item_id AS "cardId",card.eta,card.eta_kind AS "etaKind",
         card.seen_at AS "seenAt",card.delivered_at AS "deliveredAt",card.done_at AS "doneAt",
         (SELECT failures FROM info_answer_outbox WHERE item_id=e.id) AS "deliveryFailures",
@@ -1033,8 +1033,8 @@ const make = Effect.gen(function* () {
         CASE WHEN e.kind != 'request' THEN substr(o.text,1,4001) END AS original,
         COALESCE(o.source_thread_id,o.asker_thread_id) AS "requestThreadId",o.source_message_id AS "messageId",
         substr(o.last_note,1,2001) AS progress,o.waiting_for AS "waitingFor"
-      FROM evidence e LEFT JOIN agenda_jobs j ON j.item_id=e.id LEFT JOIN open_items o ON o.item_id=e.request
-      LEFT JOIN info_items card ON card.item_id=e.id AND j.item_id IS NULL
+      FROM evidence e LEFT JOIN open_items o ON o.item_id=e.request
+      LEFT JOIN info_items card ON card.item_id=e.id
       LEFT JOIN agenda_intake a ON a.thread_id=COALESCE(o.source_thread_id,o.asker_thread_id) AND a.message_id=o.source_message_id
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=e.owner
         AND t.deleted_at IS NULL AND t.archived_at IS NULL

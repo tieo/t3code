@@ -126,6 +126,52 @@ it.layer(layer)("InfoItems", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps background receipts in activity and only surfaces relevant results to catch up",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("agenda-activity-overflow");
+        const at = yield* nowIso;
+        yield* sql`INSERT INTO agenda_jobs (item_id,thread_id,label,state,created_at,ended_at)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<440)
+        SELECT 'info:job:noise-'||i,${threadId},'Routine check '||i,
+          CASE WHEN i%4=0 THEN 'running' WHEN i%3=0 THEN 'failed' ELSE 'exited' END,
+          ${at},CASE WHEN i%4=0 THEN NULL ELSE ${at} END FROM n`;
+        const routine = yield* infos.tell({
+          threadId,
+          input: { kind: "result", text: "Routine output." },
+        });
+        const meaningful = yield* infos.tell({
+          threadId,
+          input: { kind: "result", text: "Import verified.", zenContext: "Your export request" },
+        });
+        const approval = yield* infos.tell({
+          threadId,
+          input: { kind: "decide", text: "Apply this change?", options: ["Apply", "Wait"] },
+        });
+        const pages = yield* infos.subscribeAgenda().pipe(
+          Stream.takeUntil((page) => page.complete),
+          Stream.runCollect,
+        );
+        const rows = Array.from(pages)
+          .flatMap((page) => page.items)
+          .filter((row) => row.threadId === threadId);
+        assert.deepStrictEqual(
+          rows.map((row) => row.id).sort(),
+          [meaningful.itemId, approval.itemId].sort(),
+        );
+        const [jobs] = yield* sql<{
+          count: number;
+        }>`SELECT COUNT(*) AS count FROM agenda_jobs WHERE thread_id=${threadId}`;
+        assert.strictEqual(jobs?.count, 440);
+        assert.isTrue((yield* infos.listHistory()).some((item) => item.itemId === routine.itemId));
+        yield* infos.markSeen([routine.itemId, meaningful.itemId]);
+        yield* infos.markDone([approval.itemId]);
+      }),
+  );
+
   it.effect("reads only the requested live decision without answering it", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
