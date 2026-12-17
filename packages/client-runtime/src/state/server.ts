@@ -2696,6 +2696,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agenda:source",
       tag: WS_METHODS.agendaSource,
     }),
+    agendaStartRequestThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:start-request-thread",
+      tag: WS_METHODS.agendaStartRequestThread,
+    }),
+    agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:retry-decision-mock",
+      tag: WS_METHODS.agendaRetryDecisionMock,
+    }),
+    agendaAnswerText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-text",
+      tag: WS_METHODS.agendaAnswerText,
+    }),
     explainInfoItem: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:explain",
       tag: WS_METHODS.infoItemsExplain,

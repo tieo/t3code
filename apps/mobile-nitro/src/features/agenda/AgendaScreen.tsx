@@ -263,7 +263,7 @@ export function AgendaScreen() {
         </View>
       </View>
       {reviewKey !== undefined && (
-        <View layout={{ position: "absolute", right: 16, bottom: insets.bottom + (orb.phase === "idle" ? 16 : 104) }}>
+        <View layout={{ position: "absolute", right: 16, bottom: insets.bottom + (orb.kind === "idle" ? 16 : 104) }}>
           <Button label={m(msg`Review ${{ count: list.review.count }}`)} tone="primary" onPress={() => open(reviewKey)} />
         </View>
       )}

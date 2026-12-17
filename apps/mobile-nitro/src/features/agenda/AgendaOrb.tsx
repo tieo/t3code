@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useRef, useSyncExternalStore } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -8,35 +8,26 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { type OrbEvent, type OrbState, orbIdle, orbStep } from "./agendaStage.ts";
+import { ComposerEditor } from "../../ui/ComposerEditor.tsx";
+import { agendaCall, orbViewOf, useAgendaCall } from "./agendaCall.ts";
 
-/**
- * The conversation's state, shared by the header orb, the mini bar and the call row. The Agenda
- * conversation has no voice transport in this client yet, so starting it reports that in the
- * source's words instead of showing a call that is not there.
- */
-let orb: OrbState = orbIdle;
-const listeners = new Set<() => void>();
+/** Whether the call sits in the mini bar; the call itself lives in the driver. */
+let minimised = false;
+const minimisedListeners = new Set<() => void>();
 export const agendaOrb = {
-  get: () => orb,
+  minimised: () => minimised,
   subscribe(listener: () => void) {
-    listeners.add(listener);
-    return () => void listeners.delete(listener);
+    minimisedListeners.add(listener);
+    return () => void minimisedListeners.delete(listener);
   },
-  send(event: OrbEvent) {
-    const next = event.type === "start" || event.type === "retry" ? orbStep(orbStep(orb, event), { type: "fail", reason: "voice_unavailable" }) : orbStep(orb, event);
-    orb = next;
-    for (const listener of listeners) listener();
+  setMinimised(value: boolean) {
+    minimised = value;
+    for (const listener of minimisedListeners) listener();
   },
 };
-export const useAgendaOrb = () => useSyncExternalStore(agendaOrb.subscribe, agendaOrb.get);
+export const useAgendaOrb = () => orbViewOf(useAgendaCall());
+const useMinimised = () => useSyncExternalStore(agendaOrb.subscribe, agendaOrb.minimised);
 
-const FAILURE_WORDS = {
-  mic_denied: msg("Microphone access is off"),
-  unreachable: msg("Cannot reach the host"),
-  voice_unavailable: msg("The Agenda conversation is not available in this app yet"),
-  call_dropped: msg("Call dropped"),
-} as const;
 const FAILURE_ICON = {
   mic_denied: "mic.slash",
   unreachable: "wifi.slash",
@@ -70,14 +61,14 @@ export function Orb(props: { readonly size: number; readonly dimmed?: boolean; r
 
 export function HeaderOrb(props: { readonly onTip: (text: string) => void }) {
   const m = useMessages();
-  const state = useAgendaOrb();
+  const view = useAgendaOrb();
   return (
     <Orb
       size={40}
-      dimmed={state.phase === "failed"}
+      dimmed={view.kind === "failed"}
       onPress={() => {
-        if (state.phase === "idle") agendaOrb.send({ type: "start" });
-        else if (state.phase === "live") agendaOrb.send({ type: "restore" });
+        if (view.kind === "idle") void agendaCall.start();
+        else agendaOrb.setMinimised(false);
       }}
       onLongPress={() => props.onTip(m(msg("Talk it through: the assistant reads each open item and takes your spoken answers")))}
     />
@@ -89,8 +80,10 @@ export function CallRow(props: { readonly subject: string | null; readonly onTip
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("bottom");
-  const state = useAgendaOrb();
-  if (state.phase === "idle") return null;
+  const view = useAgendaOrb();
+  const mini = useMinimised();
+  const typed = useRef("");
+  if (view.kind === "idle") return null;
   const shell = (children: ReactNode) => (
     <View
       layout={{ marginLeft: 12, marginRight: 12, marginTop: 12, marginBottom: 12 + insets.bottom, padding: 10, minHeight: 72, flexDirection: "row", alignItems: "center", gap: 10 }}
@@ -99,43 +92,70 @@ export function CallRow(props: { readonly subject: string | null; readonly onTip
       {children}
     </View>
   );
-  if (state.phase === "failed") {
-    const fix = state.reason === "mic_denied" ? m(msg("Allow")) : m(msg("Retry"));
-    return shell(
-      <>
-        <Orb size={32} dimmed />
-        <Icon name={FAILURE_ICON[state.reason]} size={18} color={theme.warningForeground} />
-        <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>{m(FAILURE_WORDS[state.reason])}</Text>
-        <Button label={fix} compact onPress={() => agendaOrb.send({ type: "retry" })} />
-        <Pressable onPress={() => agendaOrb.send({ type: "end" })} onLongPress={() => props.onTip(m(msg("End the call")))} layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="xmark" size={18} color={theme.secondary} />
-        </Pressable>
-      </>,
-    );
-  }
-  if (state.minimised) {
-    return shell(
-      <>
-        <Pressable onPress={() => agendaOrb.send({ type: "restore" })} layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Orb size={32} />
-          <Text fontSize={14} color={theme.foreground} numberOfLines={2} layout={{ flex: 1 }}>{props.subject ?? ""}</Text>
-          <Icon name="chevron.up" size={16} color={theme.secondary} />
-        </Pressable>
-      </>,
-    );
-  }
   const round = (icon: string, label: string, onPress: () => void, danger = false) => (
     <Pressable onPress={onPress} onLongPress={() => props.onTip(label)} layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }} style={{ background: danger ? theme.danger : theme.subtle, cornerRadius: 24 }}>
       <Icon name={icon} size={20} color={danger ? theme.primaryForeground : theme.foreground} />
     </Pressable>
   );
+  if (view.kind === "failed") {
+    return shell(
+      <>
+        <Orb size={32} dimmed />
+        <Icon name={FAILURE_ICON[view.reason]} size={18} color={theme.warningForeground} />
+        <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>{view.message}</Text>
+        <Button label={view.reason === "mic_denied" ? m(msg("Allow")) : m(msg("Retry"))} compact onPress={() => void agendaCall.start()} />
+        {round("xmark", m(msg("End the call")), () => agendaCall.end())}
+      </>,
+    );
+  }
+  if (mini) {
+    return shell(
+      <Pressable onPress={() => agendaOrb.setMinimised(false)} layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Orb size={32} />
+        <Text fontSize={14} color={theme.foreground} numberOfLines={2} layout={{ flex: 1 }}>{props.subject ?? ""}</Text>
+        <Icon name="chevron.up" size={16} color={theme.secondary} />
+      </Pressable>,
+    );
+  }
+  if (view.typing) {
+    return shell(
+      <>
+        <ComposerEditor
+          textColor={theme.foreground}
+          placeholderColor={theme.muted}
+          fontSize={16}
+          lineHeight={21}
+          contentInsetVertical={10}
+          editable
+          scrollEnabled
+          enterBehavior="send"
+          submitTitle={m(msg("Send"))}
+          alternateSubmitTitle={m(msg("Send"))}
+          textPasteThresholdBytes={0}
+          maxInputChars={4000}
+          onChange={({ text }) => {
+            typed.current = text;
+          }}
+          onSelectionChange={() => {}}
+          onSubmit={() => {
+            const text = typed.current.trim();
+            typed.current = "";
+            if (text) void agendaCall.typed(text);
+          }}
+          layout={{ flex: 1, minHeight: 48, maxHeight: 120 }}
+          placeholder={m(msg("Your own answer"))}
+        />
+        {round("xmark", m(msg("Close")), () => void agendaCall.typedClosed())}
+      </>,
+    );
+  }
   return shell(
     <>
-      <Orb size={64} />
+      <Orb size={64} dimmed={view.pending} />
       <View layout={{ flex: 1 }} />
-      {round("keyboard", m(msg("Type")), () => agendaOrb.send({ type: "type" }))}
-      {round(state.paused ? "play.fill" : "pause.fill", state.paused ? m(msg("Resume")) : m(msg("Pause")), () => agendaOrb.send({ type: "pause" }))}
-      {round("xmark", m(msg("End the call")), () => agendaOrb.send({ type: "end" }), true)}
+      {round("keyboard", m(msg("Type")), () => agendaCall.type())}
+      {round(view.paused ? "play.fill" : "pause.fill", view.paused ? m(msg("Resume")) : m(msg("Pause")), () => (view.paused ? void agendaCall.resume() : agendaCall.pause()))}
+      {round("xmark", m(msg("End the call")), () => agendaCall.end(), true)}
     </>,
   );
 }

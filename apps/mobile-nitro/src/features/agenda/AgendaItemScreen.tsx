@@ -1,4 +1,5 @@
 import type {
+  AgendaMockV3,
   AgendaAnswerView,
   AgendaDecideView,
   AgendaRequestView,
@@ -11,10 +12,10 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { sendMessage } from "../../state/threads.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { ComposerEditor } from "../../ui/ComposerEditor.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -33,9 +34,32 @@ import { useOpenThread } from "./AgendaScreen.tsx";
 import { agendaEtaDisplay } from "./agendaPresentation.ts";
 import { agendaUi } from "./agendaStore.ts";
 import { type StageZoom, clampZoom, stageOrder, toggleFit } from "./agendaStage.ts";
-import { agendaAtom, useAgendaList } from "./useAgenda.ts";
+import {
+  answerTextState,
+  clearThreadStart,
+  loadAnswerText,
+  mockRetryState,
+  retriedMock,
+  retryDecisionMock,
+  startRequestThread,
+  threadStartState,
+  useAgendaActions,
+} from "./agendaServerActions.ts";
+import { useAgendaList } from "./useAgenda.ts";
 
 const STAGE_FIT = 64;
+
+/** The mock a retry answered, else the one the row carries. */
+function retried(
+  environmentId: AgendaDecideView["environmentId"],
+  itemId: string,
+  option: AgendaDecideView["options"][number],
+): AgendaMockV3 {
+  const found = retriedMock(environmentId, itemId, option.id);
+  if (!found) return option.mock;
+  if ("missing" in found) return { state: "missing", reason: found.reason, retry: true };
+  return { state: "ready", attachmentId: found.attachmentId, title: found.title, bytes: found.bytes };
+}
 
 function DecisionBody(props: {
   readonly view: AgendaDecideView;
@@ -48,6 +72,7 @@ function DecisionBody(props: {
   const theme = useTheme();
   const openThread = useOpenThread();
   const { view } = props;
+  useAgendaActions();
   const ordered = stageOrder(view.options);
   const [shown, setShown] = useState<string | null>(null);
   const [zoom, setZoom] = useState<StageZoom>({ percent: STAGE_FIT, fit: true });
@@ -65,9 +90,13 @@ function DecisionBody(props: {
         <MockFrame
           key={option.id}
           environmentId={view.environmentId}
-          mock={option.mock}
+          mock={retried(view.environmentId, view.id, option)}
           percent={zoom.percent}
-          onRetry={() => void appAtomRegistry.refresh(agendaAtom)}
+          retrying={mockRetryState(view.environmentId, view.id, option.id).phase === "pending"}
+          onRetry={() => {
+            const state = mockRetryState(view.environmentId, view.id, option.id);
+            retryDecisionMock(view.environmentId, view.id, option.id, state.phase === "failed");
+          }}
         />
       </View>
       <StageStrip
@@ -150,20 +179,33 @@ function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta:
   const insets = useSafeArea("bottom");
   const { view } = props;
   const { tip, show } = useTip();
-  const [start, setStart] = useState<"idle" | "failed">("idle");
+  useAgendaActions();
+  const start = threadStartState(view.environmentId, view.id);
+  const opened = useRef(false);
   const open = (threadId: string | null, title: string) => {
     if (threadId !== null) openThread({ environmentId: view.environmentId, threadId, title });
   };
+  // The new thread opens once its start answers; the row then shows it through its owner thread.
+  useEffect(() => {
+    if (start.phase !== "done" || opened.current) return;
+    opened.current = true;
+    clearThreadStart(view.environmentId, view.id);
+    open(start.result, view.title ?? "");
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- open reads the latest navigation, the start's result is the trigger
+  }, [start]);
   return (
     <ScrollPage paddingHorizontal={16} paddingBottom={insets.bottom + 24} gap={10}>
       <Text fontSize={18} fontWeight="semibold" color={theme.foreground}>{view.subject}</Text>
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
         <ThreadChipView
           chip={view.thread}
-          pending={false}
+          pending={start.phase === "pending"}
           onTip={show}
           onOpen={() => open(view.thread.threadId, view.thread.name ?? "")}
-          onStart={() => setStart("failed")}
+          onStart={() => {
+            opened.current = false;
+            startRequestThread(view.environmentId, view.id);
+          }}
         />
         {view.state === "in_progress" && (
           <EtaText
@@ -180,11 +222,15 @@ function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta:
           />
         )}
       </View>
-      {start === "failed" && (
-        <Pressable onPress={() => setStart("idle")} layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {start.phase === "failed" && (
+        <Pressable
+          onPress={() => {
+            opened.current = false;
+            startRequestThread(view.environmentId, view.id, true);
+          }} layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
           <Text fontSize={13} color={theme.warningForeground} layout={{ flex: 1 }}>
-            {m(msg("This server cannot start a thread for a request yet"))}
+            {start.reason}
           </Text>
           <Text fontSize={13} color={theme.primaryText}>{m(msg("Retry"))}</Text>
         </Pressable>
@@ -213,6 +259,40 @@ function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta:
       <TipBar tip={tip} bottom={8} />
     </ScrollPage>
   );
+}
+
+function AnswerText({ view }: { view: AgendaAnswerView }) {
+  const m = useMessages();
+  const theme = useTheme();
+  useAgendaActions();
+  const message = view.message;
+  const environmentId = view.environmentId;
+  useEffect(() => {
+    if (message) loadAnswerText(environmentId, message.threadId, message.messageId);
+  }, [environmentId, message]);
+  if (!message) return null;
+  const { state, text } = answerTextState(environmentId, message.threadId, message.messageId);
+  if (text) {
+    return (
+      <View layout={{ gap: 6 }}>
+        <Text fontSize={15} color={theme.foreground}>{text.text}</Text>
+        {text.truncated && <Text fontSize={12} color={theme.secondary}>{"…"}</Text>}
+      </View>
+    );
+  }
+  if (state.phase === "failed") {
+    return (
+      <Pressable
+        onPress={() => loadAnswerText(environmentId, message.threadId, message.messageId, true)}
+        layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}
+      >
+        <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
+        <Text fontSize={13} color={theme.warningForeground} layout={{ flex: 1 }}>{state.reason}</Text>
+        <Text fontSize={13} color={theme.primaryText}>{m(msg("Retry"))}</Text>
+      </Pressable>
+    );
+  }
+  return <ActivityIndicator />;
 }
 
 function FollowUp(props: { readonly view: AgendaAnswerView }) {
@@ -332,6 +412,7 @@ export function AgendaItemScreen() {
           <View layout={{ flex: 1 }}>
             <ScrollPage paddingHorizontal={16} gap={12}>
               <Text fontSize={18} fontWeight="semibold" color={theme.foreground}>{row.subject}</Text>
+              <AnswerText view={row} />
               {row.message && (
                 <Button
                   label={m(msg("Open answer"))}

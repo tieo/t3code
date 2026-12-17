@@ -5,8 +5,6 @@ import {
   clampZoom,
   edgeSwipe,
   neighbourIndex,
-  orbIdle,
-  orbStep,
   stageOrder,
   toggleFit,
   zoomBy,
@@ -38,28 +36,6 @@ describe("mock stage", () => {
       { id: "c", recommendation: { percent: 40 } },
     ];
     expect(stageOrder(options).map((o) => o.id)).toEqual(["b", "c", "a"]);
-  });
-});
-
-describe("orb", () => {
-  it("runs idle, live, pause, type, end and minimise", () => {
-    let state = orbStep(orbIdle, { type: "start" });
-    expect(state).toMatchObject({ phase: "live", paused: false });
-    state = orbStep(state, { type: "pause" });
-    expect(state).toMatchObject({ paused: true });
-    state = orbStep(state, { type: "pause" });
-    state = orbStep(state, { type: "type" });
-    expect(state).toMatchObject({ typing: true });
-    state = orbStep(state, { type: "minimise" });
-    expect(state).toMatchObject({ minimised: true });
-    expect(orbStep(state, { type: "end" })).toEqual(orbIdle);
-  });
-  it("shows a failure in place and retry rejoins the call; an idle orb has nothing to fail", () => {
-    const live = orbStep(orbIdle, { type: "start" });
-    const failed = orbStep(live, { type: "fail", reason: "call_dropped" });
-    expect(failed).toEqual({ phase: "failed", reason: "call_dropped" });
-    expect(orbStep(failed, { type: "retry" })).toMatchObject({ phase: "live" });
-    expect(orbStep(orbIdle, { type: "fail", reason: "unreachable" })).toEqual(orbIdle);
   });
 });
 

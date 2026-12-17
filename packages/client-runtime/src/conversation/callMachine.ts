@@ -17,11 +17,7 @@ export type CallPhase =
   | "failed"
   | "ended";
 
-export type CallFailureKind =
-  | "mic_denied"
-  | "unreachable"
-  | "voice_unavailable"
-  | "call_dropped";
+export type CallFailureKind = "mic_denied" | "unreachable" | "voice_unavailable" | "call_dropped";
 
 export interface CallFailure {
   readonly kind: CallFailureKind;
@@ -64,7 +60,12 @@ export type CallEvent =
   | { readonly type: "type" }
   | { readonly type: "typed"; readonly text: string }
   | { readonly type: "typedClosed" }
-  | { readonly type: "focus"; readonly itemId: string; readonly index: number; readonly total: number }
+  | {
+      readonly type: "focus";
+      readonly itemId: string;
+      readonly index: number;
+      readonly total: number;
+    }
   | { readonly type: "end" };
 
 export type CallEffect =
@@ -126,7 +127,8 @@ function settle(state: CallState, effects: readonly CallEffect[] = []): CallStep
 /** The cut-off effects a phase change needs: speaker silenced, microphone closed. */
 function leave(prev: CallState, next: CallState): CallEffect[] {
   const effects: CallEffect[] = [];
-  if (prev.phase === "speaking" && next.phase !== "speaking") effects.push({ type: "stopPlayback" });
+  if (prev.phase === "speaking" && next.phase !== "speaking")
+    effects.push({ type: "stopPlayback" });
   if (isMicOpen(prev) && !isMicOpen(next)) effects.push({ type: "closeMicrophone" });
   return effects;
 }
@@ -146,7 +148,12 @@ export function stepCall(state: CallState, event: CallEvent): CallStep {
   if (event.type === "start") {
     if (phase !== "idle" && phase !== "ended" && phase !== "failed") return stay(state);
     return {
-      state: { ...initialCall, turn: state.turn, subject: phase === "failed" ? state.subject : null, phase: "starting" },
+      state: {
+        ...initialCall,
+        turn: state.turn,
+        subject: phase === "failed" ? state.subject : null,
+        phase: "starting",
+      },
       effects: [{ type: "openMicrophone" }],
     };
   }
@@ -156,12 +163,21 @@ export function stepCall(state: CallState, event: CallEvent): CallStep {
     return { state: next, effects: leave(state, next) };
   }
   if (event.type === "failed") {
-    const next = { ...state, phase: "failed" as const, failure: { kind: event.kind, message: event.message }, reply: null, awaiting: false };
+    const next = {
+      ...state,
+      phase: "failed" as const,
+      failure: { kind: event.kind, message: event.message },
+      reply: null,
+      awaiting: false,
+    };
     return { state: next, effects: leave(state, next) };
   }
   if (event.type === "focus") {
     return {
-      state: { ...state, subject: { itemId: event.itemId, index: event.index, total: event.total } },
+      state: {
+        ...state,
+        subject: { itemId: event.itemId, index: event.index, total: event.total },
+      },
       effects: [],
     };
   }
@@ -169,14 +185,27 @@ export function stepCall(state: CallState, event: CallEvent): CallStep {
     if (event.turn !== state.turn || !state.awaiting) return stay(state);
     const text = event.text.trim();
     if (phase === "thinking") {
-      if (text.length === 0) return { state: { ...state, phase: "listening", awaiting: false }, effects: [] };
+      if (text.length === 0)
+        return { state: { ...state, phase: "listening", awaiting: false }, effects: [] };
       return {
         state: { ...state, phase: "speaking", awaiting: false, reply: text },
         effects: [{ type: "play", text }],
       };
     }
-    if (phase === "hearing" || phase === "transcribing" || phase === "paused" || phase === "typing") {
-      return { state: { ...state, reply: text.length > 0 ? text : null, awaiting: text.length === 0 ? false : state.awaiting }, effects: [] };
+    if (
+      phase === "hearing" ||
+      phase === "transcribing" ||
+      phase === "paused" ||
+      phase === "typing"
+    ) {
+      return {
+        state: {
+          ...state,
+          reply: text.length > 0 ? text : null,
+          awaiting: text.length === 0 ? false : state.awaiting,
+        },
+        effects: [],
+      };
     }
     return stay(state);
   }
@@ -189,12 +218,17 @@ export function stepCall(state: CallState, event: CallEvent): CallStep {
         : stay(state);
     case "bargeIn":
       return phase === "speaking"
-        ? { state: { ...state, phase: "hearing", reply: null }, effects: [{ type: "stopPlayback" }] }
+        ? {
+            state: { ...state, phase: "hearing", reply: null },
+            effects: [{ type: "stopPlayback" }],
+          }
         : stay(state);
     case "speechAbort":
       return phase === "hearing" ? settle(state) : stay(state);
     case "speechEnd":
-      return phase === "hearing" ? { state: { ...state, phase: "transcribing" }, effects: [] } : stay(state);
+      return phase === "hearing"
+        ? { state: { ...state, phase: "transcribing" }, effects: [] }
+        : stay(state);
     case "transcript":
       return phase === "transcribing" ? sendTurn(state, event.text) : stay(state);
     case "playbackEnded":

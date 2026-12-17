@@ -25,6 +25,7 @@ export function MockFrame(props: {
   readonly mock: AgendaMockV3;
   readonly percent: number;
   readonly onRetry: () => void;
+  readonly retrying?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -54,6 +55,12 @@ export function MockFrame(props: {
     </View>
   );
 
+  if (props.retrying === true)
+    return (
+      <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator />
+      </View>
+    );
   if (mock.state === "none") return note("doc", m(msg("No mock")));
   if (mock.state === "missing") return note("exclamationmark.triangle", mock.reason, props.onRetry);
   if (failed !== null)
