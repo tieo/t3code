@@ -21,19 +21,49 @@ const onPath = Effect.fn("memoryGate.onPath")(function* (name: string) {
   return false;
 });
 
+// The room left under every cgroup above this process. Node reads only the process's own
+// cgroup, but a job queued into a shared slice (heavy-queue's batch slice) is killed at the
+// slice's limit, which its sibling jobs fill too. A level without a limit, or one the
+// process cannot read, constrains nothing.
+export const ancestorCgroupRoom = Effect.fn("memoryGate.ancestorCgroupRoom")(function* (
+  procCgroup = "/proc/self/cgroup",
+  root = "/sys/fs/cgroup",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const own = yield* fs.readFileString(procCgroup).pipe(Effect.orElseSucceed(() => ""));
+  const unified = own.split("\n").find((line) => line.startsWith("0::"));
+  if (unified === undefined) return Infinity;
+  const read = (file: string) =>
+    fs.readFileString(file).pipe(
+      Effect.map((text) => Number(text.trim())),
+      Effect.orElseSucceed(() => Number.NaN),
+    );
+  let room = Infinity;
+  let dir = path.join(root, unified.slice(3).trim());
+  while (dir.startsWith(`${root}/`)) {
+    const current = yield* read(path.join(dir, "memory.current"));
+    for (const limitFile of ["memory.max", "memory.high"]) {
+      const limit = yield* read(path.join(dir, limitFile));
+      if (Number.isFinite(limit) && Number.isFinite(current)) {
+        room = Math.min(room, Math.max(0, limit - current));
+      }
+    }
+    dir = path.dirname(dir);
+  }
+  return room;
+});
+
 // The memory a check may still use, or undefined where the platform has no honest figure.
 // T3_CHECK_AVAILABLE_MEMORY_GIB stands in for the host's figure, for tests.
 export const availableMemory = Effect.fn("memoryGate.availableMemory")(function* (
   platform: NodeJS.Platform,
 ) {
   const override = yield* Config.option(Config.Number("T3_CHECK_AVAILABLE_MEMORY_GIB"));
-  // Linux reports what the process may still use, its cgroup's limit included. macOS counts
-  // its file cache as used, so it has no figure to hold a run against.
-  return Option.isSome(override)
-    ? override.value * GiB
-    : platform === "linux"
-      ? process.availableMemory()
-      : undefined;
+  if (Option.isSome(override)) return override.value * GiB;
+  // macOS counts its file cache as used, so it has no figure to hold a run against.
+  if (platform !== "linux") return undefined;
+  return Math.min(process.availableMemory(), yield* ancestorCgroupRoom());
 });
 
 export const memoryGate = Effect.fn("memoryGate")(function* (input: {

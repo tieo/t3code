@@ -823,7 +823,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   // macOS counts its file cache as used, so available memory there would
-  // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
+  // starve a large Mac. Elsewhere availableMemory() honors every cgroup limit above the run.
   const platform = yield* HostProcess.Platform;
   const concurrencyOverride = yield* override(
     "concurrency",
