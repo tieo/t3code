@@ -29,7 +29,7 @@ import { Spinner } from "../ui/spinner";
 import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
-import { BlockedChip, EtaLabel, KIND_ICON, ThreadChip } from "./AgendaRows";
+import { BlockedChip, EtaLabel, KIND_ICON, StartThreadButton, ThreadChip } from "./AgendaRows";
 
 export type ItemActions = {
   openThread: (threadId: string) => void;
@@ -283,10 +283,7 @@ function Request({
       <div data-agenda-thread-row="" className="flex min-w-0 flex-wrap items-center gap-2">
         <ThreadChip
           chip={row.thread}
-          pending={starting}
-          failure={startFailure}
           onOpen={() => row.thread.threadId && actions.openThread(row.thread.threadId)}
-          onStart={actions.startThread}
         />
         <Age at={row.at} />
       </div>
@@ -377,6 +374,9 @@ function Request({
             </li>
           ))}
         </ul>
+      ) : null}
+      {row.thread.state === "none" ? (
+        <StartThreadButton pending={starting} failure={startFailure} onStart={actions.startThread} />
       ) : null}
     </div>
   );

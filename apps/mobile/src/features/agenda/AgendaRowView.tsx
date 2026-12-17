@@ -64,36 +64,15 @@ export function ThreadChip(props: {
     );
   }
   if (thread.state === "none") {
-    const pending = start.phase === "pending";
     return (
-      <View className="flex-row flex-wrap items-center gap-x-2">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Start thread`}
-          accessibilityState={{ busy: pending, disabled: pending }}
-          accessibilityHint={gt`Start a thread for this request; your text is its first message`}
-          disabled={pending}
-          className="min-h-[48px] justify-center self-start"
-          onPress={() => agendaStartThread(request)}
-        >
-          <View
-            className="h-7 flex-row items-center gap-1 rounded-full border px-3"
-            style={{ borderColor: colors.line }}
-          >
-            {pending ? (
-              <AppActivityIndicator />
-            ) : (
-              <SymbolView name={THREAD_STATE_ICON.none} size={14} tintColor={colors.muted} />
-            )}
-            <Text style={{ color: colors.muted, fontSize: 13 }}>{gt`Start thread`}</Text>
-          </View>
-        </Pressable>
-        {start.phase === "failed" ? (
-          <>
-            <Text style={{ color: colors.red, fontSize: 13 }}>{start.reason}</Text>
-            <TextButton label={gt`Retry`} onPress={() => agendaRetryStartThread(request)} />
-          </>
-        ) : null}
+      <View
+        accessibilityRole="text"
+        accessibilityLabel={gt`Thread: none yet`}
+        className="h-7 flex-row items-center gap-1 self-start rounded-full border px-3"
+        style={{ borderColor: colors.line }}
+      >
+        <SymbolView name={THREAD_STATE_ICON.none} size={14} tintColor={colors.muted} />
+        <Text style={{ color: colors.muted, fontSize: 13 }}>{gt`No thread`}</Text>
       </View>
     );
   }
@@ -128,6 +107,44 @@ export function ThreadChip(props: {
         </Text>
       </View>
     </Pressable>
+  );
+}
+
+export function StartThreadButton(props: {
+  readonly request: { readonly key: string; readonly environmentId: string; readonly id: string };
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const { request } = props;
+  const start = useAgendaAction(startThreadKey(request));
+  if (start.phase === "done") return null;
+  const pending = start.phase === "pending";
+  return (
+    <View className="flex-row flex-wrap items-center gap-x-2 px-4 py-2">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Start thread`}
+        accessibilityState={{ busy: pending, disabled: pending }}
+        accessibilityHint={gt`Start a thread for this request; your text is its first message`}
+        disabled={pending}
+        className="min-h-[48px] justify-center self-start"
+        onPress={() => agendaStartThread(request)}
+      >
+        <View
+          className="h-9 flex-row items-center gap-2 rounded-full px-4"
+          style={{ backgroundColor: colors.zen }}
+        >
+          {pending ? <AppActivityIndicator /> : null}
+          <Text style={{ color: colors.bg, fontSize: 14 }}>{gt`Start thread`}</Text>
+        </View>
+      </Pressable>
+      {start.phase === "failed" ? (
+        <>
+          <Text style={{ color: colors.red, fontSize: 13 }}>{start.reason}</Text>
+          <TextButton label={gt`Retry`} onPress={() => agendaRetryStartThread(request)} />
+        </>
+      ) : null}
+    </View>
   );
 }
 
@@ -255,7 +272,9 @@ export function AgendaRowView(
               onPress={() => props.onBlocked(chips.blocked!.target)}
             />
           ) : null}
-          <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
+          {row.thread.state === "none" ? null : (
+            <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
+          )}
         </View>
       ) : null}
     </View>

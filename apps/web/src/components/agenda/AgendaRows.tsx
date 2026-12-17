@@ -106,43 +106,20 @@ const THREAD_ICON = {
   unknown: { Icon: ClockAlertIcon, tone: "text-muted-foreground" },
 } as const;
 
-/** The thread doing a request's work, with its state; "Start thread" while none exists. */
-export function ThreadChip({
-  chip,
-  pending = false,
-  failure,
-  onOpen,
-  onStart,
-}: {
-  chip: AgendaThreadChip;
-  pending?: boolean;
-  failure?: string | undefined;
-  onOpen: () => void;
-  onStart: () => void;
-}) {
+/** The thread doing a request's work, with its state; a passive "No thread" while none exists. */
+export function ThreadChip({ chip, onOpen }: { chip: AgendaThreadChip; onOpen: () => void }) {
   const gt = useGT();
   if (chip.state === "none") {
     return (
-      <span className="flex min-w-0 flex-wrap items-center gap-2">
-        <Tip label={gt`Start a thread for this request; your text is its first message`}>
-          <Button
-            size="sm-pill"
-            variant="outline"
-            data-agenda-thread="none"
-            disabled={pending}
-            aria-busy={pending}
-            onClick={onStart}
-          >
-            <MessageCirclePlusIcon />
-            {gt`Start thread`}
-          </Button>
-        </Tip>
-        {failure ? (
-          <span role="alert" className="text-xs text-destructive-foreground">
-            {failure}
-          </span>
-        ) : null}
-      </span>
+      <Tip label={gt`Thread: none yet`}>
+        <span
+          data-agenda-thread="none"
+          className="inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs text-muted-foreground"
+        >
+          <MessageCirclePlusIcon className="size-3.5" />
+          {gt`No thread`}
+        </span>
+      </Tip>
     );
   }
   const { Icon, tone } = THREAD_ICON[chip.state];
@@ -242,11 +219,44 @@ export function AgendaRow({
             <ThreadChip
               chip={thread}
               onOpen={() => actions.openThread(row, thread.threadId)}
-              onStart={() => undefined}
             />
           ) : null}
         </div>
       ) : null}
     </li>
+  );
+}
+
+/** Starts the thread for a request that has none; its failure stays beside it. */
+export function StartThreadButton({
+  pending,
+  failure,
+  onStart,
+}: {
+  pending: boolean;
+  failure: string | undefined;
+  onStart: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Tip label={gt`Start a thread for this request; your text is its first message`}>
+        <Button
+          size="sm"
+          data-agenda-start-thread=""
+          disabled={pending}
+          aria-busy={pending}
+          onClick={onStart}
+        >
+          <MessageCirclePlusIcon />
+          {gt`Start thread`}
+        </Button>
+      </Tip>
+      {failure ? (
+        <span role="alert" className="text-xs text-destructive-foreground">
+          {failure}
+        </span>
+      ) : null}
+    </div>
   );
 }

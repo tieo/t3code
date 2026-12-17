@@ -196,12 +196,7 @@ export function AgendaScreen() {
         now={now}
         litKey={list.track.ticks[0] ?? null}
         footerSpace={insets.bottom + 96}
-        emptyTitle={gt`Nothing here`}
-        emptyDetail={
-          list.scope === "chat"
-            ? gt`This chat has no open items.`
-            : gt`Nothing needs you and nothing is being tracked.`
-        }
+        emptyLabel={list.scope === "chat" ? gt`This chat has no open items` : gt`Nothing needs you`}
         projectName={(row) =>
           row.projectId
             ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)

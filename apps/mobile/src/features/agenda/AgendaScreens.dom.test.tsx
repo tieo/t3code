@@ -28,6 +28,7 @@ import {
 } from "./AgendaOrb";
 import { AgendaListView, type AgendaListViewProps } from "./AgendaListView";
 import { AgendaMockStage } from "./AgendaMockViewer";
+import { StartThreadButton } from "./AgendaRowView";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 
 const NOW = Date.parse("2026-12-17T12:00:00.000Z");
@@ -96,8 +97,7 @@ function listProps(
     now: NOW,
     litKey: null,
     footerSpace: 0,
-    emptyTitle: "Nothing here",
-    emptyDetail: "",
+    emptyLabel: "Nothing needs you",
     projectName: () => "Proj",
     eta: (key) => {
       const found = byKey.get(key);
@@ -192,7 +192,12 @@ describe("agenda list", () => {
   it("Start thread is pending at once, starts one thread on a double tap, and keeps a failure with Retry", async () => {
     agendaActions.clear("thread:k9");
     const rows = [row(9, { threadId: null })];
-    const { container, unmount } = mount(<AgendaListView {...listProps(rows)} />);
+    const list = mount(<AgendaListView {...listProps(rows)} />);
+    expect(button(list.container, "Start thread")).toBeUndefined();
+    list.unmount();
+    const { container, unmount } = mount(
+      <StartThreadButton request={{ key: "k9", environmentId: "env", id: "r9" }} />,
+    );
     const start = button(container, "Start thread");
     press(start);
     press(button(container, "Start thread"));
@@ -220,7 +225,7 @@ describe("agenda list", () => {
 
   it("shows the empty element when nothing is held", () => {
     const { container, unmount } = mount(<AgendaListView {...listProps([])} />);
-    expect(container.querySelector("[data-empty]")?.textContent).toContain("Nothing here");
+    expect(container.textContent).toContain("Nothing needs you");
     unmount();
   });
 });

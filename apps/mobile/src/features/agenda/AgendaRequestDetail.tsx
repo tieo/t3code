@@ -7,7 +7,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { BlockedChip, EtaChip, ThreadChip } from "./AgendaRowView";
+import { BlockedChip, EtaChip, StartThreadButton, ThreadChip } from "./AgendaRowView";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
 import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
@@ -22,7 +22,7 @@ const LINE_ICON = {
 
 /**
  * An opened request: the request in his words, the thread doing the work with its state and the
- * Start thread control in the header row, ETA, what it is blocked on, its lines, and the asks.
+ * thread chip in the header row, ETA, what it is blocked on, its lines, every ask, and Start thread at the end.
  */
 export function AgendaRequestDetail(props: {
   readonly row: AgendaRequestView;
@@ -127,7 +127,7 @@ export function AgendaRequestDetail(props: {
             : null}
         </View>
       ) : null}
-      {props.asks.length > 1 ? (
+      {props.asks.length > 0 ? (
         <View className="pt-2">
           <Text className="px-4" style={{ color: colors.muted, fontSize: 13 }}>
             {gt`Asked`}
@@ -137,6 +137,7 @@ export function AgendaRequestDetail(props: {
           ))}
         </View>
       ) : null}
+      {row.thread.state === "none" ? <StartThreadButton request={row} /> : null}
     </ScrollView>
   );
 }

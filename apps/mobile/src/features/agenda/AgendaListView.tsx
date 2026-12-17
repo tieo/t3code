@@ -10,7 +10,6 @@ import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { EmptyState } from "../../components/ui/EmptyState";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaFlatItems } from "./agendaFlatItems";
@@ -66,8 +65,7 @@ export type AgendaListViewProps = {
   readonly now: number;
   readonly litKey: string | null;
   readonly footerSpace: number;
-  readonly emptyTitle: string;
-  readonly emptyDetail: string;
+  readonly emptyLabel: string;
   readonly projectName: (row: { environmentId: string; projectId: string | null }) => string | null;
   readonly eta: (key: string) => AgendaEtaDisplay | null;
   readonly blockedTarget: (key: string) => AgendaBlockedTarget;
@@ -96,7 +94,10 @@ export function AgendaListView(props: AgendaListViewProps) {
       getItemType={(item) => item.type}
       contentContainerStyle={{ paddingBottom: props.footerSpace }}
       ListEmptyComponent={
-        <EmptyState variant="plain" title={props.emptyTitle} detail={props.emptyDetail} />
+        <View accessibilityRole="text" className="items-center gap-2 px-8 py-16">
+          <SymbolView name="checkmark.circle" size={32} tintColor={colors.muted} />
+          <Text style={{ color: colors.muted }}>{props.emptyLabel}</Text>
+        </View>
       }
       renderItem={({ item }) => {
         if (item.type === "head") return <SectionHead section={item.section} />;

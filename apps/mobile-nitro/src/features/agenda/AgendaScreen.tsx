@@ -156,9 +156,7 @@ function RowView(props: {
           {!request.thread.startable && (
             <ThreadChipView
               chip={request.thread}
-              pending={false}
               onTip={props.onTip}
-              onStart={() => {}}
               onOpen={() =>
                 openRef({ threadId: request.thread.threadId, title: request.thread.name })
               }
@@ -380,7 +378,12 @@ export function AgendaScreen() {
             {empty && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
                 {data.known && menu.known ? (
-                  <Icon name="checkmark.circle" size={40} color={theme.muted} />
+                  <>
+                    <Icon name="checkmark.circle" size={40} color={theme.muted} />
+                    <Text color={theme.muted} layout={{ marginTop: 8 }}>
+                      {m(msg("Nothing needs you"))}
+                    </Text>
+                  </>
                 ) : (
                   <Text color={theme.secondary}>{m(msg("Unavailable"))}</Text>
                 )}

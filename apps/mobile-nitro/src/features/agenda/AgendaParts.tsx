@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -248,12 +249,10 @@ const STATE_WORDS = {
   unknown: msg("State unknown"),
 } as const;
 
-/** The thread of a request: its state icon and name, or Start thread when it has none. */
+/** The thread of a request: its state icon and name, or a passive No thread when it has none. */
 export function ThreadChipView(props: {
   readonly chip: AgendaThreadChip;
   readonly onOpen: () => void;
-  readonly onStart: () => void;
-  readonly pending: boolean;
   readonly onTip: (text: string) => void;
 }) {
   const m = useMessages();
@@ -261,19 +260,23 @@ export function ThreadChipView(props: {
   const view = agendaThreadChipView(props.chip);
   if (view.kind === "start") {
     return (
-      <Chip
-        icon="plus.bubble"
-        label={m(msg("Start thread"))}
-        color={theme.secondary}
-        outlined
-        pending={props.pending}
-        onPress={() => {
-          if (!props.pending) props.onStart();
+      <View
+        layout={{
+          height: 28,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingHorizontal: 10,
+          borderWidth: 1,
+          alignSelf: "flex-start",
         }}
-        onLongPress={() =>
-          props.onTip(m(msg("Start a thread for this request; your text is its first message")))
-        }
-      />
+        style={{ borderColor: theme.border, cornerRadius: 14 }}
+      >
+        <Icon name="plus.bubble" size={14} color={theme.muted} />
+        <Text fontSize={13} color={theme.muted}>
+          {m(msg("No thread"))}
+        </Text>
+      </View>
     );
   }
   const tone =
@@ -301,5 +304,22 @@ export function Row(props: { readonly children: ReactNode; readonly gap?: number
     >
       {props.children}
     </View>
+  );
+}
+
+/** Starts the thread of a request that has none. */
+export function StartThreadButton(props: {
+  readonly pending: boolean;
+  readonly onStart: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <Button
+      label={m(msg("Start thread"))}
+      icon="plus.bubble"
+      tone="primary"
+      disabled={props.pending}
+      onPress={props.onStart}
+    />
   );
 }

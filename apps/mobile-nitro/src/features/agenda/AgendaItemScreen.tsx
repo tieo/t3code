@@ -23,7 +23,7 @@ import {
 } from "nitro-ui-renderer";
 import { useAtomValue } from "@effect/atom-react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { sendMessage } from "../../state/threads.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -46,6 +46,7 @@ import {
   EtaText,
   KIND_ICON,
   ScopeSegments,
+  StartThreadButton,
   ThreadChipView,
   TipBar,
   useTip,
@@ -391,9 +392,11 @@ function QuestionBody(props: {
 function RequestBody(props: {
   readonly view: AgendaRequestView;
   readonly rawEta: Parameters<typeof agendaEtaDisplay>[0];
+  readonly asks: ReadonlyArray<{ readonly at: string; readonly threadId: string }>;
   readonly swipe: ViewProps["gestureRecognizers"];
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const theme = useTheme();
   const openThread = useOpenThread();
   const insets = useSafeArea("bottom");
@@ -423,13 +426,8 @@ function RequestBody(props: {
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
         <ThreadChipView
           chip={view.thread}
-          pending={start.phase === "pending"}
           onTip={show}
           onOpen={() => open(view.thread.threadId, view.thread.name ?? "")}
-          onStart={() => {
-            opened.current = false;
-            startRequestThread(view.environmentId, view.id);
-          }}
         />
         {view.state === "in_progress" && (
           <EtaText
@@ -451,7 +449,7 @@ function RequestBody(props: {
           />
         )}
       </View>
-      {start.phase === "failed" && (
+      {view.thread.startable && start.phase === "failed" && (
         <Pressable
           onPress={() => {
             opened.current = false;
@@ -494,6 +492,34 @@ function RequestBody(props: {
           <Icon name="arrow.uturn.backward" size={14} color={theme.warningForeground} />
           <Text fontSize={13} color={theme.warningForeground}>{`${view.reopened}`}</Text>
         </View>
+      )}
+      {props.asks.length > 0 && (
+        <View layout={{ gap: 2 }}>
+          <Text fontSize={13} color={theme.muted}>
+            {m(msg("History"))}
+          </Text>
+          {props.asks.map((ask) => (
+            <Pressable
+              key={ask.at}
+              onPress={() => open(ask.threadId, view.title ?? "")}
+              layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <Icon name="quote.opening" size={14} color={theme.muted} />
+              <Text fontSize={13} color={theme.foreground}>
+                {new Date(ask.at).toLocaleString(locale)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {view.thread.startable && (
+        <StartThreadButton
+          pending={start.phase === "pending"}
+          onStart={() => {
+            opened.current = false;
+            startRequestThread(view.environmentId, view.id);
+          }}
+        />
       )}
       <TipBar tip={tip} bottom={8} />
     </ScrollPage>
@@ -732,7 +758,9 @@ export function AgendaItemScreen() {
         />
       )}
       {row?.kind === "request" && (
-        <RequestBody key={row.key} view={row} rawEta={rawRow?.etaState} swipe={bodySwipe} />
+        <RequestBody key={row.key} view={row} rawEta={rawRow?.etaState}
+          asks={(rawRow?.asks ?? []).map((ask) => ({ at: ask.at, threadId: ask.quote.threadId }))}
+          swipe={bodySwipe} />
       )}
       {row?.kind === "answer" && (
         <>
