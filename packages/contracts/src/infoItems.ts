@@ -467,6 +467,22 @@ export const AgendaItem = Schema.Struct({
   stalledSince: Schema.optional(Schema.NullOr(IsoDateTime)),
   reopened: Schema.optional(Schema.Number),
   decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
+  /** On decide entries: the options as the deciding message wrote them, each with its mock link. */
+  decisionOptions: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        /** Stable across re-reads: the option's place in its message. */
+        id: Schema.String,
+        label: Schema.String,
+        recommended: Schema.optional(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
+        mock: Schema.optional(Schema.Struct({ href: Schema.String, quote: AgendaQuote })),
+      }),
+    ),
+  ),
+  /** The user's answer to a decide entry: the option he picked, if it names one, and his words. */
+  decisionAnswer: Schema.optional(
+    Schema.Struct({ optionId: Schema.NullOr(Schema.String), quote: AgendaQuote }),
+  ),
   /** On kind "answer": the message that answers and the question it answers. */
   answer: Schema.optional(Schema.Struct({ message: AgendaQuote, question: AgendaQuote })),
 });
