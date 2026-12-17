@@ -306,6 +306,23 @@ export const EnvironmentSpeechInstall = Schema.Struct({
 export type EnvironmentSpeechInstall = typeof EnvironmentSpeechInstall.Type;
 export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
 
+/**
+ * Where this environment's recordings are transcribed when `speechHost` names a linked one:
+ * `remote` while it answers, `fallback` when the last recording finished on this machine
+ * instead, `unreachable` when it does not answer now.
+ */
+export const EnvironmentSpeechHost = Schema.Struct({
+  environmentId: Schema.String,
+  /** The link's name, when the linked environment answered. */
+  label: Schema.optionalKey(Schema.String),
+  state: Schema.Literals(["remote", "fallback", "unreachable"]),
+  /** The model the linked environment transcribes with, when it answered. */
+  model: Schema.optionalKey(Schema.String),
+  /** Whether the linked environment runs it on a GPU rather than its CPU. */
+  accelerated: Schema.optionalKey(Schema.Boolean),
+});
+export type EnvironmentSpeechHost = typeof EnvironmentSpeechHost.Type;
+
 const SupportedSpeechStatus = Schema.Struct({
   supported: Schema.Literal(true),
   state: EnvironmentSpeechState,
@@ -331,6 +348,7 @@ const SupportedSpeechStatus = Schema.Struct({
   modelLoadState: Schema.optionalKey(Schema.Literals(["unloaded", "loaded", "busy"])),
   install: Schema.optionalKey(EnvironmentSpeechInstall),
   gpuDevices: Schema.Array(SpeechGpuDevice),
+  host: Schema.optionalKey(EnvironmentSpeechHost),
 });
 const SupportedSpeechStatusWire = SupportedSpeechStatus.mapFields((fields) => ({
   ...fields,
