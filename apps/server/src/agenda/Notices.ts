@@ -25,7 +25,6 @@ import {
   type InfoItemsListResult,
   type InfoItemsLiveEvent,
   type InfoItemState,
-  type InfoMissRate,
   OpenItemId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -49,31 +48,10 @@ const LIVE_INFO_LIMIT = 200;
 const SEEN_KEPT_HOURS = 24;
 /** Earlier items of a key a slot shows on click. */
 const EARLIER_LIMIT = 3;
-/** The quote of a turn's last message a request card shows. */
-const TURN_END_QUOTE_LENGTH = 400;
-/**
- * One result check at the check models' list price (GPT-6 Luna and Claude Haiku 5.5 alike: $0.10
- * per million input tokens, $0.50 per million output), counted uncached: Codex's fixed prefix of about 11.3k tokens,
- * the check prompt of at most about 1.9k, and an answer of about 150.
- */
-const RESULT_CHECK_COST_USD = 0.0014;
-/** What one model's result checks may cost in 24 hours, in USD. */
-export const RESULT_CHECK_BUDGET_USD = 0.5;
-/** Result checks one model's turns may cost in 24 hours; beyond it its turns go unchecked. */
-export const RESULT_CHECKS_PER_DAY = Math.floor(RESULT_CHECK_BUDGET_USD / RESULT_CHECK_COST_USD);
 /** How long finished rows are kept. */
 const KEEP_DAYS = 30;
 /** Rows each key keeps past that, for its history and how long its runs took. */
 const KEEP_PER_KEY = 10;
-/** Result turns a model's miss rate is read over. */
-const RATE_WINDOW = 100;
-/** Below this many result turns a rate says nothing. */
-const RATE_MIN_TURNS = 10;
-const SHOW_ABOVE = 0.1;
-const FELT_MISSES_PER_DAY = 3;
-const HIDE_BELOW = 0.05;
-const HIDE_AFTER_DAYS = 7;
-
 export class InfoItemRefusedError extends Schema.TaggedError<InfoItemRefusedError>()(
   "InfoItemRefusedError",
   { reason: Schema.String },
@@ -165,30 +143,6 @@ const toItem = (row: Row): InfoItem => {
   };
 };
 
-/** Whether inferred items of a model show, given its rate now and since when it stayed low. */
-function nextShowing(input: {
-  readonly showing: boolean;
-  readonly resultTurns: number;
-  readonly misses: number;
-  readonly feltMissesToday: number;
-  readonly lowSince: string | null;
-  readonly now: string;
-}): { readonly showing: boolean; readonly lowSince: string | null } {
-  const rate = input.resultTurns === 0 ? 0 : input.misses / input.resultTurns;
-  if (!input.showing) {
-    const on =
-      (input.resultTurns >= RATE_MIN_TURNS && rate > SHOW_ABOVE) ||
-      input.feltMissesToday >= FELT_MISSES_PER_DAY;
-    return { showing: on, lowSince: null };
-  }
-  if (rate >= HIDE_BELOW) return { showing: true, lowSince: null };
-  const lowSince = input.lowSince ?? input.now;
-  const lowFor = Date.parse(input.now) - Date.parse(lowSince);
-  return lowFor >= HIDE_AFTER_DAYS * 24 * 60 * 60 * 1000
-    ? { showing: false, lowSince: null }
-    : { showing: true, lowSince };
-}
-
 export class Notices extends Context.Service<
   Notices,
   {
@@ -230,7 +184,7 @@ export class Notices extends Context.Service<
       },
       InfoItemRefusedError | InfoItemsStorageError
     >;
-    /** The user says an inferred item was no result: hidden, and counted against the check. */
+    /** The user says an inferred item was no result: hidden. */
     readonly notAResult: (itemId: InfoItemId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly decisionPrompt: (
       itemId: InfoItemId,
@@ -247,29 +201,6 @@ export class Notices extends Context.Service<
       options?: AgendaSubscribeInput,
     ) => Stream.Stream<AgendaPage, InfoItemsStorageError>;
     readonly subscribeLive: () => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
-    /** Records a finished turn: whether it called `tell_user`, and the start of its last message. */
-    readonly recordTurnEnd: (input: {
-      readonly runId: string;
-      readonly threadId: ThreadId;
-      readonly model: string;
-      readonly told: boolean;
-      readonly lastMessage: string;
-    }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** The shadow check's verdict on a turn that did not tell. */
-    readonly recordLabel: (input: {
-      readonly runId: string;
-      readonly label: "miss" | "no_miss";
-    }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** A miss the user felt: a status question, or a slot past its eta. */
-    readonly recordFeltMiss: (
-      model: string,
-      reason: string,
-    ) => Effect.Effect<void, InfoItemsStorageError>;
-    /** The previous finished turn of a thread before this run, if it told nothing. */
-    readonly previousTurnUntold: (
-      threadId: ThreadId,
-      runId: string,
-    ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
     /** The session and sign-in a lapsed sign-in asks again for; refused once it is finished. */
     readonly secretToRetry: (
       itemId: InfoItemId,
@@ -292,20 +223,8 @@ export class Notices extends Context.Service<
      * replaced or passed its eta since.
      */
     readonly restoreThread: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
-    readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
-    /**
-     * Takes one of the day's result checks for this turn's model; false when the turn was checked
-     * already or its model used up its checks of the last 24 hours.
-     */
-    readonly claimCheck: (runId: string) => Effect.Effect<boolean, InfoItemsStorageError>;
-    /** Which model answered a claimed check. */
-    readonly recordCheckModel: (input: {
-      readonly runId: string;
-      readonly model: string;
-    }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** Drops finished rows older than a month; each key and thread keeps what it still reads. */
     readonly prune: () => Effect.Effect<
-      { readonly items: number; readonly turns: number },
+      { readonly items: number },
       InfoItemsStorageError
     >;
   }
@@ -340,20 +259,6 @@ const make = Effect.gen(function* () {
     sql`CREATE TABLE IF NOT EXISTS info_answer_outbox (
       item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, text TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0
     )`,
-    sql`CREATE TABLE IF NOT EXISTS info_turns (
-      run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, model TEXT NOT NULL,
-      ended_at TEXT NOT NULL, told INTEGER NOT NULL, last_message TEXT NOT NULL,
-      label TEXT, false_positive INTEGER NOT NULL DEFAULT 0
-    )`,
-    sql`CREATE INDEX IF NOT EXISTS info_turns_thread_idx ON info_turns(thread_id, ended_at)`,
-    sql`CREATE INDEX IF NOT EXISTS info_turns_model_idx ON info_turns(model, ended_at)`,
-    sql`CREATE TABLE IF NOT EXISTS info_felt_misses (
-      model TEXT NOT NULL, at TEXT NOT NULL, reason TEXT NOT NULL
-    )`,
-    sql`CREATE INDEX IF NOT EXISTS info_felt_misses_idx ON info_felt_misses(model, at)`,
-    sql`CREATE TABLE IF NOT EXISTS info_models (
-      model TEXT PRIMARY KEY, showing INTEGER NOT NULL, since TEXT, low_since TEXT
-    )`,
     sql`CREATE TABLE IF NOT EXISTS info_owed_alerts (
       item_id TEXT PRIMARY KEY, wait_until TEXT NOT NULL
     )`,
@@ -365,7 +270,6 @@ const make = Effect.gen(function* () {
     sql`CREATE TABLE IF NOT EXISTS info_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
-  const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
   yield* Effect.all([
     itemColumns.some(({ name }) => name === "zen_context")
       ? Effect.void
@@ -399,21 +303,13 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "is_end")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN is_end INTEGER NOT NULL DEFAULT 0`,
-    turnColumns.some(({ name }) => name === "latest")
-      ? Effect.void
-      : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
-    turnColumns.some(({ name }) => name === "checked_at")
-      ? Effect.void
-      : sql`ALTER TABLE info_turns ADD COLUMN checked_at TEXT`,
-    turnColumns.some(({ name }) => name === "check_model")
-      ? Effect.void
-      : sql`ALTER TABLE info_turns ADD COLUMN check_model TEXT`,
   ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
   yield* Effect.all(
     [
-      sql`UPDATE info_turns SET latest = 1
-      WHERE rowid IN (SELECT MAX(rowid) FROM info_turns GROUP BY thread_id)`,
-      sql`CREATE INDEX IF NOT EXISTS info_turns_latest_idx ON info_turns(latest, told)`,
+      // The turn-end check of `tell_user` misses is gone with the tool.
+      sql`DROP TABLE IF EXISTS info_turns`,
+      sql`DROP TABLE IF EXISTS info_felt_misses`,
+      sql`DROP TABLE IF EXISTS info_models`,
       sql`CREATE INDEX IF NOT EXISTS info_items_live_idx ON info_items(replaced_by, created_at)`,
       // One live slot per key: older duplicates end before the index that forbids them.
       sql`UPDATE info_items SET ended_at = created_at
@@ -508,7 +404,7 @@ const make = Effect.gen(function* () {
     sql`replaced_by IS NULL`,
     // A withdrawn or ended card is gone from every client at once.
     sql`ended_at IS NULL`,
-    sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
+    sql`source != 'inferred'`,
     // Zen groups delegated cards under the root. A fork has its own lifecycle.
     sql`NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_threads child
@@ -783,198 +679,15 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const rateRows = Effect.fnUntraced(function* (model?: string) {
-    const at = yield* now;
-    const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
-    const models = yield* sql<{ readonly model: string }>`
-      SELECT DISTINCT model FROM info_turns ${model === undefined ? sql`` : sql`WHERE model = ${model}`}
-      UNION SELECT model FROM info_felt_misses WHERE at >= ${dayAgo}
-        ${model === undefined ? sql`` : sql`AND model = ${model}`}
-    `;
-    const rows: Array<InfoMissRate & { lowSince: string | null }> = [];
-    for (const { model: name } of models) {
-      // Result turns: told, or labelled a miss that the user did not call no result.
-      const [counts] = yield* sql<{
-        readonly resultTurns: number;
-        readonly misses: number;
-        readonly falsePositives: number;
-      }>`
-        SELECT COUNT(*) AS "resultTurns",
-          COALESCE(SUM(CASE WHEN told = 0 THEN 1 ELSE 0 END), 0) AS "misses",
-          (SELECT COUNT(*) FROM info_turns WHERE model = ${name} AND false_positive = 1)
-            AS "falsePositives"
-        FROM (
-          SELECT told FROM info_turns
-          WHERE model = ${name} AND (told = 1 OR (label = 'miss' AND false_positive = 0))
-          ORDER BY ended_at DESC, rowid DESC LIMIT ${RATE_WINDOW}
-        )
-      `;
-      const [felt] = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count FROM info_felt_misses WHERE model = ${name} AND at >= ${dayAgo}
-      `;
-      const [checks] = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count FROM info_turns WHERE model = ${name} AND checked_at >= ${dayAgo}
-      `;
-      const checkModels = yield* sql<{ readonly model: string; readonly checks: number }>`
-        SELECT check_model AS model, COUNT(*) AS checks FROM info_turns
-        WHERE model = ${name} AND checked_at >= ${dayAgo} AND check_model IS NOT NULL
-        GROUP BY check_model ORDER BY checks DESC, check_model
-      `;
-      const [state] = yield* sql<{
-        readonly showing: number;
-        readonly since: string | null;
-        readonly lowSince: string | null;
-      }>`SELECT showing, since, low_since AS "lowSince" FROM info_models WHERE model = ${name}`;
-      rows.push({
-        model: name,
-        resultTurns: counts?.resultTurns ?? 0,
-        misses: counts?.misses ?? 0,
-        falsePositives: counts?.falsePositives ?? 0,
-        feltMissesToday: felt?.count ?? 0,
-        checksToday: checks?.count ?? 0,
-        checksPerDay: RESULT_CHECKS_PER_DAY,
-        checkCostTodayUsd: (checks?.count ?? 0) * RESULT_CHECK_COST_USD,
-        checkModels: checkModels.map(({ model: checkModel, checks: count }) => ({
-          model: checkModel,
-          checks: count,
-        })),
-        showing: state?.showing === 1,
-        ...(state?.since == null ? {} : { showingSince: state.since }),
-        lowSince: state?.lowSince ?? null,
-      });
-    }
-    return rows;
-  });
-
-  /** Moves a model's showing state on after a change to its counts. */
-  const reconsider = Effect.fnUntraced(function* (model: string) {
-    const [row] = yield* rateRows(model);
-    if (row === undefined) return;
-    const at = yield* now;
-    const next = nextShowing({ ...row, now: at });
-    if (next.showing === row.showing && next.lowSince === row.lowSince) return;
-    yield* sql`
-      INSERT INTO info_models (model, showing, since, low_since)
-      VALUES (${model}, ${next.showing ? 1 : 0}, ${next.showing ? (row.showingSince ?? at) : null},
-        ${next.lowSince})
-      ON CONFLICT(model) DO UPDATE SET showing = excluded.showing, since = excluded.since,
-        low_since = excluded.low_since
-    `;
-    if (next.showing !== row.showing) yield* changed;
-  });
-
-  const missRates = Effect.fn("Notices.missRates")(
-    function* () {
-      const rows = yield* rateRows();
-      return rows.map(({ lowSince: _lowSince, ...row }) => row);
-    },
-    Effect.mapError(storageError("rate")),
-  );
-
-  const claimCheck = Effect.fn("Notices.claimCheck")(
-    function* (runId: string) {
-      const at = yield* now;
-      const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
-      const claimed = yield* sql`
-        UPDATE info_turns SET checked_at = ${at}
-        WHERE run_id = ${runId} AND checked_at IS NULL
-          AND (SELECT COUNT(*) FROM info_turns AS used
-            WHERE used.model = info_turns.model AND used.checked_at >= ${dayAgo})
-            < ${RESULT_CHECKS_PER_DAY}
-        RETURNING run_id
-      `;
-      return claimed.length > 0;
-    },
-    Effect.mapError(storageError("claim a result check in")),
-  );
-
-  const recordCheckModel = Effect.fn("Notices.recordCheckModel")(
-    function* (input: { readonly runId: string; readonly model: string }) {
-      yield* sql`UPDATE info_turns SET check_model = ${input.model} WHERE run_id = ${input.runId}`;
-    },
-    Effect.mapError(storageError("record a check model in")),
-  );
-
   const notAResult = Effect.fn("Notices.notAResult")(
     function* (itemId: InfoItemId) {
-      const at = yield* now;
-      const [row] = yield* sql<{ readonly runId: string | null; readonly model: string | null }>`
-        UPDATE info_items SET done_at = COALESCE(done_at, ${at})
-        WHERE item_id = ${itemId} AND source = 'inferred'
-        RETURNING run_id AS "runId", model
+      const rows = yield* sql`
+        UPDATE info_items SET done_at = COALESCE(done_at, ${yield* now})
+        WHERE item_id = ${itemId} AND source = 'inferred' RETURNING item_id
       `;
-      if (row === undefined) return;
-      if (row.runId !== null) {
-        yield* sql`UPDATE info_turns SET false_positive = 1 WHERE run_id = ${row.runId}`;
-      }
-      if (row.model !== null) yield* reconsider(row.model);
-      yield* changed;
+      if (rows.length > 0) yield* changed;
     },
     Effect.mapError(storageError("mark no result in")),
-  );
-
-  const recordTurnEnd = Effect.fn("Notices.recordTurnEnd")(
-    function* (input: Parameters<Notices["Service"]["recordTurnEnd"]>[0]) {
-      const at = yield* now;
-      // `latest` marks each thread's newest turn, so the live list reads it by index.
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const inserted = yield* sql`
-            INSERT INTO info_turns ${sql.insert({
-              run_id: input.runId,
-              thread_id: input.threadId,
-              model: input.model,
-              ended_at: at,
-              told: input.told ? 1 : 0,
-              last_message: Array.from(input.lastMessage).slice(0, TURN_END_QUOTE_LENGTH).join(""),
-              latest: 1,
-            })}
-            ON CONFLICT(run_id) DO NOTHING
-            RETURNING run_id
-          `;
-          if (inserted.length === 0) return;
-          yield* sql`
-            UPDATE info_turns SET latest = 0
-            WHERE thread_id = ${input.threadId} AND latest = 1 AND run_id != ${input.runId}
-          `;
-        }),
-      );
-      if (input.told) yield* reconsider(input.model);
-      yield* changed;
-    },
-    Effect.mapError(storageError("record a turn in")),
-  );
-
-  const recordLabel = Effect.fn("Notices.recordLabel")(
-    function* (input: Parameters<Notices["Service"]["recordLabel"]>[0]) {
-      const [turn] = yield* sql<{ readonly threadId: ThreadId; readonly model: string }>`
-        UPDATE info_turns SET label = ${input.label} WHERE run_id = ${input.runId} AND told = 0
-        RETURNING thread_id AS "threadId", model
-      `;
-      if (turn === undefined) return;
-      yield* reconsider(turn.model);
-      yield* changed;
-    },
-    Effect.mapError(storageError("label a turn in")),
-  );
-
-  const recordFeltMiss = Effect.fn("Notices.recordFeltMiss")(
-    function* (model: string, reason: string) {
-      yield* sql`INSERT INTO info_felt_misses ${sql.insert({ model, at: yield* now, reason })}`;
-      yield* reconsider(model);
-    },
-    Effect.mapError(storageError("record a felt miss in")),
-  );
-
-  const previousTurnUntold = Effect.fn("Notices.previousTurnUntold")(
-    function* (threadId: ThreadId, runId: string) {
-      const [row] = yield* sql<{ readonly model: string; readonly told: number }>`
-        SELECT model, told FROM info_turns WHERE thread_id = ${threadId} AND run_id != ${runId}
-        ORDER BY ended_at DESC, rowid DESC LIMIT 1
-      `;
-      return row === undefined || row.told === 1 ? null : { model: row.model };
-    },
-    Effect.mapError(storageError("read turns in")),
   );
 
   const secretToRetry = Effect.fn("Notices.secretToRetry")(
@@ -1171,20 +884,8 @@ const make = Effect.gen(function* () {
         const before = row.key === null ? undefined : earlierByKey.get(row.key);
         return before === undefined ? item : { ...item, earlier: before };
       });
-      const turnEnds = yield* sql<{
-        readonly threadId: ThreadId;
-        readonly endedAt: string;
-        readonly lastMessage: string;
-      }>`
-        SELECT t.thread_id AS "threadId", t.ended_at AS "endedAt", t.last_message AS "lastMessage"
-        FROM info_turns t
-        WHERE t.latest = 1 AND t.told = 0
-          AND EXISTS (
-            SELECT 1 FROM open_items o WHERE o.closed_at IS NULL
-              AND COALESCE(o.blocked_on_thread_id, o.asker_thread_id) = t.thread_id
-          )
-        ORDER BY t.ended_at DESC LIMIT ${LIVE_INFO_LIMIT}
-      `;
+      // No agent tells the user through cards any more, so no turn ends without telling.
+      const turnEnds: InfoItemsListResult["turnEnds"] = [];
       return { items, turnEnds };
     },
     Effect.mapError(storageError("list")),
@@ -1286,9 +987,6 @@ const make = Effect.gen(function* () {
       const cutoff = DateTime.formatIso(
         DateTime.subtract(DateTime.makeUnsafe(at), { days: KEEP_DAYS }),
       );
-      const feltCutoff = DateTime.formatIso(
-        DateTime.subtract(DateTime.makeUnsafe(at), { days: 2 }),
-      );
       yield* sql`DELETE FROM info_reminder_parts WHERE created_at < ${cutoff}`;
       const receipts = yield* sql`
         DELETE FROM agenda_jobs WHERE ended_at < ${cutoff} RETURNING item_id
@@ -1309,14 +1007,9 @@ const make = Effect.gen(function* () {
             (SELECT item_id FROM open_items WHERE closed_at IS NULL))
         RETURNING item_id
       `;
-      // A thread's latest turn stays: it is what a request card reads.
-      const turns = yield* sql`
-        DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
-      `;
-      yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
       if (receipts.length > 0) yield* PubSub.publish(sources, undefined);
-      if (items.length > 0 || turns.length > 0) yield* changed;
-      return { items: items.length, turns: turns.length };
+      if (items.length > 0) yield* changed;
+      return { items: items.length };
     },
     Effect.mapError(storageError("prune")),
   );
@@ -1369,13 +1062,6 @@ const make = Effect.gen(function* () {
     agendaSource,
     subscribeAgenda,
     subscribeLive,
-    recordTurnEnd,
-    recordLabel,
-    claimCheck,
-    missRates,
-    recordCheckModel,
-    recordFeltMiss,
-    previousTurnUntold,
     secretToRetry,
     endPastPhoneSteps,
     endThread,

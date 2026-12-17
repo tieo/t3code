@@ -13,7 +13,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as Requests from "./Requests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -67,38 +66,6 @@ it.layer(layer)("Notices", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=${at} WHERE thread_id=${threadId}`;
       assert.isNull(yield* infos.agendaSource({ ...input, sourceRevision: 42 }));
       yield* open.close({ itemId: requestId, resolution: "done" });
-    }),
-  );
-
-  it.effect("a turn that ends without telling shows on the requests its thread owns", () =>
-    Effect.gen(function* () {
-      const openItems = yield* Requests.Requests;
-      const infos = yield* Notices.Notices;
-      const owner = ThreadId.make("thread-owner");
-      yield* openItems.create({
-        text: "release the fork",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: owner,
-      });
-      yield* infos.recordTurnEnd({
-        runId: "run-1",
-        threadId: owner,
-        model: "model-b",
-        told: false,
-        lastMessage: "Fixed on main.",
-      });
-      const ended = (yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner);
-      assert.strictEqual(ended?.lastMessage, "Fixed on main.");
-
-      yield* infos.recordTurnEnd({
-        runId: "run-2",
-        threadId: owner,
-        model: "model-b",
-        told: true,
-        lastMessage: "Released.",
-      });
-      assert.isUndefined((yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner));
     }),
   );
 
@@ -307,70 +274,6 @@ it.layer(layer)("Notices", (it) => {
 });
 
 // Its own store: moving the clock a day on would make other tests' slots overdue.
-it.effect("result checks stop at a daily cap per model, counted beside its miss rate", () =>
-  Effect.gen(function* () {
-    const infos = yield* Notices.Notices;
-    const thread = ThreadId.make("thread-model-cap");
-    const untold = (index: number) =>
-      infos.recordTurnEnd({
-        runId: `run-cap-${index}`,
-        threadId: thread,
-        model: "model-cap",
-        told: false,
-        lastMessage: "Done.",
-      });
-    const cap = Notices.RESULT_CHECKS_PER_DAY;
-    const claimed: Array<boolean> = [];
-    for (let index = 0; index <= cap; index += 1) {
-      yield* untold(index);
-      claimed.push(yield* infos.claimCheck(`run-cap-${index}`));
-    }
-    assert.strictEqual(claimed.filter(Boolean).length, cap);
-    assert.strictEqual(claimed.at(-1), false);
-    const rate = (yield* infos.missRates()).find((row) => row.model === "model-cap");
-    assert.strictEqual(rate?.checksToday, cap);
-    assert.strictEqual(rate?.checksPerDay, cap);
-    // A full day of checks stays within the daily budget and uses most of it.
-    assert.isAtMost(rate?.checkCostTodayUsd ?? Infinity, Notices.RESULT_CHECK_BUDGET_USD);
-    assert.isAbove(rate?.checkCostTodayUsd ?? 0, Notices.RESULT_CHECK_BUDGET_USD * 0.95);
-    // A turn is checked once, however often it is claimed.
-    assert.strictEqual(yield* infos.claimCheck("run-cap-0"), false);
-
-    // A day later the count starts over.
-    yield* TestClock.adjust("25 hours");
-    yield* untold(cap + 1);
-    assert.strictEqual(yield* infos.claimCheck(`run-cap-${cap + 1}`), true);
-    assert.strictEqual(
-      (yield* infos.missRates()).find((row) => row.model === "model-cap")?.checksToday,
-      1,
-    );
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("each result check records the model that ran it, shown beside the miss rate", () =>
-  Effect.gen(function* () {
-    const infos = yield* Notices.Notices;
-    const thread = ThreadId.make("thread-model-fallback");
-    for (const [index, model] of ["gpt-6-luna", "claude-haiku-5-5", "claude-haiku-5-5"].entries()) {
-      const runId = `run-fallback-${index}`;
-      yield* infos.recordTurnEnd({
-        runId,
-        threadId: thread,
-        model: "model-fallback",
-        told: false,
-        lastMessage: "Done.",
-      });
-      assert.isTrue(yield* infos.claimCheck(runId));
-      yield* infos.recordCheckModel({ runId, model });
-    }
-    const rate = (yield* infos.missRates()).find((row) => row.model === "model-fallback");
-    assert.deepStrictEqual(rate?.checkModels, [
-      { model: "claude-haiku-5-5", checks: 2 },
-      { model: "gpt-6-luna", checks: 1 },
-    ]);
-  }).pipe(Effect.provide(layer)),
-);
-
 // Their own stores: moving the clock days on would make other tests' slots overdue.
 it.effect(
   "Agenda reviews only a current scoped span and commits one reversible decision per version",

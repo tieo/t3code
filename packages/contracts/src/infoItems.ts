@@ -216,26 +216,6 @@ export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
 export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
 export type InfoItemsAck = typeof InfoItemsAck.Type;
 
-/** How often one model ends a result turn without `tell_user`, over its last result turns. */
-export const InfoMissRate = Schema.Struct({
-  model: Schema.String,
-  resultTurns: Schema.Number,
-  misses: Schema.Number,
-  falsePositives: Schema.Number,
-  feltMissesToday: Schema.Number,
-  /** Result checks this model's turns cost in the last 24 hours, and how many it may. */
-  checksToday: Schema.Number,
-  checksPerDay: Schema.Number,
-  /** Those checks at the check model's list price, in USD: an estimate, not a bill. */
-  checkCostTodayUsd: Schema.Number,
-  /** The models that ran those checks, most first: a check moves off a check model at its limit. */
-  checkModels: Schema.Array(Schema.Struct({ model: Schema.String, checks: Schema.Number })),
-  /** Whether inferred items of this model show to the user. */
-  showing: Schema.Boolean,
-  showingSince: Schema.optional(IsoDateTime),
-});
-export type InfoMissRate = typeof InfoMissRate.Type;
-
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
 }) {}
