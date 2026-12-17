@@ -82,13 +82,14 @@ export function SegmentedControl<Value extends string | number>(props: {
   readonly selected: Value | undefined;
   readonly onSelect: (value: Value) => void;
   readonly compact?: boolean;
+  readonly height?: number;
   readonly apportionsSegmentWidthsByContent?: boolean;
   readonly fontSize?: number;
   readonly flex?: number;
 }) {
   const theme = useTheme();
   const colors = segmentedColors(theme);
-  const height = props.compact === true ? 34 : 38;
+  const height = props.height ?? (props.compact === true ? 34 : 38);
   const fontSize =
     props.fontSize ?? (props.compact === true ? 13 : props.options.length >= 5 ? 13 : 14);
   const apportionsByContent = props.apportionsSegmentWidthsByContent ?? props.options.length >= 4;

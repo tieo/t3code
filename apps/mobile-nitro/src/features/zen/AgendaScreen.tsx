@@ -136,8 +136,8 @@ export function AgendaScreen() {
         }}
       />
       {current && (
-        <View layout={{ paddingHorizontal: 14, paddingVertical: 6 }}>
-          <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 1 }}>
+          <SegmentedControl height={48} options={options} selected={scope} onSelect={selectScope} />
         </View>
       )}
       <ScrollPage
