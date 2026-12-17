@@ -5,7 +5,18 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import {
+  addPastedImages,
+  clearDraftAttachments,
+  previewDraftAttachments,
+  readDraftAttachments,
+  removeDraftAttachment,
+  pickDraftAttachments,
+  uploadAttachmentsForSend,
+  useDraftAttachments,
+} from "../../state/composerAttachments.ts";
 import { sendMessage } from "../../state/threads.ts";
+import { AttachButton, AttachmentStrip } from "../thread/AttachmentStrip.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ComposerEditor, type ComposerEditorHandle } from "../../ui/ComposerEditor.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -30,8 +41,10 @@ function reducer(
  */
 export function DecisionDock(props: {
   readonly view: AgendaDecideView;
-  /** Option to show on the stage when the user picks or unpicks. */
-  readonly onPick: (optionId: string) => void;
+  /** The option the flow holds picked, or null, reported after every change. */
+  readonly onPick: (optionId: string | null) => void;
+  /** A pick or unpick asked from the mock stage; each new `n` is one tap. */
+  readonly pickCommand: { readonly id: string; readonly n: number } | null;
   readonly onAnswered: () => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
@@ -40,6 +53,8 @@ export function DecisionDock(props: {
   const insets = useSafeArea("bottom");
   const { view } = props;
   const optionIds = view.options.map((option) => option.id);
+  const draftKey = `agenda:${view.key}`;
+  const attachments = useDraftAttachments(draftKey);
   const [{ flow, effect }, dispatch] = useReducer(reducer, null, () => ({
     flow: answerFlowStart(optionIds),
     effect: undefined as AnswerFlowEffect | undefined,
@@ -54,12 +69,24 @@ export function DecisionDock(props: {
     async (posted: AnswerFlowEffect) => {
       const text = answerComposeMessage(labels, posted.pick, posted.note);
       if (text === null || view.threadId === null) return dispatch({ event: { type: "failed", reason: m(msg("The answer could not be written")) } });
+      const drafts = readDraftAttachments(draftKey);
+      let references: Parameters<typeof sendMessage>[0]["attachments"] = [];
+      if (drafts.length > 0) {
+        const uploaded = await uploadAttachmentsForSend(view.environmentId, drafts);
+        if (uploaded._tag === "Failed") {
+          dispatch({ event: { type: "failed", reason: uploaded.message } });
+          return;
+        }
+        references = uploaded.references;
+      }
       const result = await sendMessage({
         environmentId: view.environmentId,
         threadId: view.threadId as never,
         text,
+        attachments: references,
       });
       if (result !== null && result._tag !== "Failure") {
+        clearDraftAttachments(draftKey, view.environmentId);
         dispatch({ event: { type: "posted" } });
         props.onAnswered();
       } else {
@@ -97,6 +124,13 @@ export function DecisionDock(props: {
       editor.current?.setDocument({ text, selectionStart: selection.start, selectionEnd: selection.end }, []);
     },
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the flow's pick to the stage that shows it
+  useEffect(() => props.onPick(flow.pick), [flow.pick]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pick tapped on the mock stage is one event for the flow
+  useEffect(() => {
+    if (props.pickCommand) send({ type: "pick", optionId: props.pickCommand.id });
+  }, [props.pickCommand?.n]);
 
   const editable = flow.phase === "draft" || flow.phase === "failed";
   const sendable = (flow.pick !== null || flow.note.trim() !== "") && editable;
@@ -154,10 +188,7 @@ export function DecisionDock(props: {
         return (
           <Pressable
             key={option.id}
-            onPress={() => {
-              send({ type: "pick", optionId: option.id });
-              props.onPick(option.id);
-            }}
+            onPress={() => send({ type: "pick", optionId: option.id })}
             layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6 }}
             style={{ background: on ? `${theme.done}22` : theme.screenClear }}
           >
@@ -176,7 +207,27 @@ export function DecisionDock(props: {
         );
       })}
       <View layout={{ height: 1, marginHorizontal: 14 }} style={{ background: theme.separator }} />
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 14, paddingRight: 6, minHeight: 56 }}>
+      {attachments.length > 0 && (
+        <View layout={{ paddingHorizontal: 14, paddingTop: 10 }}>
+          <AttachmentStrip
+            environmentId={view.environmentId}
+            attachments={attachments}
+            queued={[]}
+            enabled={editable}
+            onRemove={(id) => removeDraftAttachment(draftKey, view.environmentId, id)}
+            onRemoveQueued={() => {}}
+            onPreview={(id) => previewDraftAttachments(attachments, id)}
+            onPreviewQueued={() => {}}
+          />
+        </View>
+      )}
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 6, paddingRight: 6, minHeight: 56 }}>
+        <AttachButton
+          size={48}
+          enabled={editable}
+          supportsFiles
+          onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId: view.environmentId, source })}
+        />
         <ComposerEditor
           onAttach={(handle) => {
             editor.current = handle;
@@ -199,6 +250,9 @@ export function DecisionDock(props: {
           onChange={({ text }) => send({ type: "note", text })}
           onSelectionChange={() => {}}
           onFocusChange={props.onFocusChange}
+          onPasteImages={(fileURLs) => {
+            if (editable) void addPastedImages({ key: draftKey, environmentId: view.environmentId, fileURLs });
+          }}
           layout={{ flex: 1, minHeight: 48, maxHeight: 120 }}
           placeholder={flow.pick ? m(msg("Add a note")) : m(msg("Your own answer"))}
         />

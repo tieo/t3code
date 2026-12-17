@@ -15,9 +15,8 @@ import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import { htmlRenderResource } from "../thread/HtmlRender.tsx";
 import { useHtmlRenderTheme } from "../thread/htmlRenderTheme.ts";
 import { ZOOM_MAX, ZOOM_MIN, zoomBy } from "./agendaStage.ts";
+import { mockPageScript, parseMockPageMessage } from "./mockPageScript.ts";
 
-const zoomScript = (percent: number) =>
-  `document.documentElement.style.zoom=${percent / 100};true;`;
 
 /** One option's mock: the live page at the stage's zoom, or its missing reason with Retry. */
 export function MockFrame(props: {
@@ -26,6 +25,10 @@ export function MockFrame(props: {
   readonly percent: number;
   readonly onRetry: () => void;
   readonly retrying?: boolean;
+  /** The page pinched to this percent. */
+  readonly onZoom: (percent: number) => void;
+  /** A drag past the page edge asks for the neighbouring option. */
+  readonly onEdge: (direction: "next" | "previous") => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -41,7 +44,7 @@ export function MockFrame(props: {
   if (resource !== null && uri === null && asset._tag === "Success") setUri(asset.url);
   useEffect(() => {
     percent.current = props.percent;
-    run.current?.(zoomScript(props.percent));
+    run.current?.(mockPageScript(props.percent));
   }, [props.percent]);
   useHtmlRenderTheme();
 
@@ -83,10 +86,15 @@ export function MockFrame(props: {
       layout={{ flex: 1 }}
       source={{ url: uri }}
       opensLinksExternally
-      injectedScript={zoomScript(props.percent)}
+      injectedScript={mockPageScript(props.percent)}
+      onMessage={(data) => {
+        const message = parseMockPageMessage(data);
+        if (message?.t === "zoom") props.onZoom(message.percent);
+        else if (message?.t === "edge") props.onEdge(message.dir);
+      }}
       onAttach={(_post, runScript) => {
         run.current = runScript;
-        runScript(zoomScript(percent.current));
+        runScript(mockPageScript(percent.current));
         return () => {
           run.current = null;
         };

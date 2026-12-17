@@ -10,9 +10,14 @@ import {
 } from "@t3tools/client-runtime/state/agendaV3";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import {
+  GestureRecognizerState,
+  PanGestureRecognizer,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
@@ -31,6 +36,8 @@ import { zenReading } from "../zen/zenReading.ts";
 import { BlockedChipView, EtaText, KIND_ICON, ScopeSegments, ThreadChipView, TipBar, useTip } from "./AgendaParts.tsx";
 import { CallRow, HeaderOrb, useAgendaOrb } from "./AgendaOrb.tsx";
 import { agendaEtaDisplay, agendaSectionCounts, agendaTrackMarks } from "./agendaPresentation.ts";
+import { firstVisibleKey, scrubIndex, trackPitch } from "./agendaGestures.ts";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import { agendaUi } from "./agendaStore.ts";
 import { PAGE, useAgendaList } from "./useAgenda.ts";
 
@@ -168,8 +175,46 @@ export function AgendaScreen() {
   const orb = useAgendaOrb();
   const open = (key: string) => navigation.push("AgendaItem", { key, current });
   const reviewKey = list.review.keys[0];
-  const first = list.sections[0]?.rows[0]?.key ?? null;
-  const marks = agendaTrackMarks(list.track, first);
+  const [offset, setOffset] = useState(0);
+  const [scrubbed, setScrubbed] = useState<string | null>(null);
+  const { height } = useScreenSize();
+  const ticks = list.track.ticks;
+  const flat = list.sections
+    .filter((section) => section.total > 0)
+    .flatMap((section) => [
+      { key: `head:${section.id}`, head: true },
+      ...section.rows.map((row) => ({ key: row.key, head: false })),
+    ]);
+  const marks = agendaTrackMarks(list.track, scrubbed ?? firstVisibleKey(flat, offset));
+  const pitch = trackPitch(ticks.length, height - 260);
+  // The finger rests on a tick first; the drag then moves from that tick.
+  const anchor = useRef(0);
+  const latest = useRef({ ticks, pitch, open });
+  latest.current = { ticks, pitch, open };
+  const scrub = useMemo(() => {
+    const pan = new PanGestureRecognizer();
+    pan.minimumNumberOfTouches = 1;
+    pan.maximumNumberOfTouches = 1;
+    pan.onPan = (recognizer, view) => {
+      const { ticks: keys, pitch: step, open: openItem } = latest.current;
+      const index = scrubIndex(anchor.current, recognizer.translation(view).y, step, keys.length);
+      const key = index === null ? null : (keys[index] ?? null);
+      switch (recognizer.state) {
+        case GestureRecognizerState.Changed:
+          setScrubbed(key);
+          break;
+        case GestureRecognizerState.Ended:
+          setScrubbed(null);
+          if (key !== null) openItem(key);
+          break;
+        case GestureRecognizerState.Cancelled:
+        case GestureRecognizerState.Failed:
+          setScrubbed(null);
+          break;
+      }
+    };
+    return [pan];
+  }, []);
   const empty = order.length === 0;
 
   return (
@@ -201,24 +246,30 @@ export function AgendaScreen() {
       )}
       <View layout={{ flex: 1, flexDirection: "row" }}>
         {marks.length > 0 && (
-          <View layout={{ width: 20, paddingVertical: 8, paddingLeft: 8, gap: 1 }}>
+          <View
+            gestureRecognizers={scrub}
+            layout={{ width: 28, paddingVertical: 8, paddingLeft: 8 }}
+          >
             {marks.map((mark) =>
               mark.kind === "tick" ? (
                 <Pressable
                   key={mark.key}
                   onPress={() => open(mark.key)}
-                  layout={{ flex: 1, minHeight: 2, justifyContent: "center" }}
+                  onPressStart={() => {
+                    anchor.current = Math.max(0, ticks.indexOf(mark.key));
+                  }}
+                  layout={{ height: pitch, justifyContent: "center" }}
                 >
                   <View layout={{ height: 2, width: mark.lit ? 10 : 6 }} style={{ background: mark.lit ? theme.warningForeground : theme.muted, cornerRadius: 1 }} />
                 </Pressable>
               ) : (
-                <View key={mark.section} layout={{ flex: 3, width: 6 }} style={{ background: theme.subtleStrong, cornerRadius: 2 }} />
+                <View key={mark.section} layout={{ height: pitch * 3, width: 6 }} style={{ background: theme.subtleStrong, cornerRadius: 2 }} />
               ),
             )}
           </View>
         )}
         <View layout={{ flex: 1 }}>
-          <ScrollPage paddingBottom={insets.bottom + 96} paddingHorizontal={12}>
+          <ScrollPage paddingBottom={insets.bottom + 96} paddingHorizontal={12} onScroll={setOffset}>
             {data.unavailable.map(({ environmentId, host }) => (
               <Text key={environmentId} fontSize={13} color={theme.warningForeground}>
                 {m(msg`Unavailable: ${{ host }}`)}

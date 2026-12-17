@@ -7,9 +7,16 @@ import type {
 } from "@t3tools/client-runtime/state/agendaV3";
 import { isWebUrl, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import {
+  GestureRecognizerState,
+  PanGestureRecognizer,
+  Text,
+  View,
+  type ViewProps,
+} from "nitro-ui-renderer";
+import { useAtomValue } from "@effect/atom-react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { sendMessage } from "../../state/threads.ts";
@@ -33,7 +40,10 @@ import { BlockedChipView, EtaText, KIND_ICON, ScopeSegments, ThreadChipView, Tip
 import { useOpenThread } from "./AgendaScreen.tsx";
 import { agendaEtaDisplay } from "./agendaPresentation.ts";
 import { agendaUi } from "./agendaStore.ts";
-import { type StageZoom, clampZoom, stageOrder, toggleFit } from "./agendaStage.ts";
+import { type StageZoom, clampZoom, neighbourIndex, stageOrder, toggleFit } from "./agendaStage.ts";
+import { itemSwipe } from "./agendaGestures.ts";
+import { lastChatLines } from "./agendaChat.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import {
   answerTextState,
   clearThreadStart,
@@ -67,12 +77,22 @@ function DecisionBody(props: {
   readonly now: number;
   readonly onAnswered: () => void;
   readonly onTip: (text: string) => void;
+  readonly swipe: ViewProps["gestureRecognizers"];
 }) {
   const m = useMessages();
   const theme = useTheme();
   const openThread = useOpenThread();
   const { view } = props;
   useAgendaActions();
+  const [chatFront, setChatFront] = useState(false);
+  const [pickCommand, setPickCommand] = useState<{ readonly id: string; readonly n: number } | null>(null);
+  const chatItems = useAtomValue(
+    environmentThreadDetails.visibleTurnItemsAtom({
+      environmentId: view.environmentId,
+      threadId: (view.threadId ?? "") as never,
+    }),
+  );
+  const chat = lastChatLines(chatItems.map((entry) => entry.item));
   const ordered = stageOrder(view.options);
   const [shown, setShown] = useState<string | null>(null);
   const [zoom, setZoom] = useState<StageZoom>({ percent: STAGE_FIT, fit: true });
@@ -97,13 +117,19 @@ function DecisionBody(props: {
             const state = mockRetryState(view.environmentId, view.id, option.id);
             retryDecisionMock(view.environmentId, view.id, option.id, state.phase === "failed");
           }}
+          onZoom={(percent) => setZoom({ percent: clampZoom(percent), fit: false })}
+          onEdge={(direction) => {
+            // A neighbour's mock shows; reaching it never picks it.
+            const at = ordered.findIndex((o) => o.id === option.id);
+            setShown(ordered[neighbourIndex(at, ordered.length, direction)]?.id ?? option.id);
+          }}
         />
       </View>
       <StageStrip
         label={option.label}
         picked={picked === option.id}
         percent={zoom.percent}
-        onPick={() => setPicked(picked === option.id ? null : option.id)}
+        onPick={() => setPickCommand({ id: option.id, n: (pickCommand?.n ?? 0) + 1 })}
         onZoom={(percent) => setZoom({ percent: clampZoom(percent), fit: false })}
         onFit={() => setZoom((z) => toggleFit(z, STAGE_FIT, 100))}
         onFullScreen={() => setFull(true)}
@@ -114,7 +140,10 @@ function DecisionBody(props: {
 
   return (
     <View layout={{ flex: 1 }}>
-      <View layout={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 8, gap: 6 }}>
+      <View
+        gestureRecognizers={props.swipe}
+        layout={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 8, gap: 6 }}
+      >
         <Text fontSize={18} fontWeight="semibold" color={theme.foreground} numberOfLines={keyboard ? 2 : 4}>
           {view.subject}
         </Text>
@@ -129,6 +158,16 @@ function DecisionBody(props: {
             </Pressable>
           )}
           <Text fontSize={12} color={theme.secondary}>{age}</Text>
+          {view.threadId !== null && (
+            <Pressable
+              onPress={() => setChatFront(!chatFront)}
+              onLongPress={() => props.onTip(m(msg("Chat")))}
+              layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <Icon name="bubble.left.and.bubble.right" size={16} color={chatFront ? theme.primaryText : theme.secondary} />
+              <Text fontSize={12} color={theme.secondary}>{`${chat.length}`}</Text>
+            </Pressable>
+          )}
         </View>
         {props.context && (
           <Pressable onPress={() => setFolded(!folded)} layout={{ minHeight: 48, justifyContent: "center" }}>
@@ -138,14 +177,47 @@ function DecisionBody(props: {
           </Pressable>
         )}
       </View>
-      {stageOptions && !keyboard && stage}
-      {!stageOptions && <View layout={{ flex: 1 }} />}
+      {chatFront && (
+        <>
+          {option && (
+            <Pressable
+              onPress={() => setChatFront(false)}
+              layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16 }}
+              style={{ background: theme.card }}
+            >
+              <Icon name="signpost.right" size={16} color={theme.secondary} />
+              <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+                {`${option.label} · ${ordered.length}`}
+              </Text>
+              <Icon name="chevron.up" size={16} color={theme.secondary} />
+            </Pressable>
+          )}
+          <View layout={{ flex: 1 }}>
+            <ScrollPage paddingHorizontal={16} paddingBottom={8} gap={8}>
+              {chat.map((line) => (
+                <View
+                  key={line.id}
+                  layout={{ padding: 10, alignSelf: line.role === "user" ? "flex-end" : "flex-start", maxWidth: "88%" }}
+                  style={{ background: line.role === "user" ? theme.userBubble : theme.card, cornerRadius: 14 }}
+                >
+                  <Text fontSize={14} color={line.role === "user" ? theme.userBubbleForeground : theme.foreground}>
+                    {line.text}
+                  </Text>
+                </View>
+              ))}
+            </ScrollPage>
+          </View>
+        </>
+      )}
+      {!chatFront && stageOptions && !keyboard && stage}
+      {!chatFront && !stageOptions && <View layout={{ flex: 1 }} />}
       {view.answerable ? (
         <DecisionDock
           view={view}
+          pickCommand={pickCommand}
           onPick={(id) => {
-            setShown(id);
             setPicked(id);
+            if (id !== null) setShown(id);
           }}
           onAnswered={props.onAnswered}
           onFocusChange={setKeyboard}
@@ -172,7 +244,11 @@ function DecisionBody(props: {
   );
 }
 
-function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta: Parameters<typeof agendaEtaDisplay>[0] }) {
+function RequestBody(props: {
+  readonly view: AgendaRequestView;
+  readonly rawEta: Parameters<typeof agendaEtaDisplay>[0];
+  readonly swipe: ViewProps["gestureRecognizers"];
+}) {
   const m = useMessages();
   const theme = useTheme();
   const openThread = useOpenThread();
@@ -195,7 +271,9 @@ function RequestBody(props: { readonly view: AgendaRequestView; readonly rawEta:
   }, [start]);
   return (
     <ScrollPage paddingHorizontal={16} paddingBottom={insets.bottom + 24} gap={10}>
-      <Text fontSize={18} fontWeight="semibold" color={theme.foreground}>{view.subject}</Text>
+      <View gestureRecognizers={props.swipe}>
+        <Text fontSize={18} fontWeight="semibold" color={theme.foreground}>{view.subject}</Text>
+      </View>
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
         <ThreadChipView
           chip={view.thread}
@@ -347,6 +425,19 @@ function FollowUp(props: { readonly view: AgendaAnswerView }) {
   );
 }
 
+function makeSwipe(stepper: { current: { step: (direction: 1 | -1) => void } }) {
+  const pan = new PanGestureRecognizer();
+  pan.minimumNumberOfTouches = 1;
+  pan.maximumNumberOfTouches = 1;
+  pan.onPan = (recognizer, view) => {
+    if (recognizer.state !== GestureRecognizerState.Ended) return;
+    const { x, y } = recognizer.translation(view);
+    const direction = itemSwipe(x, y);
+    if (direction !== null) stepper.current.step(direction === "next" ? 1 : -1);
+  };
+  return pan;
+}
+
 export function AgendaItemScreen() {
   const m = useMessages();
   const theme = useTheme();
@@ -383,6 +474,12 @@ export function AgendaItemScreen() {
     else setOpenKey(next);
   };
   const rawRow = row ? raw.get(row.key) : undefined;
+  // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
+  const stepper = useRef({ step, index, order });
+  stepper.current = { step, index, order };
+  // One recognizer per view it is attached to.
+  const swipe = useMemo(() => [makeSwipe(stepper)], []);
+  const bodySwipe = useMemo(() => [makeSwipe(stepper)], []);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -398,15 +495,18 @@ export function AgendaItemScreen() {
           ],
         }}
       />
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}>
+      <View
+        gestureRecognizers={swipe}
+        layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}
+      >
         {row && <Icon name={KIND_ICON[row.kind]} size={18} color={theme.secondary} />}
         <View layout={{ flex: 1 }} />
         <ScopeSegments current={(current as ScopedThreadRef | null) ?? null} selected={scope} iconOnly onSelect={agendaUi.setScope} onTip={show} />
       </View>
       {row?.kind === "decide" && (
-        <DecisionBody key={row.key} view={row} context={rawRow?.context ?? null} now={now} onAnswered={advance} onTip={show} />
+        <DecisionBody key={row.key} view={row} context={rawRow?.context ?? null} now={now} onAnswered={advance} onTip={show} swipe={bodySwipe} />
       )}
-      {row?.kind === "request" && <RequestBody key={row.key} view={row} rawEta={rawRow?.etaState} />}
+      {row?.kind === "request" && <RequestBody key={row.key} view={row} rawEta={rawRow?.etaState} swipe={bodySwipe} />}
       {row?.kind === "answer" && (
         <>
           <View layout={{ flex: 1 }}>

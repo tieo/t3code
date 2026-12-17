@@ -10,6 +10,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -87,37 +88,50 @@ export function ScopeSegments(props: {
         const label = m(agendaScopeLabelsV3[scope]);
         const on = props.selected === scope;
         const color = disabled ? theme.muted : on ? theme.foreground : theme.secondary;
-        return (
-          <Pressable
-            key={scope}
-            onPress={() => {
-              if (!disabled && !on) props.onSelect(scope);
-            }}
-            onLongPress={() =>
-              props.onTip(disabled ? m(msg("No chat is open")) : label)
-            }
-            layout={{
-              minHeight: 44,
-              minWidth: 44,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-              paddingHorizontal: props.iconOnly ? 8 : 10,
-              flexShrink: 1,
-            }}
-            style={{
-              background: on ? theme.card : theme.screenClear,
-              cornerRadius: 16,
-              opacity: disabled ? 0.45 : 1,
-            }}
-          >
+        const select = () => {
+          if (!disabled && !on) props.onSelect(scope);
+        };
+        const tipText = disabled ? m(msg("No chat is open")) : label;
+        const frame = {
+          minHeight: 44,
+          minWidth: 44,
+          flexDirection: "row" as const,
+          alignItems: "center" as const,
+          justifyContent: "center" as const,
+          gap: 6,
+          paddingHorizontal: props.iconOnly ? 8 : 10,
+          flexShrink: 1,
+        };
+        const look = {
+          background: on ? theme.card : theme.screenClear,
+          cornerRadius: 16,
+          opacity: disabled ? 0.45 : 1,
+        };
+        const content = (
+          <>
             <Icon name={SCOPE_ICONS[scope]} size={16} color={color} />
             {!props.iconOnly && (
               <Text fontSize={13} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
                 {label}
               </Text>
             )}
+          </>
+        );
+        // An icon-only segment carries its full label as the accessible name of a native overlay,
+        // whose long press lists the same label.
+        return props.iconOnly ? (
+          <View key={scope} layout={frame} style={look}>
+            {content}
+            <MenuOverlay
+              accessibilityTitle={tipText}
+              items={[{ id: scope, title: tipText, group: "", on: false }]}
+              onSelect={() => {}}
+              onPress={select}
+            />
+          </View>
+        ) : (
+          <Pressable key={scope} onPress={select} onLongPress={() => props.onTip(tipText)} layout={frame} style={look}>
+            {content}
           </Pressable>
         );
       })}
