@@ -551,20 +551,25 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
   const attach = async (kind: ComposerMediaSource | "files") => {
     if (pending || !canAct || picking) return;
     setPicking(true);
+    // React Compiler cannot lower optional chains, conditionals or logical operators inside try.
+    const maxUploadBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const isActive = () =>
+      mounted.current && readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+    let result: Awaited<ReturnType<typeof pickQuestionAttachments>> | null = null;
     try {
-      const result = await pickQuestionAttachments({
+      result = await pickQuestionAttachments({
         key: ownerKey,
         kind,
-        maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
-        isActive: () =>
-          mounted.current && readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+        maxUploadBytes,
+        isActive,
         append: (files) => appendComposerDraftAttachments(ownerKey, files),
       });
-      if (result.error || result.rejected) setError(result.error ?? gt`Too many attachments.`);
     } catch {
       setError(gt`Could not attach file`);
     }
     setPicking(false);
+    if (result && (result.error || result.rejected))
+      setError(result.error ?? gt`Too many attachments.`);
   };
   const voice = useVoiceInputController({
     ownerKey,
@@ -621,16 +626,18 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
   const submit = async () => {
     if (disabled) return;
     setError(null);
+    const upload = composing && attachments.length ? prepare : undefined;
+    let sent: boolean | null = null;
     try {
-      if (
-        await controls.submit(registry, row, composing && attachments.length ? prepare : undefined)
-      ) {
-        if (composing) for (const file of attachments) remove(file.id);
-        if (mounted.current) close();
-      } else if (attachments.length) setError((before) => before ?? gt`Failed`);
+      sent = await controls.submit(registry, row, upload);
     } catch {
       setError(gt`Failed`);
     }
+    if (sent === null) return;
+    if (sent) {
+      if (composing) for (const file of attachments) remove(file.id);
+      if (mounted.current) close();
+    } else if (attachments.length) setError((before) => before ?? gt`Failed`);
   };
   const status = state.delivery?.[key]?.state;
   return (
