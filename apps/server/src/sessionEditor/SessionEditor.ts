@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Copies, locks and the atomic replace are Promise-based file work shared with the stream rewrite.
 import {
+  CommandId,
   SessionEditorError,
   TurnItemId,
   type SessionEditorApplyInput,
@@ -55,12 +56,7 @@ import {
   writerForDriver,
 } from "./ProviderFileEditor.ts";
 import { type ChangeRoute } from "./FallbackSession.ts";
-import {
-  inspectWrite,
-  planRecovery,
-  withRecoveredFiles,
-  type ResolveRoots,
-} from "./FileRecovery.ts";
+import { inspectWrite, planRecovery, makeFileRecovery, type ResolveRoots } from "./FileRecovery.ts";
 import { SessionEditorRecord, restorePlan } from "./TranscriptRecord.ts";
 import {
   bindTimeline,
@@ -168,6 +164,16 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const home = yield* HostProcess.HomeDirectory;
   const config = yield* ServerConfig.ServerConfig;
+  const withRecoveredFiles = yield* makeFileRecovery(config.stateDir, () =>
+    reporting.report({
+      kind: "session-editor",
+      level: "error",
+      message: "Session file recovery interrupted",
+      state: true,
+      tags: { action: "restore", reason: "failed" },
+      fingerprint: ["session-editor", "file-recovery"],
+    }),
+  );
   const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const copiesDir = (threadId: ThreadId) =>
     NodePath.join(config.stateDir, "session-history", digest(threadId));
@@ -631,10 +637,15 @@ const make = Effect.gen(function* () {
                 : applyToFile(values);
             })).copy;
       if (nativeId && !portable) markTranscriptEdited(nativeId);
+      const fileKey = changes.length ? digest(copy.id) : undefined;
+      const commandId = fileKey
+        ? CommandId.make(`server:session-editor-files:${fileKey}`)
+        : undefined;
       const record = transcriptRecord
         .record({
           threadId,
           plan,
+          ...(commandId ? { commandId } : {}),
           copies: [copy],
           ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
         })
@@ -645,11 +656,14 @@ const make = Effect.gen(function* () {
               : failure("failed", "The timeline could not be updated. The original is in History."),
           ),
         );
-      yield* withRecoveredFiles(
-        changes,
-        NodePath.join(copiesDir(threadId), digest(copy.id) + ".files"),
-        record,
-      );
+      yield* commandId
+        ? withRecoveredFiles(
+            changes,
+            NodePath.join(copiesDir(threadId), fileKey + ".files"),
+            commandId,
+            record,
+          )
+        : record;
       // Editing text preserves timeline order, so its revision needs no second projection read.
       if (portable && operations.length === 1 && operations[0]?._tag === "edit") {
         const item = plan.items[0];

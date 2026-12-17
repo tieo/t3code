@@ -1,4 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Builds transcript files in a temp directory and reads them back to compare bytes.
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import pendingFiles from "../persistence/Migrations/142_SessionEditorPendingFiles.ts";
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -123,6 +125,10 @@ const editorLayer = (
   return SessionEditor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        Layer.effectDiscard(pendingFiles.pipe(Effect.orDie)).pipe(
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          Layer.orDie,
+        ),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projection as never),
         Layer.succeed(EventSink.EventSinkV2, {
           latestSequence: () => Effect.succeed(timeline.sequence),

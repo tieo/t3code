@@ -1,11 +1,15 @@
-import { SessionEditorError, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { runMigrations } from "../persistence/Migrations.ts";
+import { CommandId, SessionEditorError, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { inspectWrite, planRecovery, withRecoveredFiles } from "./FileRecovery.ts";
+import { inspectWrite, planRecovery, makeFileRecovery } from "./FileRecovery.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeMemoryFiles, type MemoryContext } from "./MemoryFiles.ts";
 
@@ -187,17 +191,50 @@ it.effect("only reverses a selected, verified update and compensates a failed re
     expect((yield* Effect.flip(plan([]))).reason).toBe("conflict");
     const changes = yield* plan([item.id]);
     const backup = path.join(path.dirname(memoryDir), "save");
+    yield* runMigrations();
+    const restart = makeFileRecovery(path.dirname(memoryDir), () => {
+      throw new Error("Unexpected recovery failure");
+    });
+    const withRecoveredFiles = yield* restart;
     const record = Effect.gen(function* () {
       expect(yield* fs.readFileString(file).pipe(Effect.orDie)).toBe("before\n");
       return yield* new SessionEditorError({ reason: "failed", detail: "Record interrupted" });
     }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
-    expect((yield* Effect.flip(withRecoveredFiles(changes, backup, record))).detail).toBe(
-      "Record interrupted",
-    );
+    expect(
+      (yield* Effect.flip(withRecoveredFiles(changes, backup, CommandId.make("edit"), record)))
+        .detail,
+    ).toBe("Record interrupted");
     expect(yield* fs.readFileString(file)).toBe("alpha\n");
+    // Preserve the journal at the crash boundary after rename and before the event.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TRIGGER interrupt BEFORE DELETE ON session_editor_pending_files BEGIN SELECT RAISE(IGNORE); END`;
+    const again = (yield* inspect()).preview;
+    if (again._tag !== "ready") throw new Error("Missing reverse patch");
+    const fresh = yield* planRecovery(
+      roots,
+      [item],
+      [item.id],
+      [{ ...choices[0]!, proof: again.proof }],
+    );
+    yield* withRecoveredFiles(
+      fresh,
+      backup + ".restart",
+      CommandId.make("interrupted"),
+      Effect.void,
+    );
+    yield* sql`DROP TRIGGER interrupt`;
+    expect(yield* fs.readFileString(file)).toBe("before\n");
+    yield* restart;
+    expect(yield* fs.readFileString(file)).toBe("alpha\n");
+    expect(yield* sql`SELECT 1 FROM session_editor_pending_files`).toHaveLength(0);
     yield* fs.writeFileString(file, "elsewhere\nalpha\n");
     expect((yield* inspect()).preview).toEqual({ _tag: "unavailable", reason: "changed" });
     expect((yield* Effect.flip(plan([item.id]))).reason).toBe("conflict");
     expect(yield* fs.readFileString(file)).toBe("elsewhere\nalpha\n");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeServices.layer),
+    ),
+  ),
 );

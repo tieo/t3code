@@ -59,12 +59,12 @@ const throwIfAborted = (signal: AbortSignal | undefined) => {
  * it and renames it over the original, but only while the original is still at
  * `expectedRevision` and the caller has not stopped the write. Removes only its own temporary file.
  */
-export async function replaceFile(input: {
+export async function stageFile(input: {
   readonly path: string;
   readonly expectedRevision: string;
   readonly signal?: AbortSignal | undefined;
   readonly write: (temporary: string) => Promise<void>;
-}): Promise<void> {
+}) {
   const { path, signal } = input;
   const original = await NodeFSP.stat(path);
   const temporary = temporaryBeside(path);
@@ -78,15 +78,34 @@ export async function replaceFile(input: {
     } finally {
       await handle.close();
     }
-    const current = await NodeFSP.stat(path);
-    if (revisionOf(current) !== input.expectedRevision) {
-      throw new TranscriptEditRefusal("conflict", "The transcript changed while it was written.");
-    }
-    // No await between this check and the rename call: a stopped write never renames.
-    throwIfAborted(signal);
-    await NodeFSP.rename(temporary, path);
+    return {
+      temporary,
+      discard: () => NodeFSP.rm(temporary, { force: true }),
+      commit: async () => {
+        const current = await NodeFSP.stat(path);
+        if (revisionOf(current) !== input.expectedRevision) {
+          throw new TranscriptEditRefusal(
+            "conflict",
+            "The transcript changed while it was written.",
+          );
+        }
+        // No await between this check and the rename call: a stopped write never renames.
+        throwIfAborted(signal);
+        await NodeFSP.rename(temporary, path);
+      },
+    };
   } catch (error) {
     await NodeFSP.rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+export async function replaceFile(input: Parameters<typeof stageFile>[0]): Promise<void> {
+  const staged = await stageFile(input);
+  try {
+    await staged.commit();
+  } catch (error) {
+    await staged.discard();
     throw error;
   }
 }
