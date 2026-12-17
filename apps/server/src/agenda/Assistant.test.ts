@@ -238,7 +238,7 @@ it.effect("builds the prompts without a model call when asked to", () =>
 const packOn = (extra: { readonly backfillSince?: string } = {}) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const dir = yield* fileSystem.makeTempDirectory({ prefix: "agenda-pack-" });
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "agenda-pack-" });
     const packPath = `${dir}/pack.json`;
     yield* fileSystem.writeFileString(packPath, JSON.stringify(pack));
     return { agendaAssistant: { packPath, ...extra } };
