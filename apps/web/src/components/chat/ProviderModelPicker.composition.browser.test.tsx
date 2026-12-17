@@ -10,6 +10,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { AccessAppealLink } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -359,6 +360,40 @@ it("offers an appeal instead of a quota badge for disabled access", async () => 
   await expect.element(page.getByText(/access refused$/)).toBeInTheDocument();
   await expect.element(page.getByText(/^Limited/)).not.toBeInTheDocument();
   await expect.element(page.getByRole("option", { name: /Gemini 4 Neon/ })).not.toBeInTheDocument();
+});
+
+it("shows an appeal pending until the recheck it joined answers", async () => {
+  let answer = () => {};
+  let checks = 0;
+  const onRecheck = () =>
+    new Promise<void>((resolve) => {
+      checks += 1;
+      answer = resolve;
+    });
+  await using screen = await render(
+    <AccessAppealLink
+      recovery={{ label: "Submit Appeal", url: "https://antigravity.google.com/appeal" }}
+      onRecheck={onRecheck}
+    />,
+  );
+  const appealLink = screen.getByRole("link", { name: /Submit Appeal$/ });
+  // The appeal page opens in a new tab; the test stays on this one.
+  const keepTab = (event: MouseEvent) => event.preventDefault();
+  document.addEventListener("click", keepTab, { capture: true });
+  try {
+    await appealLink.click();
+  } finally {
+    document.removeEventListener("click", keepTab, { capture: true });
+  }
+  await expect.element(appealLink).toHaveAttribute("aria-disabled", "true");
+  await expect.element(appealLink).not.toHaveAttribute("href");
+  await expect.element(screen.getByRole("status", { name: "Loading" })).toBeVisible();
+  expect(checks).toBe(1);
+
+  await act(() => answer());
+  await expect.element(appealLink).toHaveAttribute("href", "https://antigravity.google.com/appeal");
+  await expect.element(appealLink).not.toHaveAttribute("aria-disabled");
+  await expect.element(screen.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
 });
 
 it("shows a seat whose usage was never read as not known yet and a full one with its reset", async () => {

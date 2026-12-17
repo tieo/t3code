@@ -492,6 +492,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("joins a refresh to the probe a running check started instead of probing again", () =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<AntigravityAccessProbeResult>();
+      const harness = yield* makeHarness({
+        probeAccess: Effect.succeed({ _tag: "Denied", message: DENIED }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* (yield* harness.provider.captureAccess)({ _tag: "Denied", message: DENIED });
+      yield* Ref.set(harness.accessProbe, Deferred.await(answer));
+
+      const first = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      const appeal = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(1);
+
+      yield* Deferred.succeed(answer, { _tag: "Unknown", reason: "timeout" });
+      yield* Fiber.join(first);
+      const answered = yield* Fiber.join(appeal);
+      expect(answered.accessRecovery?.unknownSince).toBeDefined();
+      expect(yield* Ref.get(harness.accessProbeCalls)).toBe(1);
+    }),
+  );
+
   it.effect("clears a denial when a turn is served and restores its time across restarts", () =>
     Effect.gen(function* () {
       const deniedAt = "2026-12-17T16:31:00.000Z";
