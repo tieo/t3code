@@ -171,6 +171,12 @@ describe("Agenda assistant shadow", () => {
         { kind: "answer", quote: "The sidebar fix is on main.", state: "open" },
         { kind: "decide", quote: "Should I also ship the mobile part?", state: "open" },
       ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT question_message_id AS id, question_start AS start, question_end AS "end",
+            question_quote AS quote
+          FROM agenda_assistant_shadow_entries WHERE kind='answer'`,
+        [{ id: "msg-user", start: 0, end: 22, quote: "please fix the sidebar" }],
+      );
       // A partial answer is kept, and the decision stays open for the rest.
       yield* apply({
         answers: [

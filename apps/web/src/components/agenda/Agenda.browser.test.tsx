@@ -74,6 +74,7 @@ const listOf = (rows: readonly AgendaRowV3[], extra = {}) =>
 
 const rowActions = (): RowActions => ({
   open: vi.fn(),
+  openAnswer: vi.fn(),
   openThread: vi.fn(),
   openBlocked: vi.fn(),
   openEta: vi.fn(),
@@ -176,6 +177,28 @@ it("files rows into Needs you, In the works, Blocked and Answers with their coun
   }
   await expect.element(screen.getByText("Which plan?")).toBeVisible();
   await expect.element(screen.getByText("Did it deploy?")).toBeVisible();
+});
+
+it("shows an answer row as the answer quoted over its question and opens the answer", async () => {
+  const answer = row({
+    kind: "answer",
+    id: "a",
+    text: "It shipped at noon.",
+    section: "answers",
+    answer: {
+      message: quote("t-9", "m-9"),
+      question: quote("t-1", "m-1"),
+      questionText: "Did it deploy?",
+    },
+  } as never);
+  const actions = rowActions();
+  await using screen = await render(<ListHarness list={listOf([answer])} actions={actions} />);
+  await expect.element(screen.getByText("Did it deploy?")).toBeVisible();
+  await screen.getByText("It shipped at noon.").click();
+  expect(actions.openAnswer).toHaveBeenCalledWith(
+    expect.objectContaining({ message: expect.objectContaining({ messageId: "m-9" }) }),
+  );
+  expect(actions.open).not.toHaveBeenCalled();
 });
 
 it("shows an empty-state element under the header when nothing is held", async () => {

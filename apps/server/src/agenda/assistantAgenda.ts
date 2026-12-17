@@ -324,11 +324,15 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     readonly end: number | null;
     readonly quote: string | null;
     readonly questionMessageId: string | null;
+    readonly questionStart: number | null;
+    readonly questionEnd: number | null;
+    readonly questionQuote: string | null;
     readonly createdAt: string;
   }>`
     SELECT e.entry_id AS id, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
       e.message_id AS "messageId", e.start_offset AS start, e.end_offset AS "end", e.quote,
-      e.question_message_id AS "questionMessageId", e.created_at AS "createdAt"
+      e.question_message_id AS "questionMessageId", e.question_start AS "questionStart",
+      e.question_end AS "questionEnd", e.question_quote AS "questionQuote", e.created_at AS "createdAt"
     FROM agenda_assistant_shadow_entries e
     JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
       AND t.deleted_at IS NULL AND t.archived_at IS NULL
@@ -338,7 +342,12 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
   for (const entry of answers) {
     const message = quoteOf(entry.threadId, entry.messageId, entry.start, entry.end);
     // A finding answers none of his questions: its row has no question.
-    const question = quoteOf(entry.threadId, entry.questionMessageId, 0, 0);
+    const question = quoteOf(
+      entry.threadId,
+      entry.questionMessageId,
+      entry.questionStart ?? 0,
+      entry.questionEnd ?? 0,
+    );
     rows.push({
       ...blank,
       id: entry.id,
@@ -354,7 +363,15 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       requestThreadId: null,
       messageId: entry.messageId === null ? null : MessageId.make(entry.messageId),
       waitingFor: null,
-      ...(message === null ? {} : { answer: { message, question } }),
+      ...(message === null
+        ? {}
+        : {
+            answer: {
+              message,
+              question,
+              questionText: question === null ? null : entry.questionQuote || null,
+            },
+          }),
     });
   }
 

@@ -108,7 +108,14 @@ function RowView(props: {
       <View layout={{ flexDirection: "row", alignItems: "flex-start" }}>
         <Pressable
           onPress={() => {
-            if (row.available) props.onOpen();
+            if (!row.available) return;
+            if (row.kind === "answer" && row.message) {
+              openThread({
+                environmentId: row.environmentId,
+                threadId: row.message.threadId,
+                title: row.title ?? "",
+              });
+            } else props.onOpen();
           }}
           onLongPress={() => props.onTip(row.subject)}
           layout={{
@@ -135,6 +142,14 @@ function RowView(props: {
             <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
               {row.subject}
             </Text>
+            {row.kind === "answer" && row.questionText && (
+              <View layout={{ flexDirection: "row", gap: 8 }}>
+                <View layout={{ width: 2 }} style={{ background: theme.separator }} />
+                <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                  {row.questionText}
+                </Text>
+              </View>
+            )}
             <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
               {[props.project, row.title, age].filter(Boolean).join(" · ")}
             </Text>

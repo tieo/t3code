@@ -502,14 +502,26 @@ describe("row views", () => {
     const answer = row({
       kind: "answer",
       text: "Where is the config?",
-      answer: { message: quote("t-2", "m-7"), question: quote("t-1", "m-3") },
+      answer: {
+        message: quote("t-2", "m-7"),
+        question: quote("t-1", "m-3"),
+        questionText: "where does it live?",
+      },
     });
-    const view = list([answer]).sections[3]!.rows[0]!;
+    const finding = row({
+      kind: "answer",
+      answer: { message: quote("t-2", "m-8"), question: null, questionText: "stale" },
+    });
+    const rows = list([answer, finding]).sections[3]!.rows;
+    const view = rows.find((r) => r.key === answer.key);
+    const lone = rows.find((r) => r.key === finding.key);
     expect(view).toMatchObject({
       kind: "answer",
       subject: "Where is the config?",
       message: { threadId: "t-2", messageId: "m-7" },
+      questionText: "where does it live?",
     });
+    expect(lone).toMatchObject({ question: null, questionText: null });
   });
 
   it("cuts a subject to the last question sentence of at most 140 characters", () => {

@@ -1,4 +1,5 @@
 import type {
+  AgendaAnswerView,
   AgendaBlockedOn,
   AgendaEta,
   AgendaRowViewV3,
@@ -173,6 +174,7 @@ export function ThreadChip({ chip, onOpen }: { chip: AgendaThreadChip; onOpen: (
 
 export type RowActions = {
   open: (key: string) => void;
+  openAnswer: (row: AgendaAnswerView) => void;
   openThread: (row: AgendaRowViewV3, threadId: string) => void;
   openBlocked: (row: AgendaRowViewV3, blocked: AgendaBlockedOn) => void;
   openEta: (row: AgendaRowViewV3, eta: AgendaEta) => void;
@@ -221,7 +223,7 @@ export function AgendaRow({
           data-agenda-open=""
           disabled={!row.available}
           className="flex min-h-12 min-w-0 flex-1 items-start gap-2.5 rounded py-2 text-left"
-          onClick={() => actions.open(row.key)}
+          onClick={() => (row.kind === "answer" ? actions.openAnswer(row) : actions.open(row.key))}
           onKeyDown={(event) => {
             if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
             event.preventDefault();
@@ -230,7 +232,21 @@ export function AgendaRow({
         >
           <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1">
-            <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</span>
+            {row.kind === "answer" ? (
+              <>
+                <q className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</q>
+                {row.questionText ? (
+                  <q
+                    data-agenda-question=""
+                    className="mt-0.5 line-clamp-1 border-l-2 border-border pl-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {row.questionText}
+                  </q>
+                ) : null}
+              </>
+            ) : (
+              <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</span>
+            )}
             {sub.length > 0 ? (
               <span className="block truncate text-xs text-muted-foreground">
                 {sub.join(" · ")}

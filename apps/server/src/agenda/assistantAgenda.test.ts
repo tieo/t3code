@@ -216,7 +216,29 @@ describe("Agenda from the assistant's store", () => {
           end: 30,
         },
         question: null,
+        questionText: null,
       });
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET question_start=0,question_end=13,
+          question_quote='is it merged?' WHERE entry_id='answer'`;
+      assert.deepStrictEqual(rows.find((row) => row.id === "answer")?.answer?.questionText, null);
+      assert.deepStrictEqual(
+        (yield* assistantAgendaRows(sql, now)).find((row) => row.id === "answer")?.answer,
+        {
+          message: {
+            threadId: ThreadId.make("thread-a"),
+            messageId: MessageId.make("m-answer"),
+            start: 0,
+            end: 10,
+          },
+          question: {
+            threadId: ThreadId.make("thread-a"),
+            messageId: MessageId.make("m-question"),
+            start: 0,
+            end: 13,
+          },
+          questionText: "is it merged?",
+        },
+      );
       assert.deepStrictEqual(yield* answers(), ["finding", "answer"]);
 
       const dismiss = (id: string, dismissed: boolean) =>

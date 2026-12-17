@@ -358,10 +358,15 @@ export const AgendaItem = Schema.Struct({
   decisionMocks: Schema.optional(DecisionMocksByOption),
   /**
    * On kind "answer": the message that answers and the question it answers; `question` is null on
-   * a finding that answers none of his questions.
+   * a finding that answers none of his questions. The row's `text` is the answer's quoted words and
+   * `questionText` the question's, null where the question's words were not kept.
    */
   answer: Schema.optional(
-    Schema.Struct({ message: AgendaQuote, question: Schema.NullOr(AgendaQuote) }),
+    Schema.Struct({
+      message: AgendaQuote,
+      question: Schema.NullOr(AgendaQuote),
+      questionText: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   ),
 });
 export type AgendaItem = typeof AgendaItem.Type;

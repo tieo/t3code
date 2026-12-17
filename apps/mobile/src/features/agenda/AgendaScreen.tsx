@@ -214,7 +214,13 @@ export function AgendaScreen() {
         age={(at) => age((now - Date.parse(at)) / 60000)}
         onLoadMore={loadMore}
         dismiss={answerDismiss}
-        onOpenRow={open}
+        onOpenRow={(key) => {
+          const row = rows.get(key);
+          const message = row?.kind === "answer" ? row.answer?.message : null;
+          if (row && message) {
+            openThread(EnvironmentId.make(row.environmentId), message.threadId, message.messageId);
+          } else open(key);
+        }}
         onOpenThread={(key, threadId) => {
           const environmentId = environmentOf(key);
           if (environmentId) openThread(EnvironmentId.make(environmentId), threadId);

@@ -168,6 +168,12 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       if (!entryColumns.has("answer_thread_id")) {
         yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_thread_id TEXT`;
       }
+      // The words of the question an answer entry answers, shown beside the answer's own quote.
+      if (!entryColumns.has("question_quote")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_start INTEGER`;
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_end INTEGER`;
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_quote TEXT`;
+      }
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_message ON agenda_assistant_shadow_entries(message_id)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_close_misses (
     item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,

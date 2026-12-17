@@ -301,6 +301,8 @@ export type AgendaAnswerView = Common & {
   readonly subject: string;
   readonly message: NonNullable<AgendaItem["answer"]>["message"] | null;
   readonly question: NonNullable<AgendaItem["answer"]>["question"] | null;
+  /** The question's quoted words, shown under the answer; null on a finding or where none were kept. */
+  readonly questionText: string | null;
 };
 export type AgendaRowViewV3 =
   | AgendaRequestView
@@ -440,6 +442,7 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
         subject: row.text.trim(),
         message: row.answer?.message ?? null,
         question: row.answer?.question ?? null,
+        questionText: row.answer?.question ? (row.answer.questionText ?? null) : null,
       };
     default: {
       const stalledSince = row.stalledSince ?? null;

@@ -199,9 +199,11 @@ export const applyShadow = Effect.fnUntraced(function* (
   if (result.outcome !== null) {
     const outcome = result.outcome;
     yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
-        quote,question_message_id,decision_state,created_at)
+        quote,question_message_id,question_start,question_end,question_quote,decision_state,created_at)
       VALUES(${shadowId(outcome.messageId, outcome.start)},'answer',${threadId},${outcome.messageId},${outcome.start},
-        ${outcome.end},${cut(outcome.messageId, outcome.start, outcome.end)},${outcome.question.messageId},'open',${at})
+        ${outcome.end},${cut(outcome.messageId, outcome.start, outcome.end)},${outcome.question.messageId},
+        ${outcome.question.start},${outcome.question.end},
+        ${cut(outcome.question.messageId, outcome.question.start, outcome.question.end)},'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
   // A finding is held like an answer, with no question it answers.

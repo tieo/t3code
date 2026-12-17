@@ -383,6 +383,21 @@ export function AgendaRowView(
             <Text numberOfLines={2} style={{ color: colors.ink }}>
               {row.subject}
             </Text>
+            {row.kind === "answer" && row.questionText ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: colors.muted,
+                  fontSize: 12,
+                  borderLeftWidth: 2,
+                  borderLeftColor: colors.line,
+                  paddingLeft: 8,
+                  marginTop: 2,
+                }}
+              >
+                {row.questionText}
+              </Text>
+            ) : null}
             <View className="flex-row items-center gap-2">
               {props.project ? (
                 <Text numberOfLines={1} style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}>

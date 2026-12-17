@@ -207,6 +207,8 @@ function AgendaPanel({ current }: AgendaProps) {
   };
   const rowActions: RowActions = {
     open: (key) => openAgendaItem(key),
+    openAnswer: (row) =>
+      row.message ? goQuote(row.environmentId, row.message, row.subject) : openAgendaItem(row.key),
     openThread: (row, threadId) => go(scopeThreadRef(row.environmentId, ThreadId.make(threadId))),
     openBlocked: goBlocked,
     openEta: (row, eta) => eta.quote && goQuote(row.environmentId, eta.quote, null),
