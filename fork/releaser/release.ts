@@ -296,7 +296,9 @@ async function runSuites(
   for (const { name, path } of suites) {
     const start = Date.now();
     const file = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}.log`);
-    const [command, args, dir] = SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", ["run", "test"], path];
+    // The full web suite launches Chromium in parallel, which dominates validation memory.
+    const testArgs = name === "@t3tools/web" ? ["run", "test", "--maxWorkers=4"] : ["run", "test"];
+    const [command, args, dir] = SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path];
     const code = await runLogged(command, args, { cwd: dir, env, log: file });
     log(`  ${name}: ${code === 0 ? "passed" : `failed (${code})`} in ${elapsed(start)}`);
     if (code === 0) continue;
