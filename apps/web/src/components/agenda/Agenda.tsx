@@ -5,7 +5,7 @@ import {
   agendaHosts,
   agendaCandidateScopes,
 } from "@t3tools/client-runtime/state/agenda";
-import { answerComposeMessage } from "@t3tools/client-runtime/state/agendaAnswerFlow";
+import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import {
   agendaInitialScope,
   agendaListV3,
@@ -13,7 +13,7 @@ import {
   type AgendaBlockedOn,
   type AgendaRowV3,
   type AgendaRowViewV3,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import {
   AuthOrchestrationReadScope,
   type DecisionMock,

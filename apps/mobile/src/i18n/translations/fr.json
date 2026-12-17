@@ -14690,5 +14690,17 @@
   "24d9eed339b3d2ff": "Aucun environnement avec qui parler",
   "7098214a8c91070e": "L'assistant n'a pas pris le message",
   "63ea24ce5d2720d6": "Appel interrompu",
-  "2809aeaf6482b9b8": "Ta réponse"
+  "2809aeaf6482b9b8": "Ta réponse",
+  "032c83196a49923b": "La réponse n’a pas pu être écrite",
+  "54137343d1b1da95": "Ce fil est encore en cours de chargement.",
+  "8c41c0da4f17757f": "Le message n’est pas arrivé dans le fil",
+  "53e49090fa86d27c": "Réponse de l’agenda",
+  "b00026ab109d7117": "Recommandée, certitude inconnue",
+  "8af7774f81b1b3f0": "Ouvrir la réponse",
+  "8014fb6245468973": "Pas de maquette",
+  "8e87a705b94895b2": "En cours",
+  "26ea1bc60a71e117": "Attend ta réponse",
+  "2e72a16278d8b469": "État inconnu",
+  "05b287895a866d8d": ["ouvrir ", ["name"]],
+  "7ece8e9f3767d5a2": [["count"], " messages pas encore lus"]
 }

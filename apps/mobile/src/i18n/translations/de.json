@@ -14685,5 +14685,17 @@
   "24d9eed339b3d2ff": "Kein Host zum Sprechen",
   "7098214a8c91070e": "Der Assistent hat die Nachricht nicht angenommen",
   "63ea24ce5d2720d6": "Verbindung abgebrochen",
-  "2809aeaf6482b9b8": "Deine Antwort"
+  "2809aeaf6482b9b8": "Deine Antwort",
+  "032c83196a49923b": "Die Antwort konnte nicht geschrieben werden",
+  "54137343d1b1da95": "Dieser Thread lädt noch.",
+  "8c41c0da4f17757f": "Die Nachricht ist nicht im Thread angekommen",
+  "53e49090fa86d27c": "Agenda-Antwort",
+  "b00026ab109d7117": "Empfohlen, Sicherheit unbekannt",
+  "8af7774f81b1b3f0": "Antwort öffnen",
+  "8014fb6245468973": "Kein Mock",
+  "8e87a705b94895b2": "Läuft",
+  "26ea1bc60a71e117": "Wartet auf dich",
+  "2e72a16278d8b469": "Status unbekannt",
+  "05b287895a866d8d": [["name"], " öffnen"],
+  "7ece8e9f3767d5a2": [["count"], " Nachrichten noch nicht gelesen"]
 }

@@ -2,7 +2,7 @@ import {
   agendaScopeLabelsV3,
   type AgendaScopeV3,
   type agendaScopeSegments,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import type { CallDriver } from "@t3tools/client-runtime/conversation/callDriver";
 import type { CallPhase, CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { useGT, useMessages } from "gt-react";

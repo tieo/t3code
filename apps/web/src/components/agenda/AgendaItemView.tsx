@@ -3,11 +3,11 @@ import type {
   AgendaDecideView,
   AgendaRowV3,
   AgendaRowViewV3,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import type {
   AnswerFlowEvent,
   AnswerFlowState,
-} from "@t3tools/client-runtime/state/agendaAnswerFlow";
+} from "@t3tools/client-runtime/state/agenda-answer-flow";
 import type { AgendaQuote, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {

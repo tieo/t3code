@@ -14651,5 +14651,17 @@
   "24d9eed339b3d2ff": "No hay entorno con el que hablar",
   "7098214a8c91070e": "El asistente no recibió el mensaje",
   "63ea24ce5d2720d6": "Llamada interrumpida",
-  "2809aeaf6482b9b8": "Tu respuesta"
+  "2809aeaf6482b9b8": "Tu respuesta",
+  "032c83196a49923b": "No se pudo escribir la respuesta",
+  "54137343d1b1da95": "Este hilo aún se está cargando.",
+  "8c41c0da4f17757f": "El mensaje no llegó al hilo",
+  "53e49090fa86d27c": "Respuesta de la agenda",
+  "b00026ab109d7117": "Recomendada, certeza desconocida",
+  "8af7774f81b1b3f0": "Abrir respuesta",
+  "8014fb6245468973": "Sin maqueta",
+  "8e87a705b94895b2": "En curso",
+  "26ea1bc60a71e117": "Esperándote",
+  "2e72a16278d8b469": "Estado desconocido",
+  "05b287895a866d8d": ["abrir ", ["name"]],
+  "7ece8e9f3767d5a2": [["count"], " mensajes sin leer"]
 }

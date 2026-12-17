@@ -32,7 +32,7 @@ import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.
 import type { DetailRoutes } from "../../routes.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { AgendaScreen } from "./AgendaScreen.tsx";
+import { AgendaScreen } from "../agenda/AgendaScreen.tsx";
 import { zenReading } from "./zenReading.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Icon } from "../../ui/Icon.tsx";

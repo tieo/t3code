@@ -5,7 +5,7 @@ import {
   agendaScopeSegments,
   type AgendaRowV3,
   type AgendaRowViewV3,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -14,7 +14,7 @@ import { AgendaListView } from "./AgendaList";
 import { ScopeSegments } from "./AgendaChrome";
 import { AgendaDock, SentBar } from "./AgendaDock";
 import type { RowActions } from "./AgendaRows";
-import { answerFlowStart } from "@t3tools/client-runtime/state/agendaAnswerFlow";
+import { answerFlowStart } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import { dispatchAnswer, resetAnswers, useAnswers } from "./agendaAnswers";
 
 const env = EnvironmentId.make("env-1");

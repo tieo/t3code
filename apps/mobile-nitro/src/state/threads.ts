@@ -311,6 +311,8 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
 export function sendMessage(
   input: ThreadRef & {
     readonly text: string;
+    /** The id the caller follows the message by, when it has to find the run it starts. */
+    readonly messageId?: MessageId;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     /** Records the text's context chips name, such as review comments. */
@@ -379,7 +381,7 @@ export function sendMessage(
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: input.messageId ?? MessageId.make(randomUUID()),
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,

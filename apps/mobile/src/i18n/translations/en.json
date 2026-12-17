@@ -14408,5 +14408,17 @@
   "24d9eed339b3d2ff": "No environment to talk to",
   "7098214a8c91070e": "The assistant did not take the message",
   "63ea24ce5d2720d6": "Call dropped",
-  "2809aeaf6482b9b8": "Your answer"
+  "2809aeaf6482b9b8": "Your answer",
+  "032c83196a49923b": "The answer could not be written",
+  "54137343d1b1da95": "This thread is still loading.",
+  "8c41c0da4f17757f": "The message did not reach the thread",
+  "53e49090fa86d27c": "Agenda answer",
+  "b00026ab109d7117": "Recommended, certainty unknown",
+  "8af7774f81b1b3f0": "Open answer",
+  "8014fb6245468973": "No mock",
+  "8e87a705b94895b2": "Running",
+  "26ea1bc60a71e117": "Waiting on you",
+  "2e72a16278d8b469": "State unknown",
+  "05b287895a866d8d": ["open ", ["name"]],
+  "7ece8e9f3767d5a2": [["count"], " messages not read yet"]
 }

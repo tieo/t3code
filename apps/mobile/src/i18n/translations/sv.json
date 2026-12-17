@@ -14498,5 +14498,17 @@
   "24d9eed339b3d2ff": "Ingen miljö att prata med",
   "7098214a8c91070e": "Assistenten tog inte emot meddelandet",
   "63ea24ce5d2720d6": "Samtalet bröts",
-  "2809aeaf6482b9b8": "Ditt svar"
+  "2809aeaf6482b9b8": "Ditt svar",
+  "032c83196a49923b": "Svaret kunde inte skrivas",
+  "54137343d1b1da95": "Den här tråden laddas fortfarande.",
+  "8c41c0da4f17757f": "Meddelandet nådde inte tråden",
+  "53e49090fa86d27c": "Svar från agendan",
+  "b00026ab109d7117": "Rekommenderas, säkerheten okänd",
+  "8af7774f81b1b3f0": "Öppna svaret",
+  "8014fb6245468973": "Ingen mock",
+  "8e87a705b94895b2": "Pågår",
+  "26ea1bc60a71e117": "Väntar på dig",
+  "2e72a16278d8b469": "Okänt läge",
+  "05b287895a866d8d": ["öppna ", ["name"]],
+  "7ece8e9f3767d5a2": [["count"], " meddelanden är inte lästa än"]
 }

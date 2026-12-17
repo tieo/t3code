@@ -58,7 +58,7 @@ function readOverflowMessage(data: string): Overflow | null {
     : null;
 }
 
-function htmlRenderResource(attachmentId: string, title: string) {
+export function htmlRenderResource(attachmentId: string, title: string) {
   return {
     _tag: "attachment",
     attachmentId,

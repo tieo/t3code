@@ -1,4 +1,4 @@
-import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agendaV3";
+import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   htmlRenderFileName,

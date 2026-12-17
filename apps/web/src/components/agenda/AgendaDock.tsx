@@ -2,8 +2,8 @@ import {
   answerUndoRemainingMs,
   type AnswerFlowEvent,
   type AnswerFlowState,
-} from "@t3tools/client-runtime/state/agendaAnswerFlow";
-import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-answer-flow";
+import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT } from "gt-react";
 import {
   CheckIcon,

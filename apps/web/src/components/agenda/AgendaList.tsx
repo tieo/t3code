@@ -2,7 +2,7 @@ import {
   agendaSectionLabelsV3,
   type agendaListV3,
   type AgendaSectionIdV3,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { HandIcon, InboxIcon, SplitIcon } from "lucide-react";

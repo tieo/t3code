@@ -1,4 +1,4 @@
-import type { AgendaScopeV3, AgendaSectionIdV3 } from "@t3tools/client-runtime/state/agendaV3";
+import type { AgendaScopeV3, AgendaSectionIdV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { create } from "zustand";
 
 type AgendaState = {

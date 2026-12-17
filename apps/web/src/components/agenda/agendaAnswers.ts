@@ -5,7 +5,7 @@ import {
   type AnswerFlowEffect,
   type AnswerFlowEvent,
   type AnswerFlowState,
-} from "@t3tools/client-runtime/state/agendaAnswerFlow";
+} from "@t3tools/client-runtime/state/agenda-answer-flow";
 import { create } from "zustand";
 
 export type AnswerPost = (

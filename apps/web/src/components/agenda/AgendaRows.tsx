@@ -3,7 +3,7 @@ import type {
   AgendaEta,
   AgendaRowViewV3,
   AgendaThreadChip,
-} from "@t3tools/client-runtime/state/agendaV3";
+} from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT, useLocale } from "gt-react";
 import {
   ClockAlertIcon,
