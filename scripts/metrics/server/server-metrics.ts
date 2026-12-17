@@ -9,6 +9,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -801,9 +802,20 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
       : yield* seedBaseDir(options.seed, baseDir, directory, environment.checkout);
   const roots = seeded?.roots ?? [];
   const largest = seeded?.largest;
+  // The server puts the login shell's PATH ahead of its own, which can find a different
+  // `claude` (a wrapper that needs a signed-in home); pin the one this run measures.
+  const claudeBinary = yield* resolveCommandPath("claude");
+  if (claudeBinary === null) {
+    return yield* new MetricsError({ message: "The real `claude` CLI must be on PATH." });
+  }
   yield* fs.writeFileString(
     path.join(baseDir, "userdata/settings.json"),
-    encodeJson({ textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL } }),
+    encodeJson({
+      textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL },
+      providerInstances: {
+        claudeAgent: { driver: "claudeAgent", config: { binaryPath: claudeBinary } },
+      },
+    }),
   );
   const dropped = new Set([
     "ANTHROPIC_AUTH_TOKEN",
