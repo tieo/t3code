@@ -179,6 +179,37 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
   ].join("\n");
 };
 
+const FAILED_TEST_LINE = /^\s*FAIL\s+(.+?)\s*$/;
+const FAILED_TEST_MARK = /^\s*[×✕✗]\s+(.+?)\s*$/;
+
+// What a summary keeps of a failing step: the failing tests Vitest names (its
+// "FAIL <project> <file> > <test>" lines, else its "×" marks) and the first
+// diagnostic with the lines after it, so the end of a log names the failure.
+export const failureDigest = (output: string, maxNames = 20, errorLines = 8) => {
+  const lines = output.replace(ANSI_ESCAPE, "").split(/\r?\n/);
+  const pick = (pattern: RegExp) => [
+    ...new Set(lines.flatMap((line) => pattern.exec(line)?.[1] ?? [])),
+  ];
+  const failLines = pick(FAILED_TEST_LINE);
+  const named = failLines.length > 0 ? failLines : pick(FAILED_TEST_MARK);
+  let first = lines.findIndex(
+    (line) => PRIMARY_DIAGNOSTIC_LINE.test(line) && !FAILED_TEST_LINE.test(line),
+  );
+  if (first < 0) first = lines.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  const error =
+    first < 0
+      ? []
+      : lines
+          .slice(first, first + errorLines)
+          .filter((line) => line.trim() !== "")
+          .map((line) => line.trimEnd());
+  return {
+    tests: named.slice(0, maxNames),
+    more: Math.max(0, named.length - maxNames),
+    error,
+  };
+};
+
 export interface Step<R> {
   readonly name: string;
   readonly run: Effect.Effect<
@@ -237,7 +268,8 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             yield* Console.log(options.compact ? compactStepOutput(output) : output);
           }
         }
-        return { name: step.name, outcome, time };
+        const output = outcome === "FAIL" ? Option.getOrUndefined(result)?.output : undefined;
+        return { name: step.name, outcome, time, output };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
       const limited = Effect.acquireUseRelease(
@@ -758,6 +790,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly name: string;
     readonly outcome: Outcome;
     readonly time: string;
+    readonly output?: string | undefined;
   }> = [];
   if (input.format) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
@@ -1051,8 +1084,28 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ];
 
   const summary = ["check:changed summary"];
+  const logDir = inRoot("node_modules/.cache/check-changed/logs");
   for (const result of results) {
     summary.push(`  ${result.outcome}  ${result.name}  ${result.time}`);
+    if (!result.output) continue;
+    const digest = failureDigest(result.output);
+    for (const test of digest.tests) summary.push(`      failed: ${test}`);
+    if (digest.more > 0) summary.push(`      and ${digest.more} more failing tests`);
+    for (const line of digest.error) summary.push(`      | ${line}`);
+    const log = path.join(
+      logDir,
+      `${result.name.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-|-$/g, "")}.log`,
+    );
+    const written = yield* fs.makeDirectory(logDir, { recursive: true }).pipe(
+      Effect.andThen(fs.writeFileString(log, result.output)),
+      Effect.as(true),
+      Effect.catch((error) =>
+        Console.warn(`  could not keep the ${result.name} log: ${error.message}`).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (written) summary.push(`      full log: ${log}`);
   }
   const runPeak = memory.runPeak();
   if (runPeak !== undefined) {

@@ -355,8 +355,14 @@ it("checks the standalone fork launcher and propagates a failing selection test"
   using project = launcherFixture();
   project.write("fork/README.md", "Release changes");
   project.write("fork/releaser/release.ts", "export const version = 2;");
-  const result = project.run("test");
+  const result = project.run("test", ["--compact"], { NOISY_STEP: "test" });
   const calls = project.calls().map(({ args }) => args);
+  // The summary at the end names the failing test, its first error lines, and the full log.
+  const summary = result.stdout.slice(result.stdout.indexOf("check:changed summary"));
+  expect(summary).toContain("      failed: packages/example/foo.test.ts");
+  expect(summary).toContain("      | AssertionError: expected 1 to be 2");
+  const log = /full log: (.+)$/m.exec(summary)?.[1];
+  expect(log && NodeFS.readFileSync(log, "utf8")).toContain("✓ ok line 1\n");
   expect(calls.some((args) => args.includes("i18n:check"))).toBe(false);
   expect(calls.find((args) => args[0] === "exec")).toContain("fork/releaser/release.ts");
   expect(calls.find((args) => args[0] === "test")).toContain("fork/releaser/selection.test.mjs");
