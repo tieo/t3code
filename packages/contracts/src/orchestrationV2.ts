@@ -2041,6 +2041,7 @@ export type OrchestrationV2FullPick = typeof OrchestrationV2FullPick.Type;
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 const OrchestrationV2TurnItemBaseFields = {
+  editedAt: Schema.optional(IsoDateTime),
   /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
   deferredWork: Schema.optionalKey(
     Schema.Struct({
@@ -2220,7 +2221,6 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
       messageId: MessageId,
-      editedAt: Schema.optional(IsoDateTime),
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
       linkedSender: Schema.optional(OrchestrationV2LinkedSender),
@@ -2240,7 +2240,6 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("assistant_message"),
-      editedAt: Schema.optional(IsoDateTime),
       phase: Schema.optional(AssistantMessagePhase),
       /** The provider sent this mid-turn, apart from the turn's answer. */
       delivery: Schema.optional(Schema.Literal("async")),
@@ -2367,7 +2366,6 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("compaction"),
-      editedAt: Schema.optional(IsoDateTime),
       driver: Schema.NullOr(ProviderDriverKind),
       summary: Schema.optional(Schema.String),
       beforeTokenCount: Schema.optional(NonNegativeInt),
@@ -2450,6 +2448,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("dynamic_tool"),
+      /** A local transcript edit preserves the original delivery receipt. */
+      editedMessage: Schema.optional(Schema.String),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       input: Schema.Unknown,

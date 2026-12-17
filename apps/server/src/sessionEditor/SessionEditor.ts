@@ -55,6 +55,12 @@ import {
   writerForDriver,
 } from "./ProviderFileEditor.ts";
 import { type ChangeRoute } from "./FallbackSession.ts";
+import {
+  inspectWrite,
+  planRecovery,
+  withRecoveredFiles,
+  type ResolveRoots,
+} from "./FileRecovery.ts";
 import { SessionEditorRecord, restorePlan } from "./TranscriptRecord.ts";
 import {
   bindTimeline,
@@ -109,9 +115,11 @@ export class SessionEditor extends Context.Service<
     ) => Effect.Effect<SessionEditorReadResult, SessionEditorError>;
     readonly readEntry: (
       input: SessionEditorReadEntryInput,
+      resolveRoots?: ResolveRoots,
     ) => Effect.Effect<SessionEditorReadEntryResult, SessionEditorError>;
     readonly apply: (
       input: SessionEditorApplyInput,
+      resolveRoots?: ResolveRoots,
     ) => Effect.Effect<SessionEditorApplyResult, SessionEditorError>;
     readonly putBack: (
       input: SessionEditorPutBackInput,
@@ -429,6 +437,7 @@ const make = Effect.gen(function* () {
   });
   const readEntry = Effect.fn("SessionEditor.readEntry")(function* (
     input: SessionEditorReadEntryInput,
+    resolveRoots?: ResolveRoots,
   ) {
     const location = yield* locate(input.threadId, false);
     const { path, writer, state } = location;
@@ -445,6 +454,14 @@ const make = Effect.gen(function* () {
             .getTurnItem({ threadId: input.threadId, itemId: TurnItemId.make(id) })
             .pipe(Effect.mapError(readFailure))
         : null;
+    if (input.reviewFile !== undefined) {
+      if (!item || !resolveRoots)
+        return yield* failure("unknown-entry", "This file change is unavailable.");
+      const roots = yield* resolveRoots(input.threadId).pipe(Effect.mapError(readFailure));
+      const index = input.reviewFile;
+      const { preview } = yield* Effect.promise(() => inspectWrite(roots, item, index));
+      return { text: "", file: preview };
+    }
     if (item) {
       const { runs, messages } = yield* projection
         .getThreadRecords(input.threadId, ["runs", "messages"], {
@@ -523,7 +540,7 @@ const make = Effect.gen(function* () {
     return copy;
   };
   const apply = Effect.fn("SessionEditor.apply")(
-    function* (input: SessionEditorApplyInput) {
+    function* (input: SessionEditorApplyInput, resolveRoots?: ResolveRoots) {
       const { threadId } = input;
       const location = yield* locate(threadId);
       const { path, nativeId, writer } = location;
@@ -574,6 +591,22 @@ const make = Effect.gen(function* () {
             `The edited messages need ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
           );
       }
+      const choices = input.restoreFiles;
+      if (choices?.length && (!portable || !resolveRoots))
+        return yield* failure("not-editable", "File recovery requires an immediate timeline edit.");
+      const changes =
+        choices?.length && resolveRoots
+          ? yield* planRecovery(
+              yield* resolveRoots(threadId).pipe(
+                Effect.mapError(() =>
+                  failure("failed", "The file locations could not be verified."),
+                ),
+              ),
+              location.state.turnItems,
+              plan.deletedTurnItemIds,
+              choices,
+            )
+          : [];
       yield* prepareWrite(location, threadId);
       const nowMs = yield* Clock.currentTimeMillis;
       const makeCopy = () => copyCurrent(location, threadId, portable);
@@ -598,17 +631,25 @@ const make = Effect.gen(function* () {
                 : applyToFile(values);
             })).copy;
       if (nativeId && !portable) markTranscriptEdited(nativeId);
-      const recorded = yield* transcriptRecord.record({
-        threadId,
-        plan,
-        copies: [copy],
-        ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
-      });
-      if (!recorded)
-        return yield* failure(
-          "failed",
-          "The timeline could not be updated. The original is in History.",
+      const record = transcriptRecord
+        .record({
+          threadId,
+          plan,
+          copies: [copy],
+          ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
+        })
+        .pipe(
+          Effect.flatMap((recorded) =>
+            recorded
+              ? Effect.void
+              : failure("failed", "The timeline could not be updated. The original is in History."),
+          ),
         );
+      yield* withRecoveredFiles(
+        changes,
+        NodePath.join(copiesDir(threadId), digest(copy.id) + ".files"),
+        record,
+      );
       // Editing text preserves timeline order, so its revision needs no second projection read.
       if (portable && operations.length === 1 && operations[0]?._tag === "edit") {
         const item = plan.items[0];

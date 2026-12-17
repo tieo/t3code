@@ -18,17 +18,23 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
-const locks = new Map<string, Semaphore.Semaphore>();
+const locks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
 
 /** One writer at a time per path, across every memory service instance. */
-const withEffectPathLock = <A, E, R>(key: string, body: Effect.Effect<A, E, R>) => {
-  let lock = locks.get(key);
-  if (lock === undefined) {
-    lock = Semaphore.makeUnsafe(1);
-    locks.set(key, lock);
-  }
-  return lock.withPermits(1)(body);
-};
+export const withEffectPathLock = <A, E, R>(key: string, body: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const lock = locks.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
+      lock.users++;
+      locks.set(key, lock);
+      return lock;
+    }),
+    (lock) => lock.semaphore.withPermit(body),
+    (lock) =>
+      Effect.sync(() => {
+        if (--lock.users === 0) locks.delete(key);
+      }),
+  );
 
 const MEMORY_INDEX_NAME = "MEMORY.md";
 const MEMORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.md$/;
@@ -46,6 +52,21 @@ export interface MemoryContext {
   readonly copiesDir: string;
   /** Absolute paths this thread's agent changed. */
   readonly writtenPaths: ReadonlySet<string>;
+}
+
+export function memoryFileId(
+  ctx: MemoryContext | null,
+  path: Pick<Path.Path, "basename" | "dirname">,
+  file: string,
+) {
+  if (!ctx) return null;
+  const name = path.basename(file);
+  if (MEMORY_NAME.test(name)) {
+    const dir = path.dirname(file);
+    if (dir === ctx.memoryDir) return "project/" + name;
+    if (dir === ctx.globalDir) return "global/" + name;
+  }
+  return ctx.rules.find((rule) => rule.path === file)?.id ?? null;
 }
 
 interface Resolved {

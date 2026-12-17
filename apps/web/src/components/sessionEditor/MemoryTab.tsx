@@ -2,10 +2,20 @@ import type {
   EnvironmentId,
   MemoryFileEntry,
   MemoryFileText,
-  MemoryGroup,
+  MemoryListResult,
   ThreadId,
 } from "@t3tools/contracts";
-import { ArrowLeft, FilePlus, FileText, PenLine, ScrollText, Trash2, Undo2 } from "lucide-react";
+import {
+  ArrowLeft,
+  BookOpen,
+  FileClock,
+  FilePlus,
+  FileText,
+  PenLine,
+  ScrollText,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -23,11 +33,7 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
-type Listing =
-  | { readonly _tag: "loading" }
-  | { readonly _tag: "unknown" }
-  | { readonly _tag: "failed" }
-  | { readonly _tag: "known"; readonly groups: ReadonlyArray<MemoryGroup> };
+type Listing = { readonly _tag: "loading" } | { readonly _tag: "failed" } | MemoryListResult;
 
 type Open =
   | { readonly mode: "edit"; readonly file: MemoryFileText; readonly draft: string }
@@ -61,6 +67,7 @@ const formatTime = (iso: string | null) =>
 export function MemoryTab(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly active: boolean;
 }) {
   const { environmentId, threadId } = props;
   const gt = useGT();
@@ -69,6 +76,7 @@ export function MemoryTab(props: {
   const save = useAtomCommand(memorySave, { reportFailure: false });
   const remove = useAtomCommand(memoryDelete, { reportFailure: false });
   const restore = useAtomCommand(memoryRestore, { reportFailure: false });
+  const [activity, setActivity] = useState(false);
   const [listing, setListing] = useState<Listing>({ _tag: "loading" });
   const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
   const [open, setOpen] = useState<Open | null>(() => memoryDrafts.get(key) ?? null);
@@ -106,12 +114,27 @@ export function MemoryTab(props: {
     else setListing({ _tag: "failed" });
   };
 
+  const more = async () => {
+    if (busy || (listing._tag !== "known" && listing._tag !== "unknown") || !listing.before) return;
+    const mine = ++listRequest.current;
+    setError(null);
+    setBusy(true);
+    const result = await list({ environmentId, input: { threadId, before: listing.before } });
+    setBusy(false);
+    if (mine !== listRequest.current) return;
+    if (result._tag !== "Success") return fail(result);
+    setListing({
+      ...listing,
+      writes: [...(listing.writes ?? []), ...(result.value.writes ?? [])],
+      before: result.value.before,
+    });
+  };
   const syncList = useEffectEvent(reload);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the server answer for this thread
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the load that fills the list
-    void syncList();
-  }, []);
+    if (props.active) void syncList();
+  }, [props.active]);
 
   const openFile = async (entry: MemoryFileEntry) => {
     if (busy) return;
@@ -210,7 +233,7 @@ export function MemoryTab(props: {
       </div>
     );
   }
-  if (!open && listing._tag === "unknown") {
+  if (!open && listing._tag === "unknown" && !listing.writes?.length) {
     return <div className="p-4 text-sm text-muted-foreground">{gt`No memory files known`}</div>;
   }
   if (!open && listing._tag === "failed") {
@@ -354,7 +377,12 @@ export function MemoryTab(props: {
     );
   }
 
-  if (listing._tag !== "known") return null;
+  if (listing._tag !== "known" && listing._tag !== "unknown") return null;
+  const groups = listing._tag === "known" ? listing.groups : [];
+  const files = new Map(
+    groups.flatMap((group) => group.files.map((file) => [file.id, file] as const)),
+  );
+  const showActivity = (activity || listing._tag === "unknown") && !!listing.writes?.length;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {problem}
@@ -362,63 +390,149 @@ export function MemoryTab(props: {
       {undo !== null && writable ? (
         <UndoBar label={undo.label} onUndo={() => void doUndo()} />
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="memory-list">
-        {listing.groups
-          .filter((group) => group.folder !== null || group.files.length > 0)
-          .map((group) => (
-            <section key={group.scope}>
-              <h3 className="sticky top-0 flex items-center gap-1.5 border-b bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground">
-                {group.scope === "rules" ? (
-                  <ScrollText className="size-3.5" />
-                ) : (
-                  <FileText className="size-3.5" />
-                )}
-                {group.scope === "project"
-                  ? gt`This project`
-                  : group.scope === "global"
-                    ? gt`Every project`
-                    : gt`Rules`}
-                <span className="ml-auto tabular-nums">
-                  {group.files.length}
-                  {group.truncated ? "+" : ""}
-                </span>
-                {writable && group.scope !== "rules" && group.folder ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={busy}
-                    onClick={() => {
-                      if (group.scope !== "rules")
-                        setOpen({ mode: "new", scope: group.scope, name: "", draft: "" });
-                    }}
-                  >
-                    <FilePlus />
-                    {gt`Add`}
-                  </Button>
-                ) : null}
-              </h3>
-              {group.files.map((file) => (
-                <button
-                  disabled={busy}
-                  key={file.id}
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
-                  onClick={() => void openFile(file)}
+      {listing.writes?.length ? (
+        <div className="flex items-center gap-1 border-b px-2 py-1">
+          {listing._tag === "known" ? (
+            <Button
+              size="xs"
+              variant={showActivity ? "ghost" : "secondary"}
+              aria-pressed={!showActivity}
+              onClick={() => setActivity(false)}
+            >
+              <BookOpen />
+              {gt`Memory`}
+            </Button>
+          ) : null}
+          <Button
+            size="xs"
+            variant={showActivity ? "secondary" : "ghost"}
+            aria-pressed={showActivity}
+            onClick={() => setActivity(true)}
+          >
+            <FileClock />
+            {gt`Activity`}
+          </Button>
+        </div>
+      ) : null}
+      <div
+        key={showActivity ? "activity" : "files"}
+        className="min-h-0 flex-1 overflow-y-auto"
+        data-testid="memory-list"
+      >
+        {showActivity ? (
+          <>
+            {listing.writes?.map((write) => {
+              const entry = write.fileId ? files.get(write.fileId) : undefined;
+              return (
+                <div
+                  key={JSON.stringify([write.itemId, write.index])}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-2 text-xs"
+                  data-testid="file-activity"
                 >
-                  <span className="min-w-0 flex-1 truncate">{file.location ?? file.name}</span>
-                  {file.writtenByThread ? (
-                    <PenLine className="size-3.5 shrink-0 text-muted-foreground" />
+                  <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
+                    {write.fileId && !write.fileId.startsWith("rules/") ? (
+                      <BookOpen aria-label={gt`Memory`} className="size-3.5 shrink-0" />
+                    ) : (
+                      <FileText className="size-3.5 shrink-0" />
+                    )}
+                    <div className="min-w-0 font-mono wrap-anywhere">
+                      {write.previousPath ? (
+                        <del className="block text-muted-foreground">{write.previousPath}</del>
+                      ) : null}
+                      {entry ? (
+                        <button
+                          type="button"
+                          className="text-left hover:underline"
+                          disabled={busy}
+                          onClick={() => void openFile(entry)}
+                        >
+                          {write.path}
+                        </button>
+                      ) : (
+                        write.path
+                      )}
+                    </div>
+                  </div>
+                  {write.operation ? (
+                    <span className="text-muted-foreground">{write.operation}</span>
                   ) : null}
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {formatSize(file.bytes)}
+                  <span className="text-muted-foreground">{write.provider ?? gt`Unknown`}</span>
+                  <time className="ml-auto tabular-nums text-muted-foreground" dateTime={write.at}>
+                    {new Date(write.at).toLocaleString()}
+                  </time>
+                </div>
+              );
+            })}
+            {listing.before ? (
+              <Button
+                className="m-2"
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void more()}
+              >
+                {error ? gt`Retry` : gt`Load earlier`}
+              </Button>
+            ) : null}
+          </>
+        ) : (
+          groups
+            .filter((group) => group.folder !== null || group.files.length > 0)
+            .map((group) => (
+              <section key={group.scope}>
+                <h3 className="sticky top-0 flex items-center gap-1.5 border-b bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                  {group.scope === "rules" ? (
+                    <ScrollText className="size-3.5" />
+                  ) : (
+                    <FileText className="size-3.5" />
+                  )}
+                  {group.scope === "project"
+                    ? gt`This project`
+                    : group.scope === "global"
+                      ? gt`Every project`
+                      : gt`Rules`}
+                  <span className="ml-auto tabular-nums">
+                    {group.files.length}
+                    {group.truncated ? "+" : ""}
                   </span>
-                  <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
-                    {formatTime(file.modifiedAt)}
-                  </span>
-                </button>
-              ))}
-            </section>
-          ))}
+                  {writable && group.scope !== "rules" && group.folder ? (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() => {
+                        if (group.scope !== "rules")
+                          setOpen({ mode: "new", scope: group.scope, name: "", draft: "" });
+                      }}
+                    >
+                      <FilePlus />
+                      {gt`Add`}
+                    </Button>
+                  ) : null}
+                </h3>
+                {group.files.map((file) => (
+                  <button
+                    disabled={busy}
+                    key={file.id}
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
+                    onClick={() => void openFile(file)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{file.location ?? file.name}</span>
+                    {file.writtenByThread ? (
+                      <PenLine className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : null}
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {formatSize(file.bytes)}
+                    </span>
+                    <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
+                      {formatTime(file.modifiedAt)}
+                    </span>
+                  </button>
+                ))}
+              </section>
+            ))
+        )}
       </div>
     </div>
   );

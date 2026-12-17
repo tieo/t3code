@@ -1,6 +1,8 @@
 import {
   MemoryFileError,
   MessagesListError,
+  type MemoryListInput,
+  type SessionFileChange,
   type MessageDirection,
   type MessagesListResult,
   type ThreadId,
@@ -11,7 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { discoverRules, makeMemoryFiles, type MemoryContext } from "./MemoryFiles.ts";
+import { discoverRules, makeMemoryFiles, memoryFileId, type MemoryContext } from "./MemoryFiles.ts";
 
 type Json = Record<string, unknown>;
 
@@ -27,8 +29,6 @@ const parse = (text: string | null | undefined): Json => {
 const obj = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
 const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 const DEFAULT_PAGE = 40;
 const MAX_PAGE = 100;
 
@@ -83,18 +83,12 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
           rules.push({ id: "rules/home/AGENTS.md", path: file, location: file });
       }
       if (!rules.length) return null;
-      const writtenPaths = new Set<string>();
-      for (const rule of rules) {
-        const [change] = yield* sql`SELECT 1 FROM orchestration_v2_projection_turn_items
-          WHERE thread_id=${threadId} AND type='file_change' AND instr(payload_json,${rule.path})>0 LIMIT 1`;
-        if (change) writtenPaths.add(rule.path);
-      }
       return {
         rules,
         copiesDir,
         memoryDir: null,
         globalDir: null,
-        writtenPaths,
+        writtenPaths: new Set<string>(),
       } satisfies MemoryContext;
     }
     let found: { readonly home: string; readonly projectDir: string } | undefined;
@@ -121,29 +115,12 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
       cwd,
       homeDisplay: found.home === path.join(deps.userHome, ".claude") ? "~/.claude" : found.home,
     });
-    const written = new Set<string>();
-    for (const dir of [memoryDir, globalDir]) {
-      const changes = yield* sql<{ readonly payload: string }>`
-          SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND type = 'file_change' AND instr(payload_json, ${dir}) > 0`;
-      const pattern = new RegExp(`${escapeRegExp(dir)}/[^"\\\\]+\\.md`, "g");
-      for (const change of changes) {
-        for (const match of change.payload.matchAll(pattern)) written.add(match[0]);
-      }
-    }
-    for (const rule of rules) {
-      const changes = yield* sql<{ readonly hit: number }>`
-          SELECT 1 AS hit FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId} AND type = 'file_change' AND instr(payload_json, ${rule.path}) > 0
-          LIMIT 1`;
-      if (changes.length > 0) written.add(rule.path);
-    }
     return {
       memoryDir,
       globalDir,
       rules,
       copiesDir,
-      writtenPaths: written,
+      writtenPaths: new Set<string>(),
     } satisfies MemoryContext;
   });
 
@@ -156,10 +133,57 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
     return yield* use(ctx);
   });
 
-  const memoryList = Effect.fn("SessionEditorTabs.memoryList")(function* (threadId: ThreadId) {
+  // Only structured completed file operations are evidence. Commands, diff text and
+  // file mtimes can all mention files the thread never wrote.
+  const writesFor = (threadId: ThreadId) => sql`
+      SELECT i.turn_item_id AS itemId,
+        COALESCE(json_extract(i.payload_json,'$.completedAt'),i.updated_at) AS at,
+        COALESCE(c.key,0) AS idx, p.driver AS provider,
+        COALESCE(json_extract(c.value,'$.path'),json_extract(i.payload_json,'$.fileName')) AS filePath,
+        json_extract(c.value,'$.oldPath') AS previousPath,
+        json_extract(c.value,'$.operation') AS operation
+      FROM orchestration_v2_projection_turn_items i
+      LEFT JOIN orchestration_v2_projection_provider_threads p
+        ON p.thread_id=i.thread_id AND p.provider_thread_id=i.provider_thread_id
+      LEFT JOIN json_each(i.payload_json, '$.changes') c ON TRUE
+      WHERE i.thread_id=${threadId} AND i.type='file_change' AND i.status='completed'
+        AND json_extract(i.payload_json,'$.toolNonExecutionKind') IS NULL`;
+
+  const memoryList = Effect.fn("SessionEditorTabs.memoryList")(function* ({
+    threadId,
+    before,
+  }: MemoryListInput) {
     const ctx = yield* contextOf(threadId).pipe(Effect.mapError(ioError));
-    if (ctx === null) return { _tag: "unknown" } as const;
-    return { _tag: "known", groups: yield* files.list(ctx) } as const;
+    const writes = writesFor(threadId);
+    const rows = yield* sql<Omit<SessionFileChange, "fileId">>`
+      SELECT itemId, at, idx AS "index", provider, filePath AS path, previousPath, operation
+      FROM (${writes})
+      WHERE (${before ? 0 : 1} = 1 OR (at,itemId,idx) < (${before?.at ?? ""},${before?.itemId ?? ""},${before?.index ?? 0}))
+      ORDER BY at DESC,itemId DESC,idx DESC LIMIT ${DEFAULT_PAGE + 1}`.pipe(
+      Effect.mapError(ioError),
+    );
+    const cwd = yield* deps.workspaceRoot(threadId);
+    const absolute = (name: string) =>
+      path.isAbsolute(name) ? path.normalize(name) : cwd ? path.resolve(cwd, name) : name;
+    const page = rows.slice(0, DEFAULT_PAGE).map((row) => ({
+      ...row,
+      fileId: memoryFileId(ctx, path, absolute(row.path)),
+    }));
+    const last = page.at(-1);
+    const activity = {
+      writes: page,
+      before:
+        rows.length > DEFAULT_PAGE && last
+          ? { at: last.at, itemId: last.itemId, index: last.index }
+          : null,
+    };
+    if (ctx === null) return { _tag: "unknown", ...activity } as const;
+    if (before) return { _tag: "known", groups: [], ...activity } as const;
+    const paths = yield* sql<{ filePath: string }>`SELECT DISTINCT filePath FROM (${writes})`.pipe(
+      Effect.mapError(ioError),
+    );
+    for (const { filePath } of paths) ctx.writtenPaths.add(absolute(filePath));
+    return { _tag: "known", groups: yield* files.list(ctx), ...activity } as const;
   });
 
   const messagesList = Effect.fn("SessionEditorTabs.messagesList")(
@@ -253,6 +277,42 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
   );
 
   return {
+    fileRoots: Effect.fn("SessionEditorTabs.fileRoots")(
+      function* (threadId: ThreadId) {
+        const memory: MemoryContext | null = yield* contextOf(threadId).pipe(
+          Effect.mapError(ioError),
+        );
+        const workspace = yield* deps.workspaceRoot(threadId);
+        const writes = yield* sql<{
+          filePath: string;
+          itemId: string;
+          idx: number;
+          provider: string | null;
+          at: string;
+        }>`
+          SELECT filePath,itemId,idx,provider,at FROM (${writesFor(threadId)}) ORDER BY at DESC`.pipe(
+          Effect.mapError(ioError),
+        );
+        // A later operation can put the same bytes back. A matching patch alone
+        // does not establish that the selected write still owns this version.
+        const latest = new Map<string, { itemId: string; index: number; at: string }>();
+        for (const write of writes) {
+          if (!path.isAbsolute(write.filePath) && !workspace) continue;
+          const file = path.resolve(workspace ?? "", write.filePath);
+          const prior = latest.get(file);
+          if (!prior || prior.at === write.at) {
+            latest.set(file, {
+              itemId: prior || !write.provider ? "" : write.itemId,
+              index: write.idx,
+              at: write.at,
+            });
+          }
+        }
+        return { workspace, memory, latest, stateDir: deps.stateDir, home: deps.userHome };
+      },
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    ),
     memoryList,
     memoryRead: (threadId: ThreadId, fileId: string) =>
       withContext(threadId, (ctx) => files.read(ctx, fileId)),

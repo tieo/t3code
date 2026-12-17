@@ -282,6 +282,7 @@ export function htmlRenderFromToolItem(item: {
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */
 export function sentMessageFromToolItem(item: {
+  readonly editedMessage?: string | undefined;
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
@@ -292,7 +293,7 @@ export function sentMessageFromToolItem(item: {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
-  return output?.isError ? undefined : output?.sentMessage;
+  return output?.isError ? undefined : (item.editedMessage ?? output?.sentMessage);
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

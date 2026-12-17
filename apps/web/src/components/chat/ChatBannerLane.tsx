@@ -17,6 +17,7 @@ import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadE
  * values, so a ChatView render that changes neither banner leaves both cached.
  */
 export function ChatBannerLane(props: {
+  inline?: boolean;
   environmentId: EnvironmentId;
   providerStatus: ServerProvider | null;
   providerStatusDismissalKey: string | null;
@@ -42,7 +43,13 @@ export function ChatBannerLane(props: {
     setThreadErrorBannerDismissTick,
   } = props;
   return (
-    <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+    <div
+      className={
+        props.inline
+          ? "flex max-h-[20%] shrink-0 flex-col overflow-y-auto"
+          : "chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col"
+      }
+    >
       <ProviderStatusBanner
         environmentId={props.environmentId}
         status={providerStatus}

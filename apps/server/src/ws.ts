@@ -4410,8 +4410,7 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
-        [WS_METHODS.sessionEditorMemoryList]: (input) =>
-          sessionEditorTabs.memoryList(input.threadId),
+        [WS_METHODS.sessionEditorMemoryList]: (input) => sessionEditorTabs.memoryList(input),
         [WS_METHODS.sessionEditorMemoryRead]: (input) =>
           sessionEditorTabs.memoryRead(input.threadId, input.fileId),
         [WS_METHODS.sessionEditorMemorySave]: (input) =>
@@ -4429,8 +4428,10 @@ export const layerWsRpc = (
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
         [WS_METHODS.sessionEditorRead]: (input) => sessionEditor.read(input),
-        [WS_METHODS.sessionEditorReadEntry]: (input) => sessionEditor.readEntry(input),
-        [WS_METHODS.sessionEditorApply]: (input) => sessionEditor.apply(input),
+        [WS_METHODS.sessionEditorReadEntry]: (input) =>
+          sessionEditor.readEntry(input, sessionEditorTabs.fileRoots),
+        [WS_METHODS.sessionEditorApply]: (input) =>
+          sessionEditor.apply(input, sessionEditorTabs.fileRoots),
         [WS_METHODS.sessionEditorPutBack]: (input) => sessionEditor.putBack(input),
         [WS_METHODS.sessionEditorArmApply]: (input) => sessionEditorPending.arm(input),
         [WS_METHODS.sessionEditorDisarmApply]: (input) =>

@@ -16,6 +16,21 @@ export const SessionEditorRow = Schema.Struct({
   fingerprint: Schema.optional(Schema.String),
   messageId: Schema.optional(Schema.String),
   itemId: Schema.optional(Schema.String),
+  delivery: Schema.optional(
+    Schema.Struct({
+      direction: Schema.Literals(["sent", "received"]),
+      at: IsoDateTime,
+      title: Schema.optional(Schema.String),
+    }),
+  ),
+  writes: Schema.optional(
+    Schema.Struct({
+      at: IsoDateTime,
+      provider: Schema.NullOr(Schema.String),
+      paths: Schema.Array(Schema.String),
+    }),
+  ),
+  itemOrdinal: Schema.optional(NonNegativeInt),
   portable: Schema.optional(Schema.Boolean),
   editable: Schema.optional(Schema.Boolean),
   kind: SessionEditorEntryKind,
@@ -73,16 +88,40 @@ export type SessionEditorReadResult = typeof SessionEditorReadResult.Type;
 export const SessionEditorReadEntryInput = Schema.Struct({
   threadId: ThreadId,
   uuid: Schema.String,
+  reviewFile: Schema.optional(NonNegativeInt),
 });
 export type SessionEditorReadEntryInput = typeof SessionEditorReadEntryInput.Type;
 
-export const SessionEditorReadEntryResult = Schema.Struct({ text: Schema.String });
+export const SessionFileReview = Schema.Union([
+  Schema.TaggedStruct("ready", {
+    proof: TrimmedNonEmptyString,
+    memory: Schema.Boolean,
+    diff: Schema.String,
+  }),
+  Schema.TaggedStruct("unavailable", {
+    reason: Schema.Literals(["changed", "missing", "outside"]),
+  }),
+]);
+export type SessionFileReview = typeof SessionFileReview.Type;
+export const SessionEditorReadEntryResult = Schema.Struct({
+  text: Schema.String,
+  file: Schema.optional(SessionFileReview),
+});
 export type SessionEditorReadEntryResult = typeof SessionEditorReadEntryResult.Type;
 
 export const SessionEditorApplyInput = Schema.Struct({
   threadId: ThreadId,
   revision: Schema.String,
   operations: Schema.Array(SessionEditorOperation),
+  restoreFiles: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        itemId: TrimmedNonEmptyString,
+        index: NonNegativeInt,
+        proof: TrimmedNonEmptyString,
+      }),
+    ).check(Schema.isMaxLength(32)),
+  ),
 });
 export type SessionEditorApplyInput = typeof SessionEditorApplyInput.Type;
 

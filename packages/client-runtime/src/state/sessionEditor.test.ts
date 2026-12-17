@@ -90,7 +90,7 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     threadId: ThreadId.make("thread"),
     environmentId: EnvironmentId.make("host"),
   });
-  const ready = Promise.withResolvers<void>();
+  let ready = Promise.withResolvers<void>();
   const missing = Promise.withResolvers<void>();
   const stop = registry.subscribe(editor.atom, (state) => {
     if (state?.error) missing.resolve();
@@ -99,24 +99,40 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
   const view = () =>
     sessionEditorControls(editor, registry.get(editor.atom)!, mFallback, true, vi.fn());
   let found = false;
-  rpc.mockImplementation((method: string) => {
+  rpc.mockImplementation((method: string, input: { before?: number }) => {
     if (method === WS_METHODS.sessionEditorRead)
       return {
         revision: "r",
         copies: [],
-        nextBefore: null,
-        rows: found
-          ? [
-              {
-                messageId: "id",
-                uuid: "row",
-                text: "preview",
-                kind: "assistant",
-                textTruncated: true,
-                fingerprint: "original",
-              },
-            ]
-          : [],
+        nextBefore: found && !input.before ? 1 : null,
+        rows:
+          found && !input.before
+            ? [
+                {
+                  uuid: "event",
+                  itemId: "item",
+                  kind: "tool_call",
+                  text: "Stopped",
+                  portable: true,
+                  editable: false,
+                  textTruncated: false,
+                  fingerprint: "event",
+                },
+                { uuid: "native", kind: "tool_result", text: "result", textTruncated: false },
+              ]
+            : found
+              ? [
+                  {
+                    messageId: "id",
+                    uuid: "row",
+                    itemId: "anchor",
+                    text: "preview",
+                    kind: "assistant",
+                    textTruncated: true,
+                    fingerprint: "original",
+                  },
+                ]
+              : [],
       };
     if (method === WS_METHODS.sessionEditorGetPendingApply)
       return { turnRunning: true, pending: null };
@@ -140,6 +156,15 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     await ready.promise;
     expect(view().input?.value).toBe("full".repeat(900));
     expect(view().menu.map((action) => action.id)).toContain("insert-agent");
+    view()
+      .menu.find((action) => action.id === "rewind")!
+      .onPress();
+    expect([...registry.get(editor.atom)!.changes.current.deletes]).toEqual(["event"]);
+    expect(registry.get(editor.atom)?.targets.get("event")?.itemId).toBe("item");
+    editor.change({ type: "undo" });
+    ready = Promise.withResolvers<void>();
+    editor.edit(registry.get(editor.atom)!.row!);
+    await ready.promise;
     view().input!.onChange("revised");
     expect(view().menu).toHaveLength(0);
     const saving = editor.save();

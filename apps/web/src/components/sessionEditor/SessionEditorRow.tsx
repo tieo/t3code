@@ -36,6 +36,7 @@ export interface EditorRowProps {
   readonly focused: boolean;
   readonly picked: boolean;
   readonly going: boolean;
+  readonly groupSize?: number;
   readonly notRead: boolean;
   readonly editedText: string | undefined;
   readonly inserts: ReadonlyArray<PendingInsert>;
@@ -65,7 +66,8 @@ export function EditorRow(props: EditorRowProps) {
   const gt = useGT();
   const [showOriginal, setShowOriginal] = useState(false);
   const changed = editedText !== undefined || going;
-  const tool = isTool(row) || row.kind === "reasoning" || row.editable === false;
+  const group = (props.groupSize ?? 1) > 1;
+  const tool = group || isTool(row) || row.kind === "reasoning" || row.editable === false;
   const own = row.kind === "user";
   const shownText = editedText ?? row.text;
 
@@ -79,6 +81,7 @@ export function EditorRow(props: EditorRowProps) {
         data-row-uuid={row.uuid}
         data-kind={row.kind}
         data-going={going || undefined}
+        data-group-size={props.groupSize}
         data-changed={editedText !== undefined || undefined}
         onFocus={props.onFocusRow}
         onClick={(event) => {
@@ -100,9 +103,12 @@ export function EditorRow(props: EditorRowProps) {
             onCommit={(_role, text) => props.onFieldCommit(own ? "user" : "assistant", text)}
             onCancel={props.onFieldCancel}
           />
-        ) : props.children && !changed ? (
+        ) : props.children && (!changed || group) ? (
           <>
             {props.children}
+            {going ? (
+              <Badge variant="error" size="sm" className="self-start">{gt`Going`}</Badge>
+            ) : null}
             {notRead ? <span className="text-xs text-muted-foreground">{gt`Not read`}</span> : null}
           </>
         ) : (
@@ -180,7 +186,7 @@ export function EditorRow(props: EditorRowProps) {
                 <HistoryIcon aria-hidden />
               </Action>
             ) : null}
-            {tool || going ? null : (
+            {group || (tool && row.editable !== true) || going ? null : (
               <Action label={gt`Edit`} onClick={props.onEdit}>
                 <PencilIcon aria-hidden />
               </Action>
@@ -190,7 +196,7 @@ export function EditorRow(props: EditorRowProps) {
                 <Trash2Icon aria-hidden />
               </Action>
             ) : null}
-            {!going && row.kind !== "reasoning" && (!row.portable || row.messageId) ? (
+            {!group && !going && row.kind !== "reasoning" && (!row.portable || row.messageId) ? (
               <Action label={gt`Insert`} onClick={props.onInsert}>
                 <PlusIcon aria-hidden />
               </Action>

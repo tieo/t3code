@@ -48,7 +48,7 @@ vi.mock(
   import("../../state/sessionEditor"),
   () =>
     ({
-      memoryList: { name: "memory-list" },
+      memoryList: { name: "memory-list", permissionAtom: () => Atom.make(true) },
       memoryRead: { name: "memory-read" },
       memorySave: { name: "memory-save", permissionAtom: () => Atom.make(true) },
       memoryDelete: { name: "memory-delete" },
@@ -146,7 +146,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 
 import { act, render } from "../../../test/render";
 import { useSessionEditorMode, activateSessionEditorLink } from "../../state/sessionEditorMode";
-import { SessionEditorView, SessionMessage } from "./SessionEditorView";
+import { SessionEditorView, SessionTimelineRow } from "./SessionEditorView";
 
 const view = (enabled = true, thread = "thread") => (
   <div style={{ height: 600, display: "flex" }}>
@@ -157,9 +157,9 @@ const view = (enabled = true, thread = "thread") => (
       enabled={enabled}
     >
       {SERVER_ROWS.toReversed().map((row) => (
-        <SessionMessage key={row.uuid} messageId={row.uuid}>
+        <SessionTimelineRow key={row.uuid} row={{ kind: "message", message: { id: row.uuid } }}>
           <span>{row.text}</span>
-        </SessionMessage>
+        </SessionTimelineRow>
       ))}
       <textarea aria-label="Composer" />
     </SessionEditorView>
