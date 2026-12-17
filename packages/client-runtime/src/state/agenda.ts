@@ -262,9 +262,9 @@ const MOCK_FRAME_HEIGHT = 600;
  * bound by run order stay for options without one.
  */
 export function agendaVisuals(
-  item: Pick<AgendaItem, "decisionOptions" | "decisionMocks" | "visuals">,
+  item: Pick<AgendaItem, "decisionQuestions" | "decisionMocks" | "visuals">,
 ) {
-  const own = (item.decisionOptions ?? []).flatMap((option) => {
+  const own = (item.decisionQuestions ?? []).flatMap((question) => question.options).flatMap((option) => {
     const mock = agendaChoiceMock(item, option.id);
     return mock !== undefined && "attachmentId" in mock
       ? [

@@ -629,6 +629,10 @@
       "types": "./src/state/agendaV3.ts",
       "default": "./src/state/agendaV3.ts"
     },
+    "./state/agendaAnswered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
+    },
     "./state/agenda": {
       "types": "./src/state/agenda.ts",
       "default": "./src/state/agenda.ts"
@@ -636,6 +640,10 @@
     "./state/agenda-v3": {
       "types": "./src/state/agendaV3.ts",
       "default": "./src/state/agendaV3.ts"
+    },
+    "./state/agenda-answered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
     },
     "./state/agenda-answer-flow": {
       "types": "./src/state/agendaAnswerFlow.ts",

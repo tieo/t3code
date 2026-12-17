@@ -247,14 +247,23 @@ it("a decision whose mock is missing stays answerable and offers Retry", async (
     id: "m",
     text: "Pick a layout. Which one?",
     section: "needs_you",
-    decisionOptions: [
+    decisionQuestions: [
       {
-        id: "o1",
-        label: "Stage",
-        recommended: { certainty: 80 },
-        mock: { href: "x", quote: quote() },
+        id: "q1",
+        text: "Pick a layout. Which one?",
+        quote: quote(),
+        state: "open",
+        answer: null,
+        options: [
+          {
+            id: "o1",
+            label: "Stage",
+            recommended: { certainty: 80 },
+            mock: { href: "x", quote: quote() },
+          },
+          { id: "o2", label: "Stream" },
+        ],
       },
-      { id: "o2", label: "Stream" },
     ],
     decisionMocks: { o1: { missing: true, reason: "The mock link is broken" } },
   } as never);
@@ -266,13 +275,13 @@ it("a decision whose mock is missing stays answerable and offers Retry", async (
       row={view}
       raw={source}
       actions={itemActions()}
-      answer={{
+      answerFor={() => ({
         flow: answerFlowStart(["o1", "o2"]),
         images: [],
         now: NOW,
         onEvent,
         onFiles: () => undefined,
-      }}
+      })}
       environmentId={env}
       threadRef={{ environmentId: env, threadId: ThreadId.make("t-1") }}
       starting={false}
@@ -286,7 +295,7 @@ it("a decision whose mock is missing stays answerable and offers Retry", async (
   await expect.element(screen.getByText("The mock link is broken")).toBeVisible();
   await expect.element(screen.getByText("Recommended 80 %")).toBeVisible();
   await screen.getByRole("button", { name: "Retry" }).click();
-  expect(onRetryMock).toHaveBeenCalledWith("o1");
+  expect(onRetryMock).toHaveBeenCalledWith("q1", "o1");
   await screen.getByRole("button", { name: /Stream/ }).click();
   expect(onEvent).toHaveBeenCalledWith({ type: "pick", optionId: "o2" });
 });
@@ -410,7 +419,9 @@ async function renderAnswer(actions: ItemActions) {
       row={view}
       raw={source}
       actions={actions}
-      answer={null}
+      answerFor={() => {
+        throw new Error("no decision here");
+      }}
       environmentId={env}
       threadRef={null}
       starting={false}

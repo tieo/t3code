@@ -1,8 +1,11 @@
-import type {
-  AgendaBlockedOn,
-  AgendaDecideView,
-  AgendaRowV3,
-  AgendaRowViewV3,
+import {
+  agendaFirstOpenQuestion,
+  agendaStageOf,
+  type AgendaBlockedOn,
+  type AgendaDecideView,
+  type AgendaRowV3,
+  type AgendaRowViewV3,
+  type AgendaStageView,
 } from "@t3tools/client-runtime/state/agenda-v3";
 import type {
   AnswerFlowEvent,
@@ -64,7 +67,13 @@ function Age({ at }: { at: string }) {
   );
 }
 
-function Line({ row, actions }: { row: AgendaRowViewV3; actions: ItemActions }) {
+function Line({
+  row,
+  actions,
+}: {
+  row: Pick<AgendaRowViewV3, "title" | "threadId" | "at">;
+  actions: ItemActions;
+}) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       {row.title ? (
@@ -100,7 +109,7 @@ function Fold({ title, text }: { title: string; text: string }) {
   );
 }
 
-const sentLabel = (row: AgendaDecideView, flow: AnswerFlowState, fallback: string) =>
+const sentLabel = (row: AgendaStageView, flow: AnswerFlowState, fallback: string) =>
   row.options.find((o) => o.id === flow.pick)?.label ?? (flow.note.trim() || fallback);
 
 function Decision({
@@ -117,14 +126,14 @@ function Decision({
 }: {
   desktop: boolean;
   retrying: string | null;
-  row: AgendaDecideView;
+  row: AgendaStageView;
   raw: AgendaRowV3;
   answer: DecisionAnswer;
   actions: ItemActions;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
   projectId: AgendaRowV3["projectId"];
-  onRetryMock: (optionId: string) => void;
+  onRetryMock: (questionId: string, optionId: string) => void;
 }) {
   const gt = useGT();
   const [shown, setShown] = useState<string | null>(null);
@@ -145,7 +154,7 @@ function Decision({
     />
   ) : (
     <AgendaDock
-      dictation={{ environmentId, projectId: projectId as never, ownerKey: row.key }}
+      dictation={{ environmentId, projectId: projectId as never, ownerKey: row.flowKey }}
       options={row.options}
       flow={flow}
       mode={hasMock ? "switch" : "rows"}
@@ -185,7 +194,7 @@ function Decision({
             }}
             onFull={setFull}
             onClose={desktop ? () => setStageOpen(false) : null}
-            onRetry={onRetryMock}
+            onRetry={(optionId) => onRetryMock(row.questionId, optionId)}
           />
         ) : null}
         {hasMock && desktop && !stageOpen ? (
@@ -197,6 +206,57 @@ function Decision({
         ) : null}
       </div>
       {dock}
+    </>
+  );
+}
+
+/** Every question of a decision in order; the first open one is shown unless another is picked. */
+function DecisionQuestions({
+  view,
+  answerFor,
+  ...rest
+}: Omit<Parameters<typeof Decision>[0], "row" | "answer"> & {
+  view: AgendaDecideView;
+  answerFor: (stage: AgendaStageView) => DecisionAnswer;
+}) {
+  const gt = useGT();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const focus =
+    view.questions.find((question) => question.id === chosen) ?? agendaFirstOpenQuestion(view);
+  const stage = agendaStageOf(view, focus);
+  return (
+    <>
+      {view.questions.length > 1 ? (
+        <ol
+          aria-label={gt`Questions`}
+          data-agenda-questions=""
+          className="flex flex-col gap-0.5 border-b px-2 py-1.5"
+        >
+          {view.questions.map((question) => {
+            const picked = question.options.find((option) => option.picked)?.label ?? null;
+            return (
+              <li key={question.id}>
+                <Button
+                  size="sm"
+                  variant={question.id === focus.id ? "secondary" : "ghost-muted"}
+                  aria-current={question.id === focus.id ? "step" : undefined}
+                  className="w-full min-w-0 justify-start"
+                  onClick={() => setChosen(question.id)}
+                >
+                  <span className="tabular-nums">{question.number}</span>
+                  <span className="min-w-0 flex-1 truncate text-left">{question.subject}</span>
+                  {question.state === "open" ? null : (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {picked ?? (question.state === "ended" ? gt`Ended` : gt`Answered`)}
+                    </span>
+                  )}
+                </Button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      <Decision key={stage.flowKey} row={stage} answer={answerFor(stage)} {...rest} />
     </>
   );
 }
@@ -359,7 +419,7 @@ function ItemBody({
   row,
   raw,
   actions,
-  answer,
+  answerFor,
   environmentId,
   threadRef,
   starting,
@@ -373,20 +433,20 @@ function ItemBody({
   row: AgendaRowViewV3;
   raw: AgendaRowV3;
   actions: ItemActions;
-  answer: DecisionAnswer | null;
+  answerFor: (stage: AgendaStageView) => DecisionAnswer;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
   starting: boolean;
   startFailure: string | undefined;
-  onRetryMock: (optionId: string) => void;
+  onRetryMock: (questionId: string, optionId: string) => void;
 }) {
   const gt = useGT();
-  if (row.kind === "decide" && answer) {
+  if (row.kind === "decide") {
     return (
-      <Decision
-        row={row}
+      <DecisionQuestions
+        view={row}
         raw={raw}
-        answer={answer}
+        answerFor={answerFor}
         actions={actions}
         environmentId={environmentId}
         threadRef={threadRef}

@@ -13,6 +13,8 @@ import {
   type AgendaBlockedOn,
   type AgendaRowV3,
   type AgendaRowViewV3,
+  type AgendaStageView,
+  agendaAnswerMessage,
 } from "@t3tools/client-runtime/state/agenda-v3";
 import {
   AuthOrchestrationReadScope,
@@ -52,6 +54,8 @@ import { Input } from "../ui/input";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { CandidateReview } from "./CandidateReview";
 import { AgendaItemView, type DecisionAnswer, type ItemActions } from "./AgendaItemView";
+import { AgendaAnswered } from "./AgendaAnswered";
+import { AgendaScan } from "./AgendaScan";
 import { AgendaListView } from "./AgendaList";
 import {
   CallOrb,
@@ -125,6 +129,7 @@ function AgendaPanel({ current }: AgendaProps) {
   >({});
   const callEnvironment =
     current?.environmentId ?? environments.find((env) => env.isEnabled)?.environmentId ?? null;
+  const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callEnvironment));
   const { driver, unavailable } = useAgendaCall({ environmentId: callEnvironment });
   const call = useCallState(driver);
   const openUrl = useOpenItemUrl(current?.environmentId ?? ("" as never));
@@ -144,6 +149,8 @@ function AgendaPanel({ current }: AgendaProps) {
     >
   >({});
   const [suggestions, setSuggestions] = useState(false);
+  const [answeredOpen, setAnsweredOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const search = useRef<HTMLButtonElement>(null);
 
   const scope = store.scope ?? agendaInitialScope(current);
@@ -228,11 +235,11 @@ function AgendaPanel({ current }: AgendaProps) {
     go(scopeThreadRef(row.environmentId, result.value.threadId));
   };
 
-  const retryMock = async (row: AgendaRowViewV3, optionId: string) => {
+  const retryMock = async (row: AgendaRowViewV3, questionId: string, optionId: string) => {
     setRetrying(optionId);
     const result = await retryDecisionMock({
       environmentId: row.environmentId,
-      input: { itemId: row.id, optionId },
+      input: { itemId: row.id, questionId, optionId },
     });
     setRetrying(null);
     if (result._tag === "Success") {
@@ -289,17 +296,16 @@ function AgendaPanel({ current }: AgendaProps) {
     },
   });
 
-  const answerFor = (row: AgendaRowViewV3): DecisionAnswer | null => {
-    if (row.kind !== "decide") return null;
+  const answerFor = (row: AgendaStageView): DecisionAnswer => {
     const rawRow = raw.get(row.key);
     const options = row.options.map((o) => o.id);
     const labels = new Map(row.options.map((o) => [o.id, o.label]));
-    const kept = images[row.key] ?? [];
+    const kept = images[row.flowKey] ?? [];
     const post: AnswerPost = (effect) =>
       rawRow
         ? sendMessage(
             rawRow,
-            answerComposeMessage(labels, effect.pick, effect.note) ?? "",
+            agendaAnswerMessage(row, answerComposeMessage(labels, effect.pick, effect.note) ?? ""),
             kept
               .filter((image) => effect.attachments.includes(image.id))
               .map((image) => ({
@@ -312,19 +318,19 @@ function AgendaPanel({ current }: AgendaProps) {
           )
         : Promise.resolve({ ok: false as const, reason: gt`The thread is not available` });
     return {
-      flow: flows[row.key] ?? answerFlowFor(row.key, options),
+      flow: flows[row.flowKey] ?? answerFlowFor(row.flowKey, options),
       images: kept,
       now,
       onEvent: (event) => {
         if (event.type === "detach")
-          setAnswerImages(row.key, (all) => all.filter((i) => i.id !== event.id));
-        dispatchAnswer(row.key, options, event, post);
+          setAnswerImages(row.flowKey, (all) => all.filter((i) => i.id !== event.id));
+        dispatchAnswer(row.flowKey, options, event, post);
       },
       onFiles: (files) => {
         for (const file of files.filter((f) => f.type.startsWith("image/"))) {
           void readFile(file).then((dataUrl) => {
             const id = randomUUID();
-            setAnswerImages(row.key, (all) => [
+            setAnswerImages(row.flowKey, (all) => [
               ...all,
               {
                 id,
@@ -334,7 +340,7 @@ function AgendaPanel({ current }: AgendaProps) {
                 sizeBytes: file.size,
               },
             ]);
-            dispatchAnswer(row.key, options, { type: "attach", id }, post);
+            dispatchAnswer(row.flowKey, options, { type: "attach", id }, post);
           });
         }
       },
@@ -478,6 +484,13 @@ function AgendaPanel({ current }: AgendaProps) {
               {activeKey ? (
                 <MenuItem onClick={() => setSuggestions(true)}>{gt`Suggestions`}</MenuItem>
               ) : null}
+              <MenuItem disabled={callEnvironment === null} onClick={() => setAnsweredOpen(true)}>
+                {gt`Answered`}
+              </MenuItem>
+              <MenuItem
+                disabled={callEnvironment === null || !canScan || scanning}
+                onClick={() => setScanning(true)}
+              >{gt`Scan sessions`}</MenuItem>
               <MenuItem
                 disabled={callEnvironment === null || isCallLive(call)}
                 onClick={() => void driver.start()}
@@ -517,6 +530,9 @@ function AgendaPanel({ current }: AgendaProps) {
           />
         </div>
       ) : null}
+      {scanning && callEnvironment ? (
+        <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
+      ) : null}
       {data.unavailable.map(({ environmentId, host }) => (
         <p
           key={environmentId}
@@ -544,7 +560,7 @@ function AgendaPanel({ current }: AgendaProps) {
             }
             raw={raw.get(opened.key)!}
             actions={itemActions(opened)}
-            answer={answerFor(opened)}
+            answerFor={answerFor}
             environmentId={opened.environmentId}
             threadRef={
               opened.threadId
@@ -556,7 +572,7 @@ function AgendaPanel({ current }: AgendaProps) {
             desktop={desktop}
             retrying={retrying}
             onSwipe={step}
-            onRetryMock={(optionId) => void retryMock(opened, optionId)}
+            onRetryMock={(questionId, optionId) => void retryMock(opened, questionId, optionId)}
           />
         ) : (
           <>
@@ -589,6 +605,16 @@ function AgendaPanel({ current }: AgendaProps) {
             }}
           />
         )
+      ) : null}
+      {answeredOpen && callEnvironment ? (
+        <AgendaAnswered
+          environmentId={callEnvironment}
+          back={() => setAnsweredOpen(false)}
+          openThread={(threadId) => {
+            setAnsweredOpen(false);
+            go(scopeThreadRef(callEnvironment, threadId));
+          }}
+        />
       ) : null}
       {suggestions && activeKey ? (
         <CandidateReview

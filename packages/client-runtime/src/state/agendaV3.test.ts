@@ -359,17 +359,26 @@ describe("row views", () => {
     const decision = row({
       kind: "decide",
       text: "Context first. Build it now or plan it first?",
-      decisionOptions: [
-        { id: "o1", label: "Build", recommended: { certainty: 85 } },
-        { id: "o2", label: "Plan", recommended: { certainty: null } },
-        { id: "o3", label: "Skip" },
+      decisionQuestions: [
+        {
+          id: "q1",
+          text: "Context first. Build it now or plan it first?",
+          quote: quote(),
+          state: "open",
+          answer: null,
+          options: [
+            { id: "o1", label: "Build", recommended: { certainty: 85 } },
+            { id: "o2", label: "Plan", recommended: { certainty: null } },
+            { id: "o3", label: "Skip" },
+          ],
+        },
       ],
     });
     const view = list([decision]).sections[0]!.rows[0]!;
     if (view.kind !== "decide") throw new Error("kind");
     expect(view.subject).toBe("Build it now or plan it first?");
     expect(view.answerable).toBe(true);
-    expect(view.options.map((o) => [o.id, o.recommendation])).toEqual([
+    expect(view.questions[0]!.options.map((o) => [o.id, o.recommendation])).toEqual([
       ["o1", { percent: 85, cells: 4 }],
       ["o2", { percent: null, cells: 0 }],
       ["o3", null],
@@ -379,15 +388,20 @@ describe("row views", () => {
   it("keeps an option answerable when its mock is missing and shows the reason", () => {
     const decision = row({
       kind: "decide",
-      decisionOptions: [
+      decisionQuestions: [
         {
-          id: "a",
-          label: "A",
-          mock: { href: "file:///a", quote: quote() },
+          id: "q1",
+          text: "Which?",
+          quote: quote(),
+          state: "open",
+          answer: null,
+          options: [
+            { id: "a", label: "A", mock: { href: "file:///a", quote: quote() } },
+            { id: "b", label: "B", mock: { href: "file:///b", quote: quote() } },
+            { id: "c", label: "C", mock: { href: "file:///c", quote: quote() } },
+            { id: "d", label: "D" },
+          ],
         },
-        { id: "b", label: "B", mock: { href: "file:///b", quote: quote() } },
-        { id: "c", label: "C", mock: { href: "file:///c", quote: quote() } },
-        { id: "d", label: "D" },
       ],
       decisionMocks: {
         a: { attachmentId: "att-a", title: "A page", bytes: 1200, height: 800 },
@@ -397,7 +411,7 @@ describe("row views", () => {
     const view = list([decision]).sections[0]!.rows[0]!;
     if (view.kind !== "decide") throw new Error("kind");
     expect(view.answerable).toBe(true);
-    expect(view.options.map((o) => o.mock)).toEqual([
+    expect(view.questions[0]!.options.map((o) => o.mock)).toEqual([
       { state: "ready", attachmentId: "att-a", title: "A page", bytes: 1200, height: 800 },
       { state: "missing", reason: "net::ERR_CONNECTION_TIMED_OUT", retry: true },
       { state: "loading" },
@@ -413,10 +427,45 @@ describe("row views", () => {
       if (r.kind !== "decide") throw new Error("kind");
       return r;
     });
-    expect(a!.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+    expect(a!.questions[0]!.options.map((o) => o.label)).toEqual(["Yes", "No"]);
     expect(a!.answerable).toBe(true);
     expect(b!.answerable).toBe(false);
     expect(b!.available).toBe(false);
+  });
+
+  it("lists every question of a decision with its own answer and keeps the first open one as subject", () => {
+    const decision = row({
+      kind: "decide",
+      text: "Which port?",
+      decisionQuestions: [
+        {
+          id: "q1",
+          text: "Which port?",
+          quote: quote(),
+          state: "answered",
+          answer: { optionId: "p80", quote: null, at: at(1) },
+          options: [{ id: "p80", label: "80" }],
+        },
+        {
+          id: "q2",
+          text: "Which host?",
+          quote: quote(),
+          state: "open",
+          answer: null,
+          options: [{ id: "h1", label: "a" }],
+        },
+      ],
+    });
+    const view = list([decision]).sections[0]!.rows[0]!;
+    if (view.kind !== "decide") throw new Error("kind");
+    expect(view.subject).toBe("Which host?");
+    expect(view.answerable).toBe(true);
+    expect(view.questions.map((q) => [q.number, q.state, q.answerable, q.answer?.optionId ?? null])).toEqual([
+      [1, "answered", false, "p80"],
+      [2, "open", true, null],
+    ]);
+    expect(view.questions[0]!.options[0]!.picked).toBe(true);
+    expect(new Set(view.questions.map((q) => q.flowKey)).size).toBe(2);
   });
 
   it("shows an answer with the link to the message that answers", () => {

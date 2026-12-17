@@ -64,6 +64,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
+import { createCommandPermissions } from "./commandPermissions.ts";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -2283,6 +2284,17 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.agendaCandidateWatch,
       idleTtlMs: 0,
     }),
+    // Mounting starts a scan and unmounting ends it; it completes with its last state.
+    agendaAssistantScanLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:assistant-scan",
+      tag: WS_METHODS.agendaAssistantScan,
+      idleTtlMs: 0,
+      completeWhen: (scan) => scan.state !== "running",
+    }),
+    agendaAssistantScanPermission: createCommandPermissions(
+      runtime,
+      WS_METHODS.agendaAssistantScan,
+    ).permissionAtom,
     agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:agenda:live",
       tag: WS_METHODS.agendaSubscribe,
@@ -2719,6 +2731,10 @@ export function createServerEnvironmentAtoms<R, E>(
     agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:retry-decision-mock",
       tag: WS_METHODS.agendaRetryDecisionMock,
+    }),
+    agendaAnswered: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answered",
+      tag: WS_METHODS.agendaAnswered,
     }),
     agendaAnswerText: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:answer-text",

@@ -1,4 +1,9 @@
-import type { AgendaItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  AgendaDecisionOption,
+  AgendaItem,
+  EnvironmentId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { AgendaRow } from "./agenda.ts";
 
@@ -156,6 +161,13 @@ export type AgendaMockV3 =
       readonly thumbnailAttachmentId?: string;
     }
   | { readonly state: "missing"; readonly reason: string; readonly retry: true };
+type DecisionSource = {
+  readonly id: string;
+  readonly text: string;
+  readonly state: "open" | "answered" | "acted" | "ended";
+  readonly options: readonly AgendaDecisionOption[];
+  readonly answer: { readonly optionId: string | null } | null;
+};
 export type AgendaOptionV3 = {
   readonly id: string;
   readonly label: string;
@@ -185,14 +197,58 @@ export type AgendaRequestView = Common & {
   readonly reopened: number;
   readonly thread: AgendaThreadChip;
 };
-export type AgendaDecideView = Common & {
-  readonly kind: "decide";
+/** One question of a decision: its own text, options and answer. `number` counts from 1. */
+export type AgendaQuestionView = {
+  readonly id: string;
+  /** Keys the question's compose and answer flow, unique across rows. */
+  readonly flowKey: string;
+  readonly number: number;
   readonly subject: string;
-  readonly options: readonly AgendaOptionV3[];
-  readonly state: "open" | "answered" | "acted";
+  readonly state: "open" | "answered" | "acted" | "ended";
   readonly answer: { readonly optionId: string | null } | null;
   readonly answerable: boolean;
+  readonly options: readonly AgendaOptionV3[];
 };
+export type AgendaDecideView = Common & {
+  readonly kind: "decide";
+  /** The first open question's text, else the first one's. */
+  readonly subject: string;
+  readonly state: "open" | "answered" | "acted";
+  readonly answerable: boolean;
+  /** At least one; the open ones keep the row on the list. */
+  readonly questions: readonly AgendaQuestionView[];
+};
+
+/** One question of a decision as the stage shows it: the row's fields with the question's own. */
+export type AgendaStageView = Omit<AgendaDecideView, "questions"> &
+  Omit<AgendaQuestionView, "id"> & {
+    readonly questionId: string;
+    /** How many questions the row holds. */
+    readonly count: number;
+  };
+
+export function agendaStageOf(view: AgendaDecideView, question: AgendaQuestionView) {
+  const { questions, ...row } = view;
+  const { id, ...own } = question;
+  return { ...row, ...own, questionId: id, count: questions.length } satisfies AgendaStageView;
+}
+
+/** An answer to one of several questions names it first, so the thread can tell which it answers. */
+export function agendaAnswerPrefix(stage: Pick<AgendaStageView, "count" | "subject">) {
+  return stage.count > 1 ? `Re: ${stage.subject}\n` : "";
+}
+
+export function agendaAnswerMessage(
+  stage: Pick<AgendaStageView, "count" | "subject">,
+  text: string,
+) {
+  return text === "" ? text : `${agendaAnswerPrefix(stage)}${text}`;
+}
+
+/** The question to focus first: the first open one, else the first. */
+export function agendaFirstOpenQuestion(view: AgendaDecideView) {
+  return view.questions.find((question) => question.state === "open") ?? view.questions[0]!;
+}
 export type AgendaActView = Common & {
   readonly kind: "act";
   readonly subject: string;
@@ -277,29 +333,50 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
   switch (row.kind as Kind) {
     case "decide": {
       const state = row.decisionState ?? "open";
-      const answered = row.decisionAnswer?.optionId ?? null;
-      const source =
-        row.decisionOptions ?? (row.options ?? []).map((label) => ({ id: label, label }) as const);
-      return {
-        ...common,
-        kind: "decide",
-        subject: lastQuestionSentence(row.text),
-        state,
-        answer: row.decisionAnswer ? { optionId: answered } : null,
-        answerable: row.available && row.threadId !== null && state === "open",
-        options: source.map((option) => ({
-          id: option.id,
-          label: option.label,
-          recommendation:
-            "recommended" in option && option.recommended
+      const available = row.available && row.threadId !== null;
+      const source: readonly DecisionSource[] = row.decisionQuestions?.length
+        ? row.decisionQuestions
+        : [
+            {
+              id: row.id,
+              text: row.text,
+              state,
+              options: (row.options ?? []).map((label) => ({ id: label, label })),
+              answer: null,
+            },
+          ];
+      const questions = source.map((question, index): AgendaQuestionView => {
+        const picked = question.answer?.optionId ?? null;
+        return {
+          id: question.id,
+          flowKey: `${row.key}#${question.id}`,
+          number: index + 1,
+          subject: lastQuestionSentence(question.text),
+          state: question.state,
+          answer: question.answer ? { optionId: picked } : null,
+          answerable: available && question.state === "open",
+          options: question.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            recommendation: option.recommended
               ? {
                   percent: percentOf(option.recommended.certainty),
                   cells: Math.round((percentOf(option.recommended.certainty) ?? 0) / 20),
                 }
               : null,
-          mock: mockOf(row, option),
-          picked: answered === option.id,
-        })),
+            mock: mockOf(row, option),
+            picked: picked === option.id,
+          })),
+        };
+      });
+      const focus = questions.find((question) => question.state === "open") ?? questions[0]!;
+      return {
+        ...common,
+        kind: "decide",
+        subject: focus.subject,
+        state,
+        answerable: available && state === "open",
+        questions,
       };
     }
     case "act":
