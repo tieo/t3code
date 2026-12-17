@@ -45,6 +45,14 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
   }
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_decision_mock_${operation}
+    AFTER ${operation} ON agenda_decision_mocks BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(${ref}.entry_id)
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+  }
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const ref = operation === "DELETE" ? "OLD" : "NEW";
     yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_source_${operation}
    AFTER ${operation} ON agenda_intake BEGIN
     INSERT INTO agenda_changes(item_id)

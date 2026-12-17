@@ -45,6 +45,20 @@ export type InfoItemState = typeof InfoItemState.Type;
 export const InfoItemSource = Schema.Literals(["agent", "inferred", "t3"]);
 export type InfoItemSource = typeof InfoItemSource.Type;
 
+/** The stored mock of one option: a sandboxed page of its thread, with a thumbnail when a browser could draw one. */
+export const DecisionMockReady = Schema.Struct({
+  attachmentId: Schema.String,
+  title: Schema.String,
+  bytes: Schema.Number,
+  height: Schema.optional(Schema.Number),
+  thumbnailAttachmentId: Schema.optional(Schema.String),
+});
+/** A mock the server could not store: what the session wrote, and why, in the source's words. */
+export const DecisionMockMissing = Schema.Struct({ missing: Schema.String, reason: Schema.String });
+export const DecisionMock = Schema.Union([DecisionMockReady, DecisionMockMissing]);
+export type DecisionMock = typeof DecisionMock.Type;
+export const DecisionMocksByOption = Schema.Record(Schema.String, DecisionMock);
+
 /** The longest text an item may carry, in code points: a card shows it whole. */
 const INFO_ITEM_TEXT_LIMIT = 500;
 const INFO_ITEM_OPTION_LIMIT = 80;
@@ -508,6 +522,8 @@ export const AgendaItem = Schema.Struct({
       quote: Schema.NullOr(AgendaQuote),
     }),
   ),
+  /** Per option id: its mock, stored on the server that hosts the deciding thread. */
+  decisionMocks: Schema.optional(DecisionMocksByOption),
   /** The user's answer to a decide entry: the option he picked, if it names one, and his words. */
   decisionAnswer: Schema.optional(
     Schema.Struct({ optionId: Schema.NullOr(Schema.String), quote: AgendaQuote }),
