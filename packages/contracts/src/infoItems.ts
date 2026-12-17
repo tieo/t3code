@@ -386,8 +386,37 @@ export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoIt
 export const AgendaSubscribeInput = Schema.Struct({
   includeLapsedSecrets: Schema.optional(Schema.Boolean),
   includeHeldRuns: Schema.optional(Schema.Boolean),
+  includeAnswers: Schema.optional(Schema.Boolean),
 });
 export type AgendaSubscribeInput = typeof AgendaSubscribeInput.Type;
+export const AgendaQuote = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  start: Schema.Number,
+  end: Schema.Number,
+});
+export type AgendaQuote = typeof AgendaQuote.Type;
+
+export const AgendaLineStatus = Schema.Literals(["open", "claimed", "met", "rejected", "waived"]);
+export type AgendaLineStatus = typeof AgendaLineStatus.Type;
+
+export const AgendaLine = Schema.Struct({
+  id: Schema.Number,
+  quote: Schema.String,
+  status: AgendaLineStatus,
+  statusAt: IsoDateTime,
+  source: Schema.NullOr(AgendaQuote),
+  evidence: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["check", "receipt", "statement"]),
+      text: Schema.String,
+      at: IsoDateTime,
+      source: Schema.NullOr(AgendaQuote),
+    }),
+  ),
+});
+export type AgendaLine = typeof AgendaLine.Type;
+
 export const AgendaItem = Schema.Struct({
   remoteBlocker: Schema.optional(AgendaRemoteBlocker),
   id: Schema.String,
@@ -400,6 +429,7 @@ export const AgendaItem = Schema.Struct({
     "status",
     "secret",
     "held",
+    "answer",
   ]),
   cardState: Schema.optional(InfoItemState),
   eta: Schema.optional(IsoDateTime),
@@ -429,6 +459,16 @@ export const AgendaItem = Schema.Struct({
   context: Schema.NullOr(Schema.String),
   progress: Schema.NullOr(Schema.String),
   waitingFor: Schema.NullOr(Schema.String),
+  // Request tracking: absent where the assistant does not own the entry.
+  /** Each time the user asked for this request, oldest first. */
+  asks: Schema.optional(Schema.Array(Schema.Struct({ at: IsoDateTime, quote: AgendaQuote }))),
+  lines: Schema.optional(Schema.Array(AgendaLine)),
+  /** Set when no line moved for 48 hours; waitUntil/waitingFor carry a wait instead. */
+  stalledSince: Schema.optional(Schema.NullOr(IsoDateTime)),
+  reopened: Schema.optional(Schema.Number),
+  decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
+  /** On kind "answer": the message that answers and the question it answers. */
+  answer: Schema.optional(Schema.Struct({ message: AgendaQuote, question: AgendaQuote })),
 });
 export type AgendaItem = typeof AgendaItem.Type;
 
@@ -438,6 +478,8 @@ export const AgendaPage = Schema.Struct({
   complete: Schema.Boolean,
   items: Schema.Array(AgendaItem),
   removed: Schema.Array(Schema.String),
+  /** Stored messages the request assistant has not read yet. */
+  assistantBacklog: Schema.optional(Schema.Number),
 });
 export type AgendaPage = typeof AgendaPage.Type;
 
