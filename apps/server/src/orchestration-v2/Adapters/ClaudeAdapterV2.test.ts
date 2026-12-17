@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -14568,6 +14569,63 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.lengthOf(harness.continuationRequests, 1);
       assert.lengthOf(harness.terminalEvents(), 1);
       assert.isTrue(yield* harness.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A resumed CLI reports a shell its killed predecessor left behind as stopped, first frame of the session.
+  const resumeStop = claudeSdkFrame({
+    type: "system",
+    subtype: "task_notification",
+    task_id: WAKE_TASK_ID,
+    tool_use_id: WAKE_TOOL_USE_ID,
+    status: "stopped",
+    reason: "unfinished_at_resume",
+    output_file: "",
+    summary: "Background shell command didn't finish before the previous session ended",
+    uuid: "00000000-0000-4000-8000-000000000131",
+    session_id: WAKE_NATIVE_SESSION,
+  });
+  const resumeAfterRestart = (owned: boolean) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-resume-stop"),
+          text: "Run the build in the background.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+      // What a resumed CLI gives as soon as its query opens, before any prompt (Claude Code 2.1.351).
+      yield* Queue.offer(harness.sdkMessages, resumeStop);
+      yield* Queue.offer(harness.sdkMessages, wakeTurnInit);
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000132",
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification" },
+          terminalReason: null,
+        }),
+      );
+      yield* yieldTicks(50);
+      return harness.continuationRequests.length;
+    }).pipe(
+      Effect.provideService(AgentScope, {
+        ...AgentScope.defaultValue(),
+        ownsHandedOverTask: (taskId) => Effect.succeed(owned && taskId === WAKE_TASK_ID),
+      }),
+    );
+
+  it.effect("drops a resumed CLI's stop report for a shell T3 kept running through a restart", () =>
+    Effect.gen(function* () {
+      assert.equal(yield* resumeAfterRestart(false), 1, "the report wakes the thread on its own");
+      assert.equal(yield* resumeAfterRestart(true), 0);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

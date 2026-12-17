@@ -52,6 +52,11 @@ export interface AgentScopeShape {
   readonly handedOver: Effect.Effect<ReadonlyArray<HandedOverScope>>;
   /** Forgets a handed-over scope, stopping what it still runs when `stop` is set. */
   readonly settleHandedOver: (unit: string, stop: boolean) => Effect.Effect<void>;
+  /**
+   * Whether this server took over a background task by the agent's task id, settled or not, so a
+   * resumed agent's report that the task stopped with its old process can be told apart.
+   */
+  readonly ownsHandedOverTask: (taskId: string) => Effect.Effect<boolean>;
 }
 
 export interface HandedOverScope {
@@ -98,6 +103,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     clear: () => Effect.void,
     handedOver: Effect.succeed([]),
     settleHandedOver: () => Effect.void,
+    ownsHandedOverTask: () => Effect.succeed(false),
   }),
 });
 

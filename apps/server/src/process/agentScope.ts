@@ -256,6 +256,9 @@ export const make = Effect.gen(function* () {
   const handoverFile = path.join(stateDir, HANDOVER_FILE);
   // Scopes a stopping server handed to the next one, by unit; they hold no agent CLI.
   const handedOver = new Map<string, HandoverEntry>();
+  // Claude names a task's output file `<task id>.output`; kept after settling, since the resumed
+  // CLI reports the task stopped only when the thread next runs, often on the wake itself.
+  const handedOverTasks = new Set<string>();
 
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
@@ -291,9 +294,13 @@ export const make = Effect.gen(function* () {
       for (const unit of units) {
         const entry = listed.get(unit);
         const unitEvents = yield* readCgroupFile(path.join(controlGroup, unit), "cgroup.events");
-        if (entry !== undefined && parseCgroupCounter(unitEvents, "populated") === 1)
+        if (entry !== undefined && parseCgroupCounter(unitEvents, "populated") === 1) {
           handedOver.set(unit, entry);
-        else others.push(unit);
+          for (const { outputPath } of entry.processes) {
+            const taskId = outputPath?.match(/([^/]+)\.output$/)?.[1];
+            if (taskId !== undefined) handedOverTasks.add(taskId);
+          }
+        } else others.push(unit);
       }
       if (handedOver.size > 0) {
         yield* Effect.logInfo("Agents' background work kept running through the restart", {
@@ -815,6 +822,7 @@ export const make = Effect.gen(function* () {
     clear,
     handedOver: listHandedOver,
     settleHandedOver,
+    ownsHandedOverTask: (taskId) => Effect.sync(() => handedOverTasks.has(taskId)),
   } satisfies AgentScopeShape;
 });
 
