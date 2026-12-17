@@ -3863,6 +3863,7 @@
   "ecda9fcf706022e0": "Añadir proyecto y mover",
   "d9923c1b9b9b32f5": "Mover",
   "5876a5055aedbd50": "Vincular y mover",
+  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "2fe2e8bfed08e676": "Página no disponible",
   "cbb0ab0547a749c5": "Solo lectura",
   "9240bd2df689ab30": "Leer proyectos e hilos. No puede iniciar, enviar mensajes ni cambiar nada.",
@@ -4583,7 +4584,6 @@
   "4ac409f8bf70ce6e": "Otras",
   "37f93cf8a394f529": "Buscar",
   "80eea8bf570080ab": "Revisar",
-  "8bb424e9f3a01fd4": "Zen",
   "2606bf21e1cf2128": ["No disponible: ", ["host"]],
   "174c61f6995c288c": "Sin elementos",
   "15166c1be00d83be": "No disponible",
@@ -5216,6 +5216,7 @@
   "c3ebf54d06929c29": [["label"], " desactivado"],
   "b1b6544a2908aef6": "Incidencias",
   "883cb1fd1467ce6f": "Uso",
+  "8bb424e9f3a01fd4": "Zen",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -8112,8 +8113,6 @@
   "44b7c08477214aeb": "Solicitud",
   "93efe2d31392f93f": "En pausa",
   "43703c21ff64705f": "Proyecto actual",
-  "7953f6d25b2a280f": "Resumen del trabajo",
-  "842c8363ddb394f4": "A quién le toca",
   "f5351bf692afdbf7": "Te toca",
   "a862a706ac0b9e11": "Respuestas nuevas",
   "408f4d6163ed4752": "Seguimiento",
@@ -13109,7 +13108,6 @@
   "47d48991411b7be7": "Mantener la sesión actual",
   "c3b53d05717c10dd": "Control de versiones",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
-  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "d9209e3f3cade31a": ["Recargar ", ["title"]],
   "12f0890f800baa7a": "Página no disponible",
   "481373fbd4042755": "Solo una sesión que gestione el acceso aquí puede responder a esto.",
@@ -14197,7 +14195,6 @@
       "v": "v"
     }
   ],
-  "0e0bb4f7ea55661a": "Abrir Zen",
   "a1d1b1784e0878d9": "Estimaciones",
   "c65e80939a4aa6c0": "Esta sesión no tiene estimación ahora.",
   "8863a36d3c577aa0": "cumplido",
@@ -14422,21 +14419,5 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "usado"
-  ],
-  "7a394a97cf7b831e": "usado"
+  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran."
 }

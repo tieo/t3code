@@ -3880,6 +3880,7 @@
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
   "d9923c1b9b9b32f5": "Déplacer",
   "5876a5055aedbd50": "Lier et déplacer",
+  "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "2fe2e8bfed08e676": "Page indisponible",
   "cbb0ab0547a749c5": "Lecture seule",
   "9240bd2df689ab30": "Lire les projets et les fils. Ne peut rien démarrer, envoyer ni modifier.",
@@ -4601,7 +4602,6 @@
   "4ac409f8bf70ce6e": "Autres",
   "37f93cf8a394f529": "Rechercher",
   "80eea8bf570080ab": "Examiner",
-  "8bb424e9f3a01fd4": "Zen",
   "2606bf21e1cf2128": ["Indisponible : ", ["host"]],
   "174c61f6995c288c": "Aucun élément",
   "15166c1be00d83be": "Indisponible",
@@ -5242,6 +5242,7 @@
   "c3ebf54d06929c29": [["label"], " désactivé"],
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
+  "8bb424e9f3a01fd4": "Zen",
   "a4656c0da1840e7b": [
     ["names"],
     " nécessite ",
@@ -8155,8 +8156,6 @@
   "44b7c08477214aeb": "Demande",
   "93efe2d31392f93f": "En pause",
   "43703c21ff64705f": "Projet actuel",
-  "7953f6d25b2a280f": "Synthèse du travail",
-  "842c8363ddb394f4": "À qui le tour ?",
   "f5351bf692afdbf7": "À vous de jouer",
   "a862a706ac0b9e11": "Nouvelles réponses",
   "408f4d6163ed4752": "Suivi",
@@ -13151,7 +13150,6 @@
   "47d48991411b7be7": "Garder la session actuelle",
   "c3b53d05717c10dd": "Gestion de versions",
   "f857fb59247dda45": "Déplacer ce fil vers une autre machine ?",
-  "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "d9209e3f3cade31a": ["Recharger ", ["title"]],
   "12f0890f800baa7a": "Page indisponible",
   "481373fbd4042755": "Seule une session qui gère les accès ici peut répondre.",
@@ -14228,7 +14226,6 @@
       "v": "v"
     }
   ],
-  "0e0bb4f7ea55661a": "Ouvrir Zen",
   "a1d1b1784e0878d9": "Estimations",
   "c65e80939a4aa6c0": "Cette session n’a pas d’estimation pour l’instant.",
   "8863a36d3c577aa0": "respectée",
@@ -14457,21 +14454,5 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "utilisés"
-  ],
-  "7a394a97cf7b831e": "utilisé"
+  "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours."
 }

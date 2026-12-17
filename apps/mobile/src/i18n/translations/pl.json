@@ -4016,6 +4016,7 @@
   "ecda9fcf706022e0": "Dodaj projekt i przenieś",
   "d9923c1b9b9b32f5": "Przenieś",
   "5876a5055aedbd50": "Powiąż i przenieś",
+  "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "2fe2e8bfed08e676": "Strona niedostępna",
   "cbb0ab0547a749c5": "Tylko do odczytu",
   "9240bd2df689ab30": "Odczyt projektów i wątków. Nie może uruchamiać, wysyłać wiadomości ani zmieniać czegokolwiek.",
@@ -4734,7 +4735,6 @@
   "4ac409f8bf70ce6e": "Inne",
   "37f93cf8a394f529": "Szukaj",
   "80eea8bf570080ab": "Przejrzyj",
-  "8bb424e9f3a01fd4": "Zen",
   "2606bf21e1cf2128": ["Niedostępne: ", ["host"]],
   "174c61f6995c288c": "Brak elementów",
   "15166c1be00d83be": "Niedostępne",
@@ -5393,6 +5393,7 @@
   "c3ebf54d06929c29": [["label"], " wył."],
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
+  "8bb424e9f3a01fd4": "Zen",
   "a4656c0da1840e7b": [
     "Używanie ",
     ["names"],
@@ -8862,8 +8863,6 @@
   "44b7c08477214aeb": "Prośba",
   "93efe2d31392f93f": "Wstrzymano",
   "43703c21ff64705f": "Bieżący projekt",
-  "7953f6d25b2a280f": "Podsumowanie prac",
-  "842c8363ddb394f4": "Kolejny krok",
   "f5351bf692afdbf7": "Twoja kolej",
   "a862a706ac0b9e11": "Nowe odpowiedzi",
   "408f4d6163ed4752": "Do sprawdzenia",
@@ -14143,7 +14142,6 @@
   "47d48991411b7be7": "Zachowaj bieżącą sesję",
   "c3b53d05717c10dd": "Kontrola wersji",
   "f857fb59247dda45": "Przenieść ten wątek na inny komputer?",
-  "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "d9209e3f3cade31a": ["Odśwież ", ["title"]],
   "12f0890f800baa7a": "Strona niedostępna",
   "481373fbd4042755": "Tylko sesja zarządzająca dostępem tutaj może na to odpowiedzieć.",
@@ -15276,7 +15274,6 @@
       "v": "v"
     }
   ],
-  "0e0bb4f7ea55661a": "Otwórz Zen",
   "a1d1b1784e0878d9": "Czasy",
   "c65e80939a4aa6c0": "Ta sesja nie ma teraz oczekiwanego czasu.",
   "8863a36d3c577aa0": "dotrzymano",
@@ -15507,21 +15504,5 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
-  "5b846858b8f65524": [
-    {
-      "t": "Text",
-      "i": 1,
-      "c": [
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "wykorzystano"
-  ],
-  "7a394a97cf7b831e": "wykorzystano"
+  "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze."
 }

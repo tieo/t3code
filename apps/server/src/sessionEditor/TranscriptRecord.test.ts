@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -116,7 +117,7 @@ it.effect("keeps the active provider selected when an edit marks returning provi
       layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(ProjectionStoreV2)({
               getThreadRecords: () => Effect.succeed(state as never),
             }),
