@@ -1,6 +1,10 @@
 // Phase 1: the assistant's result written into shadow tables of the request store's shape, read by
 // nothing the user sees. The store holds only what the assistant itself read in messages.
-import type { AgendaAssistantInput, AgendaAssistantResult } from "@t3tools/contracts";
+import {
+  AgendaAssistantDecisionOption,
+  type AgendaAssistantInput,
+  type AgendaAssistantResult,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -13,7 +17,9 @@ export interface ShadowContext {
   readonly result: AgendaAssistantResult;
 }
 
-const encodeOptions = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeOptions = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(AgendaAssistantDecisionOption)),
+);
 
 const shadowId = (messageId: string, start: number) => `shadow:${messageId}:${start}`;
 
@@ -130,6 +136,25 @@ export const applyShadow = Effect.fnUntraced(function* (
       WHERE item_id=${wait.itemId}`;
   }
 
+  // What the owning session says of an item it works on; the thread of this pass owns it.
+  for (const state of result.states) {
+    if (!(yield* known(state.itemId))) continue;
+    const blocked = state.blockedOn;
+    yield* sql`UPDATE agenda_assistant_shadow_items SET work_state=${state.state},owner_thread_id=${threadId},
+        blocked_on_kind=${blocked?.kind ?? null},blocked_on_ref=${blocked?.ref ?? null},
+        blocked_on_message_id=${blocked?.messageId ?? null},blocked_on_start=${blocked?.start ?? null},
+        blocked_on_end=${blocked?.end ?? null},
+        blocked_on_label=${blocked === null ? null : cut(blocked.messageId, blocked.start, blocked.end)}
+      WHERE item_id=${state.itemId}`;
+  }
+  for (const eta of result.etas) {
+    if (!(yield* known(eta.itemId))) continue;
+    yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at=${eta.at},eta_status='stated',eta_since=NULL,
+        eta_message_id=${eta.messageId},eta_start=${eta.start},eta_end=${eta.end},owner_thread_id=${threadId}
+      WHERE item_id=${eta.itemId}`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_eta_history(item_id,at,eta_at,status,why,message_id,start_offset,end_offset)
+      VALUES(${eta.itemId},${at},${eta.at},'stated','stated',${eta.messageId},${eta.start},${eta.end})`;
+  }
   for (const pending of result.pending) {
     yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
         quote,options_json,about_item_id,decision_state,created_at)
@@ -140,6 +165,7 @@ export const applyShadow = Effect.fnUntraced(function* (
   }
   for (const answer of result.answers) {
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered',answer_message_id=${answer.messageId},
+      answer_option_id=${answer.option ?? null},
       ended_at=${at},end_reason=${answer.verdict} WHERE entry_id=${answer.decisionId} AND decision_state='open'`;
   }
   for (const done of result.done) {

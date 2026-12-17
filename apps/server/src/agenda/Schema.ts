@@ -3,6 +3,25 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 // Both the event sink and card service can start independently. Fork tables stay
 // outside the upstream migration sequence, including the first covered event.
+/** Columns added to agenda_assistant_shadow_items after it first shipped, in order. */
+const ITEM_COLUMNS = [
+  ["work_state", "TEXT"],
+  ["blocked_on_kind", "TEXT"],
+  ["blocked_on_ref", "TEXT"],
+  ["blocked_on_message_id", "TEXT"],
+  ["blocked_on_start", "INTEGER"],
+  ["blocked_on_end", "INTEGER"],
+  ["blocked_on_label", "TEXT"],
+  ["owner_thread_id", "TEXT"],
+  ["eta_at", "TEXT"],
+  ["eta_status", "TEXT NOT NULL DEFAULT 'none'"],
+  ["eta_since", "TEXT"],
+  ["eta_message_id", "TEXT"],
+  ["eta_start", "INTEGER"],
+  ["eta_end", "INTEGER"],
+  ["eta_asked_at", "TEXT"],
+] as const;
+
 export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
   sql: SqlClient.SqlClient,
 ) {
@@ -83,6 +102,26 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     reopened_count INTEGER NOT NULL DEFAULT 0, wait_until TEXT, waiting_on TEXT,
     created_at TEXT NOT NULL, closed_at TEXT, resolution TEXT
   ) WITHOUT ROWID`;
+      // Work state, blocked-on, owner and ETA came after the table; a store made before gains them.
+      const itemColumns = new Set(
+        (yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('agenda_assistant_shadow_items')`).map(
+          (row) => row.name,
+        ),
+      );
+      for (const [name, definition] of ITEM_COLUMNS) {
+        if (!itemColumns.has(name)) {
+          yield* sql.unsafe(
+            `ALTER TABLE agenda_assistant_shadow_items ADD COLUMN ${name} ${definition}`,
+          );
+        }
+      }
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_eta_history (
+    item_id TEXT NOT NULL, at TEXT NOT NULL, eta_at TEXT, status TEXT NOT NULL, why TEXT NOT NULL,
+    message_id TEXT, start_offset INTEGER, end_offset INTEGER
+  )`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_eta_history_item
+    ON agenda_assistant_shadow_eta_history(item_id, at)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_lines (
     item_id TEXT NOT NULL, line_id INTEGER NOT NULL, quote TEXT NOT NULL, source_thread_id TEXT,
     source_message_id TEXT, start_offset INTEGER, end_offset INTEGER, status TEXT NOT NULL,
@@ -108,6 +147,15 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     created_at TEXT NOT NULL, ended_at TEXT, end_reason TEXT
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_thread ON agenda_assistant_shadow_entries(thread_id,decision_state)`;
+      const entryColumns = new Set(
+        (yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_info('agenda_assistant_shadow_entries')`).map(
+          (row) => row.name,
+        ),
+      );
+      if (!entryColumns.has("answer_option_id")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_option_id TEXT`;
+      }
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_close_misses (
     item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,
     reopened_by_message_id TEXT NOT NULL

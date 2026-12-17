@@ -53,7 +53,15 @@ export const AgendaAssistantInput = Schema.Struct({
   ),
   thread: Schema.Struct({
     title: Schema.String,
-    decisions: Schema.Array(Schema.Struct(Labelled)),
+    decisions: Schema.Array(
+      Schema.Struct({
+        ...Labelled,
+        /** The choices the deciding message offered, shown under the decision. */
+        options: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+        ),
+      }),
+    ),
     answers: Schema.Array(Schema.Struct(Labelled)),
   }),
   facts: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })),
@@ -71,6 +79,22 @@ export const AgendaAssistantInput = Schema.Struct({
 export type AgendaAssistantInput = typeof AgendaAssistantInput.Type;
 
 const Span = { messageId: Schema.String, start: NonNegativeInt, end: NonNegativeInt };
+
+/** A choice a deciding message offered: its quote, and the link and certainty read from it. */
+export const AgendaAssistantDecisionOption = Schema.Struct({
+  /** `<messageId>:<start>`, stable while the message is. */
+  id: Schema.String,
+  start: NonNegativeInt,
+  end: NonNegativeInt,
+  label: Schema.String,
+  href: Schema.optionalKey(Schema.String),
+  /** Certainty in percent as written; null when unstated. */
+  recommended: Schema.optionalKey(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
+});
+export type AgendaAssistantDecisionOption = typeof AgendaAssistantDecisionOption.Type;
+
+export const AgendaAssistantWorkState = Schema.Literals(["needs_user", "in_progress", "blocked"]);
+export type AgendaAssistantWorkState = typeof AgendaAssistantWorkState.Type;
 
 /** The model's answer resolved: labels back to ids, every quote to its span in the original text. */
 export const AgendaAssistantResult = Schema.Struct({
@@ -100,13 +124,16 @@ export const AgendaAssistantResult = Schema.Struct({
       decisionId: Schema.String,
       ...Span,
       verdict: Schema.Literals(["go", "no", "other"]),
+      /** The option his reply picks; null when it names one that matches none. */
+      option: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
   pending: Schema.Array(
     Schema.Struct({
       kind: Schema.Literals(["decide", "act"]),
       ...Span,
-      options: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** Each choice as quoted, with the link and recommendation code read from its words. */
+      options: Schema.optionalKey(Schema.Array(AgendaAssistantDecisionOption)),
       about: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -141,6 +168,22 @@ export const AgendaAssistantResult = Schema.Struct({
       messageId: Schema.String,
     }),
   ),
+  /** What the owning session's messages say about an item it works on (turn passes only). */
+  states: Schema.Array(
+    Schema.Struct({
+      itemId: Schema.String,
+      state: AgendaAssistantWorkState,
+      blockedOn: Schema.NullOr(
+        Schema.Struct({
+          kind: Schema.Literals(["user", "session", "external", "job"]),
+          ref: Schema.NullOr(Schema.String),
+          ...Span,
+        }),
+      ),
+    }),
+  ),
+  /** Estimates the owning session stated, as absolute times (turn passes only). */
+  etas: Schema.Array(Schema.Struct({ itemId: Schema.String, at: Schema.String, ...Span })),
 });
 export type AgendaAssistantResult = typeof AgendaAssistantResult.Type;
 

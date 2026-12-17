@@ -14,6 +14,7 @@ const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
 
 const userText = "please fix the sidebar and its scroll on mobile";
 const agentText = "The sidebar fix is on main. Should I also ship the mobile part?";
+const laterText = "Mobile part takes about 2 h once the release session has deployed.";
 const input: AgendaAssistantInput = {
   pass: "turn",
   items: [],
@@ -23,8 +24,9 @@ const input: AgendaAssistantInput = {
   messages: [
     { id: "m1", who: "user", at: "2026-12-17T10:00:00Z", context: false, text: userText },
     { id: "m2", who: "agent", at: "2026-12-17T10:05:00Z", context: false, text: agentText },
+    { id: "m3", who: "agent", at: "2026-12-17T10:30:00Z", context: false, text: laterText },
   ],
-  labels: { m1: "msg-user", m2: "msg-agent" },
+  labels: { m1: "msg-user", m2: "msg-agent", m3: "msg-later" },
 };
 const none: AgendaAssistantResult = {
   requests: [],
@@ -37,6 +39,8 @@ const none: AgendaAssistantResult = {
   outcome: null,
   ends: [],
   waits: [],
+  states: [],
+  etas: [],
 };
 
 const setup = Effect.gen(function* () {
@@ -182,5 +186,95 @@ describe("Agenda assistant shadow", () => {
         ["ended", "answered"],
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "keeps what the owning session says of an item: state, on whom it waits, owner and estimate",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const blocked = laterText.indexOf("once the release session has deployed");
+        const estimate = laterText.indexOf("about 2 h");
+        yield* apply(
+          {
+            states: [
+              {
+                itemId: "shadow:real",
+                state: "blocked",
+                blockedOn: {
+                  kind: "session",
+                  ref: null,
+                  messageId: "msg-later",
+                  start: blocked,
+                  end: laterText.length - 1,
+                },
+              },
+            ],
+            etas: [
+              {
+                itemId: "shadow:real",
+                at: "2026-12-17T12:30:00.000Z",
+                messageId: "msg-later",
+                start: estimate,
+                end: estimate + 9,
+              },
+            ],
+          },
+          "2026-12-17T10:31:00Z",
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT work_state AS state, blocked_on_kind AS kind, blocked_on_label AS label,
+            owner_thread_id AS owner, eta_at AS eta, eta_status AS status
+          FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`,
+          [
+            {
+              state: "blocked",
+              kind: "session",
+              label: "once the release session has deployed",
+              owner: "thread-a",
+              eta: "2026-12-17T12:30:00.000Z",
+              status: "stated",
+            },
+          ],
+        );
+        // A new estimate replaces the old one; each change is kept with why.
+        yield* apply(
+          {
+            states: [{ itemId: "shadow:real", state: "in_progress", blockedOn: null }],
+            etas: [
+              {
+                itemId: "shadow:real",
+                at: "2026-12-17T14:00:00.000Z",
+                messageId: "msg-later",
+                start: estimate,
+                end: estimate + 9,
+              },
+            ],
+          },
+          "2026-12-17T11:00:00Z",
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT work_state AS state, blocked_on_kind AS kind, eta_at AS eta
+          FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`,
+          [{ state: "in_progress", kind: null, eta: "2026-12-17T14:00:00.000Z" }],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT eta_at AS eta, status, why FROM agenda_assistant_shadow_eta_history
+          WHERE item_id='shadow:real' ORDER BY at`,
+          [
+            { eta: "2026-12-17T12:30:00.000Z", status: "stated", why: "stated" },
+            { eta: "2026-12-17T14:00:00.000Z", status: "stated", why: "stated" },
+          ],
+        );
+        // An item the store does not hold gains nothing.
+        yield* apply({
+          states: [{ itemId: "open-item:gone", state: "in_progress", blockedOn: null }],
+        });
+        assert.strictEqual(
+          (yield* sql`SELECT * FROM agenda_assistant_shadow_items WHERE item_id='open-item:gone'`)
+            .length,
+          0,
+        );
+      }).pipe(Effect.provide(layer)),
   );
 });

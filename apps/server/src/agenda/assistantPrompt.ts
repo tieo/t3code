@@ -6,6 +6,8 @@ import type {
   AgendaAssistantPack,
   AgendaAssistantResult,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 
 const MESSAGE_LIMIT = 4_000;
 const ASK_CONTEXT_LIMIT = 600;
@@ -15,6 +17,16 @@ const LINE_LIMIT = 300;
 export const RECENTLY_CLOSED_LIMIT = 15;
 const LIKELY_ITEMS = 5;
 const MAX_PER_LIST = 16;
+const ETA_HORIZON_MS = 60 * 24 * 60 * 60 * 1000;
+
+/** An ISO date-time the model wrote; one without a zone is UTC. Anything else is no time. */
+function isoTime(value: unknown): DateTime.Utc | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/.test(text)) return null;
+  const parsed = DateTime.make(/(Z|[+-]\d\d:?\d\d)$/.test(text) ? text : `${text}Z`);
+  return Option.isSome(parsed) ? DateTime.toUtc(parsed.value) : null;
+}
 // A long message not the user's keeps its lead and what it waits on; the middle, mostly tables and
 // logs, was most of what each turn pass wrote to the cache.
 const AGENT_HEAD = 1_200;
@@ -47,6 +59,41 @@ export function renderSystem(pack: AgendaAssistantPack): string {
  * before it: every open item's first line, the items like the new text and the thread's own items
  * with every line, recently closed matches, the thread's open entries, code facts, the messages.
  */
+const minute = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * An item's state as the model reads it: what the owning session last said of it and its
+ * estimate; an item nobody reported on is `open` (or waiting until a time).
+ */
+export function itemStateText(
+  item: {
+    readonly workState: string | null;
+    readonly blockedOn: string | null;
+    readonly waitUntil: string | null;
+    readonly etaAt: string | null;
+    readonly etaStatus: string;
+    readonly etaSince: string | null;
+  },
+  at: string,
+): string {
+  if (item.workState === null) {
+    return item.waitUntil !== null && item.waitUntil > at
+      ? `waiting until ${minute(item.waitUntil)}`
+      : "open";
+  }
+  if (item.workState === "needs_user") return "needs you";
+  const head =
+    item.workState === "blocked" ? `blocked on ${item.blockedOn ?? "something"}` : "in progress";
+  const passed = item.etaAt !== null && item.etaAt <= at;
+  if (item.etaStatus === "stated" && item.etaAt !== null && !passed) {
+    return `${head}, eta ${minute(item.etaAt)}`;
+  }
+  if ((item.etaStatus === "stated" && passed) || item.etaStatus === "overdue") {
+    return `${head}, eta overdue since ${minute(item.etaSince ?? item.etaAt ?? at)}`;
+  }
+  return item.etaStatus === "asked" ? `${head}, eta asked` : `${head}, no eta`;
+}
+
 /** Every open item's first line: changes only when an item is made or closed. */
 function renderOpenItems(input: Pick<AgendaAssistantInput, "items">): string {
   const out = ["OPEN ITEMS"];
@@ -104,6 +151,9 @@ export function renderInput(
   none(input.thread.decisions);
   for (const decision of input.thread.decisions) {
     out.push(`${decision.id} · ${quote(decision.quote, LINE_LIMIT)}`);
+    (decision.options ?? []).forEach((option, index) => {
+      out.push(`  ${decision.id}.${index + 1} · ${quote(option.label, 200)}`);
+    });
   }
   out.push("answers waiting to be read:");
   none(input.thread.answers);
@@ -212,6 +262,142 @@ export function locate(
   return { start: map[found]!, end: map[found + want.length - 1]! + 1, how: "normalized" };
 }
 
+const MARKDOWN_LINK = /\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/;
+const BARE_URL = /(?:https?|file):\/\/[^\s)\]>"'`]+/;
+const BARE_PATH =
+  /(?<![\w:/.])(?:[A-Za-z]:[\\/]|~\/|\.{1,2}\/|\/)[\w.~@%+-]+(?:[\\/][\w.~@%+-]+)*/;
+
+/**
+ * The first link target in text[start, end), else in the rest of that line up to `limit` (the
+ * next option's start): a markdown target, a bare URL or a bare path, as written.
+ */
+export function hrefIn(
+  text: string,
+  start: number,
+  end: number,
+  limit = text.length,
+): string | undefined {
+  const first = (part: string) => {
+    let best: { readonly index: number; readonly href: string } | null = null;
+    for (const [pattern, group] of [
+      [MARKDOWN_LINK, 1],
+      [BARE_URL, 0],
+      [BARE_PATH, 0],
+    ] as const) {
+      const match = pattern.exec(part);
+      const href = match?.[group];
+      if (match !== null && href !== undefined && (best === null || match.index < best.index)) {
+        best = { index: match.index, href };
+      }
+    }
+    return best?.href.replace(/[.,;:!?)]+$/, "");
+  };
+  const inside = first(text.slice(start, end));
+  if (inside) return inside;
+  const eol = text.indexOf("\n", end);
+  return first(text.slice(end, Math.min(limit, eol < 0 ? text.length : eol))) || undefined;
+}
+
+/** `{ certainty }` in percent when the label says Recommended, null without a number. */
+export function recommendedIn(label: string): { readonly certainty: number | null } | undefined {
+  if (!/recommended/i.test(label)) return undefined;
+  const match = /(\d{1,3}(?:[.,]\d+)?)\s?%/.exec(label);
+  return { certainty: match?.[1] === undefined ? null : Number(match[1].replace(",", ".")) };
+}
+
+const ORDINALS: Readonly<Record<string, number>> = {
+  first: 0,
+  "1st": 0,
+  erste: 0,
+  ersten: 0,
+  erster: 0,
+  second: 1,
+  "2nd": 1,
+  zweite: 1,
+  zweiten: 1,
+  zweiter: 1,
+  third: 2,
+  "3rd": 2,
+  dritte: 2,
+  dritten: 2,
+  dritter: 2,
+  fourth: 3,
+  "4th": 3,
+  vierte: 3,
+  vierten: 3,
+  fifth: 4,
+  "5th": 4,
+  fünfte: 4,
+  fünften: 4,
+};
+const optionCore = (label: string) =>
+  fold(label)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/^\s*[A-Za-z0-9][).:]\s+/, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+const contentWords = (text: string) => new Set(text.match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+
+/**
+ * The option the user's words pick: words of its label, or a position ("the second", "option 3",
+ * "B"); null when nothing resolves to exactly one option.
+ */
+export function pickOption<T extends { readonly label: string }>(
+  said: unknown,
+  options: ReadonlyArray<T> | undefined,
+): T | null {
+  const wanted = optionCore(String(said ?? "").replace(/^[\s"'`]+|[\s"'`.!?]+$/g, ""));
+  if (!wanted || options === undefined || options.length === 0) return null;
+  const labels = options.map((option) => optionCore(option.label));
+  if (wanted.length >= 3) {
+    const hit = options.filter(
+      (_, index) =>
+        labels[index]!.length >= 3 &&
+        (labels[index]!.includes(wanted) || wanted.includes(labels[index]!)),
+    );
+    if (hit.length === 1) return hit[0]!;
+    const want = contentWords(wanted);
+    const score = labels.map((label) => {
+      const words = contentWords(label);
+      return want.size > 0 ? [...want].filter((word) => words.has(word)).length / want.size : 0;
+    });
+    const top = Math.max(...score);
+    if (top >= 0.6 && score.filter((value) => value === top).length === 1) {
+      return options[score.indexOf(top)]!;
+    }
+  }
+  const words = wanted.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // An ordinal names a position only in a short quote or beside option/one/variant/choice.
+  const short = words.length <= 4;
+  const beside = (index: number) =>
+    /^(option|one|variant|choice)$/.test(words[index - 1] ?? "") ||
+    /^(option|one|variant|choice|number)$/.test(words[index + 1] ?? "");
+  const ordinal = words.findIndex(
+    (word, index) => Object.hasOwn(ORDINALS, word) && (short || beside(index)),
+  );
+  const letter = (key: string) => {
+    const marked = options.findIndex((option) =>
+      new RegExp(`^\\s*${key}[).:]\\s`, "i").test(
+        fold(option.label).replace(/^\[[^\]]*\]\([^)]*\)\s*/, ""),
+      ),
+    );
+    return marked >= 0 ? marked : /\d/.test(key) ? Number(key) - 1 : key.charCodeAt(0) - 97;
+  };
+  let index: number | null = ordinal >= 0 ? (ORDINALS[words[ordinal]!] ?? null) : null;
+  if (index === null) {
+    const named =
+      /^(?:(?:option|variant|variante|choice|number|nr|no|#)\s*)?([a-e]|[1-5])$/i.exec(wanted) ??
+      /\b(?:option|variant|variante|choice|number|nr)\s*([a-e]|[1-5])\b/i.exec(wanted);
+    // In a longer quote a capital letter at its end names the option ("..., then B").
+    const tail = /(?:^|[\s,;:])([A-E])[.!?)]?\s*$/.exec(String(said ?? "").trim());
+    const key = (named ?? tail)?.[1]?.toLowerCase();
+    if (key !== undefined) index = letter(key);
+  }
+  return index !== null && options[index] !== undefined ? options[index]! : null;
+}
+
 const tokens = (text: string) =>
   [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => ({
     word: match[0].toLowerCase(),
@@ -277,12 +463,17 @@ export interface ResolveContext {
   readonly pass: "ask" | "turn";
   readonly messages: ReadonlyMap<
     string,
-    { readonly id: string; readonly text: string; readonly who: string }
+    { readonly id: string; readonly text: string; readonly who: string; readonly at?: string }
   >;
   readonly items: ReadonlyMap<string, string>;
   readonly decisions: ReadonlyMap<string, string>;
   readonly answers: ReadonlyMap<string, string>;
   readonly facts: ReadonlyMap<string, string>;
+  /** A decision label's options, for the option an answer picks. */
+  readonly decisionOptions?: ReadonlyMap<
+    string,
+    ReadonlyArray<{ readonly id: string; readonly label: string }>
+  >;
   /** Labels of RECENTLY CLOSED items: these take only a reopen. */
   readonly closed: ReadonlySet<string>;
 }
@@ -305,6 +496,8 @@ const LISTS = [
   "evidence",
   "ends",
   "waits",
+  "states",
+  "etas",
 ] as const;
 
 type Loose = Record<string, unknown>;
@@ -393,6 +586,8 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     outcome: null,
     ends: [],
     waits: [],
+    states: [],
+    etas: [],
   };
   let deferred = 0;
   entries(body.requests).forEach((request, index) => {
@@ -479,11 +674,32 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     if (verdict !== "go" && verdict !== "no" && verdict !== "other") {
       errors.push(`${where}: verdict ${String(verdict)}`);
     }
+    // A pick that matches no option of the decision keeps the answer with the option unknown.
+    const option = entry.option;
+    const saidOption =
+      typeof option === "string"
+        ? option
+        : typeof option === "object" && option !== null
+          ? (option as Loose).quote
+          : undefined;
+    const picked =
+      option === undefined || option === null
+        ? {}
+        : {
+            option:
+              pickOption(saidOption, ctx.decisionOptions?.get(String(entry.decision)))?.id ?? null,
+          };
+    if ("option" in picked && picked.option === null) {
+      warnings.push(
+        `${where}: option ${JSON.stringify(String(saidOption).slice(0, 60))} matches no option of ${String(entry.decision)}`,
+      );
+    }
     out.answers.push({
       decisionId: id(ctx.decisions, entry.decision, where, "decision"),
       messageId: from?.id ?? "",
       ...cut(from, entry.quote, where),
       verdict: verdict === "go" || verdict === "no" ? verdict : "other",
+      ...picked,
     });
   });
   entries(body.pending).forEach((entry, index) => {
@@ -494,9 +710,40 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     if (entry.kind !== "decide" && entry.kind !== "act")
       errors.push(`${where}: kind ${String(entry.kind)}`);
-    const options = Array.isArray(entry.options)
-      ? entry.options.filter((option): option is string => typeof option === "string")
-      : [];
+    const quoted = Array.isArray(entry.options) ? (entry.options as ReadonlyArray<unknown>) : [];
+    const spans =
+      from === undefined
+        ? []
+        : quoted.map((option, optionIndex) =>
+            cut(
+              from,
+              typeof option === "object" && option !== null ? (option as Loose).quote : option,
+              `${where}.options[${optionIndex}]`,
+            ),
+          );
+    const starts = spans.map((span) => span.start).toSorted((a, b) => a - b);
+    const options =
+      from === undefined
+        ? []
+        : spans
+            .filter((span) => span.end > span.start)
+            .map((span) => {
+              const href = hrefIn(
+                from.text,
+                span.start,
+                span.end,
+                starts.find((start) => start >= span.end),
+              );
+              const label = from.text.slice(span.start, span.end);
+              const recommended = recommendedIn(label);
+              return {
+                id: `${from.id}:${span.start}`,
+                ...span,
+                label,
+                ...(href === undefined ? {} : { href }),
+                ...(recommended === undefined ? {} : { recommended }),
+              };
+            });
     out.pending.push({
       kind: entry.kind === "act" ? "act" : "decide",
       messageId: from?.id ?? "",
@@ -545,6 +792,102 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       on: str(entry.on) ?? null,
       messageId: message(entry.message, where)?.id ?? "",
     });
+  });
+  // States and estimates: what an agent's messages say of an open item it works on. A bad
+  // optional part is left out with a warning and never costs the rest of the answer.
+  const openItem = (label: unknown, where: string) => {
+    const itemId = id(ctx.items, label, where, "item");
+    if (itemId !== "" && ctx.closed.has(String(label).replace(/\.\d+$/, ""))) {
+      warnings.push(`${where}: ${String(label)} is closed, left out`);
+      return null;
+    }
+    return itemId === "" ? null : itemId;
+  };
+  const agentMessage = (label: unknown, where: string) => {
+    const from = message(label, where);
+    if (from !== undefined && from.who !== "agent") {
+      warnings.push(`${where}: ${String(label)} is not the agent's, left out`);
+      return undefined;
+    }
+    return from;
+  };
+  entries(body.states).forEach((entry, index) => {
+    const where = `states[${index}]`;
+    if (ctx.pass === "ask") {
+      warnings.push(`${where}: the ask pass returns no states, left out`);
+      return;
+    }
+    const state = entry.state;
+    if (state !== "needs_user" && state !== "in_progress" && state !== "blocked") {
+      errors.push(`${where}: state ${String(state)}`);
+      return;
+    }
+    const itemId = openItem(entry.item, where);
+    let blockedOn: AgendaAssistantResult["states"][number]["blockedOn"] = null;
+    if (state === "blocked") {
+      const blocked =
+        typeof entry.blocked === "object" && entry.blocked !== null
+          ? (entry.blocked as Loose)
+          : null;
+      const kind = blocked?.on;
+      if (
+        blocked === null ||
+        (kind !== "user" && kind !== "session" && kind !== "external" && kind !== "job")
+      ) {
+        errors.push(`${where}: blocked needs on user, session, external, job`);
+      } else {
+        const from = agentMessage(blocked.message, `${where}.blocked`);
+        if (from !== undefined) {
+          let ref: string | null = null;
+          if (kind === "job" && typeof blocked.ref === "string" && blocked.ref !== "") {
+            ref = ctx.facts.get(blocked.ref) ?? null;
+            if (ref === null) {
+              warnings.push(
+                `${where}: ref ${JSON.stringify(blocked.ref)} is no listed fact, left out`,
+              );
+            }
+          }
+          blockedOn = {
+            kind,
+            ref,
+            messageId: from.id,
+            ...cut(from, blocked.quote, `${where}.blocked`),
+          };
+        }
+      }
+    }
+    if (itemId !== null && (state !== "blocked" || blockedOn !== null)) {
+      out.states.push({ itemId, state, blockedOn });
+    }
+  });
+  entries(body.etas).forEach((entry, index) => {
+    const where = `etas[${index}]`;
+    if (ctx.pass === "ask") {
+      warnings.push(`${where}: the ask pass returns no etas, left out`);
+      return;
+    }
+    const itemId = openItem(entry.item, where);
+    const from = agentMessage(entry.message, where);
+    if (from === undefined || itemId === null) return;
+    const hit = cut(from, entry.quote, where);
+    const at = isoTime(entry.at);
+    const said = from.at === undefined ? Option.none() : DateTime.make(from.at);
+    if (at === null) {
+      warnings.push(`${where}: at ${JSON.stringify(entry.at)} is no ISO time, eta left out`);
+      return;
+    }
+    if (Option.isNone(said)) {
+      warnings.push(`${where}: ${String(entry.message)} has no time, eta left out`);
+      return;
+    }
+    const after = DateTime.toEpochMillis(at) - DateTime.toEpochMillis(said.value);
+    if (after <= 0 || after > ETA_HORIZON_MS) {
+      warnings.push(
+        `${where}: at ${String(entry.at)} is not within 60 days after ${String(entry.message)}, eta left out`,
+      );
+      return;
+    }
+    out.etas.push({ itemId, at: DateTime.formatIso(at), messageId: from.id, ...hit });
   });
   const outcome = body.outcome;
   if (typeof outcome === "object" && outcome !== null) {
