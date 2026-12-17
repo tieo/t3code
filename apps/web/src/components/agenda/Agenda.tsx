@@ -335,7 +335,6 @@ function AgendaPanel({ current }: AgendaProps) {
   );
   const projectNames =
     scope === "all" ? new Map(projects.map((p) => [p.id as string, p.title])) : null;
-  const callActive = call.phase !== "idle";
   const showOrbInHeader =
     opened === null && desktop === false ? true : opened === null && width >= 480;
 
@@ -546,7 +545,7 @@ function AgendaPanel({ current }: AgendaProps) {
               empty={data.known}
               onMore={loadMoreAgenda}
             />
-            {list.review.count > 0 && !callActive ? (
+            {list.review.count > 0 ? (
               <ReviewPill
                 count={list.review.count}
                 onClick={() => openAgendaItem(list.review.keys[0] ?? null)}
