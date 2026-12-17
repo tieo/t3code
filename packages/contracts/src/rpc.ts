@@ -577,6 +577,12 @@ import {
   AgendaCandidateDecision,
   AgendaCandidateReceipt,
   AgendaSourceInput,
+  AgendaStartRequestThreadInput,
+  AgendaStartRequestThreadResult,
+  AgendaRetryDecisionMockInput,
+  AgendaRetryDecisionMockResult,
+  AgendaAnswerTextInput,
+  AgendaAnswerTextResult,
   InfoItemsLiveEvent,
   InfoItemsMarkInput,
   InfoItemsSubscribeInput,
@@ -812,6 +818,9 @@ export const WS_METHODS = {
   agendaCandidateRead: "agenda.candidateRead",
   agendaCandidateDecide: "agenda.candidateDecide",
   agendaSource: "agenda.source",
+  agendaStartRequestThread: "agenda.startRequestThread",
+  agendaRetryDecisionMock: "agenda.retryDecisionMock",
+  agendaAnswerText: "agenda.answerText",
   agendaSubscribe: "agenda.subscribe",
   agendaAssistantReplay: "agenda.assistant.replay",
   infoItemsSubscribe: "infoItems.subscribe",
@@ -2970,6 +2979,22 @@ const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
   error: infoItemsError,
 });
 
+const WsAgendaStartRequestThreadRpc = Rpc.make(WS_METHODS.agendaStartRequestThread, {
+  payload: AgendaStartRequestThreadInput,
+  success: AgendaStartRequestThreadResult,
+  error: infoItemsError,
+});
+const WsAgendaRetryDecisionMockRpc = Rpc.make(WS_METHODS.agendaRetryDecisionMock, {
+  payload: AgendaRetryDecisionMockInput,
+  success: AgendaRetryDecisionMockResult,
+  error: infoItemsError,
+});
+const WsAgendaAnswerTextRpc = Rpc.make(WS_METHODS.agendaAnswerText, {
+  payload: AgendaAnswerTextInput,
+  success: AgendaAnswerTextResult,
+  error: infoItemsError,
+});
+
 const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
   payload: AgendaAssistantReplayInput,
   success: AgendaAssistantReplayResult,
@@ -3262,6 +3287,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgendaCandidateReadRpc,
   WsAgendaCandidateDecideRpc,
   WsAgendaSourceRpc,
+  WsAgendaStartRequestThreadRpc,
+  WsAgendaRetryDecisionMockRpc,
+  WsAgendaAnswerTextRpc,
   WsAgendaSubscribeRpc,
   WsAgendaAssistantReplayRpc,
   WsInfoItemsSubscribeRpc,

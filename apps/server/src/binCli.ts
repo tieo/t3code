@@ -18,9 +18,7 @@ import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { exportCommand } from "./cli/export.ts";
 import { migratePathsCommand } from "./cli/migratePaths.ts";
-import { infoItemsCommand } from "./cli/infoItems.ts";
 import { jobCommand } from "./cli/jobs.ts";
-import { openItemsCommand } from "./cli/openItems.ts";
 import { providersCommand } from "./cli/providers.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
@@ -88,9 +86,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       browserCommand,
       projectCommand,
       threadCommand,
-      openItemsCommand,
       jobCommand,
-      infoItemsCommand,
       providersCommand,
       feedbackCommand,
       exportCommand,
