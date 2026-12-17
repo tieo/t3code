@@ -11,7 +11,6 @@ import {
   OrchestrationV2DispatchCommandResult,
   ProjectId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
@@ -1285,57 +1284,6 @@ const threadStartCommand = Command.make("start", {
   ),
 );
 
-const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
-const PendingQuestions = Schema.Struct({
-  requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
-});
-const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
-
-/**
- * A run waiting on a question never reaches a message queued behind it, so the
- * message answers the question instead, as the app's composer does.
- */
-const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(function* (
-  tools: ThreadTools,
-  threadId: ThreadId,
-  message: string,
-) {
-  const { requestIds } = yield* tools.call(
-    "t3_pending_request",
-    { action: "list", threadId },
-    PendingRequestList,
-  );
-  const [requestId, ...others] = requestIds;
-  if (requestId === undefined) return null;
-  if (others.length > 0) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const { questions } = yield* tools.call(
-    "t3_pending_request",
-    { action: "read", threadId, requestId },
-    PendingQuestions,
-  );
-  if (questions.length > 1) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  yield* tools.call(
-    "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
-    PendingRequestAnswered,
-  );
-  return requestId;
-});
-
 /**
  * The messages `show` prints: the delivered ones, then the queued ones in delivery order. A queued
  * message has no timeline item yet, so a sender reading the thread back after a timed-out send
@@ -1385,7 +1333,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread queues it as a turn of its own after the messages already waiting; nothing is interrupted. A thread waiting on a question gets it as the answer. See `t3 thread queue`.",
+    "Send a message to a thread. A busy thread queues it as a turn of its own after the messages already waiting; nothing is interrupted. Answer pending questions explicitly in T3 Code. See `t3 thread queue`.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1397,23 +1345,6 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message);
-          if (requestId !== null) {
-            if (flags.wait) {
-              const { thread } = yield* tools.call(
-                "t3_thread_read",
-                { threadId, limit: 1, runLimit: 1 },
-                OrchestratorMcpThreadReadResult,
-              );
-              const runId = thread.activeRunId ?? thread.latestRunId;
-              if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
-              }
-            }
-            return yield* flags.json
-              ? printJson({ threadId, requestId, delivery: "answered" })
-              : Console.log("Answered.");
-          }
           const sent = yield* tools.call(
             "t3_thread_send",
             { threadId, message, mode: "queue", ...output },
