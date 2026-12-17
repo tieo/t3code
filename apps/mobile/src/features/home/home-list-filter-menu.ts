@@ -65,6 +65,7 @@ function filterGroupItems(group: FilterGroup, onlyTitle: string): AppBarMenuItem
         title: group.allTitle,
         ...(group.allSubtitle === undefined ? {} : { subtitle: group.allSubtitle }),
         selected: shownValues(listed, group.hidden) === null,
+        keepOpen: true,
         onPress: () => group.onHiddenChange(showAllValues(group.hidden, listed)),
       },
       ...group.values.map((entry) => ({
@@ -72,6 +73,7 @@ function filterGroupItems(group: FilterGroup, onlyTitle: string): AppBarMenuItem
         title: entry.title,
         ...(entry.icon === undefined ? {} : { icon: entry.icon }),
         selected: !group.hidden.includes(entry.value),
+        keepOpen: true,
         onPress: () => group.onHiddenChange(toggleHiddenValue(group.hidden, entry.value)),
       })),
       {

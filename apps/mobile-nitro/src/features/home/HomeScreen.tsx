@@ -231,7 +231,11 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
-  empty: { readonly title: string; readonly detail: string };
+  empty: {
+    readonly title: string;
+    readonly detail: string;
+    readonly action?: { readonly label: string; readonly onPress: () => void };
+  };
 };
 
 const SHELF_PREFERENCE = {
@@ -277,7 +281,9 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
-  empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
+  empty: ({ item }) => (
+    <ListEmptyCard title={item.data.title} detail={item.data.detail} action={item.data.action} />
+  ),
 };
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
@@ -384,7 +390,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
-    left.data.title === right.data.title && left.data.detail === right.data.detail,
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail &&
+    left.data.action?.label === right.data.action?.label,
 };
 
 function sameListItem<Key extends keyof Rows & string>(
@@ -682,6 +690,16 @@ function ChatsContent() {
       }),
     [],
   );
+  const resetFilters = useCallback(
+    () =>
+      saveFilters({
+        environmentId: null,
+        projectKey: null,
+        hiddenEnvironmentIds: [],
+        hiddenProjectKeys: [],
+      }),
+    [saveFilters],
+  );
   // A saved project becomes hidden projects only against the projects known once they load.
   useEffect(() => {
     if (migratedHiddenProjectKeys !== null) {
@@ -726,6 +744,8 @@ function ChatsContent() {
     const environmentGroupTitle = m(msg({ context: "filter menu heading" })`Environment`);
     const environmentItemId = (value: string) => `${environmentGroupTitle}:${value}`;
     const onlyGroupTitle = m(msg("Show only"));
+    // One heading per facet: two sections with the same title merge into one menu section.
+    const environmentOnlyHeading = `${onlyGroupTitle} · ${environmentGroupTitle}`;
     const onlyItemId = (value: string) => `${onlyGroupTitle}:${value}`;
     const shownEnvironments = filterEnvironments.filter((environment) =>
       hostFilterAdmits(shownEnvironmentIds, environment.environmentId),
@@ -757,7 +777,7 @@ function ChatsContent() {
         ...filterEnvironments.map((environment) => ({
           id: onlyItemId(environment.environmentId),
           title: environment.label,
-          group: onlyGroupTitle,
+          group: environmentOnlyHeading,
           on:
             shownEnvironmentIds?.length === 1 &&
             shownEnvironmentIds[0] === environment.environmentId,
@@ -839,7 +859,7 @@ function ChatsContent() {
         ...projectOptions.map((scope) => ({
           id: projectOnlyItemId(scope.key),
           title: scope.title,
-          group: onlyGroupTitle,
+          group: `${onlyGroupTitle} · ${projectGroupTitle}`,
           on: onlyShownProjectKey === scope.key,
         })),
       ],
@@ -1386,6 +1406,7 @@ function ChatsContent() {
             ? {
                 title: m(msg("No threads match the filter")),
                 detail: m(msg("Change the filter to see more threads.")),
+                action: { label: m(msg("Reset thread filters")), onPress: resetFilters },
               }
             : projectScope !== null
               ? {
@@ -1460,6 +1481,7 @@ function ChatsContent() {
   }, [selectedThreadKey, threads]);
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
+  const emptyAction = "action" in listEmpty ? listEmpty.action : undefined;
   const hiddenSettledCount = layout.hiddenSettledCount;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
@@ -1575,7 +1597,7 @@ function ChatsContent() {
       listRows.push({
         type: "empty",
         key: "empty",
-        data: { title: emptyTitle, detail: emptyDetail },
+        data: { title: emptyTitle, detail: emptyDetail, action: emptyAction },
       });
     if (settledShelfExpanded && hiddenSettledCount > 0) {
       listRows.push({
@@ -1634,6 +1656,7 @@ function ChatsContent() {
     toggleShelf,
     emptyTitle,
     emptyDetail,
+    emptyAction,
     settledShelfExpanded,
     hiddenSettledCount,
     showMoreSettled,

@@ -582,12 +582,18 @@ private constructor(
     walk(searchView)
   }
 
+  private fun groupLedByAll(group: String): Boolean =
+    filters.firstOrNull { it.group == group }?.id?.endsWith(":all") == true
+
   private fun isFilterCustomized(): Boolean {
     if (filters.isEmpty()) return false
     val firstByGroup = HashSet<String>()
     for (filter in filters) {
       val isFirstInGroup = firstByGroup.add(filter.group)
-      if (!isFirstInGroup && filter.on) return true
+      // A group led by an "all" row is filtered once that row is off; any other group is exclusive,
+      // filtered once a row other than its first is on.
+      if (isFirstInGroup && filter.id.endsWith(":all") && !filter.on) return true
+      if (!isFirstInGroup && filter.on && !groupLedByAll(filter.group)) return true
     }
     return false
   }
@@ -802,7 +808,13 @@ private constructor(
         id == ID_FILTER -> {
           val anchor = toolbar.findViewById<View>(ID_FILTER) ?: toolbar
           val popup = PopupMenu(toolbar.context, anchor, Gravity.END)
+          var previousGroup: String? = null
           filters.forEachIndexed { idx, filter ->
+            if (filter.group != previousGroup) {
+              // Section heading: ids and order sit above the filters' own so a tap never reaches `filters`.
+              popup.menu.add(Menu.NONE, FILTER_HEADING_BASE + idx, idx, filter.group).isEnabled = false
+              previousGroup = filter.group
+            }
             val menuItem = popup.menu.add(Menu.NONE, idx, idx, filter.title)
             val iconName = when (filter.systemImage) {
               "server.rack", "macmini" -> "ic_t3_server"
@@ -882,6 +894,7 @@ private constructor(
     // The warning amber the app's own badges use, so the count reads the same on every header.
     private val BADGE_COLOR = Color.rgb(0xF5, 0x9E, 0x0B)
     private const val ID_MENU_BASE = 3000
+    private const val FILTER_HEADING_BASE = 100_000
     // NavigationBar.tsx's id for a menu's own header button; its rows are `<that id>:<row id>`.
     private const val BUTTON_MENU_PREFIX = "__menu__:"
 

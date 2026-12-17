@@ -82,12 +82,11 @@ export interface SidebarFilterProps {
 
 const hostValue = (environmentId: EnvironmentId) => `host:${environmentId}`;
 
-/** A few names whole, a long list as its first names and a count. */
+/** Two names whole, a longer list as its first name and a count, the same in every label. */
 function nameList(names: ReadonlyArray<string>): string {
-  return names.length <= 3
-    ? names.join(", ")
-    : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  return names.length <= 2 ? names.join(", ") : `${names[0]} +${names.length - 1}`;
 }
+
 const projectValue = (projectKey: string) => `project:${projectKey}`;
 
 export function HostConnectionIcon(props: { host: HostFilterOption; className?: string }) {
@@ -601,13 +600,7 @@ function FilterChip(props: {
   onRemove: () => void;
 }) {
   const gt = useGT();
-  const [first, ...rest] = props.values;
-  const shown =
-    rest.length === 0
-      ? first
-      : props.values.length === 2
-        ? props.values.join(", ")
-        : `${first} +${rest.length}`;
+  const shown = nameList(props.values);
   return (
     <span className="inline-flex h-6 max-w-full min-w-0 items-center rounded-md border border-sidebar-border bg-sidebar-row-hover text-xs text-sidebar-foreground">
       <SharedTooltipTrigger
