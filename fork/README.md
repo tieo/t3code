@@ -105,7 +105,10 @@ an isolated smoke test before it is eligible for publication.
 
 Use `--profile safe` for changes that need the full gate up front, such as a
 migration, permission change, or recovery change. `--full` is an alias.
-`--check-base <ref>` selects an explicit ancestor for the affected checks.
+Affected checks default to the latest published CLI archive's commit after
+validating its tag, checksum, and ancestry. If there is no suitable ancestor
+in the checkout, including directly after a rebase, pass `--check-base <ref>`
+with the intended ancestor.
 Use `--dry-run` to exercise a profile without publishing. Use `--check-mem <GiB>`
 when the prepublication checks need a larger reservation than the archive.
 

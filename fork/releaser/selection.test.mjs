@@ -26,6 +26,44 @@ test("normal releases gate on affected checks and full validation is explicit", 
   NodeAssert.throws(() => releaseProfile("fast", true), /--full/);
 });
 
+test("derives the check base from a matching published CLI tag and checksum", () => {
+  const sha = "a".repeat(40);
+  const target = "b".repeat(40);
+  const digest = "c".repeat(64);
+  const name = "t3-0.1.16-nightly.20261211.6055-linux-x64.tar.gz";
+  const tagName = "fork-v0.1.16-nightly.20261211.6055-aaaaaaa";
+  const release = {
+    tagName,
+    isDraft: false,
+    assets: [{ name, digest: `sha256:${digest}` }, { name: "SHA256SUMS" }],
+  };
+  const sums = `${digest}  ${name}`;
+  const refs = `${sha}\trefs/tags/${tagName}`;
+  const select = (overrides = {}) =>
+    selection.publishedCliCheckBase({
+      release,
+      sums,
+      refs,
+      target,
+      isAncestor: (base, head) => base === sha && head === target,
+      ...overrides,
+    });
+
+  NodeAssert.equal(select(), sha);
+  NodeAssert.equal(select({ refs: `${"d".repeat(40)}\trefs/tags/${tagName}\n${refs}^{}` }), sha);
+  for (const invalid of [
+    { release: { ...release, isDraft: true } },
+    { release: { ...release, tagName: "connector-aaaaaaa" } },
+    { release: { ...release, assets: [{ name: "SHA256SUMS" }] } },
+    { sums: `${"e".repeat(64)}  ${name}` },
+    { refs: refs.replace(sha, "d".repeat(40)) },
+    { target: sha },
+    { isAncestor: () => false },
+  ]) {
+    NodeAssert.throws(() => select(invalid), /--check-base/);
+  }
+});
+
 test("desktop placement requires a matching, known release image", () => {
   const image = "a".repeat(64);
   NodeAssert.equal(selection.matchingReleaseImage(image, image), true);
