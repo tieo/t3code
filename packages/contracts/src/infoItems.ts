@@ -474,6 +474,7 @@ export const AgendaItem = Schema.Struct({
         /** Stable across re-reads: the option's place in its message. */
         id: Schema.String,
         label: Schema.String,
+        /** Certainty in percent, 0 to 100, as written ("Recommended, 80 %"); null when unstated. */
         recommended: Schema.optional(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
         mock: Schema.optional(Schema.Struct({ href: Schema.String, quote: AgendaQuote })),
       }),
@@ -495,8 +496,11 @@ export const AgendaItem = Schema.Struct({
   ),
   /** The thread doing the work, which can differ from the thread where he asked. */
   ownerThreadId: Schema.optional(ThreadId),
-  /** The client shows `at`, or "no ETA" / "overdue since <since>", and never computes a time. */
-  eta: Schema.optional(
+  /**
+   * The estimate of a request in progress or blocked. The client shows `at`, or "no ETA" /
+   * "overdue since <since>", and never computes a time.
+   */
+  etaState: Schema.optional(
     Schema.Struct({
       at: Schema.NullOr(IsoDateTime),
       status: Schema.Literals(["stated", "overdue", "asked", "none"]),
