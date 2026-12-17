@@ -145,7 +145,10 @@ function decide(commit, verdicts = {}) {
   if (m && (m.kind === "commit" || (m.kind === "pr" && m.state === "MERGED")))
     return { action: "drop ours", why: "upstream merged a match: verify, then drop" };
   if (m && m.kind === "pr" && m.state === "OPEN")
-    return { action: "keep", why: "upstream PR open: +1 or a test comment there, drop ours once it merges" };
+    return {
+      action: "keep",
+      why: "upstream PR open: +1 or a test comment there, drop ours once it merges",
+    };
   if (!commit.upstreamable.ok) return { action: "keep", why: commit.upstreamable.reason };
   if (m && m.kind === "pr" && m.state === "CLOSED")
     return { action: "keep", why: "upstream closed a matching PR unmerged" };
@@ -153,13 +156,18 @@ function decide(commit, verdicts = {}) {
   const verdict = verdicts[commit.subject];
   if (verdict) return { action: verdict.action, why: verdict.why };
   const { type } = conventional(commit.subject);
-  if (type === "feat")
-    return { action: "discussion", why: "a feature goes to Ideas discussions" };
+  if (type === "feat") return { action: "discussion", why: "a feature goes to Ideas discussions" };
   const issue = m && m.kind === "issue" && m.state === "OPEN" ? `, linking #${m.number}` : "";
   const small = commit.files.length <= SMALL_FIX.files && commit.lines <= SMALL_FIX.lines;
   return small
-    ? { action: "upstream as PR", why: `small bug fix${issue}; unchecked: a behaviour change is a feature` }
-    : { action: "upstream as issue", why: `larger fix: an issue that shows the bug, then a PR linking it${issue}` };
+    ? {
+        action: "upstream as PR",
+        why: `small bug fix${issue}; unchecked: a behaviour change is a feature`,
+      }
+    : {
+        action: "upstream as issue",
+        why: `larger fix: an issue that shows the bug, then a PR linking it${issue}`,
+      };
 }
 
 // Sections of the draft files: a heading with its text, the commits and paths it names.

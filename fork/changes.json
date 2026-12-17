@@ -348,10 +348,7 @@
     {
       "id": "speech-feed-before-release",
       "summary": "A dropped dictation socket interrupts the in-flight feed before the speech stream is released; upstream #39267 carries the same fix, tested there",
-      "terms": [
-        "speech socket disconnect inference released",
-        "runSpeechSocket scoped"
-      ],
+      "terms": ["speech socket disconnect inference released", "runSpeechSocket scoped"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/39267"]
     }
   ]
