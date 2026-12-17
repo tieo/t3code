@@ -6,6 +6,11 @@ import {
   type AgendaRowV3,
   type AgendaRowViewV3,
 } from "@t3tools/client-runtime/state/agenda-v3";
+import {
+  ANSWER_DISMISS_IDLE,
+  answerDismissTarget,
+  type AnswerDismissState,
+} from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -74,7 +79,17 @@ const rowActions = (): RowActions => ({
   openEta: vi.fn(),
 });
 
-function ListHarness({ list, actions }: { list: ReturnType<typeof listOf>; actions: RowActions }) {
+const noDismiss = { state: ANSWER_DISMISS_IDLE, dispatch: () => undefined };
+
+function ListHarness({
+  list,
+  actions,
+  dismiss = noDismiss,
+}: {
+  list: ReturnType<typeof listOf>;
+  actions: RowActions;
+  dismiss?: typeof noDismiss;
+}) {
   return (
     <div className="flex h-[600px] w-[420px] flex-col">
       <AgendaListView
@@ -84,10 +99,57 @@ function ListHarness({ list, actions }: { list: ReturnType<typeof listOf>; actio
         actions={actions}
         onMore={() => undefined}
         empty
+        dismiss={dismiss}
       />
     </div>
   );
 }
+
+it("dismisses an answer row with Delete and offers Undo in its place, Ctrl+Z undoing", async () => {
+  const answers = [
+    row({ kind: "answer", id: "a1", text: "First answer", section: "answers" }),
+    row({ kind: "answer", id: "a2", text: "Second answer", section: "answers" }),
+    row({ kind: "answer", id: "a3", text: "Third answer", section: "answers" }),
+  ];
+  const dispatch = vi.fn();
+  {
+    await using _screen = await render(
+      <ListHarness
+        list={listOf(answers)}
+        actions={rowActions()}
+        dismiss={{ state: ANSWER_DISMISS_IDLE, dispatch }}
+      />,
+    );
+    const open = document.querySelector<HTMLElement>(
+      `[data-agenda-row='${answers[1]!.key}'] [data-agenda-open]`,
+    )!;
+    open.focus();
+    open.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "dismiss",
+      target: expect.objectContaining({ id: "a2" }),
+    });
+  }
+  const view = listOf(answers).sections.find((section) => section.id === "answers")!.rows;
+  const target = answerDismissTarget(view, answers[1]!.key)!;
+  const undoable: AnswerDismissState = { phase: "undoable", target, until: NOW + 5_000 };
+  dispatch.mockClear();
+  await using _screen = await render(
+    <ListHarness
+      list={listOf([answers[0]!, answers[2]!])}
+      actions={rowActions()}
+      dismiss={{ state: undoable, dispatch }}
+    />,
+  );
+  const slot = document.querySelector<HTMLElement>("[data-agenda-undo]")!;
+  expect(slot.previousElementSibling?.getAttribute("data-agenda-row")).toBe(answers[0]!.key);
+  const undo = slot.querySelector<HTMLElement>("[data-agenda-undo-button]")!;
+  expect(document.activeElement).toBe(undo);
+  undo.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+  expect(dispatch).toHaveBeenCalledWith({ type: "undo" });
+  undo.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
 
 it("files rows into Needs you, In the works, Blocked and Answers with their counts", async () => {
   const rows = [
@@ -376,6 +438,7 @@ it("very full list: 300 rows scrolled never overlap or cut text at 960, 1440 and
           actions={rowActions()}
           onMore={() => undefined}
           empty
+          dismiss={noDismiss}
         />
       </div>,
     );

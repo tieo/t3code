@@ -77,6 +77,10 @@ const shim = (name: string) =>
 const nativeDomAliases = [
   { find: /^react-native$/, replacement: shim("reactNative.tsx") },
   { find: /^react-native-gesture-handler$/, replacement: shim("gestureHandler.tsx") },
+  {
+    find: /^react-native-gesture-handler\/ReanimatedSwipeable$/,
+    replacement: shim("reanimatedSwipeable.tsx"),
+  },
   { find: /^react-native-reanimated$/, replacement: shim("reanimated.tsx") },
   { find: /^react-native-keyboard-controller$/, replacement: shim("keyboardController.tsx") },
   { find: /^@legendapp\/list\/react-native$/, replacement: shim("legendList.tsx") },

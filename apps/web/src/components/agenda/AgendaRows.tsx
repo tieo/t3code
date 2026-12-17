@@ -18,11 +18,16 @@ import {
   MessagesSquareIcon,
   PauseIcon,
   PlayIcon,
+  MessageSquareOffIcon,
   QuoteIcon,
+  RotateCcwIcon,
   SplitIcon,
+  Undo2Icon,
   UserIcon,
+  XIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Tip } from "./Tip";
@@ -173,18 +178,28 @@ export type RowActions = {
   openEta: (row: AgendaRowViewV3, eta: AgendaEta) => void;
 };
 
+/** An answer row's dismiss control: pending while the call runs, its error with Retry after a failure. */
+export type RowDismiss = {
+  readonly pending: boolean;
+  readonly error: string | null;
+  readonly onDismiss: () => void;
+};
+
 export function AgendaRow({
   row,
   project,
   actions,
   current,
+  dismiss,
 }: {
   row: AgendaRowViewV3;
   /** The project's name in All projects, otherwise null. */
   project: string | null;
   actions: RowActions;
   current: boolean;
+  dismiss?: RowDismiss | undefined;
 }) {
+  const gt = useGT();
   const Icon = KIND_ICON[row.kind];
   const request = row.kind === "request" ? row : null;
   const thread = request && request.thread.state !== "none" ? request.thread : null;
@@ -200,24 +215,61 @@ export function AgendaRow({
         current && "bg-accent/40",
       )}
     >
-      <button
-        type="button"
-        disabled={!row.available}
-        className="flex min-h-12 w-full items-start gap-2.5 rounded py-2 text-left"
-        onClick={() => actions.open(row.key)}
-      >
-        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</span>
-          {sub.length > 0 ? (
-            <span className="block truncate text-xs text-muted-foreground">{sub.join(" · ")}</span>
-          ) : null}
-          {row.promised ? <PromisedTag /> : null}
-        </span>
-        <time dateTime={row.at} className="shrink-0 pt-0.5 text-xs text-muted-foreground">
-          {formatRelativeTimeLabel(row.at)}
-        </time>
-      </button>
+      <div className="flex items-start gap-1">
+        <button
+          type="button"
+          data-agenda-open=""
+          disabled={!row.available}
+          className="flex min-h-12 min-w-0 flex-1 items-start gap-2.5 rounded py-2 text-left"
+          onClick={() => actions.open(row.key)}
+          onKeyDown={(event) => {
+            if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
+            event.preventDefault();
+            dismiss.onDismiss();
+          }}
+        >
+          <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</span>
+            {sub.length > 0 ? (
+              <span className="block truncate text-xs text-muted-foreground">
+                {sub.join(" · ")}
+              </span>
+            ) : null}
+            {row.promised ? <PromisedTag /> : null}
+          </span>
+          <time dateTime={row.at} className="shrink-0 pt-0.5 text-xs text-muted-foreground">
+            {formatRelativeTimeLabel(row.at)}
+          </time>
+        </button>
+        {dismiss ? (
+          <Tip label={gt`Dismiss`}>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              data-agenda-dismiss=""
+              aria-label={gt`Dismiss`}
+              aria-busy={dismiss.pending}
+              disabled={dismiss.pending}
+              className="mt-2 shrink-0"
+              onClick={dismiss.onDismiss}
+            >
+              {dismiss.pending ? <Spinner tone="muted" className="size-4" /> : <XIcon />}
+            </Button>
+          </Tip>
+        ) : null}
+      </div>
+      {dismiss?.error ? (
+        <div role="alert" className="flex items-center gap-2 pb-2 pl-6.5 text-xs">
+          <span className="min-w-0 flex-1 text-destructive-foreground [overflow-wrap:anywhere]">
+            {dismiss.error}
+          </span>
+          <Button size="xs" variant="outline" onClick={dismiss.onDismiss}>
+            <RotateCcwIcon />
+            {gt`Retry`}
+          </Button>
+        </div>
+      ) : null}
       {request ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pb-2 pl-6.5">
           {request.state === "in_progress" ? (
@@ -233,13 +285,61 @@ export function AgendaRow({
             />
           ) : null}
           {thread ? (
-            <ThreadChip
-              chip={thread}
-              onOpen={() => actions.openThread(row, thread.threadId)}
-            />
+            <ThreadChip chip={thread} onOpen={() => actions.openThread(row, thread.threadId)} />
           ) : null}
         </div>
       ) : null}
+    </li>
+  );
+}
+
+/** Stands where a dismissed answer row was for the undo window, with focus on Undo. */
+export function AnswerUndoRow({
+  pending,
+  error,
+  onUndo,
+}: {
+  pending: boolean;
+  error: string | null;
+  onUndo: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <li data-agenda-undo="" className="border-b border-border/60 px-3 py-1">
+      <div className="flex min-h-12 items-center gap-2.5 py-2">
+        <MessageSquareOffIcon className="size-4 shrink-0 text-muted-foreground" />
+        {error ? (
+          <span
+            role="alert"
+            className="min-w-0 flex-1 text-xs text-destructive-foreground [overflow-wrap:anywhere]"
+          >
+            {error}
+          </span>
+        ) : (
+          <span className="flex-1" />
+        )}
+        <Button
+          ref={(button) => {
+            const active = button?.ownerDocument.activeElement;
+            if (button && (!active || active === button.ownerDocument.body)) button.focus();
+          }}
+          size="xs"
+          variant="outline"
+          data-agenda-undo-button=""
+          aria-busy={pending}
+          disabled={pending}
+          onClick={onUndo}
+        >
+          {pending ? (
+            <Spinner tone="muted" className="size-4" />
+          ) : error ? (
+            <RotateCcwIcon />
+          ) : (
+            <Undo2Icon />
+          )}
+          {error ? gt`Retry` : gt`Undo`}
+        </Button>
+      </div>
     </li>
   );
 }

@@ -68,6 +68,7 @@ import {
 } from "./AgendaChrome";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import { KIND_ICON, type RowActions } from "./AgendaRows";
+import { useAnswerDismiss } from "./useAnswerDismiss";
 import {
   answerFlowFor,
   dispatchAnswer,
@@ -123,6 +124,7 @@ function AgendaPanel({ current }: AgendaProps) {
   const startRequestThread = useAtomCommand(serverEnvironment.agendaStartRequestThread);
   const retryDecisionMock = useAtomCommand(serverEnvironment.agendaRetryDecisionMock);
   const readAnswerText = useAtomCommand(serverEnvironment.agendaAnswerText);
+  const answerDismiss = useAnswerDismiss();
   const [retrying, setRetrying] = useState<string | null>(null);
   const [mocks, setMocks] = useState<
     Readonly<Record<string, Readonly<Record<string, DecisionMock>>>>
@@ -582,6 +584,7 @@ function AgendaPanel({ current }: AgendaProps) {
               projects={projectNames}
               actions={rowActions}
               empty={data.known}
+              dismiss={answerDismiss}
               onMore={loadMoreAgenda}
             />
             {list.review.count > 0 ? (

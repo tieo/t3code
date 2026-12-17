@@ -2,9 +2,16 @@ import type {
   AgendaEtaDisplay,
   AgendaBlockedTarget,
 } from "@t3tools/client-runtime/state/agenda-stage-v3";
-import { AGENDA_PROMISED_LABEL, type AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
+import {
+  AGENDA_PROMISED_LABEL,
+  type AgendaRowViewV3,
+} from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { type ComponentRef, useEffect, useRef } from "react";
+import { AccessibilityInfo, Pressable, View, findNodeHandle } from "react-native";
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -222,6 +229,117 @@ export function BlockedChip(props: {
   );
 }
 
+export type RowDismiss = {
+  readonly pending: boolean;
+  readonly error: string | null;
+  readonly onDismiss: () => void;
+};
+
+/** Moves screen reader focus to the element once it is on screen, then reports it done. */
+function useScreenReaderFocus(focus: boolean, onFocused?: () => void) {
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- screen reader focus lives outside React and can only move once the element is mounted
+  useEffect(() => {
+    if (!focus) return;
+    const node = ref.current ? findNodeHandle(ref.current) : null;
+    if (node != null) AccessibilityInfo.setAccessibilityFocus(node);
+    onFocused?.();
+  }, [focus, onFocused]);
+  return ref;
+}
+
+const DISMISS_ACTION_WIDTH = 88;
+
+function DismissSwipeable(props: {
+  readonly enabled: boolean;
+  readonly onDismiss: () => void;
+  readonly children: React.ReactNode;
+}) {
+  const swipeable = useRef<SwipeableMethods | null>(null);
+  const gt = useGT();
+  const colors = useZenColors();
+  const dismiss = () => {
+    swipeable.current?.close();
+    props.onDismiss();
+  };
+  return (
+    <ReanimatedSwipeable
+      ref={swipeable}
+      enabled={props.enabled}
+      friction={2}
+      rightThreshold={40}
+      overshootRight={false}
+      failOffsetY={[-12, 12]}
+      onSwipeableOpen={(direction) => {
+        // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- SwipeDirection.RIGHT is the string "right" at runtime, and comparing the literal avoids a runtime import of the enum from the library's internal props module
+        if (direction === "right") dismiss();
+      }}
+      renderRightActions={() => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Dismiss`}
+          onPress={dismiss}
+          className="items-center justify-center"
+          style={{ width: DISMISS_ACTION_WIDTH, backgroundColor: colors.panel }}
+        >
+          <SymbolView name="xmark" size={16} tintColor={colors.ink} />
+          <Text style={{ color: colors.ink, fontSize: 12, paddingTop: 4 }}>{gt`Dismiss`}</Text>
+        </Pressable>
+      )}
+    >
+      {props.children}
+    </ReanimatedSwipeable>
+  );
+}
+
+/** Stands where a dismissed answer row was while its dismissal can still be taken back. */
+export function AnswerUndoRow(props: {
+  readonly pending: boolean;
+  readonly error: string | null;
+  readonly onUndo: () => void;
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const button = useScreenReaderFocus(true);
+  const label = props.error === null ? gt`Undo` : gt`Retry`;
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      className="min-h-[48px] flex-row items-center gap-3 px-4"
+      style={{ backgroundColor: colors.panel }}
+    >
+      <SymbolView name="text.bubble" size={16} tintColor={colors.muted} />
+      <View className="flex-1">
+        {props.error === null ? null : (
+          <Text accessibilityRole="alert" style={{ color: colors.red, fontSize: 13 }}>
+            {props.error}
+          </Text>
+        )}
+      </View>
+      <Pressable
+        ref={button}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ busy: props.pending, disabled: props.pending }}
+        disabled={props.pending}
+        className="min-h-[48px] flex-row items-center gap-2 px-2"
+        onPress={props.onUndo}
+      >
+        {props.pending ? (
+          <AppActivityIndicator />
+        ) : (
+          <SymbolView
+            name={props.error === null ? "arrow.uturn.backward" : "arrow.clockwise"}
+            size={16}
+            tintColor={colors.zen}
+          />
+        )}
+        <Text style={{ color: colors.zen }}>{label}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export function AgendaRowView(
   props: {
     readonly row: AgendaRowViewV3;
@@ -231,52 +349,87 @@ export function AgendaRowView(
     readonly age: string;
     readonly now: number;
     readonly lit?: boolean;
+    readonly dismiss?: RowDismiss | undefined;
+    /** Screen reader focus lands on this row, as when an undo window hands it over. */
+    readonly focus?: boolean;
+    readonly onFocused?: () => void;
   } & AgendaRowActions,
 ) {
-  const { row } = props;
+  const { row, dismiss } = props;
   const colors = useZenColors();
   const gt = useGT();
   const hover = row.subject;
   const chips = agendaRowChips(row, props.eta, props.blockedTarget);
-  return (
-    <View style={{ backgroundColor: props.lit ? colors.selected : undefined }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={row.subject}
-        className="min-h-[48px] flex-row items-start gap-3 px-4 pt-2"
-        onPress={props.onOpen}
-        accessibilityHint={hover}
-      >
-        <View className="pt-0.5">
-          <SymbolView
-            name={chips.kindIcon}
-            size={16}
-            tintColor={row.available ? colors.zen : colors.muted}
-          />
-        </View>
-        <View className="flex-1 pb-1">
-          <Text numberOfLines={2} style={{ color: colors.ink }}>
-            {row.subject}
-          </Text>
-          <View className="flex-row items-center gap-2">
-            {props.project ? (
-              <Text numberOfLines={1} style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}>
-                {props.project}
-              </Text>
-            ) : null}
-            {row.kind !== "request" && row.title ? (
-              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, flexShrink: 1 }}>
-                {row.title}
-              </Text>
-            ) : null}
-            {!row.available ? (
-              <Text style={{ color: colors.gold, fontSize: 12 }}>{gt`Unavailable`}</Text>
-            ) : null}
-            <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
+  const open = useScreenReaderFocus(props.focus === true, props.onFocused);
+  const body = (
+    <View style={{ backgroundColor: props.lit ? colors.selected : colors.bg }}>
+      <View className="flex-row items-start">
+        <Pressable
+          ref={open}
+          accessibilityRole="button"
+          accessibilityLabel={row.subject}
+          className="min-h-[48px] flex-1 flex-row items-start gap-3 px-4 pt-2"
+          onPress={props.onOpen}
+          accessibilityHint={hover}
+        >
+          <View className="pt-0.5">
+            <SymbolView
+              name={chips.kindIcon}
+              size={16}
+              tintColor={row.available ? colors.zen : colors.muted}
+            />
           </View>
-          {row.promised ? <PromisedTag /> : null}
+          <View className="flex-1 pb-1">
+            <Text numberOfLines={2} style={{ color: colors.ink }}>
+              {row.subject}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              {props.project ? (
+                <Text numberOfLines={1} style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}>
+                  {props.project}
+                </Text>
+              ) : null}
+              {row.kind !== "request" && row.title ? (
+                <Text
+                  numberOfLines={1}
+                  style={{ color: colors.muted, fontSize: 12, flexShrink: 1 }}
+                >
+                  {row.title}
+                </Text>
+              ) : null}
+              {!row.available ? (
+                <Text style={{ color: colors.gold, fontSize: 12 }}>{gt`Unavailable`}</Text>
+              ) : null}
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
+            </View>
+            {row.promised ? <PromisedTag /> : null}
+          </View>
+        </Pressable>
+        {dismiss ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Dismiss`}
+            accessibilityState={{ busy: dismiss.pending, disabled: dismiss.pending }}
+            disabled={dismiss.pending}
+            className="h-12 w-12 items-center justify-center"
+            onPress={dismiss.onDismiss}
+          >
+            {dismiss.pending ? (
+              <AppActivityIndicator />
+            ) : (
+              <SymbolView name="xmark" size={16} tintColor={colors.muted} />
+            )}
+          </Pressable>
+        ) : null}
+      </View>
+      {dismiss?.error ? (
+        <View className="flex-row flex-wrap items-center gap-x-2 pl-11 pr-4">
+          <Text accessibilityRole="alert" style={{ color: colors.red, fontSize: 13 }}>
+            {dismiss.error}
+          </Text>
+          <TextButton label={gt`Retry`} onPress={dismiss.onDismiss} />
         </View>
-      </Pressable>
+      ) : null}
       {row.kind === "request" ? (
         <View className="flex-row flex-wrap items-center gap-x-2 pl-11 pr-4">
           {chips.eta ? (
@@ -295,5 +448,11 @@ export function AgendaRowView(
         </View>
       ) : null}
     </View>
+  );
+  if (!dismiss) return body;
+  return (
+    <DismissSwipeable enabled={!dismiss.pending} onDismiss={dismiss.onDismiss}>
+      {body}
+    </DismissSwipeable>
   );
 }
