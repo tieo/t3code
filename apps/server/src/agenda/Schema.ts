@@ -65,6 +65,14 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       WHERE other.thread_id=p.thread_id AND other.run_id=p.run_id AND other.role='user'
         AND other.sequence<p.sequence AND other.message_id!=u.message_id)`;
 
+      // One stored mock per option of a decide entry, or the reason there is none. The href is what
+      // the session wrote, so a changed link is told from a re-read one.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_decision_mocks (
+    entry_id TEXT NOT NULL, option_id TEXT NOT NULL, href TEXT NOT NULL,
+    attachment_id TEXT, title TEXT, bytes INTEGER, height INTEGER, thumbnail_attachment_id TEXT,
+    missing TEXT, reason TEXT, PRIMARY KEY(entry_id,option_id)
+  ) WITHOUT ROWID`;
+
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_thread_position ON agenda_intake(thread_id,sequence DESC)`;
       // Each position identifies a single committed event in this environment.
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_reviews (
