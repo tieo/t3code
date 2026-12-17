@@ -11,7 +11,7 @@ import { render } from "../../../test/render";
 import { AgendaItemView, type ItemActions } from "./AgendaItemView";
 import { AgendaListView } from "./AgendaList";
 import { ScopeSegments } from "./AgendaChrome";
-import { AgendaDock } from "./AgendaDock";
+import { AgendaDock, SentBar } from "./AgendaDock";
 import type { RowActions } from "./AgendaRows";
 import { answerFlowStart } from "@t3tools/client-runtime/state/agendaAnswerFlow";
 import { dispatchAnswer, resetAnswers, useAnswers } from "./agendaAnswers";
@@ -295,6 +295,19 @@ function DockHarness({ post }: { post: () => Promise<{ ok: true }> }) {
     mock: { state: "none" as const },
     picked: false,
   }));
+  const onEvent = (event: Parameters<typeof dispatchAnswer>[2]) =>
+    dispatchAnswer("k", ["a", "b"], event, post);
+  if (flow.phase !== "draft" && flow.phase !== "failed") {
+    return (
+      <SentBar
+        flow={flow}
+        answerLabel="Option a"
+        question="Which?"
+        now={Date.now()}
+        onEvent={onEvent}
+      />
+    );
+  }
   return (
     <AgendaDock
       options={options}
@@ -303,7 +316,7 @@ function DockHarness({ post }: { post: () => Promise<{ ok: true }> }) {
       images={[]}
       recommendedId={null}
       onFiles={() => undefined}
-      onEvent={(event) => dispatchAnswer("k", ["a", "b"], event, post)}
+      onEvent={onEvent}
     />
   );
 }

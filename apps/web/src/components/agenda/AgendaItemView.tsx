@@ -213,7 +213,7 @@ function Request({
         <Age at={row.at} />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        {row.state === "in_progress" || row.state === "blocked" ? (
+        {row.state === "in_progress" ? (
           <EtaLabel
             eta={row.eta}
             onOpen={row.eta.quote ? () => actions.openQuote(row.eta.quote!, null) : undefined}

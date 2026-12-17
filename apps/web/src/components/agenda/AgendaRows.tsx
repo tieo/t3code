@@ -226,7 +226,7 @@ export function AgendaRow({
       </button>
       {request ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pb-2 pl-6.5">
-          {request.state === "in_progress" || request.state === "blocked" ? (
+          {request.state === "in_progress" ? (
             <EtaLabel
               eta={request.eta}
               onOpen={request.eta.quote ? () => actions.openEta(row, request.eta) : undefined}
