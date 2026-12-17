@@ -595,15 +595,15 @@ function BriefBody({
           </Pressable>
         ) : null,
       )}
-      {visual && row.visuals.length > 0 && <AgendaVisual row={row} />}
       <Pressable
-        layout={{ minHeight: 48, justifyContent: "center" }}
+        layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6 }}
         onPress={() => setOpen(!open)}
       >
+        <Icon name={open ? "chevron.down" : "chevron.right"} size={14} color={theme.primary} />
         <Text color={theme.primary}>{m(msg("Details"))}</Text>
       </Pressable>
-
       {open && children}
+      {visual && row.visuals.length > 0 && <AgendaVisual row={row} />}
     </>
   );
 }
@@ -690,7 +690,7 @@ export function AgendaReviewScreen() {
           <ScrollView
             key={row?.key}
             isNestedScrollingEnabled
-            layout={{ maxHeight: Math.max(72, height * 0.25) }}
+            layout={{ flex: undefined, maxHeight: Math.max(72, height * 0.25) }}
           >
             <ScrollViewContent layout={{ paddingVertical: 8 }}>
               <Text color={theme.foreground} fontWeight="medium" fontSize={18} lineHeight={24}>
@@ -725,7 +725,9 @@ export function AgendaReviewScreen() {
                   {detail.eta ?? ""}
                 </Text>
                 {detail.tick && <Tick tick={detail.tick} />}
-                {owner && <Text color={theme.secondary}>{owner.title}</Text>}
+                {owner && owner.title !== brief.heading && (
+                  <Text color={theme.secondary}>{owner.title}</Text>
+                )}
                 {detail.context && (
                   <Text color={theme.foreground}>{markdownLinkLabels(detail.context)}</Text>
                 )}
