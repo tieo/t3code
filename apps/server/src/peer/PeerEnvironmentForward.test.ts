@@ -1,6 +1,7 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import {
   AuthAccessTokenType,
+  AuthAccessWriteScope,
   AuthEnvironmentBootstrapTokenType,
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
@@ -261,6 +262,50 @@ const statusOf = (url: string, headers?: Record<string, string>) =>
 
 const jsonOf = (response: HttpClientResponse.HttpClientResponse) =>
   response.json.pipe(Effect.map((body) => body as Record<string, unknown>));
+
+it.live("a client without the forward's access spends no code and stores nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const h = yield* makeHub;
+      yield* linkTo(h.links, b, "approval-required");
+      const code = yield* forwardCode(b);
+      // Access management alone, as a bearer session for pairing tools holds.
+      const manager = yield* h.auth.issueSession({ scopes: [AuthAccessWriteScope], label: "Tool" });
+      expect(
+        yield* h.forward.pairClient(
+          { environmentId: box.environmentId, pairingCode: code },
+          { sessionId: manager.sessionId, scopes: [AuthAccessWriteScope] },
+        ),
+      ).toMatchObject({ type: "unsupported", reason: "client_access" });
+      expect(yield* listed(h, AuthStandardClientScopes)).toEqual([]);
+
+      // Reading only: the code is spent, but a forward that also operates is not kept for it.
+      const reader = [AuthAccessWriteScope, AuthOrchestrationReadScope];
+      expect(
+        yield* h.forward.pairClient(
+          { environmentId: box.environmentId, pairingCode: code },
+          { sessionId: manager.sessionId, scopes: reader },
+        ),
+      ).toMatchObject({ type: "unsupported", reason: "client_access" });
+      expect(yield* listed(h, AuthStandardClientScopes)).toEqual([]);
+
+      const owner = yield* h.auth.issueSession({ scopes: AuthStandardClientScopes, label: "Me" });
+      expect(
+        yield* h.forward.pairClient(
+          { environmentId: box.environmentId, pairingCode: yield* forwardCode(b) },
+          { sessionId: owner.sessionId, scopes: AuthStandardClientScopes },
+        ),
+      ).toMatchObject({
+        type: "credential",
+        scopes: THREADS_ONLY,
+      });
+      expect(yield* listed(h, AuthStandardClientScopes)).toEqual([
+        { environmentId: box.environmentId, label: "Box" },
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.live(
   "a client paired at the forward reaches the linked environment's routes with the hub's session there",

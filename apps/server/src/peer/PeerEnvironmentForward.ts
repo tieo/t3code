@@ -6,6 +6,7 @@ import {
   type AuthSessionId,
   AuthTokenExchangeGrantType,
   EnvironmentHttpApi,
+  mcpClientScopes,
   EnvironmentId,
   PEER_FORWARD_ROUTE_PREFIX,
   type PeerLinkForward,
@@ -219,6 +220,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Redeems a pairing code minted on the linked environment for the session to forward with. */
+  /** Spends the code at the linked environment; the session it returns is not kept yet. */
   const redeem = Effect.fn("PeerEnvironmentForward.redeem")(function* (
     environmentId: EnvironmentId,
     pairingCode: string,
@@ -258,8 +260,15 @@ const make = Effect.gen(function* () {
       scopes: (parseOAuthScope(exchanged.scope) ?? []).filter(isEnvironmentScope),
       expiresAtEpochMs: now + exchanged.expires_in * 1_000,
     };
+    return { name, session };
+  });
+
+  const keep = Effect.fn("PeerEnvironmentForward.keep")(function* (
+    environmentId: EnvironmentId,
+    redeemed: { readonly name: string; readonly session: StoredSession },
+  ) {
     yield* secrets
-      .set(name, new TextEncoder().encode(encodeStoredSession(session)))
+      .set(redeemed.name, new TextEncoder().encode(encodeStoredSession(redeemed.session)))
       .pipe(Effect.mapError(storage));
     resolved.delete(environmentId);
     yield* sessionsChanged;
@@ -372,7 +381,11 @@ const make = Effect.gen(function* () {
       label: name,
       reason,
     });
+    const holds = (scopes: ReadonlyArray<string>) =>
+      scopes.every((scope) => client.scopes.some((held) => held === scope));
     if (input.pairingCode !== undefined) {
+      // Every forward reads threads at least, so a client without that never spends the code.
+      if (!holds(mcpClientScopes("read-only"))) return unsupported("client_access");
       const redeemed = yield* redeem(environmentId, input.pairingCode).pipe(Effect.result);
       if (Result.isFailure(redeemed)) {
         const error = redeemed.failure;
@@ -384,6 +397,13 @@ const make = Effect.gen(function* () {
           message: error.message,
         });
       }
+      // Kept only for a client that holds all it carries, as the check below holds a kept one to.
+      if (!holds(redeemed.success.session.scopes)) return unsupported("client_access");
+      yield* keep(environmentId, redeemed.success).pipe(
+        Effect.mapError(
+          (error) => new PeerLinkError({ reason: "storage", message: error.message }),
+        ),
+      );
     }
     const forwarded = yield* target(environmentId).pipe(Effect.result);
     if (Result.isFailure(forwarded)) {
@@ -400,7 +420,7 @@ const make = Effect.gen(function* () {
     }
     const peer = forwarded.success;
     // The forward carries the session there; a client holding less here would gain the rest.
-    if (!peer.scopes.every((scope) => client.scopes.includes(scope))) {
+    if (!holds(peer.scopes)) {
       return unsupported("client_access", peer.label);
     }
     const clientLabel = Array.from(yield* clientLabelOf(client.sessionId))
