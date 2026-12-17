@@ -70,8 +70,22 @@ const encodeResponse = Schema.encodeEffect(PersonalSettingsSyncResponse);
 class ReplyTooLarge extends Schema.TaggedError<ReplyTooLarge>()("ReplyTooLarge", {}) {}
 
 class ExchangeRefused extends Schema.TaggedError<ExchangeRefused>()("ExchangeRefused", {
+  environmentId: Schema.String,
+  label: Schema.String,
+  peerVersion: Schema.NullOr(Schema.String),
   status: Schema.Number,
-}) {}
+  /** The peer's `error` code, such as `needs_full_access`, when its reply named one. */
+  reason: Schema.NullOr(Schema.String),
+}) {
+  override get message(): string {
+    const version = this.peerVersion === null ? "" : `, T3 Code ${this.peerVersion}`;
+    const reason = this.reason === null ? "" : ` ${this.reason}`;
+    return `'${this.label}' (${this.environmentId}${version}) refused settings sync: HTTP ${this.status}${reason}`;
+  }
+}
+
+const RefusalReply = Schema.fromJsonString(Schema.Struct({ error: Schema.String }));
+const decodeRefusal = Schema.decodeUnknownEffect(RefusalReply);
 
 const isExchangeRefused = Schema.is(ExchangeRefused);
 const isReplyTooLarge = Schema.is(ReplyTooLarge);
@@ -144,7 +158,21 @@ const make = Effect.gen(function* () {
           HttpClientRequest.setBody(HttpBody.text(body, "application/json")),
         ),
       );
-      if (response.status !== 200) return yield* new ExchangeRefused({ status: response.status });
+      if (response.status !== 200) {
+        const reason = yield* readCapped(response.stream).pipe(
+          Effect.flatMap(decodeRefusal),
+          Effect.map((reply) => reply.error),
+          // Older peers and proxies answer refusals without this body; the status still says it.
+          Effect.orElseSucceed(() => null),
+        );
+        return yield* new ExchangeRefused({
+          environmentId,
+          label,
+          peerVersion: resolved.serverVersion ?? null,
+          status: response.status,
+          reason,
+        });
+      }
       if ((yield* personal.seed) !== environmentId) return;
       const text = yield* readCapped(response.stream);
       const answer = yield* decodeResponse(text);

@@ -227,7 +227,9 @@ const EMBEDDED_STACK = /\n\s+at /u;
 const NAMED_MESSAGE = /^([A-Za-z_$][\w$]*): ([\s\S]*)$/u;
 
 function describe(error: unknown): Described {
-  const raw = describeRaw(error);
+  const described = describeRaw(error);
+  const raw =
+    described.message === "" ? { ...described, message: emptyMessageDetail(error) } : described;
   const at = raw.message.search(EMBEDDED_STACK);
   if (at === -1) return raw;
   const head = raw.message.slice(0, at);
@@ -237,6 +239,31 @@ function describe(error: unknown): Described {
     message: named?.[2] ?? head,
     stack: raw.stack ?? raw.message.slice(at + 1),
   };
+}
+
+const MAX_CAUSE_DEPTH = 4;
+const DETAIL_KEYS = new Set(["_tag", "name", "message", "stack", "cause"]);
+
+// A tagged error declares fields, not a message; without them its report says nothing.
+function emptyMessageDetail(error: unknown): string {
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth++) {
+    if (typeof current !== "object" || current === null) break;
+    const cause = (current as { readonly cause?: unknown }).cause;
+    if (cause === undefined || cause === null) break;
+    const described = describeRaw(cause);
+    if (described.message !== "") return `${described.type}: ${described.message}`;
+    current = cause;
+  }
+  if (typeof error !== "object" || error === null) return "";
+  return Object.entries(error)
+    .filter(
+      ([key, value]) =>
+        !DETAIL_KEYS.has(key) &&
+        (typeof value === "string" || typeof value === "number" || typeof value === "boolean"),
+    )
+    .map(([key, value]) => `${key}: ${String(value)}`)
+    .join(", ");
 }
 
 function describeRaw(error: unknown): Described {

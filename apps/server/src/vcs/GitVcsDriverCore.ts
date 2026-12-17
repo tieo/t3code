@@ -775,6 +775,20 @@ export function isNonRepositoryGitStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return NON_REPOSITORY_STDERR_PHRASES.some((phrase) => normalized.includes(phrase));
 }
+
+const isGitCommandError = Schema.is(GitCommandError);
+const STATUS_INDEX_PATH_OPERATION = "GitVcsDriver.statusDetails.indexPath";
+const STATUS_INDEX_LOCKED_DETAIL =
+  "Git index is locked. Status will resume when the index lock is removed.";
+
+/** A status read refused because another Git process held the index lock past its short retry. */
+export function isStatusIndexLockedError(error: unknown): boolean {
+  return (
+    isGitCommandError(error) &&
+    error.operation === STATUS_INDEX_PATH_OPERATION &&
+    error.detail === STATUS_INDEX_LOCKED_DETAIL
+  );
+}
 const UNTRACKED_FILES_SHOWN_CONFIG_VALUES = new Set(["normal", "all", "true", "yes", "on", "1"]);
 function untrackedFilesHiddenByConfig(value: string | null): boolean {
   return value !== null && !UNTRACKED_FILES_SHOWN_CONFIG_VALUES.has(value.toLowerCase());
@@ -4236,12 +4250,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(includeDivergence ? [] : ["--no-ahead-behind"]),
     ];
     const readPaths = (...args: string[]) =>
-      executeGitWithStableDiagnostics(
-        "GitVcsDriver.statusDetails.indexPath",
-        cwd,
-        ["rev-parse", ...args],
-        { allowNonZeroExit: true },
-      ).pipe(
+      executeGitWithStableDiagnostics(STATUS_INDEX_PATH_OPERATION, cwd, ["rev-parse", ...args], {
+        allowNonZeroExit: true,
+      }).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
@@ -4280,10 +4291,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
       const lockError = new GitCommandError({
-        operation: "GitVcsDriver.statusDetails.indexPath",
+        operation: STATUS_INDEX_PATH_OPERATION,
         command: "git",
         cwd,
-        detail: "Git index is locked. Status will resume when the index lock is removed.",
+        detail: STATUS_INDEX_LOCKED_DETAIL,
       });
       // Status can succeed while locked, repeatedly running LFS clean filters without caching.
       yield* fileSystem.exists(lockPath).pipe(

@@ -46,6 +46,7 @@ const harness = (input: {
   const attempts: string[] = [];
   const merges: Array<EnvironmentId | null> = [];
   const warnings: Array<string> = [];
+  const causes: Array<unknown> = [];
   const layer = syncLayer.pipe(
     Layer.provide(
       Layer.succeed(PersonalSettings, {
@@ -70,7 +71,11 @@ const harness = (input: {
             if (input.failures?.[attempt] === "unreachable") {
               return Effect.fail(new PeerLinkError({ reason: "unreachable", message: "Offline" }));
             }
-            return Effect.succeed({ url: "http://peer.invalid", token: "token" } as never);
+            return Effect.succeed({
+              url: "http://peer.invalid",
+              token: "token",
+              serverVersion: "0.1.16",
+            } as never);
           }),
       } as unknown as PeerLinks.PeerLinks["Service"]),
     ),
@@ -109,11 +114,14 @@ const harness = (input: {
     [
       Logger.make(({ message }) => {
         warnings.push(String(message));
+        for (const part of Array.isArray(message) ? message : [message]) {
+          if (typeof part === "object" && part !== null && "cause" in part) causes.push(part.cause);
+        }
       }),
     ],
     { mergeWithExisting: false },
   );
-  return { layer: layer.pipe(Layer.provideMerge(logger)), merges, warnings, attempts };
+  return { layer: layer.pipe(Layer.provideMerge(logger)), merges, warnings, attempts, causes };
 };
 
 describe("personal settings sync", () => {
@@ -207,6 +215,22 @@ describe("personal settings sync", () => {
       expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
       const [status] = yield* sync.status;
       expect(status?.problem).toContain("version without settings sync");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports which environment refused and the reason its reply named", () => {
+    const { layer, causes } = harness({
+      seed: PEER,
+      status: 403,
+      body: JSON.stringify({ error: "needs_full_access" }),
+    });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* TestClock.adjust(0);
+      expect(causes.map((cause) => (cause instanceof Error ? cause.message : cause))).toEqual([
+        `'Peer' (${PEER}, T3 Code 0.1.16) refused settings sync: HTTP 403 needs_full_access`,
+      ]);
+      expect((yield* sync.status)[0]?.problem).toContain("Link it with full access");
     }).pipe(Effect.provide(layer));
   });
 

@@ -88,6 +88,8 @@ export interface ResolvedPeerLink {
   readonly token: string;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
+  /** The version the peer named when it answered. */
+  readonly serverVersion?: string;
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
@@ -878,6 +880,7 @@ const make = Effect.gen(function* () {
         url,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,
+        serverVersion: peer.serverVersion,
       };
     },
   );

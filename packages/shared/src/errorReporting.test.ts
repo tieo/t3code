@@ -207,6 +207,22 @@ describe("createErrorReporter", () => {
     expect(posted[0]?.event.exception.values[0].type).toBe("ProviderSessionError");
   });
 
+  it("describes a tagged error without a message by its cause, or else its fields", async () => {
+    const { posted, reporter } = harness();
+    const locked = Object.assign(new Error(), {
+      _tag: "RunFinalizationRefreshError",
+      cwd: "/opt/t3code/work",
+      cause: Object.assign(new Error("Git index is locked"), { _tag: "GitCommandError" }),
+    });
+    reporter.report({ kind: "logged", error: locked });
+    reporter.report({ kind: "logged", error: { _tag: "ExchangeRefused", status: 401 } });
+    await reporter.flush();
+    expect(posted.map((post) => post.event.exception.values[0].value)).toEqual([
+      "GitCommandError: Git index is locked",
+      "status: 401",
+    ]);
+  });
+
   it("sends a fingerprint once per repeat window and counts the repeats into the next", async () => {
     const { posted, reporter, advance } = harness();
     for (let index = 0; index < 5; index++) {
