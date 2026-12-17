@@ -37,9 +37,13 @@ let privateWords = null;
 function setPrivateWords(words) {
   const list = words.map((w) => w.trim()).filter(Boolean);
   privateWords = list.length
-    ? new RegExp(`(?<![\\w/])(${list.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})(?![\\w])`, "i")
+    ? new RegExp(
+        `(?<![\\w/])(${list.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})(?![\\w])`,
+        "i",
+      )
     : null;
 }
+const TEST_FILE = /(\.test\.|\.spec\.|__tests__\/|(^|\/)tests?\/)/;
 const REBASE_GLUE = /\b(rebase|rebased|carry fork changes|settle .* base|onto upstream)\b/i;
 
 function conventional(subject) {
@@ -102,7 +106,8 @@ function matchStrength(subject, files, candidate) {
   const titleSim = similarity(conventional(subject).text, conventional(candidate.title).text);
   const files_ = candidate.files ? fileOverlap(files, candidate.files) : 0;
   const score = titleSim + 0.5 * files_;
-  const matched = titleSim >= 0.6 || (titleSim >= 0.4 && files_ >= 0.34) || (titleSim >= 0.25 && files_ >= 0.75);
+  const matched =
+    titleSim >= 0.6 || (titleSim >= 0.4 && files_ >= 0.34) || (titleSim >= 0.25 && files_ >= 0.75);
   return { matched, score, titleSim, files: files_ };
 }
 
@@ -111,14 +116,22 @@ function upstreamability(commit, upstreamFiles) {
   if (commit.files.length > 0 && commit.files.every((f) => FORK_INFRA.some((re) => re.test(f))))
     return { ok: false, reason: "fork-only tooling" };
   if (REBASE_GLUE.test(commit.subject)) return { ok: false, reason: "rebase follow-up" };
-  if (type === "fork") return { ok: false, reason: "fork-only tooling" };
-  const privateHit = privateWords && (privateWords.exec(commit.subject) ?? privateWords.exec(commit.added));
+  if (type === "fork" || /\bfork\b/i.test(commit.subject))
+    return { ok: false, reason: "fork-only tooling" };
+  const privateHit =
+    privateWords && (privateWords.exec(commit.subject) ?? privateWords.exec(commit.added));
   if (privateHit) return { ok: false, reason: `names our own setup ("${privateHit[0]}")` };
+  if (commit.files.every((f) => TEST_FILE.test(f))) return { ok: false, reason: "tests only" };
   const forkOnly = commit.files.filter(
-    (f) => !upstreamFiles.has(f) && !commit.createdFiles.has(f) && !FORK_INFRA.some((re) => re.test(f)),
+    (f) =>
+      !upstreamFiles.has(f) && !commit.createdFiles.has(f) && !FORK_INFRA.some((re) => re.test(f)),
   );
-  if (forkOnly.length > 0) return { ok: false, reason: `builds on fork-only code (${forkOnly[0]})` };
-  if (type === "fix" || type === "perf") return { ok: true, reason: type === "perf" ? "performance fix" : "bug fix" };
+  if (forkOnly.length > 0)
+    return { ok: false, reason: `builds on fork-only code (${forkOnly[0]})` };
+  if (commit.appliesUpstream === false)
+    return { ok: false, reason: "builds on fork changes (does not apply to upstream main)" };
+  if (type === "fix" || type === "perf")
+    return { ok: true, reason: type === "perf" ? "performance fix" : "bug fix" };
   if (type === "feat") return { ok: true, reason: "general feature" };
   return { ok: false, reason: `internal change (${type || "no type"})` };
 }
@@ -128,12 +141,14 @@ function decide(commit) {
   if (commit.samePatch) return { action: "drop ours", why: "upstream has the same patch" };
   if (m && (m.kind === "commit" || (m.kind === "pr" && m.state === "MERGED")))
     return { action: "drop ours", why: "upstream merged a match: verify, then drop" };
-  if (m && m.kind === "pr" && m.state === "OPEN") return { action: "keep", why: "upstream PR open: keep until it merges" };
+  if (m && m.kind === "pr" && m.state === "OPEN")
+    return { action: "keep", why: "upstream PR open: keep until it merges" };
   if (!commit.upstreamable.ok) return { action: "keep", why: commit.upstreamable.reason };
   if (m && m.kind === "pr" && m.state === "CLOSED")
     return { action: "keep", why: "upstream closed a matching PR unmerged" };
   const { type } = conventional(commit.subject);
-  if (type === "feat") return { action: "discussion", why: "features start as an Ideas discussion upstream" };
+  if (type === "feat")
+    return { action: "discussion", why: "features start as an Ideas discussion upstream" };
   const small = commit.files.length <= SMALL_FIX.files && commit.lines <= SMALL_FIX.lines;
   return small
     ? { action: "upstream as PR", why: "small bug fix" }
@@ -144,7 +159,10 @@ function decide(commit) {
 function parseDrafts(dir) {
   if (!dir || !fs.existsSync(dir)) return [];
   const sections = [];
-  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".md")).sort()) {
+  for (const name of fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith(".md"))
+    .sort()) {
     const file = path.join(dir, name);
     let current = null;
     for (const line of fs.readFileSync(file, "utf8").split("\n")) {
@@ -166,7 +184,10 @@ function draftFor(commit, drafts, subjectOf) {
   for (const d of drafts) {
     if (d.shas.some((sha) => sha && commit.sha.startsWith(sha))) return d;
     if (d.shas.some((sha) => subjectOf(sha) === commit.subject)) return d;
-    if (d.paths.some((p) => commit.files.includes(p)) && similarity(d.heading, commit.subject) >= 0.15)
+    if (
+      d.paths.some((p) => commit.files.includes(p)) &&
+      similarity(d.heading, commit.subject) >= 0.15
+    )
       return d;
   }
   return null;
@@ -181,7 +202,10 @@ function matchCell(commit) {
   if (commit.searchFailed) return "search failed";
   const m = commit.match;
   if (!m) return "none found";
-  const label = m.kind === "commit" ? `commit ${m.ref}` : `${m.kind === "pr" ? "PR" : "issue"} #${m.number} ${m.state.toLowerCase()}`;
+  const label =
+    m.kind === "commit"
+      ? `commit ${m.ref}`
+      : `${m.kind === "pr" ? "PR" : "issue"} #${m.number} ${m.state.toLowerCase()}`;
   return `[${cell(label)}](${m.url}) ${cell(m.title)}`;
 }
 
@@ -196,7 +220,8 @@ function renderReport({ generated, lag, commits, reportDir }) {
       c.upstreamable.ok ? "yes" : "no"
     }: ${cell(c.upstreamable.reason)} | **${c.decision.action}**: ${cell(c.decision.why)} | ${draft} |`;
   };
-  const head = "| ours | title | upstream match | upstreamable | action | draft |\n|---|---|---|---|---|---|";
+  const head =
+    "| ours | title | upstream match | upstreamable | action | draft |\n|---|---|---|---|---|---|";
   const group = (action) => commits.filter((c) => c.decision.action === action);
   const lines = [
     "# Fork changes against upstream",
@@ -215,21 +240,49 @@ function renderReport({ generated, lag, commits, reportDir }) {
   ];
   for (const action of ["upstream as PR", "upstream as issue", "discussion", "drop ours"]) {
     const rows = group(action).sort((a, b) => (b.draft ? 1 : 0) - (a.draft ? 1 : 0));
-    lines.push(`## ${action} (${rows.length})`, "", rows.length ? head : "None.", ...rows.map(row), "");
+    lines.push(
+      `## ${action} (${rows.length})`,
+      "",
+      rows.length ? head : "None.",
+      ...rows.map(row),
+      "",
+    );
   }
   const kept = group("keep");
-  lines.push(`## keep (${kept.length})`, "", "<details><summary>Show</summary>", "", head, ...kept.map(row), "", "</details>", "");
+  lines.push(
+    `## keep (${kept.length})`,
+    "",
+    "<details><summary>Show</summary>",
+    "",
+    head,
+    ...kept.map(row),
+    "",
+    "</details>",
+    "",
+  );
   return { text: lines.join("\n"), counts };
 }
 
 function gitRunner(repo) {
   return (...args) =>
-    execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] }).replace(/\n$/, "");
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      maxBuffer: 1 << 30,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).replace(/\n$/, "");
 }
 
 function readCommits(git, range) {
   const commits = new Map();
-  const log = git("log", "--reverse", "--no-merges", "--format=%x1e%H%x1f%h%x1f%s", "--numstat", range);
+  const log = git(
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--format=%x1e%H%x1f%h%x1f%s",
+    "--numstat",
+    range,
+  );
   for (const chunk of log.split("\x1e").filter(Boolean)) {
     const [header, ...rest] = chunk.split("\n");
     const [sha, short, subject] = header.split("\x1f");
@@ -253,14 +306,46 @@ function readCommits(git, range) {
       .split("\n")
       .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
       .join("\n");
-    for (const m of body.matchAll(/^new file mode .*\n(?:index .*\n)?--- \/dev\/null\n\+\+\+ b\/(.*)$/gm)) c.createdFiles.add(m[1]);
+    for (const m of body.matchAll(
+      /^new file mode .*\n(?:index .*\n)?--- \/dev\/null\n\+\+\+ b\/(.*)$/gm,
+    ))
+      c.createdFiles.add(m[1]);
   }
   return [...commits.values()];
 }
 
+// Whether each commit's patch applies to upstream's tree alone: one that needs fork lines around it
+// cannot go upstream before the fork change it builds on.
+function markApplies(repo, git, commits, upstreamRef) {
+  const index = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "overlap-")), "index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    execFileSync("git", ["read-tree", upstreamRef], { cwd: repo, env, stdio: "ignore" });
+    for (const c of commits) {
+      const patch = git("show", "--format=", "--binary", "--no-color", c.sha);
+      if (!patch.trim()) continue;
+      try {
+        execFileSync("git", ["apply", "--cached", "--check"], {
+          cwd: repo,
+          env,
+          input: `${patch}\n`,
+          stdio: ["pipe", "ignore", "ignore"],
+        });
+        c.appliesUpstream = true;
+      } catch {
+        c.appliesUpstream = false;
+      }
+    }
+  } finally {
+    fs.rmSync(path.dirname(index), { recursive: true, force: true });
+  }
+}
+
 function readUpstreamCommits(git, range) {
   const out = [];
-  for (const chunk of git("log", "--no-merges", "--format=%x1e%H%x1f%s", "--name-only", range).split("\x1e").filter(Boolean)) {
+  for (const chunk of git("log", "--no-merges", "--format=%x1e%H%x1f%s", "--name-only", range)
+    .split("\x1e")
+    .filter(Boolean)) {
     const [header, ...files] = chunk.split("\n");
     const [sha, title] = header.split("\x1f");
     const pr = /\(#(\d+)\)\s*$/.exec(title);
@@ -367,7 +452,10 @@ function parseArgs(argv) {
     else if (a === "--commit") opts.commit = true;
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!opts.repo || !opts.out) throw new Error("usage: t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--commit]");
+  if (!opts.repo || !opts.out)
+    throw new Error(
+      "usage: t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--commit]",
+    );
   return opts;
 }
 
@@ -381,8 +469,24 @@ function main(argv) {
   }
   const mainSha = git("rev-parse", opts.main);
   const base =
-    opts.base ?? git("describe", "--tags", "--abbrev=0", "--match", RELEASE_TAG, "--exclude", "*-preview*", mainSha);
-  const newestTag = git("for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short)", `refs/tags/${RELEASE_TAG}`);
+    opts.base ??
+    git(
+      "describe",
+      "--tags",
+      "--abbrev=0",
+      "--match",
+      RELEASE_TAG,
+      "--exclude",
+      "*-preview*",
+      mainSha,
+    );
+  const newestTag = git(
+    "for-each-ref",
+    "--sort=-creatordate",
+    "--count=1",
+    "--format=%(refname:short)",
+    `refs/tags/${RELEASE_TAG}`,
+  );
   const lag = {
     main: mainSha.slice(0, 10),
     base,
@@ -404,14 +508,28 @@ function main(argv) {
   );
   const upstreamFiles = new Set(git("ls-tree", "-r", "--name-only", opts.upstream).split("\n"));
   const upstreamCommits = readUpstreamCommits(git, `${base}..${opts.upstream}`);
-  setWeights([...commits.map((c) => conventional(c.subject).text), ...upstreamCommits.map((u) => conventional(u.title).text)]);
+  setWeights([
+    ...commits.map((c) => conventional(c.subject).text),
+    ...upstreamCommits.map((u) => conventional(u.title).text),
+  ]);
+  markApplies(
+    opts.repo,
+    git,
+    commits.filter(
+      (c) => !samePatch.has(c.sha) && !c.files.every((f) => FORK_INFRA.some((re) => re.test(f))),
+    ),
+    opts.upstream,
+  );
   for (const c of commits) {
     c.samePatch = samePatch.has(c.sha);
     c.upstreamable = upstreamability(c, upstreamFiles);
     c.match = c.samePatch ? null : best(c.subject, c.files, upstreamCommits);
   }
 
-  const searchable = commits.filter((c) => !c.samePatch && !c.match && !/fork-only tooling|rebase follow-up/.test(c.upstreamable.reason));
+  const searchable = commits.filter(
+    (c) =>
+      !c.samePatch && !c.match && !/fork-only tooling|rebase follow-up/.test(c.upstreamable.reason),
+  );
   const queryOf = new Map(searchable.map((c) => [c.sha, searchWords(c.subject).join(" ")]));
   const queries = [...new Set([...queryOf.values()].filter(Boolean))];
   const { results, failed } = searchUpstream(queries);
@@ -440,7 +558,12 @@ function main(argv) {
     c.decision = decide(c);
   }
 
-  const { text, counts } = renderReport({ generated: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC", lag, commits, reportDir: path.dirname(path.resolve(opts.out)) });
+  const { text, counts } = renderReport({
+    generated: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+    lag,
+    commits,
+    reportDir: path.dirname(path.resolve(opts.out)),
+  });
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.writeFileSync(opts.out, text);
   process.stdout.write(
@@ -448,7 +571,8 @@ function main(argv) {
   );
   if (opts.commit) {
     const dir = path.dirname(path.resolve(opts.out));
-    const gitOut = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const gitOut = (...args) =>
+      execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     gitOut("add", path.basename(opts.out));
     if (gitOut("status", "--porcelain", "--", path.basename(opts.out)).trim()) {
       gitOut("commit", "--quiet", "-m", "upstream overlap report", "--", path.basename(opts.out));
@@ -458,13 +582,30 @@ function main(argv) {
   }
   const failedCount = searchable.filter((c) => c.searchFailed).length;
   if (failedCount > 0) {
-    process.stderr.write(`${failedCount} commits could not be searched upstream; the report marks them.\n`);
+    process.stderr.write(
+      `${failedCount} commits could not be searched upstream; the report marks them.\n`,
+    );
     return 1;
   }
   return 0;
 }
 
-module.exports = { conventional, tokens, similarity, setWeights, setPrivateWords, searchWords, matchStrength, upstreamability, decide, parseDrafts, draftFor, searchUpstream, renderReport, parseArgs };
+module.exports = {
+  conventional,
+  tokens,
+  similarity,
+  setWeights,
+  setPrivateWords,
+  searchWords,
+  matchStrength,
+  upstreamability,
+  decide,
+  parseDrafts,
+  draftFor,
+  searchUpstream,
+  renderReport,
+  parseArgs,
+};
 
 if (require.main === module) {
   try {

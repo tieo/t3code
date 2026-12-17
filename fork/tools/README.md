@@ -62,7 +62,8 @@ it and what to do with it:
 - Upstream match: the same patch on upstream `main` (`git cherry`), an upstream commit since our base
   with a close title over the same files, or a pull request or issue on pingdotgg/t3code found by the
   title's words and scored by title and the files the pull request touches.
-- Upstreamable: no when the commit only touches fork tooling, follows up a rebase, adds text naming a word of
+- Upstreamable: no when the commit only touches fork tooling or tests, follows up a rebase, does not
+  apply to upstream `main` on its own (`git apply --check` on upstream's tree), adds text naming a word of
   the `--private` file (one per line: the owner's hosts, accounts, private tools), or changes files upstream does not have; otherwise a `fix`/`perf` is a
   bug fix and a `feat` a general feature.
 - Action: drop ours (same patch or a merged match), keep (an open upstream pull request, or not
