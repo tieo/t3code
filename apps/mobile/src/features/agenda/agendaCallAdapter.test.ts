@@ -15,9 +15,10 @@ function harness(over: Partial<AgendaCallDeps> = {}) {
   const ticks = new Set<() => void>();
   const stopWatch = vi.fn();
   const sent: { messageId: string; text: string; threadId: string }[] = [];
-  const play = vi.fn(async (_text: string, signal: AbortSignal) => {
+  const hold = async (_text: string, signal: AbortSignal) => {
     await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
-  });
+  };
+  const play = vi.fn(over.play ?? hold);
   const deps: AgendaCallDeps = {
     environmentId: () => "env",
     ensureThread: async () => "assistant-thread",
@@ -101,6 +102,30 @@ describe("agenda call adapter", () => {
     expect(h.play).toHaveBeenCalledTimes(1);
   });
 
+  it("speaks the reply sentence by sentence while it streams, each sentence once", async () => {
+    const spoken: string[] = [];
+    const h = harness({
+      play: async (text) => {
+        spoken.push(text);
+      },
+    });
+    await h.talk("what is open");
+    const streaming = (text: string, done: boolean) => ({
+      runs: [{ id: "run-1", userMessageId: "message-1", status: done ? "completed" : "running" }],
+      items: [{ type: "assistant_message", runId: "run-1", streaming: !done, text }],
+    });
+    h.setThread(streaming("Two items need you. The first is a deci", false));
+    await Promise.resolve();
+    expect(spoken).toEqual(["Two items need you."]);
+    h.setThread(streaming("Two items need you. The first is a decision.", true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(spoken).toEqual(["Two items need you.", "The first is a decision."]);
+    h.setThread(streaming("Two items need you. The first is a decision.", true));
+    await Promise.resolve();
+    expect(spoken).toHaveLength(2);
+  });
+
   it("a run that ends without a reply drops the call in the call's own words", async () => {
     const h = harness();
     await h.talk("what is open");
@@ -132,11 +157,16 @@ describe("agenda call adapter", () => {
         {
           type: "dynamic_tool",
           toolName: "mcp__t3__agenda_focus",
-          input: { itemId: "item-7", position: 2, total: 5 },
+          input: { itemId: "item-7", position: 2, total: 5, title: "Ship the release" },
         },
       ],
     });
-    expect(h.adapter.driver.getState().subject).toEqual({ itemId: "item-7", index: 2, total: 5 });
+    expect(h.adapter.driver.getState().subject).toMatchObject({
+      itemId: "item-7",
+      index: 2,
+      total: 5,
+      title: "Ship the release",
+    });
   });
 
   it("without a host the call fails with the source's words", async () => {

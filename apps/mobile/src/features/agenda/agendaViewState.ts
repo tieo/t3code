@@ -5,9 +5,11 @@ type View = {
   /** Null until the user picks; the open chat then decides, This project with a chat open. */
   readonly scope: AgendaScopeV3 | null;
   readonly loaded: Readonly<Partial<Record<AgendaSectionIdV3, number>>>;
+  /** The host the Agenda is filtered to, shared by the list and the items. */
+  readonly host: string | null;
 };
 
-let view: View = { scope: null, loaded: {} };
+let view: View = { scope: null, loaded: {}, host: null };
 const listeners = new Set<() => void>();
 const set = (next: View) => {
   view = next;
@@ -23,7 +25,8 @@ export const agendaViewState = {
   },
   snapshot: () => view,
   /** Selecting a scope resets what "n more" had loaded, so the list starts at the top. */
-  select: (scope: AgendaScopeV3) => set({ scope, loaded: {} }),
+  select: (scope: AgendaScopeV3) => set({ ...view, scope, loaded: {} }),
+  selectHost: (host: string | null) => set({ ...view, host, loaded: {} }),
   loadMore: (section: AgendaSectionIdV3, count: number) =>
     set({ ...view, loaded: { ...view.loaded, [section]: count } }),
 };

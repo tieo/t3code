@@ -205,3 +205,12 @@ export function agendaChatMessages(
   }
   return messages.slice(-limit);
 }
+
+/** The host a call talks to: the Agenda's host filter, else the open chat's host, else the first connected one. */
+export function agendaCallHost(input: {
+  readonly filter: string | null;
+  readonly chat: string | null;
+  readonly connected: readonly string[];
+}) {
+  return input.filter ?? input.chat ?? input.connected[0] ?? null;
+}

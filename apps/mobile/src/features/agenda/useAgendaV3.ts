@@ -24,7 +24,6 @@ export const agendaAtom = createAgendaAtom(
 export function useAgendaV3(input: {
   readonly current: ScopedThreadRef | null;
   readonly query: string;
-  readonly host: string | null;
 }) {
   const data = useAtomValue(agendaAtom);
   const shells = useVisibleThreadShells();
@@ -52,7 +51,7 @@ export function useAgendaV3(input: {
     current: input.current,
     shells,
     now,
-    host: input.host,
+    host: view.host,
     query: input.query,
     threadStates,
     loaded: view.loaded,

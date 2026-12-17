@@ -9,6 +9,7 @@ import {
 import { agendaListV3, type AgendaRowV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  agendaCallHost,
   agendaCallView,
   agendaChatMessages,
   agendaDockModel,
@@ -266,5 +267,15 @@ describe("receded chat", () => {
       { id: "m5", role: "user", text: "third" },
     ]);
     expect(agendaChatMessages(items, 2).map((message) => message.id)).toEqual(["m2", "m5"]);
+  });
+});
+
+describe("call host", () => {
+  it("prefers the host filter, then the open chat's host, then the first connected host", () => {
+    const connected = ["env-a", "env-b"];
+    expect(agendaCallHost({ filter: "env-b", chat: "env-a", connected })).toBe("env-b");
+    expect(agendaCallHost({ filter: null, chat: "env-b", connected })).toBe("env-b");
+    expect(agendaCallHost({ filter: null, chat: null, connected })).toBe("env-a");
+    expect(agendaCallHost({ filter: null, chat: null, connected: [] })).toBeNull();
   });
 });

@@ -30,7 +30,7 @@ import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaStreamKeys } from "./agendaFlatItems";
 import { agendaCall, useAgendaCall } from "./agendaCall";
-import { agendaCallView } from "./agendaModel";
+import { agendaCallHost, agendaCallView } from "./agendaModel";
 import { useCallLevels } from "./useCallLevels";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaActDetail, AgendaAnswerDetail } from "./AgendaAnswerActDetail";
@@ -67,8 +67,12 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   const { current } = route.params;
   const [activeKey, setActiveKey] = useState(route.params.key);
   const [later, setLater] = useState<readonly string[]>([]);
-  const { list, rows, now, select, data } = useAgendaV3({ current, query: "", host: null });
-  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
+  const { list, rows, now, select, data, host } = useAgendaV3({ current, query: "" });
+  const callHost = agendaCallHost({
+    filter: host,
+    chat: current?.environmentId ?? null,
+    connected: [...data.hosts.keys()],
+  });
 
   const streamKeys = agendaStreamKeys(list.sections);
   const keys = later.reduce(agendaQueueLater, streamKeys);

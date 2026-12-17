@@ -17,7 +17,7 @@ import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { KIND_ICON } from "./agendaModel";
 import { agendaCall, useAgendaCall } from "./agendaCall";
-import { agendaCallView, agendaSpokenRow } from "./agendaModel";
+import { agendaCallHost, agendaCallView, agendaSpokenRow } from "./agendaModel";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaListView } from "./AgendaListView";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
@@ -54,8 +54,10 @@ export function AgendaScreen() {
   const openThread = useOpenAgendaThread();
   const projects = useProjects();
   const [query, setQuery] = useState("");
-  const [host, setHost] = useState<string | null>(null);
-  const { data, list, rows, now, select, loadMore } = useAgendaV3({ current, query, host });
+  const { data, list, rows, now, select, selectHost, host, loadMore } = useAgendaV3({
+    current,
+    query,
+  });
 
   const open = (key: string) =>
     navigation.dispatch(StackActions.push("AgendaItem", { key, current }));
@@ -69,7 +71,11 @@ export function AgendaScreen() {
 
   const allRows = list.sections.flatMap((section) => section.rows);
   const spoken = agendaSpokenRow(allRows, call.subject);
-  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
+  const callHost = agendaCallHost({
+    filter: host,
+    chat: current?.environmentId ?? null,
+    connected: [...data.hosts.keys()],
+  });
   const view = agendaCallView(call);
   const inline = width >= INLINE_SCOPE_MIN_WIDTH;
   const scopeControl = (
@@ -130,13 +136,13 @@ export function AgendaScreen() {
                           id: "host:all",
                           title: gt`All hosts`,
                           selected: host === null,
-                          onPress: () => setHost(null),
+                          onPress: () => selectHost(null),
                         },
                         ...hosts.map(([id, label]) => ({
                           id: `host:${id}`,
                           title: label,
                           selected: host === id,
-                          onPress: () => setHost(id),
+                          onPress: () => selectHost(id),
                         })),
                       ],
                     },

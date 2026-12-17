@@ -76,9 +76,10 @@ export function createAgendaCallAdapter(deps: AgendaCallDeps) {
       const thread = deps.readThread(entry.environmentId, entry.threadId);
       if (thread) {
         const reply = replyOf(entry.messageId, thread.runs, thread.items);
-        if (reply.status === "ready") {
-          settle(turn, entry);
-          driver.deliverReply(turn, reply.text);
+        if (reply.status === "text") {
+          // The reply streams in: each delivery carries all of it so far, and the driver speaks what completes.
+          if (reply.done) settle(turn, entry);
+          driver.deliverReply(turn, reply.text, reply.done);
         } else if (reply.status === "failed") {
           settle(turn, entry);
           driver.fail("call_dropped", deps.words.dropped);
@@ -93,8 +94,13 @@ export function createAgendaCallAdapter(deps: AgendaCallDeps) {
       const thread = deps.readThread(entry.environmentId, entry.threadId);
       const focus = thread ? latestFocus(thread.items) : null;
       const subject = driver.getState().subject;
-      if (focus && (subject?.itemId !== focus.itemId || subject.index !== focus.index)) {
-        driver.focus(focus.itemId, focus.index, focus.total);
+      if (
+        focus &&
+        (subject?.itemId !== focus.itemId ||
+          subject.index !== focus.index ||
+          subject.title !== focus.title)
+      ) {
+        driver.focus(focus.itemId, focus.index, focus.total, focus.title ?? undefined);
       }
     }
     if (![...sent.values()].some((entry) => !entry.delivered)) {
