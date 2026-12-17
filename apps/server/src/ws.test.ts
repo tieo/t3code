@@ -237,6 +237,7 @@ import { PersonalSettingsSync } from "./personalSettings/PersonalSettingsSync.ts
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import * as EventStore from "./orchestration-v2/EventStore.ts";
+import * as ShellThreadReads from "./orchestration-v2/ShellThreadReads.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -418,6 +419,7 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
           }).pipe(Effect.flatMap(consume));
     });
     const items = yield* subscription.pipe(
+      Effect.provide(ShellThreadReads.layer),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         ensureLegacyTranscript: () => Effect.void,
         getShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
@@ -568,8 +570,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     const active = yield* insert("thread", "thread:active", 1);
     const missing = yield* insert("thread", "thread:missing", 0);
 
-    const shellReads: Array<ReadonlyArray<string> | undefined> = [];
-    let batchFails = false;
+    const shellReads: Array<string> = [];
     const collect = (afterSequence: number) =>
       subscribeOrchestrationV2Shell({ afterSequence, requestCompletionMarker: true }).pipe(
         Effect.flatMap((stream) =>
@@ -578,23 +579,12 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
             Stream.runCollect,
           ),
         ),
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           listActiveSubagentThreadIds: () => Effect.succeed([]),
-          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-            Effect.suspend(() => {
-              shellReads.push(options?.threadIds);
-              return batchFails
-                ? Effect.fail("batch failed")
-                : Effect.succeed({
-                    schemaVersion: 1,
-                    snapshotSequence: Number.MAX_SAFE_INTEGER,
-                    threads: [shell("thread:active")],
-                    archivedThreads: [shell("thread:archived", now)],
-                  });
-            }),
           getThreadShell: (threadId: string) =>
             Effect.sync(() => {
-              shellReads.push([`scalar:${threadId}`]);
+              shellReads.push(threadId);
               return threadId === "thread:missing"
                 ? null
                 : shell(threadId, threadId === "thread:archived" ? now : null);
@@ -641,23 +631,13 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     ];
 
     assert.deepEqual(yield* collectSummary(after), expectedGroup);
-    assert.deepEqual(shellReads, [["thread:archived", "thread:active", "thread:missing"]]);
+    assert.deepEqual(shellReads, ["thread:archived", "thread:active", "thread:missing"]);
 
     shellReads.length = 0;
     assert.deepEqual(yield* collectSummary(active), [
       ["thread.removed", missing, "thread:missing"],
     ]);
-    assert.deepEqual(shellReads, [["scalar:thread:missing"]]);
-
-    shellReads.length = 0;
-    batchFails = true;
-    assert.deepEqual(yield* collectSummary(after), expectedGroup);
-    assert.deepEqual(shellReads, [
-      ["thread:archived", "thread:active", "thread:missing"],
-      ["scalar:thread:archived"],
-      ["scalar:thread:active"],
-      ["scalar:thread:missing"],
-    ]);
+    assert.deepEqual(shellReads, ["thread:missing"]);
 
     // Past the event replay's cap, the published-event log replays one row per changed key.
     let longGapHead = 0;
@@ -671,7 +651,6 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         .pipe(Stream.runCollect),
     );
     shellReads.length = 0;
-    batchFails = false;
     const longGapItems = Array.from(yield* collect(after));
     assert.deepEqual(
       longGapItems.flatMap((item): ReadonlyArray<ReadonlyArray<string | number>> =>
@@ -691,9 +670,86 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
       ],
     );
     assert.deepEqual(longGapItems.at(-1), { kind: "synchronized", throughSequence: longGapHead });
-    assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
+    assert.deepEqual(shellReads, ["thread:archived", "thread:missing", "thread:active"]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
+
+it.effect("shell subscribers that receive one event share one read of its thread", () => {
+  const reads: Array<string> = [];
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-10-27T00:00:00.000Z";
+    const insert = (version: number) =>
+      sql<{ sequence: number }>`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${`shell-shared:${version}`}, 'thread', 'thread:shared', ${version},
+        'provider-session.detached', ${now}, 'server',
+        ${JSON.stringify({ providerSessionId: "session:shell-shared", detachedAt: now })}, '{}', 2
+      ) RETURNING sequence
+    `.pipe(Effect.map(([row]) => row!.sequence));
+    const head = yield* insert(0);
+    const next = yield* insert(1);
+    const subscribers = 4;
+    const collected = yield* Effect.forEach(
+      Array.from({ length: subscribers }),
+      () =>
+        subscribeOrchestrationV2Shell({ afterSequence: head, requestCompletionMarker: true }).pipe(
+          Effect.flatMap((stream) =>
+            stream.pipe(
+              Stream.takeUntil((item) => item.kind === "synchronized"),
+              Stream.runCollect,
+            ),
+          ),
+        ),
+      { concurrency: "unbounded" },
+    );
+
+    for (const items of collected) {
+      assert.deepEqual(
+        Array.from(items).flatMap((item) =>
+          item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
+        ),
+        [[next, "thread:shared"]],
+      );
+    }
+    assert.deepEqual(reads, ["thread:shared"]);
+  }).pipe(
+    Effect.provide(ShellThreadReads.layer),
+    Effect.provideService(ThreadManagement.ThreadManagementService, {
+      listActiveSubagentThreadIds: () => Effect.succeed([]),
+      getThreadShell: (threadId: string) =>
+        Effect.sync(() => {
+          reads.push(threadId);
+          return {
+            id: ThreadId.make(threadId),
+            archivedAt: null,
+          } as unknown as OrchestrationV2ThreadShell;
+        }),
+    } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+    Effect.provideService(ProjectStore.ProjectStoreV2, {
+      listShells: () => Effect.succeed([]),
+    } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+    Effect.provideService(ProjectService.ProjectService, {
+      getShell: () => Effect.succeedNone,
+    } as unknown as ProjectService.ProjectService["Service"]),
+    Effect.provideServiceEffect(
+      ProjectEnrichment.ProjectEnrichmentService,
+      PubSub.unbounded().pipe(
+        Effect.map(
+          (changes) =>
+            ({
+              subscribeChanges: PubSub.subscribe(changes),
+            }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+        ),
+      ),
+    ),
+    Effect.scoped,
+    Effect.provide(ReplayTestLayer),
+  );
+});
 
 it.effect(
   "shell replay certifies highWater on synchronized so filtered gaps do not force a reload",
@@ -785,6 +841,7 @@ it.effect(
         subscribeOrchestrationV2Shell(input).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, eventStore),
+          Effect.provide(ShellThreadReads.layer),
           Effect.provideService(ThreadManagement.ThreadManagementService, {
             listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             listActiveShellIndex: () => Effect.succeed([]),
@@ -914,6 +971,7 @@ it.effect(
               ...store,
               streamProjectedApplicationEvents: () => Stream.empty,
             }),
+            Effect.provide(ShellThreadReads.layer),
             Effect.provideService(ThreadManagement.ThreadManagementService, {
               listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             } as unknown as ThreadManagement.ThreadManagementService["Service"]),
@@ -1185,6 +1243,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             Stream.runCollect,
           ),
         ),
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           listActiveSubagentThreadIds: () => Effect.succeed([middle.id, child.id]),
           getThreadShell: (threadId: string) =>
@@ -1440,6 +1499,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
       afterSequence: 0,
       requestCompletionMarker: true,
     }).pipe(
+      Effect.provide(ShellThreadReads.layer),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         listActiveSubagentThreadIds: () => Effect.succeed([]),
       } as unknown as ThreadManagement.ThreadManagementService["Service"]),
@@ -1532,6 +1592,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       subscribeOrchestrationV2Shell(input).pipe(
         Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect)),
         Effect.map(([item]) => (item?.kind === "snapshot" ? item.snapshot : null)),
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           listActiveShellIndex: () =>
             Effect.succeed(
@@ -1718,6 +1779,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(TerminalManager.TerminalManager)({}),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadManagement.ThreadManagementService)({}),
+  Layer.mock(ShellThreadReads.ShellThreadReads)({}),
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
@@ -3592,6 +3654,7 @@ it.effect.each([
         return items;
       });
       const exit = yield* subscription.pipe(
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -4349,6 +4412,7 @@ it.effect.each(["thread", "shell"] as const)(
         return stream;
       }).pipe(
         Effect.provideService(Statement.CurrentTransformer, gateReplayRead),
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -4475,6 +4539,7 @@ it.effect.each([
         );
       });
       const exit = yield* subscription.pipe(
+        Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -5268,6 +5333,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
 
 const layerOmittableShellTest = Layer.mergeAll(
   EventSink.layer.pipe(Layer.provideMerge(Layer.fresh(omittableShellStores))),
+  Layer.mock(ShellThreadReads.ShellThreadReads)({}),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
 );
