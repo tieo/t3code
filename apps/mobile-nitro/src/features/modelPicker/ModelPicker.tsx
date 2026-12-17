@@ -701,8 +701,9 @@ function AccessNoticeView({
           gap: 8,
           alignSelf: "flex-start",
         }}
+        // Disables the view while pending, so the press is ignored and TalkBack reads it as disabled.
+        isUserInteractionEnabled={!appealPending}
         onPress={() => {
-          if (appealPending) return;
           void t3Platform()
             .openURL(recovery.url)
             .then((opened) => {
