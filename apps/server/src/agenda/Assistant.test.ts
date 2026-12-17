@@ -302,6 +302,109 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
   }),
 );
 
+it.effect("reads a run larger than one pass in consecutive passes, its start included", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(["{}", "{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // One tool burst: every message at the same time, together larger than one pass, the first
+      // a pasted log larger than a pass by itself.
+      const last = { sequence: 71, at: "2026-12-16T00:03:00.000Z" };
+      for (let index = 0; index < 60; index += 1) {
+        const id = `big-${String(index).padStart(2, "0")}`;
+        const at = last.at;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${thread},'run-1','assistant',0,${at},${at},${JSON.stringify({
+            text: `${id} ${"x".repeat(index === 0 ? 500_000 : 3_990)}`,
+            createdBy: "agent",
+          })})`;
+        yield* sql`INSERT INTO agenda_intake (thread_id,message_id,sequence,role,revision,created_at,run_id,extractor_version,extraction_json)
+          VALUES (${thread},${id},${12 + index},'assistant',${at},${at},'run-1',2,'{"spans":[],"truncated":false}')`;
+      }
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'turn','run-1',${last.sequence},${last.at},'waiting',${last.at},${last.at})`;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["applied", "applied"],
+      );
+      assert.deepStrictEqual(yield* offsetOf, last);
+      const [first = "", second = ""] = yield* Ref.get(prompts);
+      assert.include(first, "Fixed and pushed.");
+      assert.include(first, "big-00 ");
+      assert.include(first, "big-49 ");
+      assert.notInclude(first, "big-50 ");
+      assert.notInclude(second, "big-49 ");
+      assert.include(second, "big-50 ");
+      assert.include(second, "big-59 ");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("shows another thread's decision like the user's words, and his answer closes it", () =>
+  Effect.gen(function* () {
+    const answer = {
+      answers: [
+        {
+          decision: "d1",
+          message: "m3",
+          quote: "ship the release with the drawer layout",
+          verdict: "go",
+          option: "drawer layout",
+        },
+      ],
+    };
+    const { layer, prompts } = yield* setup([JSON.stringify(answer)], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id,project_id,title,default_provider,
+        runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES ('thread-b','project-a','Release','codex','full-access','default','2026-12-15T00:00:00.000Z','2026-12-15T00:00:00.000Z','{}')`;
+      for (const [id, quote, options] of [
+        [
+          "shadow:release",
+          "Should the release use the drawer layout or the tabs layout?",
+          [
+            { id: "o1", label: "drawer layout" },
+            { id: "o2", label: "tabs layout" },
+          ],
+        ],
+        ["shadow:font", "Which font should the invoices print in?", []],
+      ] as const) {
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,quote,options_json,decision_state,created_at)
+          VALUES (${id},'decide','thread-b',${`${id}:m`},${quote},${JSON.stringify(options)},'open','2026-12-15T00:00:00.000Z')`;
+      }
+      const at = "2026-12-16T00:03:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('m9',${thread},NULL,'user',0,${at},${at},${JSON.stringify({
+          text: "ship the release with the drawer layout",
+          createdBy: "user",
+          creationSource: "web",
+        })})`;
+      yield* sql`INSERT INTO agenda_intake (thread_id,message_id,sequence,role,revision,created_at,run_id,extractor_version,extraction_json)
+        VALUES (${thread},'m9',12,'user',${at},${at},NULL,2,'{"spans":[],"truncated":false}')`;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m9',12,${at},'waiting',${at},${at})`;
+      yield* drain;
+      const [prompt = ""] = yield* Ref.get(prompts);
+      assert.include(prompt, "pending decisions of other threads like the new text:");
+      assert.include(prompt, "drawer layout or the tabs layout");
+      assert.include(prompt, 'in "Release"');
+      assert.notInclude(prompt, "invoices");
+      const entries = yield* sql<{ readonly id: string; readonly state: string }>`
+        SELECT entry_id AS id, decision_state AS state FROM agenda_assistant_shadow_entries
+        WHERE thread_id='thread-b' ORDER BY entry_id`;
+      assert.deepStrictEqual(entries, [
+        { id: "shadow:font", state: "open" },
+        { id: "shadow:release", state: "answered" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("retries a call that failed on its own, later", () =>
   Effect.gen(function* () {
     const failing = new TextGenerationError({

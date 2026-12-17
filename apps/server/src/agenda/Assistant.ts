@@ -59,6 +59,7 @@ import {
   renderCall,
   renderMatchCall,
   type Resolved,
+  turnSliceLength,
   resolveAnswer,
   type StoredMessage,
 } from "./assistantPrompt.ts";
@@ -96,8 +97,10 @@ export interface AgendaAssistantStatus {
 }
 
 const CACHE_WINDOW_MS = 5 * 60_000;
+const ELSEWHERE_DECISIONS = 3;
+/** Line states shown to the model; "claimed" stays unmarked as the pack was calibrated on it. */
+const OPEN_VERDICTS = new Set(["unverified", "failing", "deferred"]);
 const DAY_MS = 24 * 60 * 60_000;
-const TURN_TEXT_LIMIT = 200_000;
 const SWEEP_EVERY = "1 minute";
 const decodePack = Schema.decodeEffect(Schema.fromJsonString(AgendaAssistantPack));
 const encodeResult = Schema.encodeSync(Schema.fromJsonString(AgendaAssistantResult));
@@ -249,7 +252,13 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
    */
   const threadMessages = Effect.fn("AgendaAssistant.threadMessages")(function* (
     threadId: string,
-    request: { readonly since?: string; readonly until?: string; readonly uptoSequence?: number },
+    request: {
+      readonly since?: string;
+      readonly until?: string;
+      readonly uptoSequence?: number;
+      /** Only messages after this one, in commit order. */
+      readonly after?: { readonly at: string; readonly messageId: string | null };
+    },
   ) {
     const rows = yield* sql<{
       readonly messageId: string;
@@ -272,6 +281,8 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         AND i.revision=m.updated_at
       WHERE m.thread_id=${threadId} AND m.streaming=0 AND m.role IN ('user','assistant')
         AND m.created_at>=${request.since ?? ""} AND m.created_at<=${request.until ?? "9999"}
+        AND (${request.after?.at ?? null} IS NULL OR m.created_at>${request.after?.at ?? null}
+          OR (m.created_at=${request.after?.at ?? null} AND m.message_id>${request.after?.messageId ?? null}))
       ORDER BY m.created_at, m.message_id`;
     const firstPositioned = rows.findIndex((row) => row.sequence !== null);
     const last = rows.findLast((row) => row.sequence !== null)?.sequence ?? 0;
@@ -329,7 +340,8 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly etaAt: string | null;
           readonly etaStatus: string;
           readonly etaSince: string | null;
-        }>`SELECT s.item_id AS id, s.thread_id AS asker, t.title AS "askerTitle", s.asks,
+          readonly origin: string;
+        }>`SELECT s.item_id AS id, s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
             s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
             s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
@@ -339,15 +351,18 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           ORDER BY s.created_at, s.item_id`
       : [];
     const storedLines = hasStore
-      ? yield* sql<{ readonly id: string; readonly quote: string }>`
-          SELECT l.item_id AS id, l.quote FROM agenda_assistant_shadow_lines l
+      ? yield* sql<{ readonly id: string; readonly quote: string; readonly status: string }>`
+          SELECT l.item_id AS id, l.quote, l.status FROM agenda_assistant_shadow_lines l
           JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
           WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
           ORDER BY l.item_id, l.line_id`
       : [];
     const linesOf = new Map<string, Array<string>>();
-    for (const line of storedLines)
-      linesOf.set(line.id, [...(linesOf.get(line.id) ?? []), line.quote]);
+    // What the session last said of a line, so a later "verified" or "fixed" can move it on.
+    for (const line of storedLines) {
+      const said = OPEN_VERDICTS.has(line.status) ? ` [${line.status}]` : "";
+      linesOf.set(line.id, [...(linesOf.get(line.id) ?? []), `${line.quote}${said}`]);
+    }
     const withLines = stored.map((item) => ({
       ...item,
       lines: linesOf.get(item.id) ?? [],
@@ -388,6 +403,41 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
             ORDER BY created_at, entry_id`
       : [];
     const shadowPending = shadowEntries.filter((entry) => entry.kind !== "answer");
+    // The user may answer another thread's decision here: those like his new words, by rare words.
+    const userText = planned.messages
+      .filter((message) => message.who === "user" && !message.context)
+      .map((message) => message.text)
+      .join("\n");
+    const otherPending =
+      hasStore && userText.length > 0
+        ? yield* sql<{
+            readonly id: string;
+            readonly text: string;
+            readonly optionsJson: string | null;
+            readonly title: string | null;
+          }>`
+            SELECT e.entry_id AS id, COALESCE(e.quote,'') AS text, e.options_json AS "optionsJson",
+              t.title
+            FROM agenda_assistant_shadow_entries e
+            LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
+            WHERE e.thread_id<>${threadId} AND e.kind<>'answer' AND e.decision_state='open'
+              AND e.created_at<=${at}
+            ORDER BY e.created_at, e.entry_id`
+        : [];
+    const elsewhere = likelyItems(
+      otherPending.map((decision) => {
+        const options = decodeStoredOptions(decision.optionsJson);
+        return {
+          ...decision,
+          options,
+          lines: [decision.text, ...options.map((option) => option.label)],
+        };
+      }),
+      userText,
+      ELSEWHERE_DECISIONS,
+      2,
+      withLines.map((item) => item.lines.join(" ")),
+    );
     const shadowAnswers = shadowEntries.filter((entry) => entry.kind === "answer");
     const jobs =
       planned.pass === "turn"
@@ -413,14 +463,22 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       })),
       thread: {
         title: thread[0]?.title ?? "",
-        decisions: shadowPending.map((decision, index) => {
-          const options = decodeStoredOptions(decision.optionsJson);
-          return {
-            id: label("d", index, decision.id),
+        decisions: [
+          ...shadowPending.map((decision, index) => {
+            const options = decodeStoredOptions(decision.optionsJson);
+            return {
+              id: label("d", index, decision.id),
+              quote: decision.text,
+              ...(options.length === 0 ? {} : { options }),
+            };
+          }),
+          ...elsewhere.map((decision, index) => ({
+            id: label("d", shadowPending.length + index, decision.id),
             quote: decision.text,
-            ...(options.length === 0 ? {} : { options }),
-          };
-        }),
+            ...(decision.options.length === 0 ? {} : { options: decision.options }),
+            elsewhere: decision.title ?? "",
+          })),
+        ],
         answers: shadowAnswers.map((answer, index) => ({
           id: label("a", index, answer.id),
           quote: answer.text,
@@ -877,10 +935,17 @@ const make = Effect.gen(function* () {
     readonly attempts: number;
   };
 
-  /** The messages a queued pass reads: an ask the message and two before, a turn all after the offset. */
+  /**
+   * The messages a queued pass reads: an ask the message and two before, a turn what follows the
+   * offset, as much as one pass reads; `more` keeps the row queued for the rest.
+   */
   const passOf = Effect.fn("AgendaAssistant.passOf")(function* (
     row: QueueRow,
-    offset: { readonly sequence: number | null; readonly at: string | null },
+    offset: {
+      readonly sequence: number | null;
+      readonly at: string | null;
+      readonly messageId: string | null;
+    },
   ) {
     if (row.pass === "ask") {
       const since = yield* sql<{ readonly at: string }>`
@@ -903,30 +968,31 @@ const make = Effect.gen(function* () {
         messages: messages.map((message) => ({ ...message, context: message.id !== row.key })),
         since: null,
         at: own.at,
+        lastMessageId: own.id,
+        more: false,
       };
     }
     // A thread read for the first time starts at its run, never at its whole history.
     const runStart = yield* sql<{ readonly at: string | null }>`SELECT min(created_at) AS at
       FROM orchestration_v2_projection_messages WHERE thread_id=${row.threadId} AND run_id=${row.key}`;
     const read = yield* threadMessages(row.threadId, {
-      since: offset.at === null ? (runStart[0]?.at ?? row.uptoAt) : `${offset.at}\u0000`,
+      since: offset.at ?? runStart[0]?.at ?? row.uptoAt,
       until: row.uptoAt,
+      ...(offset.at === null ? {} : { after: { at: offset.at, messageId: offset.messageId } }),
     });
-    // The newest messages up to TURN_TEXT_LIMIT characters; a run larger than that loses its start.
-    let total = 0;
-    const messages = read
-      .toReversed()
-      .filter((message) => (total += Math.min(message.text.length, 4_000)) <= TURN_TEXT_LIMIT)
-      .toReversed();
+    const messages = read.slice(0, turnSliceLength(read));
     const last = messages.at(-1);
     if (last === undefined) return null;
+    const more = messages.length < read.length;
     return {
       pass: "turn" as const,
       fromSequence: (offset.sequence ?? 0) + 1,
-      uptoSequence: row.uptoSequence,
+      uptoSequence: more ? Math.min(last.sequence, row.uptoSequence) : row.uptoSequence,
       messages: messages.map((message) => ({ ...message, context: false })),
       since: offset.at,
       at: last.at,
+      lastMessageId: last.id,
+      more,
     };
   });
 
@@ -1003,10 +1069,14 @@ const make = Effect.gen(function* () {
     packs: { readonly pack: AgendaAssistantPack; readonly match: AgendaAssistantPack | null },
   ) {
     const { pack } = packs;
-    const offsetRows = yield* sql<{ readonly sequence: number | null; readonly at: string | null }>`
-      SELECT assistant_sequence AS sequence, assistant_at AS at FROM agenda_extraction_progress
-      WHERE thread_id=${row.threadId}`;
-    const offset = offsetRows[0] ?? { sequence: null, at: null };
+    const offsetRows = yield* sql<{
+      readonly sequence: number | null;
+      readonly at: string | null;
+      readonly messageId: string | null;
+    }>`
+      SELECT assistant_sequence AS sequence, assistant_at AS at, assistant_message_id AS "messageId"
+      FROM agenda_extraction_progress WHERE thread_id=${row.threadId}`;
+    const offset = offsetRows[0] ?? { sequence: null, at: null, messageId: null };
     const planned = yield* passOf(row, offset);
     if (planned === null) {
       yield* setRow(row.queueId, "done", { error: "nothing to read" });
@@ -1063,7 +1133,7 @@ const make = Effect.gen(function* () {
     const record = (state: string, error: string | null, attempts: number) =>
       sql`INSERT INTO agenda_assistant_calls(queue_id,thread_id,pass,from_sequence,upto_sequence,pack_version,model,
         input_tokens,cached_tokens,output_tokens,cost_usd,cost_estimated,result_json,suggested_json,error,attempts,state,at,duration_ms)
-        VALUES(${row.queueId},${row.threadId},${row.pass},${planned.fromSequence},${row.uptoSequence},${pack.version},
+        VALUES(${row.queueId},${row.threadId},${row.pass},${planned.fromSequence},${planned.uptoSequence},${pack.version},
         ${`${called.ranOn.instanceId}/${called.ranOn.model}`},${cost.inputTokens},${cost.cachedTokens},${cost.outputTokens},
         ${cost.costUsd},1,${called.resolved?.result ? encodeResult(called.resolved.result) : null},
         ${suggested === null ? null : encodeSuggestion(suggested)},${error},${attempts},${state},${at},
@@ -1090,10 +1160,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const still =
           row.pass === "turn"
-            ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,assistant_sequence,assistant_at)
-                VALUES(${row.threadId},0,0,0,${row.uptoSequence},${planned.at})
-                ON CONFLICT(thread_id) DO UPDATE SET assistant_sequence=excluded.assistant_sequence,assistant_at=excluded.assistant_at
-                WHERE assistant_at IS ${offset.at} RETURNING thread_id`
+            ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,
+                  assistant_sequence,assistant_at,assistant_message_id)
+                VALUES(${row.threadId},0,0,0,${planned.uptoSequence},${planned.at},${planned.lastMessageId})
+                ON CONFLICT(thread_id) DO UPDATE SET assistant_sequence=excluded.assistant_sequence,
+                  assistant_at=excluded.assistant_at,assistant_message_id=excluded.assistant_message_id
+                WHERE assistant_at IS ${offset.at} AND assistant_message_id IS ${offset.messageId}
+                RETURNING thread_id`
             : yield* sql`SELECT queue_id FROM agenda_assistant_queue
                 WHERE queue_id=${row.queueId} AND state='running' AND upto_sequence=${row.uptoSequence}`;
         if (still.length === 0) {
@@ -1115,6 +1188,10 @@ const make = Effect.gen(function* () {
           result,
         });
         yield* record("applied", null, row.attempts + 1);
+        if (planned.more) {
+          yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
+          return "more" as const;
+        }
         yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
         return "done" as const;
       }),
@@ -1306,10 +1383,14 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: loaded.concurrency },
       );
-      if (outcomes.includes("done")) yield* notifyAgenda;
+      if (outcomes.includes("done") || outcomes.includes("more")) yield* notifyAgenda;
       // More is due: go again at once unless the model is down.
-      if (due.length === loaded.concurrency && !outcomes.includes("down")) yield* drain();
-      else yield* refreshScan();
+      if (
+        (due.length === loaded.concurrency || outcomes.includes("more")) &&
+        !outcomes.includes("down")
+      ) {
+        yield* drain();
+      } else yield* refreshScan();
     },
     (effect) =>
       effect.pipe(

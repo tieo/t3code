@@ -60,6 +60,8 @@ export const AgendaAssistantInput = Schema.Struct({
         options: Schema.optionalKey(
           Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
         ),
+        /** Another thread's decision like the user's new words: that thread's title. */
+        elsewhere: Schema.optionalKey(Schema.String),
       }),
     ),
     answers: Schema.Array(Schema.Struct(Labelled)),
@@ -96,6 +98,14 @@ export type AgendaAssistantDecisionOption = typeof AgendaAssistantDecisionOption
 export const AgendaAssistantWorkState = Schema.Literals(["needs_user", "in_progress", "blocked"]);
 export type AgendaAssistantWorkState = typeof AgendaAssistantWorkState.Type;
 
+export const AgendaAssistantLineVerdict = Schema.Literals([
+  "done",
+  "unverified",
+  "failing",
+  "deferred",
+]);
+export type AgendaAssistantLineVerdict = typeof AgendaAssistantLineVerdict.Type;
+
 /** The model's answer resolved: labels back to ids, every quote to its span in the original text. */
 export const AgendaAssistantResult = Schema.Struct({
   requests: Schema.Array(
@@ -123,7 +133,8 @@ export const AgendaAssistantResult = Schema.Struct({
     Schema.Struct({
       decisionId: Schema.String,
       ...Span,
-      verdict: Schema.Literals(["go", "no", "other"]),
+      /** "partial" settles part of the decision: it is kept and the decision stays open. */
+      verdict: Schema.Literals(["go", "no", "other", "partial"]),
       /** The option his reply picks; null when it names one that matches none. */
       option: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
@@ -146,8 +157,12 @@ export const AgendaAssistantResult = Schema.Struct({
       messageId: Schema.optionalKey(Schema.String),
       start: Schema.optionalKey(NonNegativeInt),
       end: Schema.optionalKey(NonNegativeInt),
+      /** What the session says of the line; absent is "done". */
+      verdict: Schema.optionalKey(AgendaAssistantLineVerdict),
     }),
   ),
+  /** What the agent said it would do that no item holds yet (turn passes only). */
+  promises: Schema.Array(Schema.Struct(Span)),
   /** Only an answer to a question the user asked becomes an Agenda entry. */
   outcome: Schema.NullOr(
     Schema.Struct({

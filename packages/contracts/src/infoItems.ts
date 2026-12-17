@@ -203,7 +203,20 @@ export const AgendaQuote = Schema.Struct({
 });
 export type AgendaQuote = typeof AgendaQuote.Type;
 
-export const AgendaLineStatus = Schema.Literals(["open", "claimed", "met", "rejected", "waived"]);
+/**
+ * `claimed`: the working session says it is done. `unverified`, `failing`, `deferred`: it says the
+ * line was never seen working, fails, or is put off; the item stays in the works.
+ */
+export const AgendaLineStatus = Schema.Literals([
+  "open",
+  "claimed",
+  "unverified",
+  "failing",
+  "deferred",
+  "met",
+  "rejected",
+  "waived",
+]);
 export type AgendaLineStatus = typeof AgendaLineStatus.Type;
 
 export const AgendaLine = Schema.Struct({
@@ -242,7 +255,10 @@ export const AgendaDecisionQuestion = Schema.Struct({
   /** "ended" when a later message withdrew or overtook it. */
   state: Schema.Literals(["open", "answered", "acted", "ended"]),
   options: Schema.Array(AgendaDecisionOption),
-  /** The user's answer: the option it picks, if it names one, his words and when he sent them. */
+  /**
+   * The user's answer: the option it picks, if it names one, his words and when he sent them. On
+   * an open question it settled only part of it.
+   */
   answer: Schema.NullOr(
     Schema.Struct({
       optionId: Schema.NullOr(Schema.String),
@@ -302,6 +318,8 @@ export const AgendaItem = Schema.Struct({
   /** Set when no line moved for 48 hours; waitUntil/waitingFor carry a wait instead. */
   stalledSince: Schema.optional(Schema.NullOr(IsoDateTime)),
   reopened: Schema.optional(Schema.Number),
+  /** `promised`: the agent said it would do this, unasked; only its own "done" settles it. */
+  origin: Schema.optional(Schema.Literals(["asked", "promised"])),
   decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
   /**
    * On decide and act rows: the questions one message asked, in its order, numbered from 1 by
