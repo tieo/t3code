@@ -9,9 +9,10 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, EnvironmentId } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as RemoteSpeech from "./RemoteSpeech.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -119,8 +120,40 @@ const cleanupTagger = Layer.succeed(
     release: Effect.void,
   }),
 );
+const GPU_HOST = EnvironmentId.make("gpu-host");
+// The linked speech host: each test sets what its recording and requests answer.
+const remote = {
+  links: vi.fn<() => RemoteSpeech.RemoteSpeech["Service"]["links"]>(() =>
+    Effect.succeed([{ environmentId: GPU_HOST, label: "gpu-box" }]),
+  ),
+  status: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["status"]>(() =>
+    Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "off" })),
+  ),
+  openStream: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["openStream"]>(() =>
+    Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "off" })),
+  ),
+  transcribe: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["transcribe"]>(() =>
+    Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "off" })),
+  ),
+};
+const remoteSpeech = Layer.succeed(
+  RemoteSpeech.RemoteSpeech,
+  RemoteSpeech.RemoteSpeech.of({
+    get links() {
+      return remote.links();
+    },
+    status: (environmentId) => remote.status(environmentId),
+    openStream: (environmentId, options, wire) => remote.openStream(environmentId, options, wire),
+    transcribe: (environmentId, pcm, options) => remote.transcribe(environmentId, pcm, options),
+  }),
+);
+const useGpuHost = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  yield* settings.updateSettings({ speechHost: GPU_HOST });
+});
 const layer = SpeechService.layer.pipe(
   Layer.provide(store),
+  Layer.provide(remoteSpeech),
   Layer.provide(cleanupTagger),
   Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
   Layer.provide(NodeServices.layer),
@@ -129,6 +162,12 @@ const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  const off = () =>
+    Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "off" }));
+  remote.links.mockReset();
+  remote.status.mockReset().mockImplementation(off);
+  remote.openStream.mockReset().mockImplementation(off);
+  remote.transcribe.mockReset().mockImplementation(off);
   loadNative.mockReset();
   native.finish.mockReset();
   native.backend = "Vulkan0";
@@ -880,5 +919,177 @@ it.effect("leaves an explicitly chosen model alone when there is little room", (
     expect(yield* speech.installModel).toMatchObject({
       install: { modelId: "fallback-model", phase: "downloading" },
     });
+  }).pipe(Effect.provide(layer)),
+);
+
+const remoteStream = (
+  feeds: ReadonlyArray<
+    Effect.Effect<RemoteSpeech.RemoteSpeechUpdate, RemoteSpeech.RemoteSpeechError>
+  >,
+  finish: Effect.Effect<string, RemoteSpeech.RemoteSpeechError> = Effect.succeed("remote text"),
+) => {
+  const sent: Array<Uint8Array> = [];
+  let index = 0;
+  const stream: RemoteSpeech.RemoteSpeechStream = {
+    feed: (chunk) =>
+      Effect.suspend(() => {
+        sent.push(chunk);
+        return feeds[index++] ?? Effect.die("unexpected feed");
+      }),
+    finish,
+  };
+  remote.openStream.mockImplementation(() => Effect.succeed(stream));
+  return sent;
+};
+const chunk = (value: number) => new Uint8Array(new Float32Array([value, value]).buffer);
+const remoteText = (tentative: string) => ({ committed: "", tentative });
+
+it.effect(
+  "sends a recording to the linked speech host and leaves this machine's model unloaded",
+  () =>
+    Effect.gen(function* () {
+      yield* useGpuHost;
+      const sent = remoteStream([
+        Effect.succeed({ revision: 1, text: remoteText("remote") }),
+        Effect.succeed({ revision: 2, text: remoteText("remote text") }),
+      ]);
+      const speech = yield* SpeechService.SpeechService;
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+        audioEncoding: "float32",
+        partialText: true,
+      });
+      expect(yield* stream.feed(chunk(0.1))).toEqual({ revision: 1, text: remoteText("remote") });
+      expect(yield* stream.feed(chunk(0.2))).toEqual({
+        revision: 2,
+        text: remoteText("remote text"),
+      });
+      expect(yield* stream.finish).toBe("remote text");
+      expect(remote.openStream.mock.calls[0]?.[0]).toBe(GPU_HOST);
+      expect(sent).toEqual([chunk(0.1), chunk(0.2)]);
+      expect(loadNative).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect.each(["fails", "stops answering"] as const)(
+  "finishes a recording on this machine with every chunk when the speech host %s mid-recording",
+  (mode) =>
+    Effect.gen(function* () {
+      yield* useGpuHost;
+      remoteStream([
+        Effect.succeed({ revision: 4, text: remoteText("remote") }),
+        mode === "fails"
+          ? Effect.fail(
+              new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "gone" }),
+            )
+          : Effect.never,
+      ]);
+      native.feed
+        .mockResolvedValueOnce({ revision: 1, text: remoteText("local") })
+        .mockResolvedValueOnce({ revision: 2, text: remoteText("local text") });
+      native.finish.mockResolvedValueOnce("local text");
+      const speech = yield* SpeechService.SpeechService;
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      expect(yield* stream.feed(chunk(0.1))).toEqual({ revision: 4, text: remoteText("remote") });
+      const second = yield* stream.feed(chunk(0.2)).pipe(Effect.forkChild);
+      if (mode === "stops answering") yield* TestClock.adjust("10 seconds");
+      // Revisions keep rising across the switch, and the local model heard all of the audio.
+      expect(yield* Fiber.join(second)).toEqual({ revision: 6, text: remoteText("local text") });
+      expect(native.feed.mock.calls.map(([pcm]) => Array.from(pcm))).toEqual([
+        Array.from(new Float32Array([0.1, 0.1])),
+        Array.from(new Float32Array([0.2, 0.2])),
+      ]);
+      expect(yield* stream.finish).toBe("local text");
+      expect(yield* speech.status).toMatchObject({
+        host: { environmentId: GPU_HOST, label: "gpu-box", state: "unreachable" },
+      });
+      remote.status.mockImplementation(() =>
+        Effect.succeed({ label: "gpu-box", status: { supported: false, reason: "none" } }),
+      );
+      // A host is asked again once its last answer is 15 s old.
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* speech.status).toMatchObject({
+        host: {
+          environmentId: GPU_HOST,
+          label: "gpu-box",
+          state: "fallback",
+          recent: ["local"],
+        },
+        hosts: [{ environmentId: GPU_HOST, state: "fallback" }],
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("starts on this machine when the speech host cannot open a recording", () =>
+  Effect.gen(function* () {
+    yield* useGpuHost;
+    remote.openStream.mockImplementation(() => Effect.never);
+    const speech = yield* SpeechService.SpeechService;
+    const opening = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("30 seconds");
+    const stream = yield* Fiber.join(opening);
+    yield* stream.feed(chunk(0.3));
+    expect(native.feed).toHaveBeenCalledOnce();
+    expect(yield* stream.finish).toBe("hello");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("transcribes an upload on the speech host, and on this machine when it fails", () =>
+  Effect.gen(function* () {
+    yield* useGpuHost;
+    remote.transcribe.mockImplementationOnce(() => Effect.succeed("remote upload"));
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe(
+      "remote upload",
+    );
+    expect(remote.transcribe.mock.calls[0]?.[1]).toEqual(pcm());
+    expect(loadNative).not.toHaveBeenCalled();
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
+    expect(native.transcribe).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("lists linked hosts with their state and keeps the choice to linked ones", () =>
+  Effect.gen(function* () {
+    const other = EnvironmentId.make("laptop");
+    remote.links.mockImplementation(() =>
+      Effect.succeed([
+        { environmentId: GPU_HOST, label: "gpu-box" },
+        { environmentId: other, label: "laptop" },
+      ]),
+    );
+    remote.status.mockImplementation((environmentId) =>
+      environmentId === GPU_HOST
+        ? Effect.succeed({
+            label: "gpu-box",
+            status: {
+              supported: true,
+              state: "ready",
+              modelId: "test-model",
+              model: "test",
+              size: 4,
+              supportsStreaming: true,
+              supportsTranslation: true,
+              acceleration: "auto",
+              benchmarkTier: "accelerated",
+              modelUnloadTimeout: "min_15",
+              gpuDevices: [],
+            },
+          })
+        : Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "refused", message: "code" })),
+    );
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.updateHost(GPU_HOST)).toMatchObject({
+      host: { environmentId: GPU_HOST, state: "remote", model: "test", accelerated: true },
+      hosts: [
+        { environmentId: GPU_HOST, label: "gpu-box", state: "remote" },
+        { environmentId: other, label: "laptop", state: "needs-access" },
+      ],
+    });
+    const unknown = yield* Effect.result(speech.updateHost(EnvironmentId.make("gone")));
+    expect(Result.isFailure(unknown)).toBe(true);
+    const cleared = yield* speech.updateHost(null);
+    expect("host" in cleared).toBe(false);
   }).pipe(Effect.provide(layer)),
 );

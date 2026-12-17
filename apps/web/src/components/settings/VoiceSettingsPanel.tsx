@@ -1,4 +1,5 @@
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
+import { SpeechHostRow } from "./SpeechHostRow";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -12,6 +13,7 @@ import {
   selectEnvironmentSpeechModel,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
+  updateEnvironmentSpeechHost,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -866,6 +868,8 @@ function SpeechEngineRows({
   const { run, controlsDisabled, status } = catalog;
   if (!status?.supported) return null;
   const supported = status;
+  // While a linked environment transcribes, this machine's hardware and memory rows do not apply.
+  const hosted = supported.host !== undefined;
   return (
     <>
       <SettingsRow
@@ -885,14 +889,24 @@ function SpeechEngineRows({
           />
         }
       />
+      <SpeechHostRow
+        status={supported}
+        disabled={controlsDisabled}
+        onSelect={(environmentId) =>
+          void run(gt`Could not change where transcription runs`, () =>
+            runEnvironmentSpeech(updateEnvironmentSpeechHost(prepared, environmentId)),
+          )
+        }
+      />
       <SettingsRow
         {...setting("speech-hardware")}
+        className={cn(hosted && "opacity-60")}
         title={gt`Hardware`}
         description={gt`Auto uses the environment’s GPU when it has one.`}
         control={
           <Select
             value={supported.acceleration}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || hosted}
             onValueChange={(value) => {
               if (value)
                 void run(gt`Could not change transcription hardware`, () =>
@@ -930,12 +944,13 @@ function SpeechEngineRows({
         }
       />
       <SettingsRow
+        className={cn(hosted && "opacity-60")}
         title={gt`Unload model`}
         description={gt`Release the model’s memory on the environment after it sits idle.`}
         control={
           <Select
             value={supported.modelUnloadTimeout}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || hosted}
             onValueChange={(value) => {
               if (value)
                 void run(gt`Could not change when the model unloads`, () =>
@@ -988,6 +1003,18 @@ function SpeechModelSummaryRow({
       <SettingsRow
         title={title}
         description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
+      />
+    );
+  const host = status.host;
+  if (host?.model && host.state !== "unreachable" && host.state !== "needs-access")
+    return (
+      <SettingsRow
+        title={title}
+        description={
+          <span aria-live="polite">
+            {host.model} · {gt`on ${{ label: host.label ?? host.environmentId }}`}
+          </span>
+        }
       />
     );
   // With nothing installed, offer what first-use setup would: a model that hears their language.
@@ -1494,6 +1521,7 @@ export function VoiceSettingsPanel() {
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
+    "speech-host",
     "speech-hardware",
     "speech-models",
     "transcription-test",
@@ -1511,6 +1539,7 @@ export function VoiceSettingsPanel() {
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
+        "speech-host": prepared && model ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared

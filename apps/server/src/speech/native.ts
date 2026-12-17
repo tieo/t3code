@@ -188,7 +188,10 @@ process.on("message", async (message) => {
       if (message.acceleration.startsWith("gpu:") && !device)
         throw new Error("The selected speech GPU is unavailable.");
       model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
-      threads = { nThreads: message.nThreads };
+      // With the model on a GPU the CPU threads mostly wait on it, spinning: two of them used under
+      // a third of the CPU of twelve and previewed four times as often, at the same transcript.
+      threads = { nThreads: model.device?.deviceType === "gpu"
+        ? Math.min(message.nThreads, 2) : message.nThreads };
       // A smaller window finalizes sooner but costs several times the compute, which only a
       // dedicated GPU absorbs; CPUs and integrated GPUs keep the model's own window.
       const buffered = { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 };

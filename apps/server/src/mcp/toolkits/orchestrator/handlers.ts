@@ -1,4 +1,23 @@
-import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpThreadSendResult,
+  type ThreadId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import {
+  assertNewItemOwner,
+  createItem,
+  openItemFailure,
+  openItemFailureCode,
+  progressItem,
+} from "./openItemCalls.ts";
+import {
+  agendaConversationAnswer,
+  agendaConversationFocus,
+  agendaConversationRead,
+} from "./agendaConversationCalls.ts";
+import { infoItemList, infoMissRates, tellUser } from "./infoItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -214,6 +233,47 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
+  // Open items belong to no thread, and a linked environment's agent may track what it asked here.
+  open_item_create: McpToolAccess.writes(createItem, { linkedCallers: "allowed" }),
+  open_item_progress: McpToolAccess.writes(progressItem, { linkedCallers: "allowed" }),
+  open_item_close: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const openItems = yield* Requests.Requests;
+        return yield* openItems.close(input).pipe(Effect.mapError(openItemFailure));
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  open_item_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const openItems = yield* Requests.Requests;
+      const items = yield* openItems
+        .list({ ...input, state: input.state ?? "open" })
+        .pipe(Effect.mapError(openItemFailure));
+      // Whether the user saw an answer reads here, so a read never has to wake the agent.
+      const infos = yield* Notices.Notices;
+      const told = yield* infos
+        .statesAbout(items.map((item) => item.itemId))
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          ),
+        );
+      return {
+        items: items.map((item) => {
+          const states = told.get(item.itemId);
+          return states === undefined ? item : { ...item, told: states };
+        }),
+      };
+    }),
+  ),
+  tell_user: McpToolAccess.writes(tellUser, { linkedCallers: "allowed" }),
+  info_item_list: McpToolAccess.reads(infoItemList),
+  info_miss_rates: McpToolAccess.reads(infoMissRates),
+  agenda_read: McpToolAccess.reads(agendaConversationRead),
+  agenda_answer: McpToolAccess.actsAsCaller(agendaConversationAnswer),
+  agenda_focus: McpToolAccess.reads(agendaConversationFocus),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
