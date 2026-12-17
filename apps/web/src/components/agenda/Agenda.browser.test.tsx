@@ -1,3 +1,4 @@
+import "~/index.css";
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   agendaListV3,

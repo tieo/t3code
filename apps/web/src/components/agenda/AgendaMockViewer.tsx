@@ -343,7 +343,7 @@ function ViewerPane({
               {mock.state === "loading" ? <Spinner tone="muted" className="size-5" /> : null}
             </div>
           )}
-          {hand ? (
+          {hand && mock.state === "ready" ? (
             <div
               className="absolute inset-0 cursor-grab touch-none active:cursor-grabbing"
               onPointerDown={(event) => {
@@ -452,7 +452,9 @@ export function AgendaMockViewer({
       data-agenda-viewer={full ? "full" : span ? "span" : "stage"}
       tabIndex={-1}
       className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
+        "flex min-w-0 flex-1 flex-col bg-background",
+        !full && !span && "min-h-96",
+        (full || span) && "min-h-0",
         full && "fixed inset-0 z-60",
         span && !full && "fixed inset-y-0 start-0 end-(--agenda-width) z-50 border-e",
       )}
