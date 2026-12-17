@@ -562,7 +562,7 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: details === row.key }}
-                className="min-h-12 justify-center"
+                className="min-h-12 android:min-h-[48px] justify-center"
                 onPress={() => setDetails(details === row.key ? null : row.key)}
               >
                 <Text style={{ color: colors.zen }}>{gt`Details`}</Text>
