@@ -978,11 +978,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "packages/issue-tracker-linear",
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
-  // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
-  // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
-  );
+  // CI's Lint job checks the GT catalogs, which gt generates from each app and the
+  // packages it depends on, so only the catalogs of affected apps can drift. One step per
+  // app runs them side by side, where i18n:check runs all three one after another.
+  const i18nApps = packages
+    .filter(
+      (pkg) =>
+        ["@t3tools/web", "@t3tools/mobile", "@t3tools/desktop"].includes(pkg.name) &&
+        affected.includes(pkg.name),
+    )
+    .map((pkg) => pkg.dir);
+  const checkCatalogs = (dir: string) =>
+    vp(["exec", "gt", "generate", "--check"], inRoot(dir)).pipe(
+      Effect.map((result) =>
+        result.ok
+          ? result
+          : {
+              ...result,
+              output:
+                `${result.output}\n${dir}: catalogs are out of date. Run \`vp run i18n:generate\` ` +
+                "in the app, then translate any new keys in every locale catalog.",
+            },
+      ),
+    );
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
@@ -1021,7 +1039,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...i18nApps.map((dir) => ({ name: `i18n (${dir})`, run: checkCatalogs(dir) })),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),

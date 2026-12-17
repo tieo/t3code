@@ -349,6 +349,13 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   let result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(testArgs()).toEqual(["test", "run", "--passWithNoTests", "packages/web/"]);
+  // Only the affected app's catalogs are checked, from that app.
+  expect(project.calls().filter(({ args }) => args[1] === "gt")).toEqual([
+    {
+      args: ["exec", "gt", "generate", "--check"],
+      cwd: NodePath.join(project.root, "packages/web"),
+    },
+  ]);
   expect(result.stdout).toContain(
     "whole packages/web suite ran: every test loads packages/web/src/env.ts",
   );
@@ -374,7 +381,7 @@ it("checks the standalone fork launcher and propagates a failing selection test"
   expect(summary).toContain("      | AssertionError: expected 1 to be 2");
   const log = /full log: (.+)$/m.exec(summary)?.[1];
   expect(log && NodeFS.readFileSync(log, "utf8")).toContain("✓ ok line 1\n");
-  expect(calls.some((args) => args.includes("i18n:check"))).toBe(false);
+  expect(calls.some((args) => args.includes("gt"))).toBe(false);
   expect(calls.find((args) => args[0] === "exec")).toContain("fork/releaser/release.ts");
   expect(calls.find((args) => args[0] === "test")).toContain("fork/releaser/selection.test.mjs");
   expect(result.status, result.stdout + result.stderr).toBe(1);
