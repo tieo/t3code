@@ -341,16 +341,9 @@ export function agendaSecret(row: AgendaRow) {
 export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
   const eta = row.eta ?? (row.kind === "request" ? row.waitUntil : null);
   const original = row.kind === "request" ? row.text : row.original;
-  const attempt =
-    row.jobState === null
-      ? null
-      : [row.id.slice("info:job:".length), row.jobState, row.exitCode]
-          .filter((value) => value !== null)
-          .join(" · ");
   const changes = [
     row.waitingFor,
     row.progress,
-    attempt,
     row.kind === "held" ? row.id.slice("held:".length) : null,
   ].filter(
     (line, index, lines): line is string =>
@@ -368,24 +361,11 @@ export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
     secondary,
     original,
     eta: eta ? formatEta({ eta, etaKind: row.etaKind ?? "estimate", locale, now }) : null,
-    tick: row.deliveryFailures === null ? row.cardState : undefined,
     changes,
     context: row.context === original || row.context === row.text ? null : row.context,
   };
 }
 
-export const agendaLabels = {
-  question: msg({ context: "an agent asks the user something" })`Question`,
-  approval: msg({ context: "an agent asks to run something" })`Approval`,
-  secret: msg({ context: "a sign-in waits on the user" })`Sign-in`,
-  decide: msg("Decision"),
-  act: msg("Action"),
-  result: msg("Result"),
-  failure: msg("Failure"),
-  request: msg("Request"),
-  status: msg("Status"),
-  held: msg("Paused"),
-};
 export const agendaScopes = {
   all: msg("All projects"),
   project: msg("Current project"),
@@ -480,6 +460,14 @@ export function agendaAnswer(
   return reply.trim() ? { itemId, reply } : null;
 }
 
+export function agendaSubmitAction(row: AgendaRow) {
+  if (row.runtime || !row.available || row.step === "phone") return null;
+  if (row.deliveryFailures !== null) return row.deliveryFailures > 0 ? "retry" : null;
+  if (row.threadId === null && (row.kind === "result" || row.kind === "failure")) return "done";
+  if (agendaSection(row) !== 0) return null;
+  return row.kind === "act" ? "done" : row.kind === "decide" ? "answer" : null;
+}
+
 export function agendaSubmission(
   row: AgendaRow,
   option: string | undefined,
@@ -514,7 +502,7 @@ export function reviewQueue(rows: readonly AgendaRow[], start?: string) {
 
 type Commands = Pick<
   ReturnType<typeof createServerEnvironmentAtoms>,
-  "answerInfoItem" | "markInfoItemsDone" | "markInfoItemsSeen" | "agendaSource"
+  "answerInfoItem" | "markInfoItemsDone" | "agendaSource"
 >;
 export function createAgendaControls(
   server: Commands,
@@ -538,26 +526,17 @@ export function createAgendaControls(
       const state = reading.snapshot();
       const option = state.choices[key];
       const input = agendaSubmission(row, option, state.replies?.[key] ?? "");
-      if (row.runtime || pending.has(key) || !row.available || row.deliveryFailures === 0)
-        return false;
-      if (
-        row.kind === "decide" || row.deliveryFailures !== null
-          ? !input
-          : row.kind === "act"
-            ? row.step === "phone" || agendaSection(row) !== 0
-            : row.kind !== "result" && row.kind !== "failure"
-      )
-        return false;
+      const action = agendaSubmitAction(row);
+      if (!action || pending.has(key) || (action !== "done" && !input)) return false;
       pending.add(key);
       notify();
       try {
         const result = input
           ? await runAtomCommand(registry, server.answerInfoItem, { environmentId, input })
-          : await runAtomCommand(
-              registry,
-              row.kind === "act" ? server.markInfoItemsDone : server.markInfoItemsSeen,
-              { environmentId, input: { itemIds: [InfoItemId.make(row.id)] } },
-            );
+          : await runAtomCommand(registry, server.markInfoItemsDone, {
+              environmentId,
+              input: { itemIds: [InfoItemId.make(row.id)] },
+            });
         if (result._tag === "Failure") {
           reading.recordDelivery(
             key,

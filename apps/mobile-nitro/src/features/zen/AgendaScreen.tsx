@@ -1,5 +1,5 @@
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { RuntimeRequestControls, LapsedSecretControls, Tick } from "./ZenOverviewRow.tsx";
+import { RuntimeRequestControls, LapsedSecretControls } from "./ZenOverviewRow.tsx";
 import type { ZenRowItem } from "@t3tools/client-runtime/state/zen-overview";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -14,9 +14,9 @@ import {
   reviewStep,
   agendaVisualIndex,
   agendaSubmission,
+  agendaSubmitAction,
   createAgendaControls,
   type AgendaRow,
-  agendaLabels,
   agendaMenu,
   agendaSwitch,
   agendaScopes,
@@ -51,7 +51,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { TYPE_ICON, formatAge, typeLabel } from "./zenPresentation.ts";
+import { TYPE_ICON, formatAge } from "./zenPresentation.ts";
 
 import { zenReading } from "./zenReading.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -245,11 +245,7 @@ export function AgendaScreen() {
               </Pressable>
               {open && (
                 <View layout={{ gap: 8, paddingLeft: 28, paddingBottom: 14 }}>
-                  <Text color={color}>
-                    {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
-                    {detail.eta ?? ""}
-                  </Text>
-                  {detail.tick && <Tick tick={detail.tick} />}
+                  {detail.eta && <Text color={color}>{detail.eta}</Text>}
                   {link(owner)}
                   {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
                   {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
@@ -358,6 +354,8 @@ function AgendaDock(props: { row: AgendaRow; close: () => void }) {
         title={props.row.title ?? props.row.text}
       />
     );
+  const { row } = props;
+  if (!agendaSubmitAction(row) && !(row.url && isWebUrl(row.url))) return null;
   return <InfoDock {...props} />;
 }
 function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
@@ -462,7 +460,7 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
             placeholder={option ? m(msg("Add a note")) : m(msg("Your own answer"))}
           />
         )}
-        {row.step !== "phone" && (
+        {agendaSubmitAction(row) && (
           <Pressable
             style={{ opacity: disabled ? 0.5 : 1 }}
             onPress={() => void submit()}
@@ -473,11 +471,9 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
                 ? m(msg("Sending…"))
                 : row.deliveryFailures
                   ? m(msg("Retry"))
-                  : row.kind === "act"
+                  : agendaSubmitAction(row) === "done"
                     ? m(msg("Done"))
-                    : row.kind === "decide"
-                      ? m(msg("Send answer"))
-                      : m(msg("Mark as seen"))}
+                    : m(msg("Send answer"))}
             </Text>
           </Pressable>
         )}
@@ -555,15 +551,13 @@ export function AgendaReviewScreen() {
         <ScrollPage paddingHorizontal={16}>
           {row && detail && (
             <View layout={{ gap: 10 }}>
-              <Text color={theme.secondary}>
-                {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
-                {detail.eta ?? ""}
-              </Text>
+              {detail.eta && <Text color={theme.secondary}>{detail.eta}</Text>}
               <Text color={theme.foreground} fontWeight="medium">
                 {row.text}
               </Text>
-              {detail.tick && <Tick tick={detail.tick} />}
-              {owner && <Text color={theme.secondary}>{owner.title}</Text>}
+              {owner && owner.title !== row.text && (
+                <Text color={theme.secondary}>{owner.title}</Text>
+              )}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
               <Pressable
                 layout={{ minHeight: 48, justifyContent: "center" }}

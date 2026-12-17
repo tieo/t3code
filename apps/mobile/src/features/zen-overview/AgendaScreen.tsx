@@ -24,9 +24,9 @@ import {
   reviewStep,
   agendaVisualIndex,
   agendaSubmission,
+  agendaSubmitAction,
   createAgendaControls,
   type AgendaRow,
-  agendaLabels,
   agendaMenu,
   agendaSwitch,
   agendaScopes,
@@ -61,7 +61,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, environmentSession } from "../../state/session";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { workspaceConnections } from "../../state/workspace";
-import { Tick, ZEN_TYPE_ICONS, useCompactAge, useTypeLabel } from "./ZenOverviewRow";
+import { ZEN_TYPE_ICONS, useCompactAge } from "./ZenOverviewRow";
 import { useZenColors } from "./ZenStyle";
 
 import { zenReading } from "./zenReading";
@@ -79,7 +79,6 @@ const agendaAtom = createAgendaAtom(
   environmentSession,
 );
 export function AgendaScreen() {
-  const typeLabel = useTypeLabel();
   const gt = useGT(),
     colors = useZenColors(),
     age = useCompactAge();
@@ -275,11 +274,7 @@ export function AgendaScreen() {
               </Pressable>
               {open && (
                 <View className="gap-2 px-4 pb-4 pl-11">
-                  <Text style={{ color }}>
-                    {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])}{" "}
-                    {detail.eta}
-                  </Text>
-                  {detail.tick && <Tick tick={detail.tick} />}
+                  {detail.eta && <Text style={{ color }}>{detail.eta}</Text>}
                   {link(owner)}
                   {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
                   {detail.context && <Text>{detail.context}</Text>}
@@ -378,6 +373,8 @@ function AgendaDock(props: { row: AgendaRow; close: () => void }) {
         title={props.row.title ?? props.row.text}
       />
     );
+  const { row } = props;
+  if (!agendaSubmitAction(row) && !(row.url && isWebUrl(row.url))) return null;
   return <InfoDock {...props} />;
 }
 function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
@@ -458,7 +455,7 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
             placeholder={option ? gt`Add a note` : gt`Your own answer`}
           />
         )}
-        {row.step !== "phone" && (
+        {agendaSubmitAction(row) && (
           <Pressable
             disabled={disabled}
             onPress={() => void submit()}
@@ -469,11 +466,9 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
                 ? gt`Sending…`
                 : row.deliveryFailures
                   ? gt`Retry`
-                  : row.kind === "act"
+                  : agendaSubmitAction(row) === "done"
                     ? gt`Done`
-                    : row.kind === "decide"
-                      ? gt`Send answer`
-                      : gt`Mark as seen`}
+                    : gt`Send answer`}
             </Text>
           </Pressable>
         )}
@@ -506,7 +501,6 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
   const [details, setDetails] = useState<string | null>(null);
 
   const { keys, scope, current } = route.params;
-  const typeLabel = useTypeLabel();
   const gt = useGT(),
     colors = useZenColors();
   const navigation = useNavigation();
@@ -552,12 +546,11 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
         <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
           {row && detail && (
             <View className="gap-3 px-4 py-2">
-              <Text style={{ color: colors.muted }}>
-                {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])} {detail.eta}
-              </Text>
+              {detail.eta && <Text style={{ color: colors.muted }}>{detail.eta}</Text>}
               <Text className="font-t3-medium">{row.text}</Text>
-              {detail.tick && <Tick tick={detail.tick} />}
-              {owner && <Text style={{ color: colors.muted }}>{owner.title}</Text>}
+              {owner && owner.title !== row.text && (
+                <Text style={{ color: colors.muted }}>{owner.title}</Text>
+              )}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
               <Pressable
                 accessibilityRole="button"

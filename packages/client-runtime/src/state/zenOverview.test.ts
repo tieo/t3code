@@ -23,6 +23,7 @@ import {
   agendaVisualIndex,
   agendaAnswer,
   agendaSubmission,
+  agendaSubmitAction,
   reviewQueue,
   reviewStep,
   agendaView,
@@ -1339,10 +1340,14 @@ it("Agenda keeps runtime gates separate from ordinary replies and rejects unveri
     ).secondary,
   ).toBeUndefined();
   expect(detail.eta).toMatch(/^~/);
-  expect(detail.tick).toBe(zenItems.find((item) => item.infoItem?.itemId === status.itemId)?.tick);
-  expect(
-    agendaDetail({ ...cards[1]!, cardState: "done", deliveryFailures: 1 }, Date.parse(NOW)).tick,
-  ).toBeUndefined();
+  expect(detail).not.toHaveProperty("tick");
+  expect(agendaDetail({ ...cards[1]!, cardState: "done" }, Date.parse(NOW), "en")).toEqual(detail);
+  for (const kind of ["result", "failure"] as const) {
+    expect(agendaSubmitAction({ ...cards[1]!, kind })).toBeNull();
+    expect(agendaSubmitAction({ ...cards[1]!, kind, threadId: null })).toBe("done");
+  }
+  expect(agendaSubmitAction({ ...cards[1]!, kind: "act", step: null })).toBe("done");
+  expect(agendaSubmitAction({ ...cards[1]!, kind: "act", step: "phone" })).toBeNull();
   expect(all.map((row) => agendaSubmission(row, undefined, "ok"))).toEqual([null, null]);
   expect(agendaView([], "all", null, shells, new Map()).visible).toEqual([]);
   expect(

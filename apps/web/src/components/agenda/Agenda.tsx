@@ -1,12 +1,10 @@
 import { useZenNow } from "../zen/useZenQueue";
-import { InfoTick } from "../infoItems/InfoItemParts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   agendaDetail,
   reviewQueue,
   reviewStep,
-  agendaLabels,
   agendaScopes,
   agendaSection,
   agendaSections,
@@ -345,7 +343,9 @@ function AgendaPanel({ current, draft }: AgendaProps) {
                       >
                         <Icon className={`mt-1 size-4 shrink-0 ${colors[i]}`} />{" "}
                         <span className="min-w-0 flex-1">
-                          <span className={open ? "whitespace-pre-wrap" : "line-clamp-2"}>
+                          <span
+                            className={open ? "whitespace-pre-wrap" : "line-clamp-2 font-medium"}
+                          >
                             {row.text}
                           </span>
                           {!open && detail.secondary && (
@@ -360,10 +360,7 @@ function AgendaPanel({ current, draft }: AgendaProps) {
                       </button>
                       {open && (
                         <div className="space-y-3 pb-3 pl-6 text-sm">
-                          <div className={colors[i]}>
-                            {m(agendaLabels[row.kind])}{" "}
-                            {detail.tick && <InfoTick state={detail.tick} />} {detail.eta}
-                          </div>
+                          {detail.eta && <div className={colors[i]}>{detail.eta}</div>}
                           {owner ? (
                             <button
                               type="button"
