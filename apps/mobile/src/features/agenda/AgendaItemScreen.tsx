@@ -29,15 +29,18 @@ import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaStreamKeys } from "./agendaFlatItems";
-import { agendaCallStore, useAgendaCall } from "./agendaCallStore";
+import { agendaCall, useAgendaCall } from "./agendaCall";
+import { agendaCallView } from "./agendaModel";
+import { useCallLevels } from "./useCallLevels";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaActDetail, AgendaAnswerDetail } from "./AgendaAnswerActDetail";
 import { AgendaDecisionView } from "./AgendaDecisionView";
-import { AgendaCallRow, AgendaCallFailureRow } from "./AgendaOrb";
+import { AgendaCallFailureRow, AgendaCallRow, AgendaCallTypeRow } from "./AgendaOrb";
 import { AgendaRequestDetail } from "./AgendaRequestDetail";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { AgendaTrack } from "./AgendaTrack";
-import { formatClock, readAnswerText } from "./agendaModel";
+import { formatClock } from "./agendaModel";
+import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
 import { Linking } from "react-native";
 
@@ -57,11 +60,15 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   const insets = useSafeAreaInsets();
   const age = useCompactAge();
   const call = useAgendaCall();
+  const callView = agendaCallView(call);
+  const levels = useCallLevels(call.phase === "listening" || call.phase === "hearing");
+  const [typed, setTyped] = useState("");
   const openThread = useOpenAgendaThread();
   const { current } = route.params;
   const [activeKey, setActiveKey] = useState(route.params.key);
   const [later, setLater] = useState<readonly string[]>([]);
-  const { list, rows, now, select } = useAgendaV3({ current, query: "", host: null });
+  const { list, rows, now, select, data } = useAgendaV3({ current, query: "", host: null });
+  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
 
   const streamKeys = agendaStreamKeys(list.sections);
   const keys = later.reduce(agendaQueueLater, streamKeys);
@@ -156,7 +163,8 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
         <AgendaAnswerDetail
           key={view.key}
           row={view}
-          answerText={readAnswerText(raw)}
+          environmentId={view.environmentId}
+          answerQuote={view.message}
           onOpenThread={() =>
             answeringThread &&
             openThread(EnvironmentId.make(view.environmentId), answeringThread, answeringMessage)
@@ -249,21 +257,34 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
           onOpen={setActiveKey}
         />
         <View className="flex-1">{body}</View>
-        {call.phase === "live" ? (
-          <AgendaCallRow
-            paused={call.paused}
-            levels={[]}
-            onType={() => agendaCallStore.dispatch({ type: "type" })}
-            onPause={() => agendaCallStore.dispatch({ type: "pause" })}
-            onEnd={() => agendaCallStore.dispatch({ type: "end" })}
-          />
-        ) : call.phase === "failed" ? (
+        {call.failure ? (
           <AgendaCallFailureRow
-            call={call}
+            failure={call.failure}
+            pending={callView === "pending"}
             onAllow={() => void Linking.openSettings()}
-            onRetry={() => agendaCallStore.retry()}
+            onRetry={() => agendaCall.retry(callHost)}
             onPickVoice={() => navigation.dispatch(StackActions.push("SettingsVoice"))}
-            onEnd={() => agendaCallStore.dispatch({ type: "end" })}
+            onEnd={() => agendaCall.driver.end()}
+          />
+        ) : callView === "typing" ? (
+          <AgendaCallTypeRow
+            value={typed}
+            onChange={setTyped}
+            onSend={() => {
+              void agendaCall.driver.typed(typed);
+              setTyped("");
+            }}
+            onClose={() => void agendaCall.driver.typedClosed()}
+          />
+        ) : callView !== "idle" ? (
+          <AgendaCallRow
+            call={call}
+            levels={levels}
+            onType={() => agendaCall.driver.type()}
+            onPause={() =>
+              call.phase === "paused" ? void agendaCall.driver.resume() : agendaCall.driver.pause()
+            }
+            onEnd={() => agendaCall.driver.end()}
           />
         ) : null}
         <View style={{ height: insets.bottom }} />

@@ -16,12 +16,14 @@ import { useProjects } from "../../state/entities";
 import { useCompactAge } from "../zen-overview/ZenOverviewRow";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { KIND_ICON } from "./agendaModel";
-import { useAgendaCall, agendaCallStore } from "./agendaCallStore";
+import { agendaCall, useAgendaCall } from "./agendaCall";
+import { agendaCallView, agendaSpokenRow } from "./agendaModel";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaListView } from "./AgendaListView";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { AgendaTrack } from "./AgendaTrack";
+import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
 import { SymbolView } from "../../components/ui/AppSymbol";
 
@@ -65,10 +67,10 @@ export function AgendaScreen() {
   );
   const hosts = [...data.hosts];
 
-  const spokenKey = list.review.keys[0] ?? null;
-  const spoken =
-    spokenKey === null ? null : list.sections[0]?.rows.find((r) => r.key === spokenKey);
-  const live = call.phase !== "idle";
+  const allRows = list.sections.flatMap((section) => section.rows);
+  const spoken = agendaSpokenRow(allRows, call.subject);
+  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
+  const view = agendaCallView(call);
   const inline = width >= INLINE_SCOPE_MIN_WIDTH;
   const scopeControl = (
     <AgendaScopeSegments
@@ -82,10 +84,7 @@ export function AgendaScreen() {
     setQuery("");
     return true;
   });
-  const toggleCall = () => {
-    if (call.phase === "idle") agendaCallStore.start();
-    else agendaCallStore.dispatch({ type: "end" });
-  };
+  const toggleCall = () => agendaCall.toggle(callHost);
   const unavailable = data.unavailable.filter(
     ({ environmentId }) => list.scope === "all" || current?.environmentId === environmentId,
   );
@@ -226,23 +225,26 @@ export function AgendaScreen() {
             </Pressable>
           </View>
         ) : null}
-        {call.phase === "failed" ? (
+        {call.failure ? (
           <View style={{ backgroundColor: colors.panel }}>
             <AgendaCallFailureRow
-              call={call}
+              failure={call.failure}
+              pending={view === "pending"}
               onAllow={() => void Linking.openSettings()}
-              onRetry={() => agendaCallStore.retry()}
+              onRetry={() => agendaCall.retry(callHost)}
               onPickVoice={() => navigation.dispatch(StackActions.push("SettingsVoice"))}
-              onEnd={() => agendaCallStore.dispatch({ type: "end" })}
+              onEnd={() => agendaCall.driver.end()}
             />
           </View>
-        ) : live ? (
+        ) : view !== "idle" ? (
           <AgendaMiniBar
             subject={spoken?.subject ?? ""}
-            position={spokenKey ? { index: 1, total: list.review.count } : null}
+            position={
+              call.subject ? { index: call.subject.index, total: call.subject.total } : null
+            }
             kindIcon={KIND_ICON[spoken?.kind ?? "decide"]}
             call={call}
-            onOpen={() => spokenKey && open(spokenKey)}
+            onOpen={() => spoken && open(spoken.key)}
             onToggle={toggleCall}
           />
         ) : null}

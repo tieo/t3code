@@ -12,6 +12,7 @@ import { useZenColors } from "../zen-overview/ZenStyle";
 import { useAgendaAction } from "./agendaActions";
 import { agendaKeyProps } from "./agendaKeys";
 import { agendaRetryMock, mockRetryKey } from "./agendaRequestActions";
+import { AgendaThreadChat } from "./AgendaThreadChat";
 import { AgendaDock } from "./AgendaDock";
 import { AgendaMockStage } from "./AgendaMockViewer";
 import { TextButton } from "./AgendaOrb";
@@ -122,12 +123,11 @@ export function AgendaDecisionView(props: {
             </View>
             <SymbolView name="chevron.down" size={18} tintColor={colors.muted} />
           </Pressable>
-          <View className="flex-1 items-center justify-center">
-            <TextButton
-              label={gt`Open ${{ name: row.title ?? gt`the thread` }}`}
-              onPress={() => props.thread.onOpenThread?.()}
-            />
-          </View>
+          {row.threadId ? (
+            <AgendaThreadChat environmentId={row.environmentId} threadId={row.threadId} />
+          ) : (
+            <View className="flex-1" />
+          )}
           {dockNode}
         </View>
       );

@@ -90,3 +90,7 @@ export function Pressable(
     </button>
   );
 }
+
+export function Image(props: { source?: { uri: string } }) {
+  return <img alt="" src={props.source?.uri} />;
+}

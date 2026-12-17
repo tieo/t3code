@@ -17,7 +17,15 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { agendaActions } from "./agendaActions";
+import { AgendaChatFeed } from "./AgendaChatFeed";
 import { AgendaDock } from "./AgendaDock";
+import {
+  AgendaCallFailureRow,
+  AgendaCallRow,
+  AgendaCallTypeRow,
+  AgendaMiniBar,
+  AgendaOrbButton,
+} from "./AgendaOrb";
 import { AgendaListView, type AgendaListViewProps } from "./AgendaListView";
 import { AgendaMockStage } from "./AgendaMockViewer";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
@@ -191,7 +199,7 @@ describe("agenda list", () => {
     expect(button(container, "Start thread").disabled).toBe(true);
     expect(container.querySelector("[data-pending]")).not.toBeNull();
     await act(async () => {});
-    expect(container.textContent).toContain("does not offer");
+    expect(container.textContent).toContain("not available here");
     expect(button(container, "Retry")).toBeDefined();
     unmount();
   });
@@ -411,7 +419,7 @@ describe("answer dock", () => {
     question: "Ship it now?",
     sentAnswer: "Ship it",
     remainingSeconds: 5,
-    attachmentCount: 0,
+    attachments: [] as { id: string; uri: string }[],
     field: <input aria-label="note" />,
     dictation: null,
     onPick: () => {},
@@ -481,5 +489,213 @@ describe("answer dock", () => {
     press(button(container, "Retry"));
     expect(onRetry).toHaveBeenCalledOnce();
     unmount();
+  });
+});
+
+describe("answer dock attachments and dictation", () => {
+  const dockProps = (over: Record<string, unknown> = {}) => ({
+    layout: "rows" as const,
+    options: [option("o1", "Ship it", { state: "none" })],
+    flow: answerFlowStart(["o1"]),
+    shownOption: null,
+    question: "Ship it now?",
+    sentAnswer: "Ship it",
+    remainingSeconds: 5,
+    attachments: [] as { id: string; uri: string }[],
+    field: <input aria-label="note" />,
+    dictation: null,
+    onPick: () => {},
+    onShow: () => {},
+    onAttach: () => {},
+    onRemoveAttachment: () => {},
+    onSend: () => {},
+    onUndo: () => {},
+    onRetry: () => {},
+    ...over,
+  });
+
+  it("Attach opens the picker and each thumbnail removes its own picture", () => {
+    const onAttach = vi.fn();
+    const onRemoveAttachment = vi.fn();
+    const { container, unmount } = mount(
+      <AgendaDock
+        {...dockProps({
+          onAttach,
+          onRemoveAttachment,
+          attachments: [
+            { id: "a1", uri: "file:///one.png" },
+            { id: "a2", uri: "file:///two.png" },
+          ],
+        })}
+      />,
+    );
+    press(button(container, "Attach"));
+    expect(onAttach).toHaveBeenCalledOnce();
+    const thumbs = container.querySelectorAll("button[aria-label='Remove the attachment']");
+    expect(thumbs).toHaveLength(2);
+    press(thumbs[1] as HTMLElement);
+    expect(onRemoveAttachment).toHaveBeenCalledWith("a2");
+    unmount();
+  });
+
+  it("shows the dictation control and a dictation failure in the recorder's words", () => {
+    const { container, unmount } = mount(
+      <AgendaDock
+        {...dockProps({
+          dictation: <button aria-label="Start dictation" />,
+          dictationError: <p>Microphone access is off</p>,
+        })}
+      />,
+    );
+    expect(button(container, "Start dictation")).toBeDefined();
+    expect(container.textContent).toContain("Microphone access is off");
+    unmount();
+  });
+});
+
+describe("receded chat feed", () => {
+  it("shows the messages in order with the user's own on the right", () => {
+    const { container, unmount } = mount(
+      <AgendaChatFeed
+        messages={[
+          { id: "m1", role: "user", text: "Which one?" },
+          { id: "m2", role: "assistant", text: "The first." },
+        ]}
+      />,
+    );
+    expect(container.textContent).toBe("Which one?The first.");
+    unmount();
+  });
+  it("says so when the thread has no messages yet", () => {
+    const { container, unmount } = mount(<AgendaChatFeed messages={[]} />);
+    expect(container.textContent).toContain("No messages yet");
+    unmount();
+  });
+});
+
+describe("conversation orb", () => {
+  const call = (phase: string, failure: { kind: string; message: string } | null = null) =>
+    ({ phase, failure, turn: 0, awaiting: false, reply: null, subject: null }) as never;
+
+  it("the orb is busy while the call starts and selected while it runs", () => {
+    const onPress = vi.fn();
+    const starting = mount(<AgendaOrbButton call={call("starting")} onPress={onPress} />);
+    expect(starting.container.querySelector("button")?.getAttribute("aria-busy")).toBe("true");
+    press(starting.container.querySelector("button") as HTMLElement);
+    expect(onPress).toHaveBeenCalledOnce();
+    starting.unmount();
+  });
+
+  it("the call row offers Type, Pause or Resume, and End, and says its phase", () => {
+    const onType = vi.fn();
+    const onPause = vi.fn();
+    const onEnd = vi.fn();
+    const live = mount(
+      <AgendaCallRow
+        call={call("hearing")}
+        levels={[]}
+        onType={onType}
+        onPause={onPause}
+        onEnd={onEnd}
+      />,
+    );
+    expect(live.container.querySelector("[aria-label='Hearing you']")).not.toBeNull();
+    press(button(live.container, "Type"));
+    press(button(live.container, "Pause"));
+    press(button(live.container, "End the call"));
+    expect([onType, onPause, onEnd].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    live.unmount();
+    const paused = mount(
+      <AgendaCallRow
+        call={call("paused")}
+        levels={[]}
+        onType={() => {}}
+        onPause={onPause}
+        onEnd={() => {}}
+      />,
+    );
+    expect(button(paused.container, "Resume")).toBeDefined();
+    paused.unmount();
+  });
+
+  it("typing opens a field; Send hands the text over and Close returns to the call", () => {
+    const onSend = vi.fn();
+    const onClose = vi.fn();
+    const { container, unmount } = mount(
+      <AgendaCallTypeRow value="  " onChange={() => {}} onSend={onSend} onClose={onClose} />,
+    );
+    expect(button(container, "Send").disabled).toBe(true);
+    press(button(container, "Close"));
+    expect(onClose).toHaveBeenCalledOnce();
+    unmount();
+    const ready = mount(
+      <AgendaCallTypeRow value="hello" onChange={() => {}} onSend={onSend} onClose={onClose} />,
+    );
+    press(button(ready.container, "Send"));
+    expect(onSend).toHaveBeenCalledOnce();
+    ready.unmount();
+  });
+
+  it("each failure shows the source's words with the one control that fixes it", () => {
+    const retry = vi.fn();
+    const allow = vi.fn();
+    const pick = vi.fn();
+    const denied = mount(
+      <AgendaCallFailureRow
+        failure={{ kind: "mic_denied", message: "Microphone access is off" }}
+        pending={false}
+        onAllow={allow}
+        onRetry={retry}
+        onPickVoice={pick}
+        onEnd={() => {}}
+      />,
+    );
+    expect(denied.container.textContent).toContain("Microphone access is off");
+    press(button(denied.container, "Allow"));
+    expect(allow).toHaveBeenCalledOnce();
+    expect(button(denied.container, "Retry")).toBeUndefined();
+    denied.unmount();
+    const voice = mount(
+      <AgendaCallFailureRow
+        failure={{ kind: "voice_unavailable", message: "Voice unavailable" }}
+        pending
+        onAllow={allow}
+        onRetry={retry}
+        onPickVoice={pick}
+        onEnd={() => {}}
+      />,
+    );
+    press(button(voice.container, "Pick another voice"));
+    expect(pick).toHaveBeenCalledOnce();
+    expect(button(voice.container, "Retry").disabled).toBe(true);
+    voice.unmount();
+  });
+
+  it("the mini bar shows the spoken subject and place, and the failure's words in its place", () => {
+    const { container, unmount } = mount(
+      <AgendaMiniBar
+        subject="Which one should ship?"
+        position={{ index: 2, total: 5 }}
+        kindIcon="arrow.triangle.split"
+        call={call("speaking")}
+        onOpen={() => {}}
+        onToggle={() => {}}
+      />,
+    );
+    expect(container.textContent).toContain("Which one should ship?");
+    expect(container.textContent).toContain("2 of 5");
+    unmount();
+    const failed = mount(
+      <AgendaMiniBar
+        subject="Which one should ship?"
+        position={null}
+        kindIcon="arrow.triangle.split"
+        call={call("failed", { kind: "unreachable", message: "Call dropped" })}
+        onOpen={() => {}}
+        onToggle={() => {}}
+      />,
+    );
+    expect(failed.container.textContent).toContain("Call dropped");
+    failed.unmount();
   });
 });

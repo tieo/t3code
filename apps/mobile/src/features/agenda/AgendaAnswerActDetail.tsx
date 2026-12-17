@@ -2,9 +2,11 @@ import type { AgendaActView, AgendaAnswerView } from "@t3tools/client-runtime/st
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
+import { useAgendaAnswerText } from "./useAgendaAnswerText";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
 import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
@@ -15,8 +17,9 @@ import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
  */
 export function AgendaAnswerDetail(props: {
   readonly row: AgendaAnswerView;
-  /** The whole answer, as the server sends it; absent from servers that do not. */
-  readonly answerText: string | null;
+  readonly environmentId: string;
+  /** The message that answers; its whole text is fetched when the row opens. */
+  readonly answerQuote: { readonly threadId: string; readonly messageId: string } | null;
   readonly thread: ThreadLineProps;
   readonly swipe: AgendaSwipe;
   readonly onOpenThread: () => void;
@@ -25,6 +28,7 @@ export function AgendaAnswerDetail(props: {
   const gt = useGT();
   const colors = useZenColors();
   const [text, setText] = useState("");
+  const answer = useAgendaAnswerText(props.environmentId, props.answerQuote);
   return (
     <View className="flex-1">
       <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
@@ -34,10 +38,28 @@ export function AgendaAnswerDetail(props: {
               {props.row.subject}
             </Text>
             <ThreadLine {...props.thread} />
-            {props.answerText ? (
-              <Text selectable style={{ color: colors.ink }}>
-                {props.answerText}
-              </Text>
+            {props.answerQuote && answer.state.phase === "loading" ? (
+              <AppActivityIndicator />
+            ) : null}
+            {answer.state.phase === "ready" ? (
+              <>
+                <Text selectable style={{ color: colors.ink }}>
+                  {answer.state.text}
+                </Text>
+                {answer.state.truncated ? (
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>
+                    {gt`The answer is longer; open the thread for all of it.`}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+            {answer.state.phase === "failed" ? (
+              <View className="flex-row items-center gap-2">
+                <Text className="flex-1" style={{ color: colors.red }}>
+                  {answer.state.reason}
+                </Text>
+                <TextButton label={gt`Retry`} onPress={answer.retry} />
+              </View>
             ) : null}
           </View>
         </AgendaSwipeNav>

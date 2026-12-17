@@ -2,7 +2,7 @@ import type { AnswerFlowState } from "@t3tools/client-runtime/state/agenda-answe
 import type { AgendaOptionV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Image, Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
@@ -190,13 +190,15 @@ export function AgendaDock(props: {
   readonly question: string;
   readonly sentAnswer: string;
   readonly remainingSeconds: number;
-  readonly attachmentCount: number;
+  readonly attachments: readonly { readonly id: string; readonly uri: string }[];
   readonly field: ReactNode;
   readonly dictation: ReactNode;
+  /** A dictation failure in the recorder's words, with its dismiss. */
+  readonly dictationError?: ReactNode;
   readonly onPick: (id: string) => void;
   readonly onShow: (id: string) => void;
   readonly onAttach: () => void;
-  readonly onRemoveAttachment: () => void;
+  readonly onRemoveAttachment: (id: string) => void;
   readonly onSend: () => void;
   readonly onUndo: () => void;
   readonly onRetry: () => void;
@@ -248,6 +250,7 @@ export function AgendaDock(props: {
           <TextButton label={gt`Retry`} onPress={props.onRetry} />
         </View>
       ) : null}
+      {props.dictationError}
       <View className="h-px" style={{ backgroundColor: colors.line }} />
       <View className="flex-row items-end gap-1">
         <Pressable
@@ -260,16 +263,27 @@ export function AgendaDock(props: {
           <SymbolView name="plus" size={22} tintColor={colors.muted} />
         </Pressable>
         <View className="min-h-[48px] flex-1 justify-center">{props.field}</View>
-        {props.attachmentCount > 0 ? (
+        {props.attachments.map((attachment) => (
           <Pressable
+            key={attachment.id}
             accessibilityRole="button"
             accessibilityLabel={gt`Remove the attachment`}
             className="h-12 w-12 items-center justify-center"
-            onPress={props.onRemoveAttachment}
+            onPress={() => props.onRemoveAttachment(attachment.id)}
           >
-            <SymbolView name="photo" size={20} tintColor={colors.zen} />
+            <Image
+              source={{ uri: attachment.uri }}
+              accessibilityIgnoresInvertColors
+              style={{ width: 32, height: 32, borderRadius: 6 }}
+            />
+            <View
+              className="absolute right-1 top-1 rounded-full"
+              style={{ backgroundColor: colors.bg }}
+            >
+              <SymbolView name="xmark" size={10} tintColor={colors.ink} />
+            </View>
           </Pressable>
-        ) : null}
+        ))}
         {props.dictation}
         <Pressable
           accessibilityRole="button"
