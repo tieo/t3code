@@ -163,6 +163,7 @@ export function createAgendaAtom(
       for (const item of last.get(environmentId) ?? [])
         rows.push({
           ...item,
+          visuals: agendaVisuals(item),
           key: JSON.stringify([environmentId, item.id]),
           environmentId,
           host,
@@ -447,6 +448,37 @@ export function agendaSection(row: AgendaRow) {
   )
     return 2;
   return rank[row.kind];
+}
+
+/** The stored mock of one option of a decide entry, found by the option's id. */
+export function agendaChoiceMock(row: Pick<AgendaItem, "decisionMocks">, optionId: string) {
+  return row.decisionMocks?.[optionId];
+}
+
+const MOCK_FRAME_HEIGHT = 600;
+
+/**
+ * A decide entry's pages: each option's own stored mock first, named by the option; the pages
+ * bound by run order stay for options without one.
+ */
+export function agendaVisuals(
+  item: Pick<AgendaItem, "decisionOptions" | "decisionMocks" | "visuals">,
+) {
+  const own = (item.decisionOptions ?? []).flatMap((option) => {
+    const mock = agendaChoiceMock(item, option.id);
+    return mock !== undefined && "attachmentId" in mock
+      ? [
+          {
+            attachmentId: mock.attachmentId,
+            title: option.label,
+            height: mock.height ?? MOCK_FRAME_HEIGHT,
+          },
+        ]
+      : [];
+  });
+  if (own.length === 0) return item.visuals;
+  const named = new Set(own.map((page) => readOptionLabel(page.title).label));
+  return [...own, ...item.visuals.filter((page) => !named.has(readOptionLabel(page.title).label))];
 }
 
 export function agendaVisualIndex(row: AgendaRow, option?: string) {
