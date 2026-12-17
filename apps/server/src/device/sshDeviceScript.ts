@@ -1,5 +1,6 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { EMULATOR_UNIT_LAUNCHER, EMULATOR_UNIT_PROBE } from "./emulatorUnits.ts";
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
@@ -28,6 +29,8 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const emulatorUnitLauncher = ${JSON.stringify(EMULATOR_UNIT_LAUNCHER)};
+const emulatorUnitProbe = ${JSON.stringify(EMULATOR_UNIT_PROBE)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -206,9 +209,34 @@ async function install(name, version, entry) {
     return help.status === 0 && /\bemulated\b/.test(text) && !/\bimagefile\b/.test(text) ? ['-camera-' + facing, 'emulated'] : [];
   }) : [];
   const emulatorExtraArgs = [cameraArgs.join(' '), process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS].filter(Boolean).join(' ');
+  // Each emulator gets a systemd user scope of its own where one can be made (see emulatorUnits.ts).
+  let emulatorUnits;
+  let emulatorUnitEnv = {};
+  if (android && process.platform === 'linux') {
+    const probe = run(emulatorUnitProbe.command, emulatorUnitProbe.args, { timeout: 10000 });
+    if (probe.status === 0) {
+      const launcherSdk = path.join(state, 'emulator-unit');
+      const ownersDir = path.join(state, 'emulator-owners');
+      const launcher = path.join(launcherSdk, 'emulator', 'emulator');
+      fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
+      fs.mkdirSync(ownersDir, { recursive: true, mode: 0o700 });
+      let current = null;
+      try { current = fs.readFileSync(launcher, 'utf8'); } catch {}
+      if (current !== emulatorUnitLauncher) {
+        const tmp = launcher + '.' + process.pid;
+        fs.writeFileSync(tmp, emulatorUnitLauncher, { mode: 0o700 });
+        fs.renameSync(tmp, launcher);
+      }
+      emulatorUnitEnv = { ANDROID_HOME: launcherSdk, ANDROID_SDK_ROOT: sdk, T3_ANDROID_HOME: sdk, T3_EMULATOR_OWNERS: ownersDir };
+      emulatorUnits = { ownersDir };
+    } else {
+      emulatorUnits = { reason: (probe.error?.message || probe.stderr || '').trim().slice(0, 500) };
+    }
+  }
+  const emulatorLauncher = emulatorUnitEnv.ANDROID_HOME ?? null;
   let hub = read(hubFile);
   // A hub recorded without a token predates --require-token and is replaced.
-  if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || !await healthy(hub.port, '/readyz')) {
+  if (!hub || hub.owner !== owner || !hub.token || hub.entryPath !== hubEntry || hub.platform !== hubPlatform || hub.emulatorExtraArgs !== emulatorExtraArgs || (hub.emulatorLauncher ?? null) !== emulatorLauncher || !await healthy(hub.port, '/readyz')) {
     stopHub(hub);
     for (let attempt = 0; attempt < 5; attempt++) {
       const hubPort = await port();
@@ -221,12 +249,12 @@ async function install(name, version, entry) {
       // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
       const announcedToken = () => /\btoken=([\w.~-]+)/.exec(fs.readFileSync(logFile).subarray(logStart).toString('utf8'))?.[1];
       const child = spawn(process.execPath, [hubEntry, '--port', String(hubPort), '--host', '127.0.0.1', '--require-token', '--hide-sidebar', '--hide-boot-device', ...(hubPlatform ? ['--platform', hubPlatform] : [])], {
-        cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...process.env, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },
+        cwd: state, detached: true, stdio: ['ignore', log, log], env: { ...process.env, ...emulatorUnitEnv, EXPO_DEVICE_HUB_STATE_DIR: state, EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs, FORCE_COLOR: '0', NO_COLOR: '1' },
       });
       try { await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }); }
       finally { fs.closeSync(log); }
       child.unref();
-      hub = { owner, pid: child.pid, port: hubPort, entryPath: hubEntry, platform: hubPlatform, emulatorExtraArgs };
+      hub = { owner, pid: child.pid, port: hubPort, entryPath: hubEntry, platform: hubPlatform, emulatorExtraArgs, emulatorLauncher };
       write(hubFile, hub);
       const deadline = Date.now() + 30000;
       let listening = false;
@@ -266,7 +294,7 @@ async function install(name, version, entry) {
   const vendor = path.resolve(path.dirname(hubEntry), '../../vendor/serve-sim/dist');
   const optional = file => fs.existsSync(file) ? file : null;
   await pruneTools(path.join(root, 'tools'), [['expo-device-hub', hubVersion], ...(mode === 'agent-start' ? [['agent-device', agentVersion]] : [])], true).catch(() => {});
-  console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions(), hubPort: hub.port, hubToken: hub.token, ...agentResult,
+  console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions(), hubPort: hub.port, hubToken: hub.token, ...agentResult, ...(emulatorUnits ? { emulatorUnits } : {}),
     helpers: { serveSimAxSettings: optional(path.join(vendor, 'simax/serve-sim-ax-settings')), serveSimCli: optional(path.join(vendor, 'serve-sim.js')) } }));
   } finally { releaseHost(); }
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
