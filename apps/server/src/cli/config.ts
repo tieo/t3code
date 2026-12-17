@@ -655,11 +655,15 @@ export const resolveCliAuthConfig = (
     cliLogLevel,
     options,
   );
+  // A CLI run sets no cookie, and its config names no listener the old cookie name could belong to.
+  const withoutListener = resolved.pipe(
+    Effect.map(({ previousSessionCookieName: _previous, ...config }) => config),
+  );
   // Logs go to stdout, where --json and --token-only print, and resolving can
   // log, for example when it sweeps abandoned attachment uploads.
   return options?.quietLogs === true
-    ? resolved.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolved;
+    ? withoutListener.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
+    : withoutListener;
 };
 
 const DurationShorthandPattern = /^(?<value>\d+)(?<unit>ms|s|m|h|d|w)$/i;

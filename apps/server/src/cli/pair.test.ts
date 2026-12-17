@@ -687,6 +687,47 @@ describe("auth session revoke", () => {
   );
 });
 
+describe("auth commands that change nothing", () => {
+  it.effect.each([
+    { label: "session revoke", args: ["session", "revoke", "no-such-session"] },
+    { label: "session access", args: ["session", "access", "no-such-session", "read-only"] },
+    { label: "pairing revoke", args: ["pairing", "revoke", "no-such-pairing"] },
+  ] as const)("$label of an unknown id fails", ({ args }) =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-no-match-"));
+        const exit = yield* runCli(["auth", ...args, "--base-dir", baseDir]).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(
+          Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty),
+          "AuthCommandNoMatchError",
+        );
+      }),
+    ),
+  );
+
+  it.effect("prints no listener warning for a CLI run that inherits the old cookie name", () =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-cookie-env-"));
+        yield* runCli(["auth", "session", "list", "--base-dir", baseDir]).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { T3CODE_PREVIOUS_SESSION_COOKIE_NAME: "t3_session_previous" },
+              }),
+            ),
+          ),
+        );
+        const printed = [...(yield* TestConsole.logLines), ...(yield* TestConsole.errorLines)];
+        assert.isFalse(
+          printed.some((line) => String(line).includes("T3CODE_PREVIOUS_SESSION_COOKIE_NAME")),
+        );
+      }),
+    ),
+  );
+});
+
 describe("auth scope options", () => {
   it.effect.each([
     { group: "pairing", action: "create" },

@@ -34,6 +34,18 @@ import {
 } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 
+/** The command changed nothing: what it names is not there, or is not one thing. */
+export class AuthCommandNoMatchError extends Schema.TaggedError<AuthCommandNoMatchError>()(
+  "AuthCommandNoMatchError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+const noMatch = (detail: string) => Effect.fail(new AuthCommandNoMatchError({ detail }));
+
 const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E, R>(
   flags: CliAuthLocationFlags,
   run: (environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E, R>,
@@ -54,6 +66,8 @@ const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
     ),
+    // Stdout carries the command's answer, which scripts read.
+    Effect.provideService(References.LogToStderr, true),
   );
 });
 
@@ -180,11 +194,8 @@ const pairingRevokeCommand = Command.make("revoke", {
               .pipe(Effect.map((result) => result.revoked)),
           locally: environmentAuth.revokePairingLink(flags.id),
         });
-        yield* Console.log(
-          revoked
-            ? `Revoked pairing credential ${flags.id}.\n`
-            : `No active pairing credential found for ${flags.id}.\n`,
-        );
+        if (!revoked) return yield* noMatch(`No active pairing credential found for ${flags.id}.`);
+        yield* Console.log(`Revoked pairing credential ${flags.id}.\n`);
       }),
     ),
   ),
@@ -244,11 +255,14 @@ const connectDeviceApproveCommand = Command.make("approve", {
                 .pipe(Effect.map((result) => result.approved)),
             locally: environmentAuth.approveConnectDevice(pairingLinkId),
           }));
-        yield* Console.log(
-          approved
-            ? `Approved ${flags.code}. The device connects on its next try.\n`
-            : `No device waiting for approval shows ${flags.code}.\n`,
-        );
+        if (!approved) {
+          return yield* noMatch(
+            others.length > 0
+              ? `More than one waiting device shows ${flags.code}; approve it from a client.`
+              : `No device waiting for approval shows ${flags.code}.`,
+          );
+        }
+        yield* Console.log(`Approved ${flags.code}. The device connects on its next try.\n`);
       }),
     ),
   ),
@@ -263,12 +277,10 @@ const connectDeviceRevokeCommand = Command.make("revoke", {
     runWithEnvironmentAuth(flags, (environmentAuth) =>
       Effect.gen(function* () {
         const [device, ...others] = yield* environmentAuth.connectDevicesShowingCode(flags.code);
-        if (device === undefined) {
-          return yield* Console.log(`No trusted device shows ${flags.code}.\n`);
-        }
+        if (device === undefined) return yield* noMatch(`No trusted device shows ${flags.code}.`);
         if (others.length > 0) {
-          return yield* Console.log(
-            `More than one trusted device shows ${flags.code}; revoke it from a client.\n`,
+          return yield* noMatch(
+            `More than one trusted device shows ${flags.code}; revoke it from a client.`,
           );
         }
         const { proofKeyThumbprint } = device;
@@ -371,11 +383,8 @@ const sessionRevokeCommand = Command.make("revoke", {
               .pipe(Effect.map((result) => result.revoked)),
           locally: environmentAuth.revokeClient(flags.sessionId),
         });
-        yield* Console.log(
-          revoked
-            ? `Revoked session ${flags.sessionId}.\n`
-            : `No active session found for ${flags.sessionId}.\n`,
-        );
+        if (!revoked) return yield* noMatch(`No active session found for ${flags.sessionId}.`);
+        yield* Console.log(`Revoked session ${flags.sessionId}.\n`);
       }),
     ),
   ),
@@ -414,11 +423,8 @@ const sessionAccessCommand = Command.make("access", {
             flags.access,
           ),
         });
-        yield* Console.log(
-          changed
-            ? `Session ${flags.sessionId} now has ${flags.access} access.\n`
-            : `No active agent client found for ${flags.sessionId}.\n`,
-        );
+        if (!changed) return yield* noMatch(`No active agent client found for ${flags.sessionId}.`);
+        yield* Console.log(`Session ${flags.sessionId} now has ${flags.access} access.\n`);
       }),
     ),
   ),
