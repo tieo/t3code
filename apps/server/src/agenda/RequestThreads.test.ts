@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import { MessageId } from "@t3tools/contracts";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -119,6 +121,66 @@ it.effect("refuses an unknown or closed request and a start with no model to use
       });
       const unset = yield* Effect.flip(startRequestThread({ itemId: open }));
       assert.strictEqual(unset._tag, "InfoItemsError");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("quotes every ask as its message wrote it, oldest first", () =>
+  Effect.gen(function* () {
+    const { launches, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const requests = yield* Requests.Requests;
+      const sql = yield* SqlClient.SqlClient;
+      const at = new Date().toISOString();
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${asker},'project-1','Asks','codex','default','default',${at},${at},'{}')`;
+      const first = "Hello. Please fix the sidebar. Thanks";
+      const second = "Also make it dark.";
+      for (const [id, text] of [["ask-1", first], ["ask-2", second]] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${asker},'user',0,${at},${at},${JSON.stringify({ text })})`;
+      }
+      const { itemId } = yield* requests.create({
+        text: "fix the sidebar and make it dark",
+        kind: "request",
+        askerThreadId: asker,
+      });
+      const quote = (id: string, start: number, end: number) => ({
+        threadId: asker,
+        messageId: MessageId.make(id),
+        start,
+        end,
+      });
+      yield* startRequestThread({
+        itemId,
+        provider,
+        model: "gpt-test",
+        asks: [quote("ask-1", 7, 31), quote("ask-2", 0, second.length)],
+      });
+      const [launch] = yield* Ref.get(launches);
+      const text = (launch?.initialMessage as { text: string }).text;
+      assert.include(text, "> Please fix the sidebar.\n\n> Also make it dark.");
+      assert.notInclude(text, "fix the sidebar and make it dark");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("falls back to the request text when no ask can be read", () =>
+  Effect.gen(function* () {
+    const { launches, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const requests = yield* Requests.Requests;
+      const { itemId } = yield* requests.create({ text: "ship it", kind: "request", askerThreadId: asker });
+      yield* startRequestThread({
+        itemId,
+        provider,
+        model: "gpt-test",
+        asks: [{ threadId: asker, messageId: MessageId.make("gone"), start: 0, end: 5 }],
+      });
+      const [launch] = yield* Ref.get(launches);
+      assert.include((launch?.initialMessage as { text: string }).text, "> ship it");
     }).pipe(Effect.provide(layer));
   }),
 );

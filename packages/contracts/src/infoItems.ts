@@ -539,6 +539,11 @@ export const AgendaStartRequestThreadInput = Schema.Struct({
   provider: Schema.optional(ProviderInstanceId),
   /** Default: the project's default model. */
   model: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * The asks of the row (`AgendaItem.asks` quotes). The first message quotes each one as the
+   * message wrote it; with none the request text is quoted.
+   */
+  asks: Schema.optional(Schema.Array(AgendaQuote).check(Schema.isMaxLength(20))),
 });
 export type AgendaStartRequestThreadInput = typeof AgendaStartRequestThreadInput.Type;
 

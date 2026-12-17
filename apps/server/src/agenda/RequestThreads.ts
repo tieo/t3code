@@ -2,6 +2,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   InfoItemsError,
+  type AgendaQuote,
   type AgendaStartRequestThreadInput,
   type AgendaStartRequestThreadResult,
   MessageId,
@@ -11,6 +12,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -20,8 +22,24 @@ import * as Requests from "./Requests.ts";
 
 const refuse = (message: string) => new InfoItemsError({ message });
 
-const firstMessage = (text: string) =>
-  `Work on this request of the user, quoted as they asked it:\n\n> ${text.replaceAll("\n", "\n> ")}`;
+const quoted = (text: string) => `> ${text.replaceAll("\n", "\n> ")}`;
+
+/** Each ask as its message wrote it, oldest first; the request text where none can be read. */
+const firstMessage = (asks: ReadonlyArray<string>, fallback: string) =>
+  `Work on this request of the user, quoted as they asked it:\n\n${(asks.length > 0 ? asks : [fallback])
+    .map(quoted)
+    .join("\n\n")}`;
+
+const readAsk = (sql: SqlClient.SqlClient, quote: AgendaQuote) =>
+  sql<{ readonly text: string | null }>`
+    SELECT json_extract(m.payload_json,'$.text') AS text
+    FROM orchestration_v2_projection_messages m
+    JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+    WHERE m.thread_id = ${quote.threadId} AND m.message_id = ${quote.messageId}
+      AND m.streaming = 0 AND t.deleted_at IS NULL`.pipe(
+    Effect.map((rows) => rows[0]?.text?.slice(quote.start, quote.end).trim() ?? ""),
+    Effect.orElseSucceed(() => ""),
+  );
 
 /**
  * Starts the one thread of an open request and binds the request to it. The thread and its first
@@ -66,6 +84,10 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
     return yield* refuse("Pass a provider and model: the project has no default.");
   }
 
+  const sql = yield* SqlClient.SqlClient;
+  const asks = (yield* Effect.forEach(input.asks ?? [], (quote) => readAsk(sql, quote))).filter(
+    (text) => text !== "",
+  );
   const threadId = ThreadId.make(`thread:request:${input.itemId}`);
   const launched = yield* launcher
     .launch({
@@ -81,7 +103,7 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
       workspaceStrategy: { type: "root" },
       initialMessage: {
         messageId: MessageId.make(`request-thread:${input.itemId}`),
-        text: firstMessage(item.text),
+        text: firstMessage(asks, item.text),
         attachments: [],
       },
       createdBy: "system",
