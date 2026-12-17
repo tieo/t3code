@@ -345,7 +345,7 @@ describe("Agenda assistant answers", () => {
     assert.isNull(resolveAnswer({ states: [{ item: "i1", state: "done" }] }, ctx()).result);
   });
 
-  it("keeps the agent's promises and what it says of a line, from its own messages only", () => {
+  it("keeps the agent's promises, findings and what it says of a line, from its own messages only", () => {
     const { result, errors, warnings } = resolveAnswer(
       {
         promises: [
@@ -370,6 +370,21 @@ describe("Agenda assistant answers", () => {
     assert.strictEqual(
       resolveAnswer({ promises: [{ message: "m4", quote: "Asking the dealer" }] }, ctx("ask"))
         .result?.promises.length,
+      0,
+    );
+    const found = resolveAnswer(
+      {
+        findings: [
+          { message: "m4", quote: "blocked until the shop opens" },
+          { message: "m1", quote: "ask dealer" },
+        ],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(found.result?.findings, [{ messageId: "msg-work", start: 35, end: 63 }]);
+    assert.strictEqual(
+      resolveAnswer({ findings: [{ message: "m4", quote: "blocked" }] }, ctx("ask")).result
+        ?.findings.length,
       0,
     );
   });
@@ -677,6 +692,7 @@ describe("Agenda assistant match step", () => {
     done: [],
     evidence: [],
     promises: [],
+    findings: [],
     ends: [],
     waits: [],
     states: [],

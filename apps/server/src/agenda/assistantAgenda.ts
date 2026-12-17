@@ -5,6 +5,7 @@ import {
   type AgendaAnsweredDecision,
   type AgendaAnsweredInput,
   type AgendaAnsweredPage,
+  type AgendaAnswerDismissInput,
   type AgendaDecisionQuestion,
   type AgendaItem,
   type AgendaLineStatus,
@@ -309,7 +310,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     });
   }
 
-  // Answers to his questions he has not seen yet.
+  // Answers to his questions, and findings, he has not seen yet.
   const answers = yield* sql<{
     readonly id: string;
     readonly threadId: string;
@@ -333,6 +334,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     ORDER BY e.created_at, e.entry_id`;
   for (const entry of answers) {
     const message = quoteOf(entry.threadId, entry.messageId, entry.start, entry.end);
+    // A finding answers none of his questions: its row has no question.
     const question = quoteOf(entry.threadId, entry.questionMessageId, 0, 0);
     rows.push({
       ...blank,
@@ -349,7 +351,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       requestThreadId: null,
       messageId: entry.messageId === null ? null : MessageId.make(entry.messageId),
       waitingFor: null,
-      ...(message === null || question === null ? {} : { answer: { message, question } }),
+      ...(message === null ? {} : { answer: { message, question } }),
     });
   }
 
@@ -502,6 +504,25 @@ const decisionsOf = Effect.fnUntraced(function* (
     });
   }
   return [...byMessage.values()];
+});
+
+/**
+ * Ends an open answer row as dismissed, or brings back one he dismissed; a row that ended any
+ * other way stays ended. Says whether a row changed.
+ */
+export const dismissAnswer = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  input: AgendaAnswerDismissInput,
+  at: string,
+) {
+  const changed = input.dismissed
+    ? yield* sql`UPDATE agenda_assistant_shadow_entries
+        SET decision_state='ended',ended_at=${at},end_reason='dismissed'
+        WHERE entry_id=${input.id} AND kind='answer' AND decision_state='open' RETURNING entry_id`
+    : yield* sql`UPDATE agenda_assistant_shadow_entries
+        SET decision_state='open',ended_at=NULL,end_reason=NULL
+        WHERE entry_id=${input.id} AND kind='answer' AND end_reason='dismissed' RETURNING entry_id`;
+  return { updated: changed.length > 0 };
 });
 
 /**

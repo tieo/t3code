@@ -548,8 +548,13 @@ export const AgendaItem = Schema.Struct({
       quote: Schema.NullOr(AgendaQuote),
     }),
   ),
-  /** On kind "answer": the message that answers and the question it answers. */
-  answer: Schema.optional(Schema.Struct({ message: AgendaQuote, question: AgendaQuote })),
+  /**
+   * On kind "answer": the message that answers and the question it answers; `question` is null on
+   * a finding that answers none of his questions.
+   */
+  answer: Schema.optional(
+    Schema.Struct({ message: AgendaQuote, question: Schema.NullOr(AgendaQuote) }),
+  ),
 });
 export type AgendaItem = typeof AgendaItem.Type;
 
@@ -563,6 +568,13 @@ export const AgendaPage = Schema.Struct({
   assistantBacklog: Schema.optional(Schema.Number),
 });
 export type AgendaPage = typeof AgendaPage.Type;
+
+/** Dismisses an answer row, or with `dismissed: false` brings a dismissed one back. */
+export const AgendaAnswerDismissInput = Schema.Struct({
+  id: Schema.String,
+  dismissed: Schema.Boolean,
+});
+export type AgendaAnswerDismissInput = typeof AgendaAnswerDismissInput.Type;
 
 const AGENDA_ANSWERED_MAX_PAGE = 100;
 export const AgendaAnsweredCursor = Schema.Struct({ at: IsoDateTime, id: Schema.String });
