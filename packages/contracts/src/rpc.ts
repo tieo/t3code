@@ -563,11 +563,14 @@ import {
   AgendaAssistantError,
   AgendaAssistantReplayInput,
   AgendaAssistantReplayResult,
+  AgendaAssistantScan,
 } from "./agendaAssistant.ts";
 import {
   InfoItemsError,
   AgendaPage,
   AgendaSubscribeInput,
+  AgendaAnsweredInput,
+  AgendaAnsweredPage,
   AgendaCandidateScope,
   AgendaCandidateRead,
   AgendaCandidatePage,
@@ -817,6 +820,8 @@ export const WS_METHODS = {
   agendaAnswerText: "agenda.answerText",
   agendaSubscribe: "agenda.subscribe",
   agendaAssistantReplay: "agenda.assistant.replay",
+  agendaAssistantScan: "agenda.assistant.scan",
+  agendaAnswered: "agenda.answered",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2984,6 +2989,20 @@ const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
   error: AgendaAssistantError,
 });
 
+/** Starts a scan, or joins the one running, and streams its state until it ends. */
+const WsAgendaAssistantScanRpc = Rpc.make(WS_METHODS.agendaAssistantScan, {
+  payload: Schema.Struct({}),
+  success: AgendaAssistantScan,
+  error: AgendaAssistantError,
+  stream: true,
+});
+
+const WsAgendaAnsweredRpc = Rpc.make(WS_METHODS.agendaAnswered, {
+  payload: AgendaAnsweredInput,
+  success: AgendaAnsweredPage,
+  error: infoItemsError,
+});
+
 const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
   payload: AgendaSubscribeInput,
   success: AgendaPage,
@@ -3208,6 +3227,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgendaAnswerTextRpc,
   WsAgendaSubscribeRpc,
   WsAgendaAssistantReplayRpc,
+  WsAgendaAssistantScanRpc,
+  WsAgendaAnsweredRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

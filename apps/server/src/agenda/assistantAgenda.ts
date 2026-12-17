@@ -2,6 +2,10 @@
 // is blocked, and answers to his questions until he has seen them. Rows are built here from the
 // store; the section and the order within it are decided here, so every client renders as given.
 import {
+  type AgendaAnsweredDecision,
+  type AgendaAnsweredInput,
+  type AgendaAnsweredPage,
+  type AgendaDecisionQuestion,
   type AgendaItem,
   AgendaAssistantDecisionOption,
   MessageId,
@@ -12,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { isoPlus } from "./assistantQueue.ts";
 
@@ -70,7 +75,7 @@ const spanOf = (ref: string) => {
  * Which section an item sits in. Blocked on the user is something he has to do, so it is
  * "Needs you" (his decision, 17 Dec).
  */
-export function sectionOf(item: {
+function sectionOf(item: {
   readonly kind: AgendaItem["kind"];
   readonly state?: AgendaItem["state"];
   readonly blockedOn?: AgendaItem["blockedOn"];
@@ -87,14 +92,14 @@ export function sectionOf(item: {
  * depends on that row alone, so one row's change never re-sends the others. Needs you: decisions,
  * then steps, then requests. Requests: overdue first, then how often he asked.
  */
-export function priorityOf(item: AgendaItem): number {
+function priorityOf(item: AgendaItem): number {
   const kind = item.kind === "decide" ? 0 : item.kind === "act" ? 1 : 2;
   const overdue = item.etaState?.status === "overdue" ? 0 : 1;
   const asks = Math.min(item.asks?.length ?? 0, 99_999);
   return kind * 1e8 + overdue * 1e6 + (99_999 - asks);
 }
 
-export function rank(items: ReadonlyArray<AgendaItem>): AgendaItem[] {
+function rank(items: ReadonlyArray<AgendaItem>): AgendaItem[] {
   return items
     .map((item) => ({
       ...item,
@@ -304,10 +309,9 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     });
   }
 
-  // Decisions and steps open on the user, and answers to his questions he has not seen yet.
-  const entries = yield* sql<{
+  // Answers to his questions he has not seen yet.
+  const answers = yield* sql<{
     readonly id: string;
-    readonly kind: string;
     readonly threadId: string;
     readonly projectId: string | null;
     readonly title: string | null;
@@ -315,23 +319,127 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     readonly start: number | null;
     readonly end: number | null;
     readonly quote: string | null;
-    readonly optionsJson: string | null;
     readonly questionMessageId: string | null;
     readonly createdAt: string;
   }>`
-    SELECT e.entry_id AS id, e.kind, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
+    SELECT e.entry_id AS id, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
       e.message_id AS "messageId", e.start_offset AS start, e.end_offset AS "end", e.quote,
-      e.options_json AS "optionsJson", e.question_message_id AS "questionMessageId",
-      e.created_at AS "createdAt"
+      e.question_message_id AS "questionMessageId", e.created_at AS "createdAt"
     FROM agenda_assistant_shadow_entries e
     JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
       AND t.deleted_at IS NULL AND t.archived_at IS NULL
-    WHERE e.decision_state='open'
-      AND (e.kind!='answer' OR e.created_at > COALESCE(json_extract(t.payload_json,'$.lastVisitedAt'),''))
+    WHERE e.kind='answer' AND e.decision_state='open'
+      AND e.created_at > COALESCE(json_extract(t.payload_json,'$.lastVisitedAt'),'')
     ORDER BY e.created_at, e.entry_id`;
-  const decisionIds = entries.filter((entry) => entry.kind !== "answer").map((entry) => entry.id);
-  const mocks =
-    decisionIds.length === 0
+  for (const entry of answers) {
+    const message = quoteOf(entry.threadId, entry.messageId, entry.start, entry.end);
+    const question = quoteOf(entry.threadId, entry.questionMessageId, 0, 0);
+    rows.push({
+      ...blank,
+      id: entry.id,
+      kind: "answer",
+      text: entry.quote ?? "",
+      at: entry.createdAt,
+      threadId: ThreadId.make(entry.threadId),
+      projectId: entry.projectId === null ? null : ProjectId.make(entry.projectId),
+      title: entry.title,
+      requestState: null,
+      progressAt: null,
+      waitUntil: null,
+      requestThreadId: null,
+      messageId: entry.messageId === null ? null : MessageId.make(entry.messageId),
+      waitingFor: null,
+      ...(message === null || question === null ? {} : { answer: { message, question } }),
+    });
+  }
+
+  // Decisions and steps open on the user: one row per deciding message, every question in it.
+  const decisions = yield* decisionsOf(
+    sql,
+    sql`e.message_id IN (SELECT o.message_id FROM agenda_assistant_shadow_entries o
+      WHERE o.kind IN ('decide','act') AND o.decision_state='open')`,
+  );
+  for (const decision of decisions) {
+    const open = decision.questions.filter((question) => question.state === "open");
+    if (open.length === 0) continue;
+    rows.push({
+      ...blank,
+      id: decision.id,
+      kind: decision.kind,
+      text: open[0]!.text,
+      at: decision.askedAt,
+      threadId: decision.threadId,
+      projectId: decision.projectId,
+      title: decision.title,
+      requestState: null,
+      progressAt: null,
+      waitUntil: null,
+      requestThreadId: null,
+      messageId: MessageId.make(decision.messageId),
+      waitingFor: null,
+      decisionState: "open",
+      visuals: decision.visuals,
+      ...(Object.keys(decision.mocks).length === 0 ? {} : { decisionMocks: decision.mocks }),
+      decisionQuestions: decision.questions,
+    });
+  }
+  return rank(rows);
+});
+
+/** The Agenda row id of a deciding message, which holds all its questions. */
+const decisionRowId = (messageId: string) => `shadow:${messageId}`;
+
+type Decision = Omit<AgendaAnsweredDecision, "at"> & {
+  readonly messageId: string;
+  readonly answeredAt: string | null;
+  /** Per option id (unique across the message): the mock stored for it. */
+  readonly mocks: NonNullable<AgendaItem["decisionMocks"]>;
+  /** The pages the run of the message showed, in run order. */
+  readonly visuals: AgendaItem["visuals"];
+};
+
+/** The deciding messages the condition picks, each with its questions in message order. */
+const decisionsOf = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  where: Statement.Fragment,
+) {
+  const entries = yield* sql<{
+    readonly id: string;
+    readonly kind: string;
+    readonly threadId: string;
+    readonly projectId: string | null;
+    readonly title: string | null;
+    readonly messageId: string;
+    readonly start: number | null;
+    readonly end: number | null;
+    readonly quote: string | null;
+    readonly optionsJson: string | null;
+    readonly state: string;
+    readonly createdAt: string;
+    readonly answerMessageId: string | null;
+    readonly answerOptionId: string | null;
+    readonly answerStart: number | null;
+    readonly answerEnd: number | null;
+    readonly answeredAt: string | null;
+  }>`
+    SELECT e.entry_id AS id, e.kind, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
+      e.message_id AS "messageId", e.start_offset AS start, e.end_offset AS "end", e.quote,
+      e.options_json AS "optionsJson", e.decision_state AS state, e.created_at AS "createdAt",
+      e.answer_message_id AS "answerMessageId", e.answer_option_id AS "answerOptionId",
+      e.answer_start AS "answerStart", e.answer_end AS "answerEnd",
+      CASE WHEN e.decision_state IN ('answered','acted')
+        THEN COALESCE(m.created_at, e.ended_at) END AS "answeredAt"
+    FROM agenda_assistant_shadow_entries e
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
+      AND t.deleted_at IS NULL AND t.archived_at IS NULL
+    LEFT JOIN orchestration_v2_projection_messages m ON m.thread_id=e.thread_id
+      AND m.message_id=e.answer_message_id
+    WHERE e.kind IN ('decide','act') AND e.message_id IS NOT NULL AND ${where}
+    ORDER BY e.message_id, e.start_offset`;
+  const entryIds = entries.map((entry) => entry.id);
+  const messageIds = [...new Set(entries.map((entry) => entry.messageId))];
+  const mockRows =
+    entryIds.length === 0
       ? []
       : yield* sql<{
           readonly entryId: string;
@@ -346,87 +454,62 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
         }>`
           SELECT entry_id AS "entryId", option_id AS "optionId", attachment_id AS "attachmentId", title,
             bytes, height, thumbnail_attachment_id AS "thumbnailAttachmentId", missing, reason
-          FROM agenda_decision_mocks WHERE entry_id IN ${sql.in(decisionIds)}
+          FROM agenda_decision_mocks WHERE entry_id IN ${sql.in(entryIds)}
           ORDER BY entry_id, option_id`;
   // The pages the run of a decision's message showed, in run order: what a client shows for an
   // option that links no page of its own.
-  const pages =
-    decisionIds.length === 0
+  const pageRows =
+    messageIds.length === 0
       ? []
       : yield* sql<{
-          readonly entryId: string;
+          readonly messageId: string;
           readonly attachmentId: string;
           readonly title: string;
           readonly height: number;
         }>`
-          SELECT e.entry_id AS "entryId", v.attachment_id AS "attachmentId",
-            COALESCE(v.title,'') AS title, COALESCE(v.height,0) AS height
-          FROM agenda_assistant_shadow_entries e
-          JOIN orchestration_v2_projection_messages m
-            ON m.thread_id=e.thread_id AND m.message_id=e.message_id
+          SELECT DISTINCT m.message_id AS "messageId", v.attachment_id AS "attachmentId",
+            COALESCE(v.title,'') AS title, COALESCE(v.height,0) AS height, v.ordinal AS ordinal
+          FROM orchestration_v2_projection_messages m
           JOIN agenda_visual_events v
             ON v.thread_id=m.thread_id AND v.run_id=m.run_id AND v.attachment_id IS NOT NULL
-          WHERE e.entry_id IN ${sql.in(decisionIds)}
-          ORDER BY e.entry_id, v.ordinal`;
-  for (const entry of entries) {
-    const base = {
-      ...blank,
-      id: entry.id,
-      text: entry.quote ?? "",
-      at: entry.createdAt,
-      threadId: ThreadId.make(entry.threadId),
-      projectId: entry.projectId === null ? null : ProjectId.make(entry.projectId),
-      title: entry.title,
-      requestState: null,
-      progressAt: null,
-      waitUntil: null,
-      requestThreadId: null,
-      messageId: entry.messageId === null ? null : MessageId.make(entry.messageId),
-      waitingFor: null,
-    };
-    if (entry.kind === "answer") {
-      const message = quoteOf(entry.threadId, entry.messageId, entry.start, entry.end);
-      const question = quoteOf(entry.threadId, entry.questionMessageId, 0, 0);
-      rows.push({
-        ...base,
-        kind: "answer",
-        ...(message === null || question === null ? {} : { answer: { message, question } }),
-      });
-      continue;
-    }
-    const decoded = entry.optionsJson === null ? null : decodeOptions(entry.optionsJson);
-    const options = decoded !== null && Result.isSuccess(decoded) ? decoded.success : [];
-    const entryMocks = mocks.filter((mock) => mock.entryId === entry.id);
-    const visuals = pages
-      .filter((page) => page.entryId === entry.id)
+          WHERE m.message_id IN ${sql.in(messageIds)}
+          ORDER BY m.message_id, v.ordinal`;
+  const messageOfEntry = new Map(entries.map((entry) => [entry.id, entry.messageId]));
+  const mocksOf = (messageId: string): Decision["mocks"] =>
+    Object.fromEntries(
+      mockRows
+        .filter((mock) => messageOfEntry.get(mock.entryId) === messageId)
+        .map((mock) => [
+          mock.optionId,
+          mock.missing !== null && mock.reason !== null
+            ? { missing: mock.missing, reason: mock.reason }
+            : {
+                attachmentId: mock.attachmentId ?? "",
+                title: mock.title ?? "",
+                bytes: mock.bytes ?? 0,
+                ...(mock.height === null ? {} : { height: mock.height }),
+                ...(mock.thumbnailAttachmentId === null
+                  ? {}
+                  : { thumbnailAttachmentId: mock.thumbnailAttachmentId }),
+              },
+        ]),
+    );
+  const visualsOf = (messageId: string): Decision["visuals"] =>
+    pageRows
+      .filter((page) => page.messageId === messageId)
       .slice(0, MAX_VISUALS)
       .map(({ attachmentId, title, height }) => ({ attachmentId, title, height }));
-    rows.push({
-      ...base,
-      visuals,
-      kind: entry.kind === "act" ? "act" : "decide",
-      decisionState: "open",
-      ...(entryMocks.length === 0
-        ? {}
-        : {
-            decisionMocks: Object.fromEntries(
-              entryMocks.map((mock) => [
-                mock.optionId,
-                mock.missing !== null && mock.reason !== null
-                  ? { missing: mock.missing, reason: mock.reason }
-                  : {
-                      attachmentId: mock.attachmentId ?? "",
-                      title: mock.title ?? "",
-                      bytes: mock.bytes ?? 0,
-                      ...(mock.height === null ? {} : { height: mock.height }),
-                      ...(mock.thumbnailAttachmentId === null
-                        ? {}
-                        : { thumbnailAttachmentId: mock.thumbnailAttachmentId }),
-                    },
-              ]),
-            ),
-          }),
-      decisionOptions: options.map((option) => ({
+  const byMessage = new Map<string, Decision>();
+  for (const entry of entries) {
+    const decoded = entry.optionsJson === null ? null : decodeOptions(entry.optionsJson);
+    const options = decoded !== null && Result.isSuccess(decoded) ? decoded.success : [];
+    const question: AgendaDecisionQuestion = {
+      id: entry.id,
+      text: entry.quote ?? "",
+      quote: quoteOf(entry.threadId, entry.messageId, entry.start, entry.end)!,
+      state:
+        (["open", "answered", "acted", "ended"] as const).find((s) => s === entry.state) ?? "ended",
+      options: options.map((option) => ({
         id: option.id,
         label: option.label,
         ...(option.recommended === undefined ? {} : { recommended: option.recommended }),
@@ -439,7 +522,106 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
               },
             }),
       })),
+      answer:
+        entry.answeredAt === null
+          ? null
+          : {
+              optionId: entry.answerOptionId,
+              quote:
+                entry.answerStart === null
+                  ? null
+                  : quoteOf(
+                      entry.threadId,
+                      entry.answerMessageId,
+                      entry.answerStart,
+                      entry.answerEnd,
+                    ),
+              at: entry.answeredAt,
+            },
+    };
+    const known = byMessage.get(entry.messageId);
+    if (known === undefined) {
+      byMessage.set(entry.messageId, {
+        id: decisionRowId(entry.messageId),
+        kind: entry.kind === "act" ? "act" : "decide",
+        threadId: ThreadId.make(entry.threadId),
+        projectId: entry.projectId === null ? null : ProjectId.make(entry.projectId),
+        title: entry.title,
+        messageId: entry.messageId,
+        askedAt: entry.createdAt,
+        answeredAt: entry.answeredAt,
+        mocks: mocksOf(entry.messageId),
+        visuals: visualsOf(entry.messageId),
+        questions: [question],
+      });
+      continue;
+    }
+    byMessage.set(entry.messageId, {
+      ...known,
+      askedAt: entry.createdAt < known.askedAt ? entry.createdAt : known.askedAt,
+      answeredAt:
+        entry.answeredAt !== null &&
+        (known.answeredAt === null || entry.answeredAt > known.answeredAt)
+          ? entry.answeredAt
+          : known.answeredAt,
+      questions: [...known.questions, question],
     });
   }
-  return rank(rows);
+  return [...byMessage.values()];
+});
+
+/**
+ * The deciding messages with an answered question, newest answer first. A page reads the
+ * messages answered before the cursor; ties on the same instant go by row id.
+ */
+export const answeredDecisions = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  input: AgendaAnsweredInput,
+) {
+  const limit = input.limit ?? 50;
+  const before = input.before;
+  const page = yield* sql<{ readonly messageId: string; readonly at: string }>`
+    SELECT e.message_id AS "messageId", max(COALESCE(m.created_at, e.ended_at)) AS at
+    FROM agenda_assistant_shadow_entries e
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=e.thread_id
+      AND t.deleted_at IS NULL AND t.archived_at IS NULL
+    LEFT JOIN orchestration_v2_projection_messages m ON m.thread_id=e.thread_id
+      AND m.message_id=e.answer_message_id
+    WHERE e.kind IN ('decide','act') AND e.decision_state IN ('answered','acted')
+      AND e.message_id IS NOT NULL
+    GROUP BY e.message_id
+    ${
+      before === undefined
+        ? sql``
+        : sql`HAVING at < ${before.at}
+            OR (at = ${before.at} AND e.message_id < ${before.id.slice("shadow:".length)})`
+    }
+    ORDER BY at DESC, e.message_id DESC
+    LIMIT ${limit + 1}`;
+  const shown = page.slice(0, limit);
+  const decisions =
+    shown.length === 0
+      ? []
+      : yield* decisionsOf(sql, sql`e.message_id IN ${sql.in(shown.map((row) => row.messageId))}`);
+  const byMessage = new Map(decisions.map((decision) => [decision.messageId, decision]));
+  const items = shown.flatMap((row): AgendaAnsweredDecision[] => {
+    const decision = byMessage.get(row.messageId);
+    if (decision === undefined) return [];
+    const {
+      messageId: _messageId,
+      answeredAt: _answeredAt,
+      mocks: _mocks,
+      visuals: _visuals,
+      ...rest
+    } = decision;
+    return [{ ...rest, at: row.at }];
+  });
+  const last = shown.at(-1);
+  return {
+    items,
+    next:
+      page.length > limit && last !== undefined
+        ? { at: last.at, id: decisionRowId(last.messageId) }
+        : null,
+  } satisfies AgendaAnsweredPage;
 });

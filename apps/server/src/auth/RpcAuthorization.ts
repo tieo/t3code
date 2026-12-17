@@ -160,6 +160,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.agendaRetryDecisionMock]: AuthOrchestrationOperateScope,
   [WS_METHODS.agendaAnswerText]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaAnswered]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
   [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,

@@ -1,14 +1,48 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-// A sliding wake can cover several commits. Keep only the newest sequence per identity,
-// including removals, so an idle subscriber can catch up without replaying every write.
-export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function* (
+/** The change log and the assistant's own tables in it, which the assistant installs without the Agenda's. */
+export const installAssistantChanges = Effect.fn("Agenda.installAssistantChanges")(function* (
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`CREATE TABLE IF NOT EXISTS agenda_changes (
    sequence INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL UNIQUE
  )`;
+  // The assistant's store: a row of the Agenda changes with its item, line, ask or entry.
+  for (const [table, key] of [
+    ["agenda_assistant_shadow_items", "item_id"],
+    ["agenda_assistant_shadow_lines", "item_id"],
+    ["agenda_assistant_shadow_asks", "item_id"],
+    ["agenda_assistant_shadow_evidence", "item_id"],
+  ] as const) {
+    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      const ref = operation === "DELETE" ? "OLD" : "NEW";
+      yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
+    AFTER ${operation} ON ${table} BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(${ref}.${key})
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+    }
+  }
+  // One Agenda row holds every question a deciding message asked.
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const ref = operation === "DELETE" ? "OLD" : "NEW";
+    yield* sql.unsafe(`DROP TRIGGER IF EXISTS agenda_agenda_assistant_shadow_entries_${operation}`);
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_shadow_entries_${operation}
+    AFTER ${operation} ON agenda_assistant_shadow_entries BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(CASE WHEN ${ref}.kind IN ('decide','act')
+       THEN 'shadow:'||${ref}.message_id ELSE ${ref}.entry_id END)
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+  }
+});
+
+// A sliding wake can cover several commits. Keep only the newest sequence per identity,
+// including removals, so an idle subscriber can catch up without replaying every write.
+export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* installAssistantChanges(sql);
   yield* sql`CREATE INDEX IF NOT EXISTS open_items_source_anchor_idx ON open_items(COALESCE(source_thread_id,asker_thread_id),source_message_id)`;
   yield* sql`CREATE TABLE IF NOT EXISTS agenda_jobs (
    item_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,label TEXT NOT NULL,state TEXT NOT NULL,
@@ -22,23 +56,6 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
       yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
     AFTER ${operation} ON ${table} BEGIN
      INSERT INTO agenda_changes(item_id) VALUES(${ref}.item_id)
-       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
-    END`);
-    }
-  }
-  // The assistant's store: a row of the Agenda changes with its item, line, ask or entry.
-  for (const [table, key] of [
-    ["agenda_assistant_shadow_items", "item_id"],
-    ["agenda_assistant_shadow_lines", "item_id"],
-    ["agenda_assistant_shadow_asks", "item_id"],
-    ["agenda_assistant_shadow_evidence", "item_id"],
-    ["agenda_assistant_shadow_entries", "entry_id"],
-  ] as const) {
-    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
-      const ref = operation === "DELETE" ? "OLD" : "NEW";
-      yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
-    AFTER ${operation} ON ${table} BEGIN
-     INSERT INTO agenda_changes(item_id) VALUES(${ref}.${key})
        ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
     END`);
     }
