@@ -15,6 +15,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderThreadId,
+  type ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,

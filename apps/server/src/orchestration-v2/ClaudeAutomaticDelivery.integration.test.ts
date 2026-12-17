@@ -1326,11 +1326,8 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
     );
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        McpProviderSessions.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
+      Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   ),

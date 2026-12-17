@@ -21,6 +21,7 @@ import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { textDirection } from "~/textDirection";
 import { environmentCatalog } from "../../connection/catalog";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
@@ -368,6 +369,7 @@ function SidebarFilterRow(props: {
             !props.isChosen &&
             "text-muted-foreground",
         )}
+        dir={item.kind === "project" ? textDirection(item.label) : undefined}
       >
         {item.label}
       </span>

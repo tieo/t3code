@@ -1565,7 +1565,7 @@ export const layer: Layer.Layer<
         ? undefined
         : yield* seatUsage.spentUntil(run.modelSelection.instanceId, run.modelSelection.model);
       if (seatLimit !== undefined) {
-        yield* settleRunBeforeStart({
+        yield* writeBeforeStart({
           run,
           rootNode,
           attempt,
@@ -1635,7 +1635,7 @@ export const layer: Layer.Layer<
             ? failure.cause.usageLimit
             : undefined;
         if (usageLimit !== undefined) {
-          yield* settleRunBeforeStart({
+          yield* writeBeforeStart({
             run,
             rootNode,
             attempt,

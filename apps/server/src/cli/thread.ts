@@ -9,7 +9,6 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   OrchestrationV2DispatchCommandResult,
-  ModelSelection,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -1557,58 +1556,6 @@ const threadQueueCommand = Command.make("queue", {
   ),
 );
 
-const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
-const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
-
-const threadConfigureCommand = Command.make("configure", {
-  ...projectLocationFlags,
-  thread: threadArgument,
-  provider: providerFlag,
-  model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Pass with --provider."),
-    Flag.optional,
-  ),
-  option: modelOptionFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Show a thread's provider, model, and options, or change them with --provider and --model.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
-      const modelSelection = yield* launchModelSelection(flags);
-      yield* withThreadTools(
-        flags,
-        Effect.fn("cli.thread.configure")(function* (tools) {
-          if (modelSelection !== undefined) {
-            yield* tools.call(
-              "t3_thread_configure",
-              { threadId, modelSelection },
-              ThreadConfigured,
-            );
-          }
-          const configuration = yield* tools.call(
-            "t3_thread_configure",
-            { threadId },
-            ThreadConfiguration,
-          );
-          if (flags.json) {
-            return yield* printJson(configuration.modelSelection);
-          }
-          const { instanceId, model, options = [] } = configuration.modelSelection;
-          yield* Console.log(
-            [
-              `${instanceId}/${model}`,
-              ...options.map((option) => `${option.id}=${option.value}`),
-            ].join("  "),
-          );
-          }),
-        );
-      }).pipe(reportThreadErrors),
-  ),
-);
-
 const threadRenameCommand = Command.make("rename", {
   ...projectLocationFlags,
   environment: environmentFlag,
@@ -1690,32 +1637,34 @@ const threadStopRetryingCommand = Command.make("stop-retrying", {
   ),
 );
 
-const ThreadConfigurationRead = Schema.Struct({ modelSelection: ModelSelection });
-const ThreadConfigureResult = Schema.Struct({
-  status: Schema.Literals(["applied", "pending"]),
-  modelSelection: ModelSelection,
-  message: Schema.String,
+const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
+const ThreadConfigured = Schema.Struct({
+  sequence: NonNegativeInt,
+  // A busy thread keeps the change pending until it is free.
+  status: Schema.optional(Schema.Literals(["applied", "pending"])),
+  message: Schema.optional(Schema.String),
 });
 
 const threadConfigureCommand = Command.make("configure", {
   ...projectLocationFlags,
   environment: environmentFlag,
   thread: threadArgument,
-  model: Flag.String("model").pipe(Flag.withDescription("Model slug to run the thread on.")),
+  provider: providerFlag,
   instance: Flag.String("instance").pipe(
+    Flag.withDescription("Provider instance (seat) id, the same as --provider."),
+    Flag.optional,
+  ),
+  model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Provider instance (seat) id. Defaults to the thread's current seat; pass another to move a thread off a seat that cannot run it.",
+      "Model slug. Without --provider the thread keeps its seat; pass another to move a thread off a seat that cannot run it.",
     ),
     Flag.optional,
   ),
-  option: Flag.String("option").pipe(
-    Flag.withDescription("Model option as id=value, as in `thread start`. Repeat for more."),
-    Flag.atLeast(0),
-  ),
+  option: modelOptionFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Set a thread's model and seat. A busy thread keeps the change pending until it is free; the next message then runs on it.",
+    "Show a thread's provider, model, and options, or change them with --model. A busy thread keeps the change pending until it is free; the next message then runs on it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1723,23 +1672,39 @@ const threadConfigureCommand = Command.make("configure", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.configure")(function* (tools) {
-          const provider = Option.isSome(flags.instance)
-            ? flags.instance
-            : Option.some(
-                (yield* tools.call("t3_thread_configure", { threadId }, ThreadConfigurationRead))
-                  .modelSelection.instanceId,
-              );
+          const read = tools.call("t3_thread_configure", { threadId }, ThreadConfiguration);
+          const explicit = Option.orElse(flags.provider, () => flags.instance);
+          // Only --model keeps the thread's seat.
+          const provider =
+            Option.isSome(flags.model) && Option.isNone(explicit)
+              ? Option.some((yield* read).modelSelection.instanceId)
+              : explicit;
           const modelSelection = yield* launchModelSelection({
             provider,
-            model: Option.some(flags.model),
+            model: flags.model,
             option: flags.option,
           });
-          const result = yield* tools.call(
-            "t3_thread_configure",
-            { threadId, modelSelection },
-            ThreadConfigureResult,
+          let pending: string | undefined;
+          if (modelSelection !== undefined) {
+            const written = yield* tools.call(
+              "t3_thread_configure",
+              { threadId, modelSelection },
+              ThreadConfigured,
+            );
+            if (written.status === "pending") pending = written.message;
+          }
+          const configuration = yield* read;
+          if (flags.json) {
+            return yield* printJson(configuration.modelSelection);
+          }
+          if (pending !== undefined) yield* Console.log(pending);
+          const { instanceId, model, options = [] } = configuration.modelSelection;
+          yield* Console.log(
+            [
+              `${instanceId}/${model}`,
+              ...options.map((option) => `${option.id}=${option.value}`),
+            ].join("  "),
           );
-          yield* flags.json ? printJson(result) : Console.log(result.message);
         }),
       );
     }).pipe(reportThreadErrors),
@@ -1757,7 +1722,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadConfigureCommand,
     threadQueueCommand,
     threadRenameCommand,
-    threadConfigureCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
   ]),
