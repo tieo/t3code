@@ -1178,6 +1178,8 @@ export const AgendaAssistantSettings = Schema.Struct({
   concurrency: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })).pipe(
     Schema.withDecodingDefault(Effect.succeed(3)),
   ),
+  /** Asks the owning thread for an estimate when an item in progress has none or is overdue. */
+  askForEtas: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type AgendaAssistantSettings = typeof AgendaAssistantSettings.Type;
 
@@ -2469,6 +2471,7 @@ export const ServerSettingsPatch = Schema.Struct({
       concurrency: Schema.optionalKey(
         Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })),
       ),
+      askForEtas: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

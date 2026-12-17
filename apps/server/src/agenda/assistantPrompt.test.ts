@@ -11,6 +11,10 @@ import {
   renderInput,
   renderSystem,
   type ResolveContext,
+  hrefIn,
+  itemStateText,
+  pickOption,
+  recommendedIn,
   resolveAnswer,
 } from "./assistantPrompt.ts";
 
@@ -178,7 +182,24 @@ describe("Agenda assistant answers", () => {
           who: "user",
         },
       ],
-      ["m2", { id: "msg-agent", text: "Should I ask the dealer now?", who: "agent" }],
+      [
+        "m2",
+        {
+          id: "msg-agent",
+          text: "Should I ask the dealer now?",
+          who: "agent",
+          at: "2026-12-17T10:00:00.000Z",
+        },
+      ],
+      [
+        "m4",
+        {
+          id: "msg-work",
+          text: "Asking the dealer takes about 2 h; blocked until the shop opens.",
+          who: "agent",
+          at: "2026-12-17T10:00:00.000Z",
+        },
+      ],
       [
         "m3",
         {
@@ -193,6 +214,186 @@ describe("Agenda assistant answers", () => {
     answers: new Map(),
     facts: new Map(),
     closed: new Set(),
+  });
+
+  it("reads a decision's options as quotes, with the link and certainty code finds in each", () => {
+    const text =
+      "Which layout?\n- A: Stream [mock](file:///srv/mocks/a.html) (Recommended, 80 %)\n- B: Board, see /srv/mocks/b.html\n- C: Columns";
+    const decisionCtx: ResolveContext = {
+      ...ctx(),
+      messages: new Map([
+        ["m2", { id: "msg-agent", text, who: "agent", at: "2026-12-17T10:00:00.000Z" }],
+        ["m1", { id: "msg-user", text: "go with the second", who: "user" }],
+      ]),
+      decisionOptions: new Map([
+        [
+          "d1",
+          [
+            { id: "o-a", label: "A: Stream" },
+            { id: "o-b", label: "B: Board" },
+            { id: "o-c", label: "C: Columns" },
+          ],
+        ],
+      ]),
+    };
+    const { result, errors } = resolveAnswer(
+      {
+        pending: [
+          {
+            kind: "decide",
+            message: "m2",
+            quote: "Which layout?",
+            options: [
+              { quote: "A: Stream [mock](file:///srv/mocks/a.html) (Recommended, 80 %)" },
+              { quote: "B: Board" },
+              { quote: "C: Columns" },
+            ],
+          },
+        ],
+        answers: [
+          {
+            decision: "d1",
+            message: "m1",
+            quote: "go with the second",
+            verdict: "go",
+            option: { quote: "the second" },
+          },
+        ],
+      },
+      decisionCtx,
+    );
+    assert.deepStrictEqual(errors, []);
+    const options = result?.pending[0]?.options ?? [];
+    assert.deepStrictEqual(
+      options.map((option) => [
+        option.id,
+        option.label,
+        option.href ?? null,
+        option.recommended ?? null,
+      ]),
+      [
+        [
+          `msg-agent:${text.indexOf("A: Stream")}`,
+          "A: Stream [mock](file:///srv/mocks/a.html) (Recommended, 80 %)",
+          "file:///srv/mocks/a.html",
+          { certainty: 80 },
+        ],
+        [`msg-agent:${text.indexOf("B: Board")}`, "B: Board", "/srv/mocks/b.html", null],
+        [`msg-agent:${text.indexOf("C: Columns")}`, "C: Columns", null, null],
+      ],
+    );
+    assert.strictEqual(result?.answers[0]?.option, "o-b");
+  });
+
+  it("picks the option a reply names, never by a stray ordinal or an inherited name", () => {
+    const options = [
+      { id: "1", label: "A) run the Haiku sweep" },
+      { id: "2", label: "B) ship it" },
+    ];
+    assert.strictEqual(pickOption("first do the Haiku sweep, then B", options)?.id, "2");
+    assert.strictEqual(pickOption("the first", options)?.id, "1");
+    assert.strictEqual(pickOption("constructor, option b", options)?.id, "2");
+    assert.strictEqual(pickOption("toString", options), null);
+    assert.strictEqual(recommendedIn("B (Recommended)")?.certainty, null);
+    assert.strictEqual(recommendedIn("B"), undefined);
+    assert.strictEqual(hrefIn("see [x](./a.html).", 0, 3), "./a.html");
+  });
+
+  it("keeps what the session says of an item: its state, on whom it waits, and a stated estimate", () => {
+    const { result, errors, warnings } = resolveAnswer(
+      {
+        states: [
+          {
+            item: "i1",
+            state: "blocked",
+            blocked: { on: "external", message: "m4", quote: "until the shop opens" },
+          },
+        ],
+        etas: [
+          { item: "i1", message: "m4", quote: "about 2 h", at: "2026-12-17T12:00:00Z" },
+          // Before its message, and a year after it: no estimate, and the answer still stands.
+          { item: "i1", message: "m4", quote: "about 2 h", at: "2026-12-17T09:00:00Z" },
+          { item: "i1", message: "m4", quote: "about 2 h", at: "2027-12-17T09:00:00Z" },
+        ],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 2);
+    assert.deepStrictEqual(result?.states, [
+      {
+        itemId: "open-item:1",
+        state: "blocked",
+        blockedOn: { kind: "external", ref: null, messageId: "msg-work", start: 43, end: 63 },
+      },
+    ]);
+    assert.deepStrictEqual(result?.etas, [
+      {
+        itemId: "open-item:1",
+        at: "2026-12-17T12:00:00.000Z",
+        messageId: "msg-work",
+        start: 24,
+        end: 33,
+      },
+    ]);
+    // A user message is no estimate source; an ask pass makes no states at all.
+    assert.strictEqual(
+      resolveAnswer({ states: [{ item: "i1", state: "in_progress" }] }, ctx("ask")).result?.states
+        .length,
+      0,
+    );
+    assert.isNull(resolveAnswer({ states: [{ item: "i1", state: "done" }] }, ctx()).result);
+  });
+
+  it("reads an item's state the way the owning session left it", () => {
+    const at = "2026-12-17T12:00:00.000Z";
+    const base = {
+      workState: null,
+      blockedOn: null,
+      waitUntil: null,
+      etaAt: null,
+      etaStatus: "none",
+      etaSince: null,
+    };
+    assert.strictEqual(itemStateText(base, at), "open");
+    assert.strictEqual(
+      itemStateText({ ...base, waitUntil: "2026-12-18T09:30:00.000Z" }, at),
+      "waiting until 2026-12-18 09:30 UTC",
+    );
+    assert.strictEqual(itemStateText({ ...base, workState: "needs_user" }, at), "needs you");
+    assert.strictEqual(
+      itemStateText({ ...base, workState: "in_progress" }, at),
+      "in progress, no eta",
+    );
+    assert.strictEqual(
+      itemStateText(
+        {
+          ...base,
+          workState: "in_progress",
+          etaAt: "2026-12-17T14:00:00.000Z",
+          etaStatus: "stated",
+        },
+        at,
+      ),
+      "in progress, eta 2026-12-17 14:00 UTC",
+    );
+    assert.strictEqual(
+      itemStateText(
+        {
+          ...base,
+          workState: "blocked",
+          blockedOn: "the release",
+          etaAt: "2026-12-17T11:00:00.000Z",
+          etaStatus: "stated",
+        },
+        at,
+      ),
+      "blocked on the release, eta overdue since 2026-12-17 11:00 UTC",
+    );
+    assert.strictEqual(
+      itemStateText({ ...base, workState: "in_progress", etaStatus: "asked" }, at),
+      "in progress, eta asked",
+    );
   });
 
   it("maps labels to ids and quotes to offsets", () => {
@@ -447,6 +648,8 @@ describe("Agenda assistant match step", () => {
     evidence: [],
     ends: [],
     waits: [],
+    states: [],
+    etas: [],
     outcome: null,
   };
 

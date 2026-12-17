@@ -9,6 +9,8 @@ import {
   type AgendaAssistantReplayPass,
   type AgendaAssistantReplayResult,
   AGENDA_ASSISTANT_REPLAY_MAX_PASSES,
+  CommandId,
+  MessageId,
   type ModelSelection,
   ThreadId,
 } from "@t3tools/contracts";
@@ -31,10 +33,13 @@ import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.
 import { forkParked } from "../serverActivation.ts";
 import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assistantQueue.ts";
 import { applyShadow } from "./assistantShadow.ts";
+import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
+  itemStateText,
   likelyItems,
   parseAnswer,
   type PlannedPass,
@@ -134,7 +139,12 @@ function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved 
     messages: new Map(
       input.messages.map((message) => [
         message.id,
-        { id: input.labels[message.id] ?? message.id, text: message.text, who: message.who },
+        {
+          id: input.labels[message.id] ?? message.id,
+          text: message.text,
+          who: message.who,
+          at: message.at,
+        },
       ]),
     ),
     items,
@@ -142,7 +152,24 @@ function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved 
     answers: byPrefix("a"),
     facts: byPrefix("f"),
     closed: new Set(byPrefix("c").keys()),
+    decisionOptions: new Map(
+      input.thread.decisions.map((decision) => [decision.id, decision.options ?? []]),
+    ),
   });
+}
+
+const StoredOptions = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+);
+const decodeOptionsResult = Schema.decodeUnknownResult(StoredOptions);
+
+/** A decision's stored options; rows written before options were quoted hold none usable. */
+function decodeStoredOptions(json: string | null) {
+  if (json === null) return [];
+  const decoded = decodeOptionsResult(json);
+  return Result.isSuccess(decoded)
+    ? decoded.success.map((option) => ({ id: option.id, label: option.label }))
+    : [];
 }
 
 /** The match step's answer, or null when it is no JSON: then the step suggests nothing. */
@@ -192,7 +219,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   const hasStore =
     where === "store" ||
     (yield* sql<{ readonly n: number }>`
-      SELECT count(*) AS n FROM sqlite_master WHERE name='agenda_assistant_shadow_items'`.pipe(
+      SELECT count(*) AS n FROM pragma_table_info('agenda_assistant_shadow_items') WHERE name='work_state'`.pipe(
       Effect.mapError(storageError("read the request store")),
     ))[0]?.n === 1;
 
@@ -278,8 +305,15 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly waitUntil: string | null;
           readonly closedAt: string | null;
           readonly resolution: string | null;
+          readonly workState: string | null;
+          readonly blockedOn: string | null;
+          readonly etaAt: string | null;
+          readonly etaStatus: string;
+          readonly etaSince: string | null;
         }>`SELECT s.item_id AS id, s.thread_id AS asker, t.title AS "askerTitle", s.asks,
-            s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution
+            s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
+            s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
+            s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
           FROM agenda_assistant_shadow_items s
           LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
           WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
@@ -306,7 +340,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       quote: item.text,
       lines: item.lines,
       asks: item.asks,
-      state: item.waitUntil !== null && item.waitUntil > at ? "waiting" : "open",
+      state: itemStateText(item, at),
       here: item.asker === threadId,
       likely: false,
     }));
@@ -323,8 +357,14 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const thread = yield* sql<{ readonly title: string }>`
       SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}`;
     const shadowEntries = hasStore
-      ? yield* sql<{ readonly id: string; readonly kind: string; readonly text: string }>`
-            SELECT entry_id AS id, kind, COALESCE(quote,'') AS text FROM agenda_assistant_shadow_entries
+      ? yield* sql<{
+          readonly id: string;
+          readonly kind: string;
+          readonly text: string;
+          readonly optionsJson: string | null;
+        }>`
+            SELECT entry_id AS id, kind, COALESCE(quote,'') AS text, options_json AS "optionsJson"
+            FROM agenda_assistant_shadow_entries
             WHERE thread_id=${threadId} AND decision_state='open' AND created_at<=${at}
             ORDER BY created_at, entry_id`
       : [];
@@ -354,10 +394,14 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       })),
       thread: {
         title: thread[0]?.title ?? "",
-        decisions: shadowPending.map((decision, index) => ({
-          id: label("d", index, decision.id),
-          quote: decision.text,
-        })),
+        decisions: shadowPending.map((decision, index) => {
+          const options = decodeStoredOptions(decision.optionsJson);
+          return {
+            id: label("d", index, decision.id),
+            quote: decision.text,
+            ...(options.length === 0 ? {} : { options }),
+          };
+        }),
         answers: shadowAnswers.map((answer, index) => ({
           id: label("a", index, answer.id),
           quote: answer.text,
@@ -615,6 +659,8 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
     () => ErrorReporting.disabled,
   );
+  // Asks owning threads for estimates through the same command path every thread message takes.
+  const engine = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   yield* installAgendaSchema(sql).pipe(Effect.orDie);
   const { replay, buildInput, readPass, modelOf, threadMessages } = yield* makeReader("store");
 
@@ -777,6 +823,7 @@ const make = Effect.gen(function* () {
       match: match === null ? null : match.success,
       budget: agendaAssistant.budgetUsdPerDay,
       concurrency: agendaAssistant.concurrency,
+      askForEtas: agendaAssistant.askForEtas,
     };
   });
 
@@ -989,11 +1036,45 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** One message per due item to the thread working on it; a failed send is retried next drain. */
+  const askForEtas = Effect.fn("AgendaAssistant.askForEtas")(function* (
+    orchestrator: Orchestrator.OrchestratorV2["Service"],
+    at: string,
+  ) {
+    for (const ask of yield* dueEtaAsks(sql, at)) {
+      const sent = yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:agenda-eta:${ask.itemId}:${at}`),
+          threadId: ThreadId.make(ask.ownerThreadId),
+          messageId: MessageId.make(`message:agenda-eta:${ask.itemId}:${at}`),
+          text: etaQuestion(ask.quote),
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "system",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.timeout("30 seconds"),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Agenda assistant could not ask for an estimate", {
+              itemId: ask.itemId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      if (sent) yield* markEtaAsked(sql, ask.itemId, at);
+    }
+  });
+
   const drain: AgendaAssistant["Service"]["drain"] = Effect.fn("AgendaAssistant.drain")(
     function* () {
       const loaded = yield* loadPack();
       if (loaded === null) return;
       const at = yield* now;
+      yield* markOverdue(sql, at);
+      if (loaded.askForEtas && Option.isSome(engine)) yield* askForEtas(engine.value, at);
       if (resumeAt !== null && at < resumeAt) return;
       const spent = yield* sql<{ readonly usd: number | null }>`SELECT sum(cost_usd) AS usd
         FROM agenda_assistant_calls WHERE at>${isoPlus(at, -DAY_MS)}`;
