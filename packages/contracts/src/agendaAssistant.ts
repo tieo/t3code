@@ -60,6 +60,8 @@ export const AgendaAssistantInput = Schema.Struct({
         options: Schema.optionalKey(
           Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
         ),
+        /** Another thread's decision like the user's new words: that thread's title. */
+        elsewhere: Schema.optionalKey(Schema.String),
       }),
     ),
     answers: Schema.Array(Schema.Struct(Labelled)),

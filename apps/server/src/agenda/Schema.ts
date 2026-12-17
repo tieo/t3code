@@ -64,13 +64,17 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     scanned_units INTEGER NOT NULL
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_run ON agenda_intake(thread_id,run_id,role,sequence) WHERE run_id IS NOT NULL`;
-      // The assistant's turn offset per thread: the committed position and message time it read up to.
+      // The assistant's turn offset per thread: the committed position, and the time and id of the last
+      // message it read, which order messages as the passes read them.
       const progress = yield* sql<{
         readonly name: string;
       }>`PRAGMA table_info(agenda_extraction_progress)`;
       if (!progress.some((column) => column.name === "assistant_sequence")) {
         yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_sequence INTEGER`;
         yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_at TEXT`;
+      }
+      if (!progress.some((column) => column.name === "assistant_message_id")) {
+        yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_message_id TEXT`;
       }
       // Rows are written in the commit only while the assistant is on (an 'assistant' checkpoint),
       // and a worker drains them after it. An ask is keyed by its message, a turn by its run.
