@@ -109,7 +109,9 @@ Android build keeps a receipt beside its APKs for a day, and a rerun of the same
 commit reuses those APKs instead of building them again. The publisher
 requires every receipt, matches the commit and image, and verifies the archive
 checksum. The archive includes the resource monitor and fork tools and runs in
-an isolated smoke test before it is eligible for publication.
+an isolated smoke test before it is eligible for publication. That test serves a
+throwaway home and runs `t3 probe` against it on the replay agent, the same
+check hosts run after a deploy ([06_deploy-probe.md](../docs/operations/06_deploy-probe.md)).
 
 | Profile          | Before publication                                                                                               | After publication                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
