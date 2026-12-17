@@ -35,6 +35,7 @@ import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assis
 import { applyShadow } from "./assistantShadow.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as DecisionMocks from "./DecisionMocks.ts";
 import * as Notices from "./Notices.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -664,6 +665,8 @@ const make = Effect.gen(function* () {
   const engine = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   // Agenda subscribers read the store again when a pass or a passed estimate changed it.
   const notices = yield* Effect.serviceOption(Notices.Notices);
+  // Stores the mock each option of a decision links; absent where no host renders pages.
+  const decisionMocks = yield* Effect.serviceOption(DecisionMocks.DecisionMocks);
   const notifyAgenda = Option.match(notices, {
     onNone: () => Effect.void,
     onSome: (service) => Effect.asVoid(service.notifyAgenda()),
@@ -915,6 +918,51 @@ const make = Effect.gen(function* () {
     );
 
   /**
+   * The mock each option of an applied pending decision links, stored under the Agenda row's id.
+   * A failure is logged and reported and leaves the row applied: the next read of the entry or an
+   * explicit retry stores the option.
+   */
+  const ingestMocks = Effect.fn("AgendaAssistant.ingestMocks")(function* (
+    threadId: ThreadId,
+    result: AgendaAssistantResult,
+  ) {
+    if (Option.isNone(decisionMocks)) return;
+    for (const pending of result.pending) {
+      if (pending.options === undefined) continue;
+      const entryId = `shadow:${pending.messageId}:${pending.start}`;
+      yield* decisionMocks.value
+        .ingest({
+          entryId,
+          threadId,
+          options: pending.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            href: option.href,
+          })),
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Agenda assistant could not store a decision's mocks", {
+              entryId,
+              cause,
+            }).pipe(
+              Effect.andThen(
+                Effect.sync(() =>
+                  reporting.report({
+                    kind: "agenda-decision-mock-failed",
+                    level: "warning",
+                    message: `Agenda decision ${entryId} could not store its option mocks`,
+                    fingerprint: ["agenda-decision-mock-failed"],
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+    }
+  });
+
+  /**
    * One queued pass: read, call, then apply in one transaction that also moves the offset. A turn
    * applies only while the offset is where the call started; a newer pass that moved it already
    * read these messages, and the late result is dropped. An ask applies only while its row is
@@ -1008,7 +1056,7 @@ const make = Effect.gen(function* () {
       return "failed" as const;
     }
     const result = resolved.result;
-    return yield* sql.withTransaction(
+    const outcome = yield* sql.withTransaction(
       Effect.gen(function* () {
         const still =
           row.pass === "turn"
@@ -1041,6 +1089,8 @@ const make = Effect.gen(function* () {
         return "done" as const;
       }),
     );
+    if (outcome === "done") yield* ingestMocks(ThreadId.make(row.threadId), result);
+    return outcome;
   });
 
   /** One message per due item to the thread working on it; a failed send is retried next drain. */

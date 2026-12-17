@@ -16,6 +16,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as AgendaAssistant from "./Assistant.ts";
+import * as DecisionMocks from "./DecisionMocks.ts";
 import { queueAssistantPass } from "./Intake.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
@@ -32,6 +33,7 @@ type Model = (prompt: string) => Effect.Effect<string, TextGenerationError, SqlC
 const setup = (
   model: Model | ReadonlyArray<string>,
   settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  ingest: DecisionMocks.DecisionMocks["Service"]["ingest"] | null = null,
 ) =>
   Effect.gen(function* () {
     const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -74,6 +76,12 @@ const setup = (
           ServerSettings.layerTest(settings),
           NodeServices.layer,
           OrchestrationEventStore.layer,
+          ingest === null
+            ? Layer.empty
+            : Layer.succeed(
+                DecisionMocks.DecisionMocks,
+                DecisionMocks.DecisionMocks.of({ ingest, retry: () => Effect.die("unused") }),
+              ),
           Layer.succeed(
             ErrorReporting.ErrorReporting,
             ErrorReporting.ErrorReporting.of({
@@ -550,4 +558,87 @@ it.effect(
         assert.strictEqual((yield* sql`SELECT * FROM agenda_assistant_queue`).length, 4);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+const CHOICE = "Pick one: [Dark](/tmp/dark.html) or [Light](/tmp/light.html)";
+
+/** The agent's last message offers two linked options; the model reads it as a pending decision. */
+const choice = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_messages
+    SET payload_json=${JSON.stringify({ text: CHOICE, createdBy: "agent" })} WHERE message_id='m2'`;
+});
+
+const decision = (prompt: string) =>
+  Effect.succeed(
+    JSON.stringify({
+      pending: [
+        {
+          kind: "decide",
+          message: /\[(m\d+)\] agent/.exec(prompt)?.[1],
+          quote: "Pick one:",
+          options: ["[Dark](/tmp/dark.html)", "[Light](/tmp/light.html)"],
+        },
+      ],
+    }),
+  );
+
+it.effect("stores the mock each option of an applied decision links, under the row's id", () =>
+  Effect.gen(function* () {
+    const calls: Array<Parameters<DecisionMocks.DecisionMocks["Service"]["ingest"]>[0]> = [];
+    const { layer } = yield* setup(
+      decision,
+      yield* packOn(),
+      (input) => Effect.sync(() => calls.push(input)).pipe(Effect.as({ ingested: 2 })),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* choice;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      const sql = yield* SqlClient.SqlClient;
+      const [entry] = yield* sql<{ readonly id: string }>`
+        SELECT entry_id AS id FROM agenda_assistant_shadow_entries`;
+      assert.lengthOf(calls, 1);
+      assert.strictEqual(calls[0]?.entryId, entry?.id);
+      assert.match(calls[0]?.entryId ?? "", /^shadow:m2:\d+$/);
+      assert.strictEqual(calls[0]?.threadId, thread);
+      assert.deepStrictEqual(
+        calls[0]?.options.map((option) => [option.label, option.href]),
+        [
+          ["[Dark](/tmp/dark.html)", "/tmp/dark.html"],
+          ["[Light](/tmp/light.html)", "/tmp/light.html"],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a mock that cannot be stored is reported and does not fail the row", () =>
+  Effect.gen(function* () {
+    const { layer, reports } = yield* setup(
+      decision,
+      yield* packOn(),
+      () =>
+        Effect.fail(
+          new DecisionMocks.DecisionMocksStorageError({ operation: "store", cause: "disk" }),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* choice;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["applied"],
+      );
+      assert.deepStrictEqual(
+        reports.map((report) => report.kind),
+        ["agenda-decision-mock-failed"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
 );

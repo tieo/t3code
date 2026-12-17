@@ -464,7 +464,9 @@ export const layerProduction = Layer.mergeAll(
   Requests.layer,
   Notices.layerProvided,
   AgendaAssistant.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerOrchestratorProvided, Notices.layerProvided)),
+    Layer.provide(
+      Layer.mergeAll(layerOrchestratorProvided, Notices.layerProvided, DecisionMocks.layer),
+    ),
   ),
   DecisionMocks.layer,
   layerSecretRequestsProvided,
