@@ -4291,6 +4291,7 @@
   "7d916906b652735a": "Begäran kopierades. Skicka den till din arbetsyteadministratör.",
   "f67e08a6379e5113": "Du har nått arbetsytans gräns för att använda ditt ChatGPT-abonnemang i andra appar. Kopiera en begäran och be administratören för din arbetsyta om högre användningsgränser.",
   "b152a7ea4ea18e5b": "Granska dina användningsinställningar i ChatGPT.",
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
   "b67b773912cc66c3": ["Användningsgränsen har nåtts. Återupptas ", ["date"], "."],
   "848872c6a6fcce86": ["Användningsgränsen har nåtts. Återställdes ", ["date"], "."],
   "e071a7d8652e5d25": ["Användningsgränsen har nåtts. Återställs ", ["date"], "."],
@@ -8089,6 +8090,12 @@
   "b134cdbafad69479": "Länka begäran",
   "6d2b2af0d224f363": "Fler förfrågningar",
   "6ff7b6a1f0fc27ba": "Ångra och avvisa begäran",
+  "256c13ce072cd267": "This chat",
+  "9df697d5f989cd8f": "Det här projektet",
+  "4b4347a583a51a97": "Needs you",
+  "f22919a6c679eee4": "In the works",
+  "e2409a74e480d0c1": "Blocked",
+  "c9f6fab93f8e9c38": "Answers",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
   "355422b3b11276a5": [["size"], " kB"],
@@ -8446,7 +8453,6 @@
   "8d8b4c643b53124b": "Väntande ändringar",
   "a9a4875a4cd4c9ab": "Spara ändring",
   "f1b07f6969cbae2f": "Filnamn",
-  "9df697d5f989cd8f": "Det här projektet",
   "3a456ac5b2d9e712": "Alla projekt",
   "9b1681b19080b539": "Minnet är inte tillgängligt",
   "3884aed6452d553c": "Inga filer",
@@ -8466,6 +8472,100 @@
   "8d511b3d5342825f": "Infoga svar",
   "9a7160012020a576": "Minne",
   "84173d68900b5a55": "Meddelanden",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " redigerat"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " borttaget"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat i början"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat efter ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " får tillbaka sin tidigare text"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " kommer tillbaka"
+  ],
+  "c3ff30a6f874b083": [
+    "Det infogade ",
+    [
+      "role",
+      "select",
+      {
+        "other": "svaret",
+        "user": "meddelandet"
+      }
+    ],
+    " försvinner"
+  ],
+  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -11583,6 +11683,61 @@
   "a1a79b14515e8dba": "Kunde inte läsa in videon. Kontrollera anslutningen och försök igen.",
   "df9802dc2391f80d": "Kunde inte öppna videon",
   "1f38fd1449f594cc": "Videon kunde inte läsas in eller spelas upp. Kontrollera anslutningen, eller tryck och håll på videon för att spara eller dela originalet.",
+  "3fc6b9c6e30c7af2": "Follow-up",
+  "e6ab3e7c4aff6946": ["Full message from ", ["thread"]],
+  "e6b7df5e3fcb94df": "the thread",
+  "b9538be1b3b5d962": "certainty unknown",
+  "599125dde1188049": ["Recommended ", ["percent"], " %"],
+  "f83fff3235bb65ae": ["The answer did not reach the thread: ", ["reason"]],
+  "6b9a9acebe42c1e4": "Attach",
+  "12cf58b5c270d292": "Attach a picture",
+  "4b138ca3ffb1ae5d": "Remove the attachment",
+  "ff36c40f4164b6b9": "Send the picked option and your note as a message in the thread",
+  "b090932d5b347c7d": "This item is gone",
+  "16b5cea6f214f609": "The assistant no longer lists it.",
+  "e9a2106deb26d981": "Back to the list",
+  "8542eed2eb4b7c54": "List",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "bf0d939d614de66c": "This option has no mock",
+  "cf03b97005f0af09": "Fit the whole page",
+  "6c2d7560f06ab8b3": "Full screen",
+  "d438ec32a9a89053": "No options",
+  "cce6c1008a8c58b1": "Unpick this option",
+  "345b5b83417c978b": "Pick this option",
+  "553bdd3f41249bc8": "Talk it through: the assistant reads each open item and takes your spoken answers",
+  "f63b1dec07fb1300": "Toggle the call",
+  "54672eeb2779bdc8": "Back to the item being spoken",
+  "46d6ecaca462ab09": [["index"], " of ", ["total"]],
+  "8061c2e4e7350182": "Type",
+  "44c85665ea289e52": "End the call",
+  "a4620bf76d66be52": "Tillåt",
+  "fb588f6590a9902b": "Pick another voice",
+  "f87e7a6dfe241400": "Asked",
+  "5dcad1c939784808": ["late, now ", ["time"]],
+  "b2292b11540b1d27": ["overdue since ", ["time"]],
+  "1d9431e5869fe2a9": "Overdue",
+  "17d8f1f11f5cd98e": "ETA asked",
+  "0034e04b42cc62b4": "No ETA",
+  "9271f6464e102e5a": "Start thread",
+  "b47c0218fe32ddd8": "Start a thread for this request; your text is its first message",
+  "5d00038301f4a1d0": ["Running: open ", ["name"]],
+  "e25728d0fb8260c7": ["Waiting on you: open ", ["name"]],
+  "2238a2b0c8a29a93": ["Idle: open ", ["name"]],
+  "416894280c95194e": ["Done: open ", ["name"]],
+  "14396145e7ed5919": ["State unknown: open ", ["name"]],
+  "97b07fbb4def7162": "Show only the items of this chat",
+  "25d4455656910848": "Show only this project",
+  "1fb09646b75dcf28": "Show every project",
+  "d290cf921347d28d": "Scope",
+  "8a29434179934718": "No chat is open",
+  "7a94b9df115fc804": "Host",
+  "610548ffb4dcae4e": "All hosts",
+  "4e4e43e162b49612": "Nothing here",
+  "89ef891313036153": "This chat has no open items.",
+  "569e8e9c32ce6181": "Nothing needs you and nothing is being tracked.",
+  "d783c50f8d5f6df0": ["Review ", ["count"]],
+  "665991910c13a239": "Track",
+  "2809aeaf6482b9b8": "Your answer",
   "25d449961765212f": "Kunde inte läsa aviseringsbehörigheter.",
   "e2609c7786505d7f": "Kunde inte begära aviseringsbehörigheter.",
   "6a23e2b2e563f467": "Agentaviseringar",
@@ -11883,6 +12038,7 @@
       ]
     }
   ],
+  "f1f93588e6aae8ba": "Alternativ för trådlistan",
   "da26d922c7e1895b": ["Tvångsstoppa ", ["name"]],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",
@@ -13785,7 +13941,6 @@
   "b8621dc367f22530": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
-  "a4620bf76d66be52": "Tillåt",
   "25c7d7571a5d3ccf": "Tillåt inte",
   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "94cdb67e3a37baf6": "Visa kontodetaljer",
@@ -14153,7 +14308,6 @@
   "2e6d340986340a5d": [["list"], ", byt lista"],
   "90ad2e9842897efe": "Trådar",
   "f90f0350d232b28f": "Filtrera trådar",
-  "f1f93588e6aae8ba": "Alternativ för trådlistan",
   "ae2a38475f21d31b": "Alla avsnitt är dolda",
   "2bd5ef6aa4afc5f4": "Visa ett avsnitt för att lägga tillbaka det i navigeringen.",
   "32dfb3ede9a2a65f": "Redigera navigeringsflikar",
@@ -14302,100 +14456,5 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
-  "b00774799d154e24": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " redigerat"
-  ],
-  "850ba7b668f73ff1": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " borttaget"
-  ],
-  "6107e86b083e5d86": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Svar",
-        "user": "Meddelande"
-      }
-    ],
-    " infogat i början"
-  ],
-  "0faea0a516767696": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Svar",
-        "user": "Meddelande"
-      }
-    ],
-    " infogat efter ",
-    [
-      "anchorRole",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ]
-  ],
-  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
-  "6b6fc40b4d3ded72": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " får tillbaka sin tidigare text"
-  ],
-  "7c9ce2a5df4b2c06": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " kommer tillbaka"
-  ],
-  "c3ff30a6f874b083": [
-    "Det infogade ",
-    [
-      "role",
-      "select",
-      {
-        "other": "svaret",
-        "user": "meddelandet"
-      }
-    ],
-    " försvinner"
-  ],
-  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
-  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]]
+  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

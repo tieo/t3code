@@ -4160,6 +4160,7 @@
   "7d916906b652735a": "リクエストをコピーしました。ワークスペースの管理者に送ってください。",
   "f67e08a6379e5113": "ChatGPT プランを他のアプリで使用する際の、ワークスペースの上限に達しました。リクエストをコピーして、ワークスペースの管理者に使用量の上限の引き上げを依頼してください。",
   "b152a7ea4ea18e5b": "ChatGPT で使用量の設定を確認してください。",
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
   "b67b773912cc66c3": ["使用量の上限に達しました。", ["date"], " に再開します。"],
   "848872c6a6fcce86": ["使用量の上限に達しました。", ["date"], " にリセットされました。"],
   "e071a7d8652e5d25": ["使用量の上限に達しました。", ["date"], " にリセットされます。"],
@@ -7682,6 +7683,12 @@
   "b134cdbafad69479": "リクエストをリンク",
   "6d2b2af0d224f363": "他のリクエスト",
   "6ff7b6a1f0fc27ba": "元に戻してリクエストを破棄",
+  "256c13ce072cd267": "This chat",
+  "9df697d5f989cd8f": "このプロジェクト",
+  "4b4347a583a51a97": "Needs you",
+  "f22919a6c679eee4": "In the works",
+  "e2409a74e480d0c1": "Blocked",
+  "c9f6fab93f8e9c38": "Answers",
   "2682ac8c9cb59733": "アップロードに失敗しました。タップして再試行してください。",
   "e8e07f50232cd188": "0 バイト",
   "355422b3b11276a5": [["size"], " KB"],
@@ -8060,7 +8067,6 @@
   "8d8b4c643b53124b": "保留中の変更",
   "a9a4875a4cd4c9ab": "変更を保存",
   "f1b07f6969cbae2f": "ファイル名",
-  "9df697d5f989cd8f": "このプロジェクト",
   "3a456ac5b2d9e712": "すべてのプロジェクト",
   "9b1681b19080b539": "メモリを利用できません",
   "3884aed6452d553c": "ファイルなし",
@@ -8080,6 +8086,100 @@
   "8d511b3d5342825f": "返信を挿入",
   "9a7160012020a576": "メモリ",
   "84173d68900b5a55": "メッセージ",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "を編集"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "を削除"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "を先頭に挿入"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "を挿入。挿入先: ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["会話を ", ["time"], " の状態に戻しました"],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "は以前のテキストに戻ります"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "が戻ります"
+  ],
+  "c3ff30a6f874b083": [
+    "挿入された",
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "は削除されます"
+  ],
+  "9846c0b342a3fd6c": [["time"], " への復元が取り消されます"],
+  "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"],
   "7d58eea9b7b3617b": "環境のデータを同期できませんでした。",
   "1f18ce565b54190e": [
     [
@@ -11066,6 +11166,61 @@
   "a1a79b14515e8dba": "この動画を読み込めませんでした。接続を確認して、もう一度お試しください。",
   "df9802dc2391f80d": "動画を開けませんでした",
   "1f38fd1449f594cc": "この動画を読み込みまたは再生できませんでした。接続を確認するか、動画を長押ししてオリジナルを保存または共有してください。",
+  "3fc6b9c6e30c7af2": "Follow-up",
+  "e6ab3e7c4aff6946": ["Full message from ", ["thread"]],
+  "e6b7df5e3fcb94df": "the thread",
+  "b9538be1b3b5d962": "certainty unknown",
+  "599125dde1188049": ["Recommended ", ["percent"], " %"],
+  "f83fff3235bb65ae": ["The answer did not reach the thread: ", ["reason"]],
+  "6b9a9acebe42c1e4": "Attach",
+  "12cf58b5c270d292": "Attach a picture",
+  "4b138ca3ffb1ae5d": "Remove the attachment",
+  "ff36c40f4164b6b9": "Send the picked option and your note as a message in the thread",
+  "b090932d5b347c7d": "This item is gone",
+  "16b5cea6f214f609": "The assistant no longer lists it.",
+  "e9a2106deb26d981": "Back to the list",
+  "8542eed2eb4b7c54": "List",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "bf0d939d614de66c": "This option has no mock",
+  "cf03b97005f0af09": "Fit the whole page",
+  "6c2d7560f06ab8b3": "Full screen",
+  "d438ec32a9a89053": "No options",
+  "cce6c1008a8c58b1": "Unpick this option",
+  "345b5b83417c978b": "Pick this option",
+  "553bdd3f41249bc8": "Talk it through: the assistant reads each open item and takes your spoken answers",
+  "f63b1dec07fb1300": "Toggle the call",
+  "54672eeb2779bdc8": "Back to the item being spoken",
+  "46d6ecaca462ab09": [["index"], " of ", ["total"]],
+  "8061c2e4e7350182": "Type",
+  "44c85665ea289e52": "End the call",
+  "a4620bf76d66be52": "許可",
+  "fb588f6590a9902b": "Pick another voice",
+  "f87e7a6dfe241400": "Asked",
+  "5dcad1c939784808": ["late, now ", ["time"]],
+  "b2292b11540b1d27": ["overdue since ", ["time"]],
+  "1d9431e5869fe2a9": "Overdue",
+  "17d8f1f11f5cd98e": "ETA asked",
+  "0034e04b42cc62b4": "No ETA",
+  "9271f6464e102e5a": "Start thread",
+  "b47c0218fe32ddd8": "Start a thread for this request; your text is its first message",
+  "5d00038301f4a1d0": ["Running: open ", ["name"]],
+  "e25728d0fb8260c7": ["Waiting on you: open ", ["name"]],
+  "2238a2b0c8a29a93": ["Idle: open ", ["name"]],
+  "416894280c95194e": ["Done: open ", ["name"]],
+  "14396145e7ed5919": ["State unknown: open ", ["name"]],
+  "97b07fbb4def7162": "Show only the items of this chat",
+  "25d4455656910848": "Show only this project",
+  "1fb09646b75dcf28": "Show every project",
+  "d290cf921347d28d": "Scope",
+  "8a29434179934718": "No chat is open",
+  "7a94b9df115fc804": "Host",
+  "610548ffb4dcae4e": "All hosts",
+  "4e4e43e162b49612": "Nothing here",
+  "89ef891313036153": "This chat has no open items.",
+  "569e8e9c32ce6181": "Nothing needs you and nothing is being tracked.",
+  "d783c50f8d5f6df0": ["Review ", ["count"]],
+  "665991910c13a239": "Track",
+  "2809aeaf6482b9b8": "Your answer",
   "25d449961765212f": "通知の権限を読み取れませんでした。",
   "e2609c7786505d7f": "通知の権限をリクエストできませんでした。",
   "6a23e2b2e563f467": "エージェントのアラート",
@@ -11359,6 +11514,7 @@
       ]
     }
   ],
+  "f1f93588e6aae8ba": "スレッド一覧のオプション",
   "da26d922c7e1895b": [["name"], " を強制停止"],
   "c4664e872a13bbbb": "環境でスレッドを絞り込む",
   "52df2c66071357de": "プロジェクトでスレッドを絞り込み",
@@ -13185,7 +13341,6 @@
   "b8621dc367f22530": "T3 Code はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
   "16d1331d666983ae": "エージェントごとに、Web 版またはデスクトップ版の「設定」→「プロバイダー」で変更できます。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
-  "a4620bf76d66be52": "許可",
   "25c7d7571a5d3ccf": "許可しない",
   "95937b8d260b6a03": ["期間の残り ", ["timeLeft"], "%"],
   "94cdb67e3a37baf6": "アカウントの詳細を表示",
@@ -13538,7 +13693,6 @@
   "2e6d340986340a5d": [["list"], "、リストを切り替え"],
   "90ad2e9842897efe": "スレッド",
   "f90f0350d232b28f": "スレッドを絞り込む",
-  "f1f93588e6aae8ba": "スレッド一覧のオプション",
   "ae2a38475f21d31b": "すべてのセクションが非表示です",
   "2bd5ef6aa4afc5f4": "ナビゲーションに戻すには、セクションを表示してください。",
   "32dfb3ede9a2a65f": "ナビゲーションタブを編集",
@@ -13684,100 +13838,5 @@
   "1ab119761e56e578": "ライトとダークの両方の外観を設定します",
   "24acaf6376f08666": [["theme"], " テーマ"],
   "fc81bc22e1922b68": [["mode"], " の外観"],
-  "e438445fb55e1387": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
-  "b00774799d154e24": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["返信 ", ["number"]],
-        "other": ["ステップ ", ["number"]],
-        "user": ["メッセージ ", ["number"]]
-      }
-    ],
-    "を編集"
-  ],
-  "850ba7b668f73ff1": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["返信 ", ["number"]],
-        "other": ["ステップ ", ["number"]],
-        "user": ["メッセージ ", ["number"]]
-      }
-    ],
-    "を削除"
-  ],
-  "6107e86b083e5d86": [
-    [
-      "role",
-      "select",
-      {
-        "other": "返信",
-        "user": "メッセージ"
-      }
-    ],
-    "を先頭に挿入"
-  ],
-  "0faea0a516767696": [
-    [
-      "role",
-      "select",
-      {
-        "other": "返信",
-        "user": "メッセージ"
-      }
-    ],
-    "を挿入。挿入先: ",
-    [
-      "anchorRole",
-      "select",
-      {
-        "assistant": ["返信 ", ["number"]],
-        "other": ["ステップ ", ["number"]],
-        "user": ["メッセージ ", ["number"]]
-      }
-    ]
-  ],
-  "1e70b4f57691e3cd": ["会話を ", ["time"], " の状態に戻しました"],
-  "6b6fc40b4d3ded72": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["返信 ", ["number"]],
-        "other": ["ステップ ", ["number"]],
-        "user": ["メッセージ ", ["number"]]
-      }
-    ],
-    "は以前のテキストに戻ります"
-  ],
-  "7c9ce2a5df4b2c06": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["返信 ", ["number"]],
-        "other": ["ステップ ", ["number"]],
-        "user": ["メッセージ ", ["number"]]
-      }
-    ],
-    "が戻ります"
-  ],
-  "c3ff30a6f874b083": [
-    "挿入された",
-    [
-      "role",
-      "select",
-      {
-        "other": "返信",
-        "user": "メッセージ"
-      }
-    ],
-    "は削除されます"
-  ],
-  "9846c0b342a3fd6c": [["time"], " への復元が取り消されます"],
-  "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"]
+  "e438445fb55e1387": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。"
 }
