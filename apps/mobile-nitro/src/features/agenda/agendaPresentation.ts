@@ -70,7 +70,7 @@ const THREAD_STYLE: Record<AgendaThreadState, ThreadChipStyle> = {
 };
 
 export type AgendaThreadChipView =
-  | { readonly kind: "thread"; readonly icon: string; readonly tone: ThreadChipStyle["tone"]; readonly state: AgendaThreadChip["state"] }
+  | { readonly kind: "thread"; readonly icon: string; readonly tone: ThreadChipStyle["tone"]; readonly state: Exclude<AgendaThreadChip["state"], "none"> }
   | { readonly kind: "start" };
 
 export function agendaThreadChipView(chip: AgendaThreadChip): AgendaThreadChipView {

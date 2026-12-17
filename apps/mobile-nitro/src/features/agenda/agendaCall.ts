@@ -39,10 +39,10 @@ export function orbViewOf(state: Pick<CallState, "phase" | "failure">): OrbView 
  * that in words, and the driver reports it as voice_unavailable.
  */
 const unavailable = () =>
-  new CallPortError(
-    "voice_unavailable",
-    m(msg("The Agenda conversation is not available in this app yet")),
-  );
+  new CallPortError({
+    kind: "voice_unavailable",
+    message: m(msg("The Agenda conversation is not available in this app yet")),
+  });
 
 export const agendaCall = createCallDriver({
   now: () => Date.now(),
