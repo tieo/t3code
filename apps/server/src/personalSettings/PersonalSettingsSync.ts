@@ -94,8 +94,10 @@ const isPeerLinkError = Schema.is(PeerLinkError);
 const isTransportFailure = (error: unknown): boolean =>
   HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
 
-const isUnreachable = (error: unknown): boolean =>
-  (isPeerLinkError(error) && error.reason === "unreachable") || isTransportFailure(error);
+const isOffline = (error: unknown): boolean =>
+  isPeerLinkError(error) && error.reason === "unreachable";
+
+const isUnreachable = (error: unknown): boolean => isOffline(error) || isTransportFailure(error);
 
 const problemOf = (error: unknown): string => {
   if (isExchangeRefused(error)) {
@@ -189,6 +191,9 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const problem = outcome._tag === "Success" ? null : problemOf(outcome.failure);
     const unreachable = outcome._tag === "Failure" && isUnreachable(outcome.failure);
+    // A peer that answers nothing is asleep, offline or restarting: Settings shows that, and the
+    // next round recovers it. Only a peer that answered yet still could not sync is unexpected.
+    const offline = outcome._tag === "Failure" && isOffline(outcome.failure);
     const nowMs = DateTime.toEpochMillis(now);
     const warn = yield* Ref.modify(statuses, (current) => {
       const previous = current.get(environmentId);
@@ -201,6 +206,7 @@ const make = Effect.gen(function* () {
       // The status updates on every attempt. A restart can recover by the next periodic exchange.
       const report =
         problem !== null &&
+        !offline &&
         !warned &&
         (unreachableSinceMs === null ||
           nowMs - unreachableSinceMs >= Duration.toMillis(SYNC_INTERVAL));
