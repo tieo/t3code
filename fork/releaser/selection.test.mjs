@@ -227,3 +227,10 @@ test("each release step asks a quarter above its recorded peaks, held at the sli
   );
   NodeAssert.equal(stepMem(android, "android", 12, 12), 12);
 });
+
+test("a step asks a GiB less than its batch slice holds at most", () => {
+  const { askCeiling } = selection;
+  NodeAssert.equal(askCeiling("15032385536\n"), 13);
+  NodeAssert.equal(askCeiling("infinity"), Number.POSITIVE_INFINITY);
+  NodeAssert.equal(askCeiling(""), Number.POSITIVE_INFINITY);
+});

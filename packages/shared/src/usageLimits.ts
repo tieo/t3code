@@ -188,10 +188,11 @@ const UNKNOWN_ROOM: SeatModelRoom = { _tag: "unknown" };
 
 /**
  * What a seat's readings say about `model`: room, full, or unknown when they are missing, failed,
- * older than {@link SEAT_READINGS_FRESH_MS}, or taken before a window's reset that has passed.
+ * older than {@link SEAT_READINGS_FRESH_MS}, taken before a window's reset that has passed, or
+ * from before the client lost its connection.
  */
 export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number): SeatModelRoom {
-  if (!isProviderAvailable(seat)) return UNKNOWN_ROOM;
+  if (seat.unknownSince !== undefined || !isProviderAvailable(seat)) return UNKNOWN_ROOM;
   const limits = seat.usageLimits;
   if (limits === undefined || limits.unavailable !== undefined || limits.needsUsageAccess === true)
     return UNKNOWN_ROOM;

@@ -2,10 +2,12 @@ import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
   ServerProviderCompatibilityAdvisory,
+  TimestampFormat,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 
 export const PROVIDER_STATUS_STYLES = {
   disabled: {
@@ -51,6 +53,7 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
 }
 
 export function getProviderStatusKey(provider: ServerProvider | undefined): ProviderStatusKey {
+  if (provider?.unknownSince !== undefined) return "neutral";
   if (provider && !provider.enabled) return "disabled";
   if (provider && isAntigravitySignInUnchecked(provider)) return "neutral";
   return provider?.status ?? "warning";
@@ -59,6 +62,7 @@ export function getProviderStatusKey(provider: ServerProvider | undefined): Prov
 export function getProviderSummary(
   provider: ServerProvider | undefined,
   resolve: MessageResolver = m,
+  timestampFormat: TimestampFormat = "locale",
 ) {
   if (!provider) {
     return {
@@ -66,6 +70,22 @@ export function getProviderSummary(
       detail: resolve(
         msg("Waiting for the server to report installation and authentication details."),
       ),
+    };
+  }
+  if (provider.unknownSince !== undefined) {
+    return {
+      headline: resolve(
+        msg`Status unknown since ${{
+          time: formatDayAwareTimestamp(
+            provider.unknownSince,
+            timestampFormat,
+            undefined,
+            undefined,
+            resolve,
+          ),
+        }}`,
+      ),
+      detail: null,
     };
   }
   if (!provider.enabled || provider.status === "disabled") {

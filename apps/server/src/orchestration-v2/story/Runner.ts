@@ -414,7 +414,11 @@ const run = Effect.fn("Story.run")(function* (
         yield* sql`INSERT OR REPLACE INTO t3_jobs (job_id, thread_id, label, state, wake, ended_at)
           VALUES (${step.jobId}, ${threadId}, ${step.jobId}, ${step.state}, ${step.wake},
             ${endedAt})`.pipe(Effect.orDie);
-        if (step.state !== "running" && (step.wake === "none" || step.wake === "failed")) {
+        if (
+          step.settles &&
+          step.state !== "running" &&
+          (step.wake === "none" || step.wake === "failed")
+        ) {
           yield* orchestrator
             .recoverDelegatedTask(threadId)
             .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));

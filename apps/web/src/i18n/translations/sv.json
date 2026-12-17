@@ -13966,6 +13966,7 @@
   "95be9183d2878d55": "Stoppa förhandsvisningen",
   "95bf8e3208cb4785": "Visad",
   "95cd621651262be3": "Håll gränserna inom de visade intervallen.",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Kunde inte starta länkning av T3 Chat.",
   "95dc8e41958f66ae": [["tool"], ": okänd version. Visa detaljer"],
   "95e2dbc011342486": ["Minska ", ["label"]],
@@ -13993,6 +13994,7 @@
     ]
   ],
   "960a48b69a7e401e": "Kunde inte läsa in WSL-backendens status.",
+  "960b1ce7ecb97841": [["label"], ": Status unknown since ", ["time"], "."],
   "961326a902d7b9df": ["Ta bort ", ["server"], " från T3 Code"],
   "96134ae75e3f865b": [
     [

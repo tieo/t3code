@@ -76,10 +76,16 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left">
         <div className="min-w-0 max-w-full text-sm font-normal leading-snug wrap-anywhere">
           {getDisplayModelName(model)}
+          {props.isSelected ? (
+            // The word joiner keeps the check with the name's last word when the name wraps.
+            <span className="whitespace-nowrap" aria-hidden="true">
+              {"\u2060"}
+              <CheckIcon className="ml-1.5 inline size-3.5 align-[-0.125em]" />
+            </span>
+          ) : null}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
           <span className="min-w-0 max-w-full text-xs wrap-anywhere text-muted-foreground/70">
             {props.subProvider}
@@ -93,32 +99,37 @@ export const ModelListRow = memo(function ModelListRow(props: {
             {gt({ context: "badge on a newly added model" })`New`}
           </span>
         ) : null}
-        {props.unavailable ? (
-          <Badge variant="outline" size="sm">
-            <T context="badge on a model that cannot be selected">Unavailable</T>
-          </Badge>
-        ) : props.usageBadge?.tone === "limited" ? (
-          <Badge
-            variant="warning"
-            size="sm"
-            className="min-w-0 shrink"
-            title={props.usageBadge.label}
-          >
-            <CircleAlertIcon aria-hidden />
-            <span className="truncate">{props.usageBadge.label}</span>
-          </Badge>
-        ) : props.usageBadge?.tone === "unknown" ? (
-          <Badge
-            variant="outline"
-            size="sm"
-            className="min-w-0 shrink"
-            title={props.usageBadge.label}
-          >
-            <CircleHelpIcon aria-hidden />
-            <span className="truncate">{props.usageBadge.label}</span>
-          </Badge>
-        ) : null}
       </div>
+      {props.unavailable || props.usageBadge ? (
+        // A column of its own, so the badge stays one line at the row end whatever the name's length.
+        <div className="flex min-w-0 max-w-3/5 shrink-0 justify-end">
+          {props.unavailable ? (
+            <Badge variant="outline" size="sm">
+              <T context="badge on a model that cannot be selected">Unavailable</T>
+            </Badge>
+          ) : props.usageBadge?.tone === "limited" ? (
+            <Badge
+              variant="warning"
+              size="sm"
+              className="min-w-0 max-w-full"
+              title={props.usageBadge.label}
+            >
+              <CircleAlertIcon aria-hidden />
+              <span className="truncate">{props.usageBadge.label}</span>
+            </Badge>
+          ) : props.usageBadge?.tone === "unknown" ? (
+            <Badge
+              variant="outline"
+              size="sm"
+              className="min-w-0 max-w-full"
+              title={props.usageBadge.label}
+            >
+              <CircleHelpIcon aria-hidden />
+              <span className="truncate">{props.usageBadge.label}</span>
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex shrink-0 items-center gap-1.5">
         <SharedTooltipTrigger

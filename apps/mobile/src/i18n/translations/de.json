@@ -8491,6 +8491,7 @@
   "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
   "95aa1ee493ef0d9d": "Verknüpfte Rechner werden gefragt…",
   "95be9183d2878d55": "Vorschau beenden",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden.",
   "95e2dbc011342486": [["label"], " verringern"],
   "95f83c7a8fca3def": "Zurück in die Quelle mergen",

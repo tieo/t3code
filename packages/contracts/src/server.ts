@@ -331,6 +331,11 @@ export const ServerProvider = Schema.Struct({
   status: ServerProviderState,
   auth: ServerProviderAuth,
   checkedAt: IsoDateTime,
+  /**
+   * Set by clients, never by servers, while the environment is not connected: every other field
+   * is the last reading from before then.
+   */
+  unknownSince: Schema.optionalKey(IsoDateTime),
   message: Schema.optional(TrimmedNonEmptyString),
   availability: Schema.optional(ServerProviderAvailability),
   accessRecovery: Schema.optionalKey(

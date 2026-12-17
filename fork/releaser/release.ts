@@ -55,6 +55,7 @@ const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire
 const RECEIPT_DAYS = 180;
 const {
   archiveFromReceipts,
+  askCeiling,
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
@@ -1070,9 +1071,7 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   const [ceilingText = "", checkText = "", runsText = ""] = (result?.stdout ?? "").split(
     `${section}\n`,
   );
-  const ceiling = /^\d+$/.test(ceilingText.trim())
-    ? Math.floor(Number(ceilingText) / 2 ** 30)
-    : Number.POSITIVE_INFINITY;
+  const ceiling = askCeiling(ceilingText);
   let asked: number[] = [];
   try {
     asked = JSON.parse(checkText)[profile] ?? [];
@@ -1086,7 +1085,7 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   }
   const checks = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
   if (checks > ceiling) {
-    log(`check:changed asked for ${checks} GiB; ${host}'s batch slice holds ${ceiling} GiB.`);
+    log(`check:changed asked for ${checks} GiB; a step on ${host} asks ${ceiling} GiB at most.`);
   }
   const records = runsText.split("\n").flatMap((line) => {
     try {

@@ -8511,6 +8511,7 @@
   "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
   "95aa1ee493ef0d9d": "Interrogation des machines associées…",
   "95be9183d2878d55": "Arrêter l’aperçu",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Impossible de lancer l’association à T3 Chat.",
   "95e2dbc011342486": ["Diminuer ", ["label"]],
   "95f83c7a8fca3def": "Fusionner dans la source",

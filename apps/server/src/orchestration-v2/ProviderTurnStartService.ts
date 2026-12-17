@@ -117,6 +117,7 @@ import {
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
+  shellsKeptRunning,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
 
@@ -1950,7 +1951,11 @@ export const layer: Layer.Layer<
           : "",
         restartCancelledWork.length === 0
           ? ""
-          : restartCancelledBackgroundWorkNote(restartCancelledWork),
+          : restartCancelledBackgroundWorkNote(
+              restartCancelledWork,
+              "server_restart",
+              yield* shellsKeptRunning(projection.thread.id),
+            ),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
       ]
         .filter((part) => part !== "")

@@ -89,7 +89,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import { environmentConnectionAtom, followStreamInEnvironment } from "./runtime.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -1178,6 +1178,40 @@ export function resolveServerConfigValue(
 }
 
 /**
+ * A provider's readings are current only while the environment's session is live. Otherwise each
+ * reads as unknown since that session ended, or since the reading itself when none ran here.
+ * `disconnectedAt` is null while connected.
+ */
+function withReadingsUnknownWhileDisconnected(
+  config: ServerConfig,
+  disconnectedAt: number | null | undefined,
+): ServerConfig {
+  if (disconnectedAt === null || config.providers.length === 0) return config;
+  const since =
+    disconnectedAt === undefined
+      ? undefined
+      : DateTime.formatIso(DateTime.makeUnsafe(disconnectedAt));
+  return {
+    ...config,
+    providers: config.providers.map((provider) => {
+      const unknownSince = provider.unknownSince ?? since ?? provider.checkedAt;
+      return {
+        ...provider,
+        unknownSince,
+        ...(provider.accessRecovery === undefined
+          ? {}
+          : {
+              accessRecovery: {
+                ...provider.accessRecovery,
+                unknownSince: provider.accessRecovery.unknownSince ?? unknownSince,
+              },
+            }),
+      };
+    }),
+  };
+}
+
+/**
  * The provider-wide fields a workspace snapshot builds on. A live session, a sign-out, a
  * /usage-limits change, or a server rescan that changed the skills shows up here, so a snapshot
  * fetched before it no longer applies.
@@ -1405,6 +1439,17 @@ export function createServerEnvironmentAtoms<R, E>(
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
+  // A primitive, so connection attempts that keep the same answer do not rebuild the config.
+  const disconnectedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number | null | undefined => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      if (connection === null) return undefined;
+      return connection[0].phase === "connected" ? null : connection[0].disconnectedAt;
+    }).pipe(Atom.withLabel(`environment-data:server:disconnected-at:${environmentId}`)),
+  );
   const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       return emptyConfigAtom;
@@ -1420,14 +1465,18 @@ export function createServerEnvironmentAtoms<R, E>(
         get(options.initialConfigValueAtom(environmentId)),
       );
       if (config === null) return null;
+      const disconnectedAt = get(disconnectedAtAtom(environmentId));
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
-      if (merged === config) return config;
+      if (merged === config) return withReadingsUnknownWhileDisconnected(config, disconnectedAt);
       // Keep provider identities stable across config events; the projection already reuses the rest.
       previousProviders = reuseUnchanged(previousProviders, merged.providers);
-      return { ...merged, providers: previousProviders };
+      return withReadingsUnknownWhileDisconnected(
+        { ...merged, providers: previousProviders },
+        disconnectedAt,
+      );
     }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>

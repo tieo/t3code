@@ -20,7 +20,9 @@ import {
   type LastTurn,
   type ThreadJobHold,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
@@ -184,18 +186,37 @@ export function cancelledRosterTaskWork(
 
 const MAX_NOTE_ENTRIES = 10;
 
+/** Whether a stopping server handed this thread's detached shells to this one, still running. */
+export const shellsKeptRunning = Effect.fn("RestartBackgroundNote.shellsKeptRunning")(function* (
+  threadId: string,
+) {
+  const agentScope = yield* AgentScope;
+  return (yield* agentScope.handedOver).some((kept) => kept.threadId === threadId && !kept.ended);
+});
+
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 
-/** Bounds entries and labels to protect the context budget. */
+/**
+ * Bounds entries and labels to protect the context budget. `shellsKeptRunning` marks a restart
+ * whose server handed the thread's detached shells over instead of ending them.
+ */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
+  shellsKeptRunning = false,
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+  const kept = shellsKeptRunning && cause === "server_restart";
+  const kind = (entry: Work) =>
+    kept && (entry.kind === "shell" || entry.kind === "monitor")
+      ? `${entry.kind} (kept running)`
+      : entry.kind;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    kept
+      ? "Note: the T3 server restarted. Shells marked kept running are still running, but their own completion reports will not arrive and they cannot be read by id: T3 wakes this thread once all of them have ended, naming their output files. Do not start them again. Everything else listed was cancelled before it finished: read the output it wrote where its start said it goes, then resume or restart only what you still need and wait for its result:"
+      : `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
+    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${kind(entry)}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }

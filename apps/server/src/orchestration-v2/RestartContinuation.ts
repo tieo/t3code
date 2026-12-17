@@ -36,6 +36,7 @@ import {
   neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationNote,
+  shellsKeptRunning,
   type WaitContext,
 } from "./RestartBackgroundNote.ts";
 
@@ -331,10 +332,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.providerTurns,
       projection.attempts,
     );
+    const kept = input.cause !== "provider_exit" && (yield* shellsKeptRunning(input.threadId));
     const noteText =
       note.work.length === 0
         ? undefined
-        : restartCancelledBackgroundWorkNote(note.work, input.cause);
+        : restartCancelledBackgroundWorkNote(note.work, input.cause, kept);
     const text =
       noteText === undefined
         ? CHECK_BEFORE_REPEAT_PROMPT
@@ -355,7 +357,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
             input.cause === "provider_exit"
               ? "The agent runtime exited and stopped background work"
               : note.settled
-                ? "T3 Code restarted and stopped background work"
+                ? kept
+                  ? "T3 Code restarted; background shells kept running"
+                  : "T3 Code restarted and stopped background work"
                 : "T3 Code restarted and resumed this turn",
           detail: text,
         },

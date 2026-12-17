@@ -2278,3 +2278,116 @@ describe("derived server query triggers", () => {
     ),
   );
 });
+
+describe("provider readings while disconnected", () => {
+  it.effect(
+    "reads every provider reading as unknown since the session ended until it is back",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const connected: SupervisorConnectionState = {
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          };
+          const state = yield* SubscriptionRef.make(connected);
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state,
+            session: yield* SubscriptionRef.make(Option.some(session({} as WsRpcProtocolClient))),
+            prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+          type Environments = EnvironmentRegistry.EnvironmentRegistry["Service"];
+          const run: Environments["run"] = (_environmentId, effect) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const runStream: Environments["runStream"] = (_environmentId, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+            run,
+            runStream,
+            followStream: runStream,
+            stateChanges: () => Stream.never,
+            retryNow: () => Effect.void,
+          } as unknown as Environments);
+          const runtime = Atom.runtime(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+              Layer.succeed(Persistence.EnvironmentCacheStore, {
+                loadServerConfig: () => Effect.succeedNone,
+              } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+            ),
+          );
+          const config = {
+            ...CONFIG,
+            providers: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                enabled: true,
+                availability: "unavailable",
+                checkedAt: "2026-12-17T19:00:00.000Z",
+                accessRecovery: {
+                  label: "Submit Appeal",
+                  url: "https://antigravity.google.com/appeal",
+                  deniedAt: "2026-12-17T19:00:00.000Z",
+                },
+                skills: [],
+              },
+              {
+                instanceId: ProviderInstanceId.make("codex"),
+                enabled: false,
+                status: "disabled",
+                checkedAt: "2026-12-17T19:05:00.000Z",
+                skills: [],
+              },
+            ],
+          } as unknown as ServerConfig;
+          const configAtom = Atom.make<ServerConfig | null>(config).pipe(Atom.keepAlive);
+          const atoms = createServerEnvironmentAtoms(runtime, {
+            initialConfigValueAtom: () => configAtom,
+          });
+          const registry = yield* Effect.acquireRelease(
+            Effect.sync(() => AtomRegistry.make()),
+            (value) => Effect.sync(() => value.dispose()),
+          );
+          const valueAtom = atoms.configValueAtom(TARGET.environmentId);
+          const unmount = registry.mount(valueAtom);
+          yield* Effect.addFinalizer(() => Effect.sync(unmount));
+          const access = () => registry.get(valueAtom)?.providers[0]?.accessRecovery;
+          const readingsUnknownSince = () =>
+            registry.get(valueAtom)?.providers.map((provider) => provider.unknownSince);
+
+          yield* Effect.yieldNow;
+          expect(access()?.unknownSince).toBeUndefined();
+          expect(readingsUnknownSince()).toEqual([undefined, undefined]);
+
+          const disconnectedAt = Date.parse("2026-12-17T20:30:00.000Z");
+          yield* SubscriptionRef.set(state, {
+            ...connected,
+            phase: "backoff",
+            attempt: 2,
+            disconnectedAt,
+          });
+          yield* Effect.yieldNow;
+          expect(access()).toMatchObject({
+            deniedAt: "2026-12-17T19:00:00.000Z",
+            unknownSince: "2026-12-17T20:30:00.000Z",
+          });
+          expect(readingsUnknownSince()).toEqual([
+            "2026-12-17T20:30:00.000Z",
+            "2026-12-17T20:30:00.000Z",
+          ]);
+
+          yield* SubscriptionRef.set(state, connected);
+          yield* Effect.yieldNow;
+          expect(access()?.unknownSince).toBeUndefined();
+          expect(readingsUnknownSince()).toEqual([undefined, undefined]);
+        }),
+      ),
+  );
+});

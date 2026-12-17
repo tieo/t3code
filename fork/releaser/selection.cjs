@@ -197,12 +197,24 @@ function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
 }
 const STEP_RUNS = 5;
 
+/**
+ * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
+ * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
+ * and an ask of the whole slice would wait for it to be empty.
+ */
+function askCeiling(memoryMax) {
+  return /^\d+$/.test(memoryMax.trim())
+    ? Math.floor(Number(memoryMax) / 2 ** 30) - 1
+    : Number.POSITIVE_INFINITY;
+}
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
 }
 
 module.exports = {
+  askCeiling,
   archiveFromReceipts,
   matchingReleaseImage,
   publishedCliCheckBase,

@@ -6895,6 +6895,15 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+/**
+ * The task a resumed CLI reports stopped because its previous process ended first. A background
+ * shell T3 kept running through a server restart is still running, so that report is false for it.
+ */
+function claudeUnfinishedAtResumeTaskId(message: SDKMessage): string | undefined {
+  if (message.type !== "system" || message.subtype !== "task_notification") return undefined;
+  return field(message, "reason") === "unfinished_at_resume" ? message.task_id : undefined;
+}
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -6917,6 +6926,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
   )?.canonical;
   const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
+  const agentScope = yield* AgentScope;
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -7507,6 +7517,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
         // A continuation can replay a wake on a later query; only the query that wrote it can finish it.
         const bufferedWakeSources = new WeakMap<SDKMessage, ClaudeAgentSdkQuerySession>();
+        // A resumed CLI opens a turn (init, then an empty result) only to close the stop reports it
+        // gives at resume; with every report dropped, that turn would wake the thread for nothing.
+        const droppedResumeStopTurns = new Set<string>();
         const wakeBuffers = yield* Ref.make(
           new Map<
             string,
@@ -12114,6 +12127,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly message: SDKMessage;
         }) {
           const message = wakeInput.message;
+          if (
+            droppedResumeStopTurns.has(wakeInput.nativeThreadId) &&
+            isClaudeTurnStartMessage(message)
+          )
+            return;
           const isNotification =
             message.type === "system" && message.subtype === "task_notification";
           // Claude delivers a subagent-owned task's notice to that subagent, so no root turn replays it.
@@ -16082,6 +16100,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
                 Effect.gen(function* () {
+                  const resumedStop = claudeUnfinishedAtResumeTaskId(message);
+                  if (
+                    resumedStop !== undefined &&
+                    (yield* agentScope.ownsHandedOverTask(resumedStop))
+                  ) {
+                    // T3 wakes the thread itself once the kept shell ends, naming its output file.
+                    yield* Effect.logInfo("orchestration-v2.claude-handed-over-task-stop-dropped", {
+                      threadId: turnInput.threadId,
+                      taskId: resumedStop,
+                    });
+                    droppedResumeStopTurns.add(nativeThreadId);
+                    return;
+                  }
+                  if (
+                    (message.type === "system" && message.subtype === "task_notification") ||
+                    ((message.type === "assistant" || message.type === "user") &&
+                      message.parent_tool_use_id === null)
+                  )
+                    droppedResumeStopTurns.delete(nativeThreadId);
+                  if (
+                    droppedResumeStopTurns.has(nativeThreadId) &&
+                    isClaudeEmptyTaskNotificationSuccess(message)
+                  ) {
+                    droppedResumeStopTurns.delete(nativeThreadId);
+                    return;
+                  }
                   let firstInit = false;
                   if (
                     (message.type === "assistant" || message.type === "user") &&

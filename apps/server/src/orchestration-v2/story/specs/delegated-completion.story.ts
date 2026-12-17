@@ -264,4 +264,23 @@ describe("Spec: Delegated Completion Delivery", () => {
       }),
     );
   });
+
+  it.effect(
+    "reports after a restart when the job ended without a wake while the server was down",
+    () => {
+      const parent = Thread.ref("job-restart-parent");
+      const child = Thread.ref("job-restart-child");
+      return story(
+        childWaitsOnJob(parent, child, "t3job-restart"),
+        Story.job(child, "t3job-restart", "stopped", "none", { settles: false }),
+        Story.runs(parent, ["completed"]),
+        Story.reconcile("startup"),
+        Story.turnStarts(parent, /JOB_STARTED_WAKES_ME/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
 });

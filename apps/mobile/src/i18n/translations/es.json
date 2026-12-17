@@ -8482,6 +8482,7 @@
   "959db46811a67482": "Comprueba que este dispositivo ha iniciado sesión en la misma cuenta de T3 Connect que el host.",
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "95be9183d2878d55": "Detener la vista previa",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "No se pudo iniciar la vinculación de T3 Chat.",
   "95e2dbc011342486": ["Reducir ", ["label"]],
   "95f83c7a8fca3def": "Fusionar de vuelta al origen",

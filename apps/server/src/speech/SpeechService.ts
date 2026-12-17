@@ -50,6 +50,14 @@ import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
 import * as RemoteSpeech from "./RemoteSpeech.ts";
+import {
+  asSpeechRequest,
+  endSpeechRequest,
+  exitOutcome,
+  speechAudioSeconds,
+  startSpeechRequest,
+  type SpeechRequest,
+} from "./speechRequestLog.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
@@ -880,124 +888,135 @@ const make = Effect.gen(function* () {
     function* (pcmBytes, options) {
       const settings = yield* readSettings("transcription");
       const host = settings.speechHost;
-      if (host !== null) {
-        const pcm = yield* Effect.try({
-          try: () => decodeSpeechPcm(pcmBytes),
-          catch: (cause) => speechError("transcription", cause),
-        });
-        const answered = yield* remote
-          .transcribe(host, pcmBytes, options)
-          .pipe(Effect.timeout(hostTranscribeTimeout(pcm.length)), Effect.result);
-        if (Result.isSuccess(answered)) {
-          finishedOn(host, "remote");
-          return answered.success;
-        }
-        yield* fellBack(host, "transcription", answered.failure);
-      }
-      return yield* exclusive(
-        "transcription",
+      return yield* asSpeechRequest(
+        "transcribe",
+        host === null ? "local" : "remote",
+        speechAudioSeconds(pcmBytes.byteLength, "float32"),
+        () => model?.pid,
+      )((request) =>
         Effect.gen(function* () {
-          yield* requireSupported;
-          const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes),
-            catch: (cause) => speechError("transcription", cause),
-          });
-          if (pcm.length === 0) return "";
-          activeTranscriptions += 1;
-          return yield* Effect.gen(function* () {
-            const definition = selectedModel(settings);
-            const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-            const translateToEnglish =
-              options.speechTranslateToEnglish &&
-              definition.supportsTranslation &&
-              language !== "en";
-            const modelPath = yield* installedModelPath(definition);
-            const loaded = yield* Effect.tryPromise({
-              try: (signal) =>
-                loadModel(
-                  modelPath,
-                  definition,
-                  AbortSignal.any([signal, lifetime.signal]),
-                  settings.speechAcceleration,
-                ),
-              catch: (cause) => speechError("model preparation", cause),
+          if (host !== null) {
+            const pcm = yield* Effect.try({
+              try: () => decodeSpeechPcm(pcmBytes),
+              catch: (cause) => speechError("transcription", cause),
             });
-            const vadPath = yield* silenceModelPath(loaded, options, false);
-            const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-            const customWords = dictionary.map(({ term }) => term);
-            const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
-            // The vocabulary capability guarantees plain transcription, not translation.
-            const vocabularyFor = (inference: LoadedModel) =>
-              inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
-            const transcribeWith = (inference: LoadedModel) =>
-              Effect.tryPromise({
-                try: (signal) => {
-                  // Interruption kills the isolated process; the next request reloads the model.
-                  signal.addEventListener("abort", () => dropModel(inference), { once: true });
-                  const hint = nativeSpeechLanguage(inference.languages, language);
-                  return inference.transcribe(
-                    pcm,
-                    {
-                      timestamps: "none",
-                      ...(hint ? { language: hint } : {}),
-                      ...(translateToEnglish
-                        ? { task: "translate" as const, targetLanguage: "en" as const }
-                        : {}),
-                      ...(vocabularyFor(inference).length > 0
-                        ? { vocabulary: recognitionWords }
-                        : {}),
-                    },
-                    options.speechSilenceFiltering,
-                    vadPath,
-                  );
-                },
-                catch: (cause) => {
-                  dropModel(inference);
-                  return speechError("inference", cause);
-                },
+            const answered = yield* remote
+              .transcribe(host, pcmBytes, options)
+              .pipe(Effect.timeout(hostTranscribeTimeout(pcm.length)), Effect.result);
+            if (Result.isSuccess(answered)) {
+              finishedOn(host, "remote");
+              return answered.success;
+            }
+            yield* fellBack(host, "transcription", answered.failure);
+            request.backend = "local";
+          }
+          return yield* exclusive(
+            "transcription",
+            Effect.gen(function* () {
+              yield* requireSupported;
+              const pcm = yield* Effect.try({
+                try: () => decodeSpeechPcm(pcmBytes),
+                catch: (cause) => speechError("transcription", cause),
               });
-            let inference = loaded;
-            const result = yield* transcribeWith(loaded).pipe(
-              Effect.catch((error) => {
-                if (!canRetryOnCpu(settings.speechAcceleration, loaded)) return Effect.fail(error);
-                return Effect.tryPromise({
+              if (pcm.length === 0) return "";
+              activeTranscriptions += 1;
+              return yield* Effect.gen(function* () {
+                const definition = selectedModel(settings);
+                const language = effectiveSpeechLanguage(definition, options.speechLanguage);
+                const translateToEnglish =
+                  options.speechTranslateToEnglish &&
+                  definition.supportsTranslation &&
+                  language !== "en";
+                const modelPath = yield* installedModelPath(definition);
+                const loaded = yield* Effect.tryPromise({
                   try: (signal) =>
                     loadModel(
                       modelPath,
                       definition,
                       AbortSignal.any([signal, lifetime.signal]),
-                      "cpu",
+                      settings.speechAcceleration,
                     ),
                   catch: (cause) => speechError("model preparation", cause),
-                }).pipe(
-                  Effect.flatMap((cpu) => {
-                    autoCpuModel = definition.id;
-                    inference = cpu;
-                    return transcribeWith(cpu);
+                });
+                const vadPath = yield* silenceModelPath(loaded, options, false);
+                const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
+                const customWords = dictionary.map(({ term }) => term);
+                const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
+                // The vocabulary capability guarantees plain transcription, not translation.
+                const vocabularyFor = (inference: LoadedModel) =>
+                  inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
+                const transcribeWith = (inference: LoadedModel) =>
+                  Effect.tryPromise({
+                    try: (signal) => {
+                      // Interruption kills the isolated process; the next request reloads the model.
+                      signal.addEventListener("abort", () => dropModel(inference), { once: true });
+                      const hint = nativeSpeechLanguage(inference.languages, language);
+                      return inference.transcribe(
+                        pcm,
+                        {
+                          timestamps: "none",
+                          ...(hint ? { language: hint } : {}),
+                          ...(translateToEnglish
+                            ? { task: "translate" as const, targetLanguage: "en" as const }
+                            : {}),
+                          ...(vocabularyFor(inference).length > 0
+                            ? { vocabulary: recognitionWords }
+                            : {}),
+                        },
+                        options.speechSilenceFiltering,
+                        vadPath,
+                      );
+                    },
+                    catch: (cause) => {
+                      dropModel(inference);
+                      return speechError("inference", cause);
+                    },
+                  });
+                let inference = loaded;
+                const result = yield* transcribeWith(loaded).pipe(
+                  Effect.catch((error) => {
+                    if (!canRetryOnCpu(settings.speechAcceleration, loaded))
+                      return Effect.fail(error);
+                    return Effect.tryPromise({
+                      try: (signal) =>
+                        loadModel(
+                          modelPath,
+                          definition,
+                          AbortSignal.any([signal, lifetime.signal]),
+                          "cpu",
+                        ),
+                      catch: (cause) => speechError("model preparation", cause),
+                    }).pipe(
+                      Effect.flatMap((cpu) => {
+                        autoCpuModel = definition.id;
+                        inference = cpu;
+                        return transcribeWith(cpu);
+                      }),
+                    );
                   }),
                 );
-              }),
-            );
-            const correct = makeSpeechTextCorrector(
-              vocabularyFor(inference).length > 0 ? [] : customWords,
-              dictionary,
-            );
-            return yield* finalizeTranscript(
-              correct(result.text),
-              options,
-              translateToEnglish ? "en" : language === "auto" ? undefined : language,
-              definition.id,
-              customWords,
-            );
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                activeTranscriptions -= 1;
-              }),
-            ),
+                const correct = makeSpeechTextCorrector(
+                  vocabularyFor(inference).length > 0 ? [] : customWords,
+                  dictionary,
+                );
+                return yield* finalizeTranscript(
+                  correct(result.text),
+                  options,
+                  translateToEnglish ? "en" : language === "auto" ? undefined : language,
+                  definition.id,
+                  customWords,
+                );
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeTranscriptions -= 1;
+                  }),
+                ),
+              );
+            }),
+            () => downloading?.modelId === selectedModel(settings).id,
           );
         }),
-        () => downloading?.modelId === selectedModel(settings).id,
       );
     },
   );
@@ -1207,6 +1226,7 @@ const make = Effect.gen(function* () {
     options: SpeechTranscriptionOptions,
     wire: SpeechStreamWire,
     session: Scope.Closeable,
+    request: SpeechRequest,
   ) {
     const operation = "streaming transcription";
     const hostScope = yield* Scope.fork(session);
@@ -1217,6 +1237,7 @@ const make = Effect.gen(function* () {
     if (Result.isFailure(opened)) {
       yield* Scope.close(hostScope, Exit.void);
       yield* fellBack(environmentId, "start", opened.failure);
+      request.backend = "local";
       return yield* openLocal;
     }
     const hosted = opened.success;
@@ -1231,6 +1252,7 @@ const make = Effect.gen(function* () {
     const fallBack = Effect.fnUntraced(function* (step: string, cause: unknown) {
       yield* Scope.close(hostScope, Exit.void);
       yield* fellBack(environmentId, step, cause);
+      request.backend = "local";
       const stream = yield* openLocal;
       local = stream;
       localBase = revision;
@@ -1305,11 +1327,44 @@ const make = Effect.gen(function* () {
     ) {
       const session = yield* Scope.fork(yield* Effect.scope);
       const settings = yield* readSettings("streaming transcription");
-      return yield* (
+      const request = yield* startSpeechRequest(
+        "stream",
+        settings.speechHost === null ? "local" : "remote",
+        0,
+        settings.speechHost === null ? model?.pid : undefined,
+      );
+      let finished: Exit.Exit<string, SpeechError> | undefined;
+      yield* Scope.addFinalizerExit(session, (exit) =>
+        Effect.suspend(() => {
+          if (request.backend === "local") request.workerPid = model?.pid ?? request.workerPid;
+          return endSpeechRequest(
+            request,
+            finished !== undefined
+              ? exitOutcome(finished)
+              : Exit.isFailure(exit)
+                ? exitOutcome(exit)
+                : "closed",
+          );
+        }),
+      );
+      const stream = yield* (
         settings.speechHost === null
           ? openStream(options, wire).pipe(Scope.provide(session))
-          : openHostedStream(settings.speechHost, options, wire, session)
+          : openHostedStream(settings.speechHost, options, wire, session, request)
       ).pipe(Effect.onError((cause) => Scope.close(session, Exit.failCause(cause))));
+      return {
+        feed: (pcm: Uint8Array) => {
+          request.audioSeconds += speechAudioSeconds(pcm.byteLength, wire.audioEncoding);
+          return stream.feed(pcm);
+        },
+        finish: stream.finish.pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              finished = exit;
+            }),
+          ),
+        ),
+      } satisfies SpeechStream;
     }),
     downloadModel: Effect.fn("SpeechService.downloadModel")(function* (modelId) {
       yield* requireSupported;

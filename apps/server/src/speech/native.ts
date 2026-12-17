@@ -479,6 +479,7 @@ async function loadNativeSpeechModelOnce(
     throw error;
   }
   return {
+    pid: child.pid,
     backend: loaded.backend ?? "unknown",
     languages: Array.isArray(loaded.languages)
       ? loaded.languages.filter((entry): entry is string => typeof entry === "string")
