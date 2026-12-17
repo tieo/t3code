@@ -35,6 +35,7 @@ import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assis
 import { applyShadow } from "./assistantShadow.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Notices from "./Notices.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -661,6 +662,12 @@ const make = Effect.gen(function* () {
   );
   // Asks owning threads for estimates through the same command path every thread message takes.
   const engine = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+  // Agenda subscribers read the store again when a pass or a passed estimate changed it.
+  const notices = yield* Effect.serviceOption(Notices.Notices);
+  const notifyAgenda = Option.match(notices, {
+    onNone: () => Effect.void,
+    onSome: (service) => Effect.asVoid(service.notifyAgenda()),
+  });
   yield* installAgendaSchema(sql).pipe(Effect.orDie);
   const { replay, buildInput, readPass, modelOf, threadMessages } = yield* makeReader("store");
 
@@ -1073,7 +1080,7 @@ const make = Effect.gen(function* () {
       const loaded = yield* loadPack();
       if (loaded === null) return;
       const at = yield* now;
-      yield* markOverdue(sql, at);
+      if ((yield* markOverdue(sql, at)) > 0) yield* notifyAgenda;
       if (loaded.askForEtas && Option.isSome(engine)) yield* askForEtas(engine.value, at);
       if (resumeAt !== null && at < resumeAt) return;
       const spent = yield* sql<{ readonly usd: number | null }>`SELECT sum(cost_usd) AS usd
@@ -1118,6 +1125,7 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: loaded.concurrency },
       );
+      if (outcomes.includes("done")) yield* notifyAgenda;
       // More is due: go again at once unless the model is down.
       if (due.length === loaded.concurrency && !outcomes.includes("down")) yield* drain();
     },

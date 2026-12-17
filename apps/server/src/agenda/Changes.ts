@@ -26,6 +26,23 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
     END`);
     }
   }
+  // The assistant's store: a row of the Agenda changes with its item, line, ask or entry.
+  for (const [table, key] of [
+    ["agenda_assistant_shadow_items", "item_id"],
+    ["agenda_assistant_shadow_lines", "item_id"],
+    ["agenda_assistant_shadow_asks", "item_id"],
+    ["agenda_assistant_shadow_evidence", "item_id"],
+    ["agenda_assistant_shadow_entries", "entry_id"],
+  ] as const) {
+    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      const ref = operation === "DELETE" ? "OLD" : "NEW";
+      yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
+    AFTER ${operation} ON ${table} BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(${ref}.${key})
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+    }
+  }
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
     yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_source_${operation}

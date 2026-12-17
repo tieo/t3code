@@ -462,7 +462,9 @@ export const layerProduction = Layer.mergeAll(
   // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
   Requests.layer,
   Notices.layerProvided,
-  AgendaAssistant.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  AgendaAssistant.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerOrchestratorProvided, Notices.layerProvided)),
+  ),
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

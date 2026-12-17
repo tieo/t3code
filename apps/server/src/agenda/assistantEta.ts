@@ -28,6 +28,7 @@ export const markOverdue = Effect.fnUntraced(function* (sql: SqlClient.SqlClient
     yield* sql`INSERT INTO agenda_assistant_shadow_eta_history(item_id,at,eta_at,status,why)
       VALUES(${item.id},${now},${item.eta},'overdue','overdue')`;
   }
+  return late.length;
 });
 
 /** Items in progress without a current estimate whose owner was not asked in the last 6 hours. */
