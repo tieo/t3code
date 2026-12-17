@@ -114,6 +114,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { ServerSettings, ServerSettingsUpdate } from "./settings.ts";
 import {
   ProviderCatalogQuery,
   ProvidersCatalog,
@@ -208,6 +209,8 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "orchestration_thread_snapshot_failed",
   "orchestration_thread_bounded_snapshot_failed",
   "orchestration_thread_history_failed",
+  "settings_read_failed",
+  "settings_update_failed",
   "internal_error",
 ]);
 export type EnvironmentInternalErrorReason = typeof EnvironmentInternalErrorReason.Type;
@@ -912,6 +915,24 @@ class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+/** The server's settings as a client reads them, secrets redacted; written as a patch. */
+class EnvironmentSettingsHttpApi extends HttpApiGroup.make("settings")
+  .add(
+    HttpApiEndpoint.get("read", "/api/settings", {
+      headers: OptionalBearerHeaders,
+      success: ServerSettings,
+      error: EnvironmentProvidersReadoutErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("update", "/api/settings", {
+      headers: OptionalBearerHeaders,
+      payload: ServerSettingsUpdate,
+      success: ServerSettings,
+      error: EnvironmentProjectMutationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 class EnvironmentProvidersHttpApi extends HttpApiGroup.make("providers").add(
   HttpApiEndpoint.get("readout", "/api/providers", {
     headers: OptionalBearerHeaders,
@@ -1366,6 +1387,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentProvidersHttpApi)
+  .add(EnvironmentSettingsHttpApi)
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)
