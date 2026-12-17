@@ -59,7 +59,9 @@ vi.mock("../layout/workspace/useAndroidWorkspaceNavigation", () => ({
   useWorkspaceBackNavigation: () => () => undefined,
 }));
 vi.mock("./ThreadScreenHost", () => ({
-  ThreadScreenFallback: ({ children }: { children: ReactNode }) => <>{children}</>,
+  ThreadScreenFallback: ({ children }: { children: ReactNode }) => (
+    <div data-thread-screen-body>{children}</div>
+  ),
 }));
 vi.mock("../sharing/IncomingSharePicker", () => ({
   IncomingSharePicker: ({ shareId, onNew }: { shareId: string; onNew: () => void }) => (
@@ -159,7 +161,9 @@ it("waits for a share destination before creating a new draft", () => {
       />,
     ),
   );
-  expect(container.textContent).toBe("shared-image");
+  expect(container.querySelector("[data-thread-screen-body] button")?.textContent).toBe(
+    "shared-image",
+  );
   expect(harness.draftProjectRefs).toHaveLength(0);
   act(() => container.querySelector("button")!.click());
   expect(harness.draftProjectRefs).toHaveLength(1);

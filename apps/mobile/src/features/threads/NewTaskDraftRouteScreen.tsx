@@ -205,13 +205,15 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
     : params.incomingShareId;
   if (shareId && flowKey && !createNew && !draftId && !initialProjectRef.projectId) {
     return (
-      <IncomingSharePicker
-        flowKey={flowKey}
-        routeKey={currentRoute.key}
-        shareId={shareId}
-        onNew={() => setCreateNew(true)}
-        onBack={goBack}
-      />
+      <ThreadScreenFallback fullPane>
+        <IncomingSharePicker
+          flowKey={flowKey}
+          routeKey={currentRoute.key}
+          shareId={shareId}
+          onNew={() => setCreateNew(true)}
+          onBack={goBack}
+        />
+      </ThreadScreenFallback>
     );
   }
   const preparingBranch = checkoutPending || (needsPreparation && result?._tag !== "Success");
