@@ -80,6 +80,10 @@ export const fitConcurrency = (
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
 const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
+// The figure a caller sizing a job reads from --print-memory's last line; check:changed
+// itself takes about 1 GiB even when it runs no step.
+const printNeed = (bytes: number) =>
+  Console.log(String(Math.max(1, Math.ceil((bytes * MEMORY_HEADROOM) / GiB))));
 
 // Peak memory of a kind of step where this checkout has measured none yet, rounded up
 // from measured runs. Type-aware lint loads a package's whole program however few of its
@@ -88,7 +92,8 @@ const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
   // At least what a web change's whole packages need, until a workspace run is measured.
   "check (workspace)": 15,
   "check (apps/web)": 8,
-  knip: 3.5,
+  "check (apps/server)": 5,
+  knip: 4.5,
   test: 2.5,
   // One browser test file peaked at 5.5 GiB.
   "test (browser)": 6,
@@ -118,21 +123,30 @@ const peaksFile = Effect.fn("checkChanged.peaksFile")(function* (root: string) {
   );
 });
 
-// The memory kinds of a check over these paths: one per package the paths fall in, where
-// the paths may be the packages' folders themselves.
+// The memory kind of a check over these paths: one Oxlint run loads the program of every
+// package the paths fall in, where the paths may be the packages' folders themselves, so a
+// check over several packages is a kind of its own.
 export const checkKinds = (
   packages: ReadonlyArray<{ readonly dir: string }>,
   paths: ReadonlyArray<string>,
-) => [
-  ...new Set(
-    paths.map((file) => {
-      const owner = packages
-        .filter((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`))
-        .sort((a, b) => b.dir.length - a.dir.length)[0];
-      return `check (${owner?.dir ?? "."})`;
-    }),
-  ),
-];
+) => {
+  const dirs = [
+    ...new Set(
+      paths.map((file) => {
+        const owner = packages
+          .filter((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`))
+          .sort((a, b) => b.dir.length - a.dir.length)[0];
+        return owner?.dir ?? ".";
+      }),
+    ),
+  ].sort();
+  return dirs.length === 0 ? [] : [`check (${dirs.join(" + ")})`];
+};
+
+// A check over several packages before it was measured: programs of one workspace share
+// most of their types, so it needs its largest package plus a little per further one. A
+// client-runtime change reaching web, mobile and desktop peaked at 9.3 GiB, web alone at 7.6.
+const PER_FURTHER_PACKAGE_BYTES = 0.5 * GiB;
 
 export const memoryNeed = (
   steps: ReadonlyArray<{
@@ -142,9 +156,15 @@ export const memoryNeed = (
   peaks: Readonly<Record<string, ReadonlyArray<number>>>,
   concurrency: number,
 ) => {
-  const estimateKind = (kind: string) => {
+  const estimateKind = (kind: string): number => {
     const measured = peaks[kind];
-    return measured && measured.length > 0 ? Math.max(...measured) : defaultPeakGiB(kind) * GiB;
+    if (measured && measured.length > 0) return Math.max(...measured);
+    const parts = /^check \((.+)\)$/.exec(kind)?.[1]?.split(" + ") ?? [];
+    if (parts.length < 2) return defaultPeakGiB(kind) * GiB;
+    return (
+      Math.max(...parts.map((dir) => estimateKind(`check (${dir})`))) +
+      (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES
+    );
   };
   // A step that spans several kinds, such as one check over two packages, needs the most.
   const estimate = (kinds: ReadonlyArray<string> | undefined) =>
@@ -804,6 +824,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly skipReactCompiler: boolean;
   readonly resume: boolean;
   readonly ignoreMemory: Option.Option<string>;
+  readonly printMemory: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -848,6 +869,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+    if (input.printMemory) yield* printNeed(0);
     return true;
   }
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
@@ -922,6 +944,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     yield* Console.log("Nothing changed since the last passing run.\n");
     for (const line of cached.value.summary) yield* Console.log(line);
     yield* Console.log("  cache: hit");
+    if (input.printMemory) yield* printNeed(0);
     return true;
   }
 
@@ -960,7 +983,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly peakBytes?: number | undefined;
     readonly memoryKinds?: ReadonlyArray<string> | undefined;
   }> = [];
-  if (input.format) {
+  if (input.format && !input.printMemory) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
@@ -1344,6 +1367,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? defaultConcurrency(cores, NodeOS.totalmem())
       : fitConcurrency(cores, available, (slots) => memoryNeed(planSteps(slots), peaks, slots)),
   );
+  if (input.printMemory) {
+    const fullSpeed = Math.max(1, Math.floor(cores / 2));
+    yield* Console.log(
+      `check:changed: ${formatGiB(memoryNeed(planSteps(1), peaks, 1))} at one slot, ` +
+        `${formatGiB(memoryNeed(planSteps(fullSpeed), peaks, fullSpeed))} at ${fullSpeed} slots, before headroom`,
+    );
+    yield* printNeed(memoryNeed(planSteps(fullSpeed), peaks, fullSpeed));
+    return true;
+  }
   const steps = planSteps(concurrency);
   yield* memoryGate({
     command: "vp run check:changed",
@@ -1501,6 +1533,12 @@ export const checkChangedCommand = Command.make(
     resume: Flag.Boolean("resume").pipe(
       Flag.withDescription(
         "Reuse completed checks from the same inputs after a failure or interruption.",
+      ),
+      Flag.withDefault(false),
+    ),
+    printMemory: Flag.Boolean("print-memory").pipe(
+      Flag.withDescription(
+        "Run nothing; end with a line holding only the GiB a full-speed run of this change needs, headroom included.",
       ),
       Flag.withDefault(false),
     ),

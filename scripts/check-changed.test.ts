@@ -490,6 +490,12 @@ it("refuses to start where the host has less memory than the run needs", () => {
   project.write(project.source, "export const value = 2;\n");
   // CI runners always run, so the gate is tried as on a developer host.
   const low = { T3_CHECK_AVAILABLE_MEMORY_GIB: "0.5", CI: "" };
+  // A caller sizing a job learns the figure without running a step, whatever the host has.
+  const dry = project.run("", ["--print-memory"], low);
+  expect(dry.status, dry.stdout + dry.stderr).toBe(0);
+  expect(dry.stdout.trim().split("\n").at(-1)).toMatch(/^\d+$/);
+  expect(project.calls()).toEqual([]);
+
   const refused = project.run("", [], low);
   expect(refused.status).toBe(1);
   expect(refused.stderr).toMatch(
@@ -509,25 +515,31 @@ it("sizes a run by its heaviest lone step or its largest side by side steps", ()
     { memoryKinds: ["test"] },
     { memoryKinds: ["i18n"] },
   ];
-  // check 5.5 GiB alone; knip 3.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
-  expect(memoryNeed(steps, {}, 4) / 1024 ** 3).toBe(7.5);
+  // check 5 GiB alone; knip 4.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
+  expect(memoryNeed(steps, {}, 4) / 1024 ** 3).toBe(8.5);
   // One slot: the largest single step.
-  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(6);
+  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(5.5);
   // A measured peak replaces the default, the highest of the recent ones counting.
   expect(
     memoryNeed(steps, { "check (apps/server)": [1024 ** 3, 2 * 1024 ** 3] }, 1) / 1024 ** 3,
-  ).toBe(4);
-  // A check over web and a package needs what web needs.
+  ).toBe(5);
+  // One check over web and a package loads both programs: unmeasured, web's 8 plus 0.5, and
+  // the combination's own measured peak once it has one, never web's alone.
+  const both = checkKinds(
+    [{ dir: "apps/web" }, { dir: "packages/shared" }],
+    ["packages/shared/src/b.ts", "apps/web/src/a.tsx", "apps/web"],
+  );
+  expect(both).toEqual(["check (apps/web + packages/shared)"]);
+  expect(memoryNeed([{ memoryKinds: both }], {}, 1) / 1024 ** 3).toBe(9);
   expect(
-    memoryNeed([{ memoryKinds: ["check (apps/web)", "check (packages/shared)"] }], {}, 1) /
+    memoryNeed(
+      [{ memoryKinds: both }],
+      { "check (apps/web)": [7 * 1024 ** 3], [both[0]!]: [8 * 1024 ** 3] },
+      1,
+    ) /
       1024 ** 3,
   ).toBe(8.5);
-  expect(
-    checkKinds(
-      [{ dir: "apps/web" }, { dir: "packages/shared" }],
-      ["apps/web/src/a.tsx", "apps/web", "packages/shared/src/b.ts", "vite.config.ts"],
-    ),
-  ).toEqual(["check (apps/web)", "check (packages/shared)", "check (.)"]);
+  expect(checkKinds([{ dir: "apps/web" }], ["vite.config.ts"])).toEqual(["check (.)"]);
 });
 
 it("runs fewer steps side by side where less memory is given, within headroom", () => {
