@@ -197,3 +197,30 @@ it.effect("archiving a session ends its phone step, unarchiving brings back what
     }).pipe(Effect.provide(reactor));
   }),
 );
+
+it.effect("an open request past its waitUntil and a status past its eta wake no session", () =>
+  Effect.gen(function* () {
+    const { sent, reactor } = yield* setup(0);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* Notices.Notices;
+      const reactions = yield* Delivery.Delivery;
+      const request = yield* (yield* Requests.Requests).create({
+        text: "show the eta",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: live,
+      });
+      yield* sql`UPDATE open_items SET wait_until = ${yield* inMinutes(5)} WHERE item_id = ${request.itemId}`;
+      yield* infos.tell({
+        threadId: live,
+        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
+        model: "model-live",
+      });
+      yield* TestClock.adjust("10 minutes");
+      yield* reactions.sweep();
+      yield* reactions.sweep();
+      assert.deepStrictEqual(yield* Ref.get(sent), []);
+    }).pipe(Effect.provide(reactor));
+  }),
+);
