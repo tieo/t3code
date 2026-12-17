@@ -1,6 +1,8 @@
 import type {
   AgendaDecisionOption,
   AgendaItem,
+  AgendaLineStatus,
+  AgendaQuote,
   EnvironmentId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -19,6 +21,32 @@ export const agendaScopeLabelsV3 = {
   project: msg("This project"),
   all: msg("All projects"),
 };
+
+/** How a line shows: the tone every client colours it with, and its words for assistive tech. */
+export type AgendaLineTone = "success" | "info" | "error" | "muted" | "neutral";
+export const AGENDA_LINE_TONE: Record<AgendaLineStatus, AgendaLineTone> = {
+  open: "neutral",
+  claimed: "info",
+  met: "success",
+  rejected: "error",
+  failing: "error",
+  unverified: "muted",
+  deferred: "muted",
+  waived: "muted",
+};
+export const AGENDA_LINE_LABEL: Record<AgendaLineStatus, string> = {
+  open: msg("Open"),
+  claimed: msg("Reported done"),
+  met: msg("Met"),
+  rejected: msg("Rejected"),
+  waived: msg("Waived"),
+  unverified: msg("Unverified"),
+  failing: msg("Failing"),
+  deferred: msg("Deferred"),
+};
+
+/** A promise is a row the agent took on unasked; its tag reads the same on every client. */
+export const AGENDA_PROMISED_LABEL = msg("Promised by the agent");
 
 export type AgendaDecisionMock =
   | {
@@ -148,6 +176,8 @@ type Common = {
   readonly threadId: string | null;
   readonly projectId: string | null;
   readonly title: string | null;
+  /** True for a row the agent promised on its own; it is placed like any other row. */
+  readonly promised: boolean;
 };
 export type AgendaMockV3 =
   | { readonly state: "none" }
@@ -166,7 +196,10 @@ type DecisionSource = {
   readonly text: string;
   readonly state: "open" | "answered" | "acted" | "ended";
   readonly options: readonly AgendaDecisionOption[];
-  readonly answer: { readonly optionId: string | null } | null;
+  readonly answer: {
+    readonly optionId: string | null;
+    readonly quote: AgendaQuote | null;
+  } | null;
 };
 export type AgendaOptionV3 = {
   readonly id: string;
@@ -205,7 +238,16 @@ export type AgendaQuestionView = {
   readonly number: number;
   readonly subject: string;
   readonly state: "open" | "answered" | "acted" | "ended";
-  readonly answer: { readonly optionId: string | null } | null;
+  /**
+   * `elsewhere`: the answer's quote is in another thread than the question's. On an open question
+   * the answer is partial.
+   */
+  readonly answer: {
+    readonly optionId: string | null;
+    readonly quote: AgendaQuote | null;
+    readonly elsewhere: boolean;
+  } | null;
+  readonly partial: boolean;
   readonly answerable: boolean;
   readonly options: readonly AgendaOptionV3[];
 };
@@ -329,6 +371,7 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
     threadId: row.threadId,
     projectId: row.projectId,
     title: row.title,
+    promised: row.origin === "promised",
   };
   switch (row.kind as Kind) {
     case "decide": {
@@ -353,7 +396,16 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
           number: index + 1,
           subject: lastQuestionSentence(question.text),
           state: question.state,
-          answer: question.answer ? { optionId: picked } : null,
+          answer: question.answer
+            ? {
+                optionId: picked,
+                quote: question.answer.quote,
+                elsewhere:
+                  question.answer.quote !== null &&
+                  question.answer.quote.threadId !== row.threadId,
+              }
+            : null,
+          partial: question.state === "open" && question.answer !== null,
           answerable: available && question.state === "open",
           options: question.options.map((option) => ({
             id: option.id,

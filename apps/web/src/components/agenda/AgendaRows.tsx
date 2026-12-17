@@ -4,12 +4,14 @@ import type {
   AgendaRowViewV3,
   AgendaThreadChip,
 } from "@t3tools/client-runtime/state/agenda-v3";
-import { useGT, useLocale } from "gt-react";
+import { AGENDA_PROMISED_LABEL } from "@t3tools/client-runtime/state/agenda-v3";
+import { useGT, useLocale, useMessages } from "gt-react";
 import {
   ClockAlertIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
   HandIcon,
+  HandshakeIcon,
   HourglassIcon,
   MessageCirclePlusIcon,
   MessageSquareTextIcon,
@@ -31,6 +33,20 @@ export const KIND_ICON = {
   answer: MessageSquareTextIcon,
   request: QuoteIcon,
 } as const;
+
+/** Marks a row the agent promised on its own. */
+export function PromisedTag() {
+  const m = useMessages();
+  return (
+    <span
+      data-agenda-promised=""
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+    >
+      <HandshakeIcon className="size-3.5" />
+      {m(AGENDA_PROMISED_LABEL)}
+    </span>
+  );
+}
 
 const BLOCKED_ICON = {
   user: UserIcon,
@@ -196,6 +212,7 @@ export function AgendaRow({
           {sub.length > 0 ? (
             <span className="block truncate text-xs text-muted-foreground">{sub.join(" · ")}</span>
           ) : null}
+          {row.promised ? <PromisedTag /> : null}
         </span>
         <time dateTime={row.at} className="shrink-0 pt-0.5 text-xs text-muted-foreground">
           {formatRelativeTimeLabel(row.at)}

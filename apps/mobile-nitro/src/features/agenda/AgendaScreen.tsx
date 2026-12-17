@@ -29,6 +29,7 @@ import {
   BlockedChipView,
   EtaText,
   KIND_ICON,
+  PromisedTag,
   ScopeSegments,
   ThreadChipView,
   TipBar,
@@ -118,6 +119,7 @@ function RowView(props: {
           <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
             {[props.project, row.title, age].filter(Boolean).join(" · ")}
           </Text>
+          {row.promised && <PromisedTag />}
         </View>
       </Pressable>
       {request && (

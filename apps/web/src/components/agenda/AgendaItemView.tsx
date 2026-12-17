@@ -1,4 +1,5 @@
 import {
+  AGENDA_LINE_LABEL,
   agendaFirstOpenQuestion,
   agendaStageOf,
   type AgendaBlockedOn,
@@ -11,14 +12,26 @@ import type {
   AnswerFlowEvent,
   AnswerFlowState,
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
-import type { AgendaQuote, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import type {
+  AgendaLineStatus,
+  AgendaQuote,
+  EnvironmentId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react";
 import {
+  BanIcon,
+  CalendarClockIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
+  CircleHelpIcon,
+  CircleIcon,
+  CircleXIcon,
   ExternalLinkIcon,
   MessagesSquareIcon,
   QuoteIcon,
   SendHorizontalIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -29,7 +42,14 @@ import { Spinner } from "../ui/spinner";
 import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
-import { BlockedChip, EtaLabel, KIND_ICON, StartThreadButton, ThreadChip } from "./AgendaRows";
+import {
+  BlockedChip,
+  EtaLabel,
+  KIND_ICON,
+  PromisedTag,
+  StartThreadButton,
+  ThreadChip,
+} from "./AgendaRows";
 
 export type ItemActions = {
   openThread: (threadId: string) => void;
@@ -71,7 +91,7 @@ function Line({
   row,
   actions,
 }: {
-  row: Pick<AgendaRowViewV3, "title" | "threadId" | "at">;
+  row: Pick<AgendaRowViewV3, "title" | "threadId" | "at" | "promised">;
   actions: ItemActions;
 }) {
   return (
@@ -90,6 +110,37 @@ function Line({
         </Button>
       ) : null}
       <Age at={row.at} />
+      {row.promised ? <PromisedTag /> : null}
+    </div>
+  );
+}
+
+/** What the user already said to a question that stays open; its quote opens that message. */
+function PartialAnswer({
+  row,
+  actions,
+}: {
+  row: Pick<AgendaStageView, "answer" | "options" | "partial">;
+  actions: ItemActions;
+}) {
+  const gt = useGT();
+  const { answer } = row;
+  if (!row.partial || !answer) return null;
+  const picked = row.options.find((option) => option.id === answer.optionId)?.label ?? null;
+  const label = answer.elsewhere ? gt`Partly answered in another thread` : gt`Partly answered`;
+  const quote = answer.quote;
+  return (
+    <div data-agenda-partial="" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={quote === null}
+        onClick={() => quote && actions.openQuote(quote, picked)}
+      >
+        <QuoteIcon />
+        {label}
+      </Button>
+      {picked ? <span className="text-sm [overflow-wrap:anywhere]">{picked}</span> : null}
     </div>
   );
 }
@@ -108,6 +159,17 @@ function Fold({ title, text }: { title: string; text: string }) {
     </div>
   );
 }
+
+const LINE_LOOK = {
+  open: { Icon: CircleIcon, tone: "text-muted-foreground", bar: "bg-border" },
+  claimed: { Icon: CircleCheckIcon, tone: "text-info-foreground", bar: "bg-info" },
+  met: { Icon: CircleCheckIcon, tone: "text-success-foreground", bar: "bg-success" },
+  rejected: { Icon: CircleXIcon, tone: "text-destructive-foreground", bar: "bg-destructive" },
+  failing: { Icon: TriangleAlertIcon, tone: "text-destructive-foreground", bar: "bg-destructive" },
+  unverified: { Icon: CircleHelpIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/25" },
+  deferred: { Icon: CalendarClockIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/50" },
+  waived: { Icon: BanIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/40" },
+} as const satisfies Record<AgendaLineStatus, { Icon: unknown; tone: string; bar: string }>;
 
 const sentLabel = (row: AgendaStageView, flow: AnswerFlowState, fallback: string) =>
   row.options.find((o) => o.id === flow.pick)?.label ?? (flow.note.trim() || fallback);
@@ -173,6 +235,7 @@ function Decision({
         <div className="flex flex-col gap-2 px-3 py-3">
           <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.subject}</h2>
           <Line row={row} actions={actions} />
+          <PartialAnswer row={row} actions={actions} />
           {raw.context ? <p className="text-sm text-muted-foreground">{raw.context}</p> : null}
           <Fold title={gt`Full message from ${{ thread: row.title ?? "" }}`} text={raw.text} />
         </div>
@@ -245,7 +308,11 @@ function DecisionQuestions({
                 >
                   <span className="tabular-nums">{question.number}</span>
                   <span className="min-w-0 flex-1 truncate text-left">{question.subject}</span>
-                  {question.state === "open" ? null : (
+                  {question.partial ? (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {picked ?? gt`Partly answered`}
+                    </span>
+                  ) : question.state === "open" ? null : (
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {picked ?? (question.state === "ended" ? gt`Ended` : gt`Answered`)}
                     </span>
@@ -275,6 +342,7 @@ function Request({
   startFailure: string | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [lines, setLines] = useState(false);
   const met = row.lines.filter((l) => l.status === "met" || l.status === "waived").length;
   return (
@@ -286,6 +354,7 @@ function Request({
           onOpen={() => row.thread.threadId && actions.openThread(row.thread.threadId)}
         />
         <Age at={row.at} />
+        {row.promised ? <PromisedTag /> : null}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         {row.state === "in_progress" ? (
@@ -316,22 +385,27 @@ function Request({
               {row.lines.map((line) => (
                 <span
                   key={line.id}
-                  className={cn(
-                    "h-1.5 flex-1 rounded-full",
-                    line.status === "met" && "bg-success",
-                    line.status === "claimed" && "bg-info",
-                    line.status === "open" && "bg-border",
-                    line.status === "rejected" && "bg-destructive",
-                    line.status === "waived" && "bg-muted-foreground/40",
-                  )}
+                  className={cn("h-1.5 flex-1 rounded-full", LINE_LOOK[line.status].bar)}
                 />
               ))}
             </button>
           </Tip>
           {lines ? (
             <ul className="pt-2 text-sm">
-              {row.lines.map((line) => (
-                <li key={line.id} className="py-1">
+              {row.lines.map((line) => {
+                const { Icon, tone } = LINE_LOOK[line.status];
+                return (
+                <li key={line.id} data-agenda-line={line.status} className="flex gap-2 py-1">
+                  <Tip label={m(AGENDA_LINE_LABEL[line.status])}>
+                    <span
+                      role="img"
+                      aria-label={m(AGENDA_LINE_LABEL[line.status])}
+                      className={cn("mt-0.5 shrink-0", tone)}
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                  </Tip>
+                  <div className="min-w-0">
                   <button
                     type="button"
                     className="text-left [overflow-wrap:anywhere]"
@@ -353,8 +427,10 @@ function Request({
                       {evidence.text}
                     </button>
                   ))}
+                  </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : null}
         </div>

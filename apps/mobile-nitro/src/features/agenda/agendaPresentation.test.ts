@@ -14,6 +14,7 @@ import {
   agendaThreadStateOf,
   agendaTrackMarks,
   etaIsWarning,
+  LINE_ICON,
 } from "./agendaPresentation.ts";
 import { agendaScopeAvailability } from "./agendaScope.ts";
 
@@ -174,5 +175,12 @@ describe("thread chip", () => {
     expect(agendaThreadStateOf(shell)).toBe("idle");
     expect(agendaThreadStateOf({ ...shell, hasPendingUserInput: true })).toBe("waiting_on_you");
     expect(agendaThreadStateOf({ ...shell, latestRun: { status: "running" } })).toBe("running");
+  });
+});
+
+describe("line states", () => {
+  it("gives every line state its own icon", () => {
+    const icons = Object.values(LINE_ICON);
+    expect(new Set(icons).size).toBe(icons.length);
   });
 });

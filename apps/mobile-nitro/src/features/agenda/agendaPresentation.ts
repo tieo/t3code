@@ -1,4 +1,4 @@
-import type { AgendaItem } from "@t3tools/contracts";
+import type { AgendaItem, AgendaLineStatus } from "@t3tools/contracts";
 import type {
   AgendaBlockedOn,
   AgendaSectionV3,
@@ -37,6 +37,18 @@ export function agendaEtaDisplay(eta: EtaState | undefined): AgendaEtaDisplay {
 
 export const etaIsWarning = (display: AgendaEtaDisplay) =>
   display.kind === "late" || display.kind === "overdue";
+
+/** One icon per line state, so an unverified, failing or deferred line never reads as open or done. */
+export const LINE_ICON = {
+  open: "circle",
+  claimed: "checkmark.circle",
+  met: "checkmark.circle.fill",
+  rejected: "xmark.circle",
+  waived: "slash.circle",
+  failing: "exclamationmark.triangle",
+  unverified: "circle.dashed",
+  deferred: "calendar.badge.clock",
+} as const satisfies Record<AgendaLineStatus, string>;
 
 const BLOCKED_ICON = {
   user: "person.fill",

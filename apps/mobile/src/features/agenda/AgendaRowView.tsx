@@ -2,8 +2,8 @@ import type {
   AgendaEtaDisplay,
   AgendaBlockedTarget,
 } from "@t3tools/client-runtime/state/agenda-stage-v3";
-import type { AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
-import { useGT } from "gt-react-native";
+import { AGENDA_PROMISED_LABEL, type AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -180,6 +180,22 @@ export function EtaChip(props: {
   );
 }
 
+/** Marks a row the agent promised on its own. */
+export function PromisedTag() {
+  const colors = useZenColors();
+  const m = useMessages();
+  return (
+    <View
+      accessible
+      accessibilityLabel={m(AGENDA_PROMISED_LABEL)}
+      className="flex-row items-center gap-1"
+    >
+      <SymbolView name="hand.raised" size={13} tintColor={colors.muted} />
+      <Text style={{ color: colors.muted, fontSize: 12 }}>{m(AGENDA_PROMISED_LABEL)}</Text>
+    </View>
+  );
+}
+
 export function BlockedChip(props: {
   readonly kind: keyof typeof BLOCKED_ICON;
   readonly label: string;
@@ -258,6 +274,7 @@ export function AgendaRowView(
             ) : null}
             <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
           </View>
+          {row.promised ? <PromisedTag /> : null}
         </View>
       </Pressable>
       {row.kind === "request" ? (

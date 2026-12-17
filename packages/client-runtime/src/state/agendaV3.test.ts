@@ -470,6 +470,34 @@ describe("row views", () => {
     expect(new Set(view.questions.map((q) => q.flowKey)).size).toBe(2);
   });
 
+  it("keeps a partly answered question open and points its answer at the other thread", () => {
+    const decision = row({
+      kind: "decide",
+      origin: "promised",
+      text: "Which port?",
+      decisionQuestions: [
+        {
+          id: "q1",
+          text: "Which port?",
+          quote: quote(),
+          state: "open",
+          answer: { optionId: null, quote: quote("t-9", "m-9"), at: at(1) },
+          options: [{ id: "p80", label: "80" }],
+        },
+      ],
+    });
+    const view = list([decision]).sections[0]!.rows[0]!;
+    if (view.kind !== "decide") throw new Error("kind");
+    const [question] = view.questions;
+    expect(view.promised).toBe(true);
+    expect([question!.state, question!.partial, question!.answerable]).toEqual([
+      "open",
+      true,
+      true,
+    ]);
+    expect(question!.answer).toMatchObject({ elsewhere: true, quote: { threadId: "t-9" } });
+  });
+
   it("shows an answer with the link to the message that answers", () => {
     const answer = row({
       kind: "answer",

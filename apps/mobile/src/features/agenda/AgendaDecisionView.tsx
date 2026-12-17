@@ -15,6 +15,8 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { useAgendaAction } from "./agendaActions";
+import { useOpenAgendaThread } from "./AgendaNavigation";
+import { PromisedTag } from "./AgendaRowView";
 import { agendaKeyProps } from "./agendaKeys";
 import { agendaRetryMock, mockRetryKey } from "./agendaRequestActions";
 import { AgendaThreadChat } from "./AgendaThreadChat";
@@ -67,6 +69,9 @@ export function AgendaDecisionView(props: {
                   {question.number}
                 </Text>
                 {done ? <SymbolView name="checkmark" size={14} tintColor={colors.muted} /> : null}
+                {question.partial ? (
+                  <SymbolView name="quote.opening" size={14} tintColor={colors.muted} />
+                ) : null}
               </Pressable>
             );
           })}
@@ -80,6 +85,34 @@ export function AgendaDecisionView(props: {
         swipe={props.swipe}
       />
     </View>
+  );
+}
+
+/** What the user already said to a question that stays open; it opens that message, in its own thread. */
+function PartialAnswer(props: { readonly row: AgendaStageView }) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const openThread = useOpenAgendaThread();
+  const { row } = props;
+  const { answer } = row;
+  if (!row.partial || !answer) return null;
+  const picked = row.options.find((option) => option.id === answer.optionId)?.label ?? null;
+  const label = answer.elsewhere ? gt`Partly answered in another thread` : gt`Partly answered`;
+  const quote = answer.quote;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={quote === null}
+      className="min-h-[48px] flex-row items-center gap-2"
+      onPress={() => quote && openThread(EnvironmentId.make(row.environmentId), quote.threadId, quote.messageId)}
+    >
+      <SymbolView name="quote.opening" size={16} tintColor={colors.zen} />
+      <View className="flex-1">
+        <Text style={{ color: colors.ink, fontSize: 14 }}>{label}</Text>
+        {picked ? <Text style={{ color: colors.muted, fontSize: 13 }}>{picked}</Text> : null}
+      </View>
+    </Pressable>
   );
 }
 
@@ -159,6 +192,8 @@ function AgendaQuestionStage(props: {
           ) : null}
         </View>
         <ThreadLine {...props.thread} />
+        {row.promised ? <PromisedTag /> : null}
+        <PartialAnswer row={row} />
       </View>
     </AgendaSwipeNav>
   );

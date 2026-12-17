@@ -1,13 +1,19 @@
 import type { AgendaBlockedTarget } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import type { AgendaEtaDisplay } from "@t3tools/client-runtime/state/agenda-stage-v3";
-import type { AgendaRequestView } from "@t3tools/client-runtime/state/agenda-v3";
-import { useGT } from "gt-react-native";
+import {
+  AGENDA_LINE_LABEL,
+  AGENDA_LINE_TONE,
+  type AgendaLineTone,
+  type AgendaRequestView,
+} from "@t3tools/client-runtime/state/agenda-v3";
+import type { AgendaLineStatus } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { BlockedChip, EtaChip, StartThreadButton, ThreadChip } from "./AgendaRowView";
+import { BlockedChip, EtaChip, PromisedTag, StartThreadButton, ThreadChip } from "./AgendaRowView";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
 import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
@@ -18,7 +24,19 @@ const LINE_ICON = {
   open: "circle",
   rejected: "xmark.circle",
   waived: "slash.circle",
-} as const;
+  failing: "exclamationmark.triangle",
+  unverified: "circle.dashed",
+  deferred: "calendar.badge.clock",
+} as const satisfies Record<AgendaLineStatus, string>;
+
+const lineColor = (colors: ReturnType<typeof useZenColors>, tone: AgendaLineTone) =>
+  tone === "success"
+    ? colors.mint
+    : tone === "info"
+      ? colors.zen
+      : tone === "error"
+        ? colors.red
+        : colors.muted;
 
 /**
  * An opened request: the request in his words, the thread doing the work with its state and the
@@ -42,6 +60,7 @@ export function AgendaRequestDetail(props: {
   readonly onOpenSource: (threadId: string, messageId: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const colors = useZenColors();
   const { row } = props;
   const [open, setOpen] = useState(false);
@@ -53,6 +72,7 @@ export function AgendaRequestDetail(props: {
             {row.subject}
           </Text>
           <ThreadLine {...props.thread} />
+          {row.promised ? <PromisedTag /> : null}
           <View className="flex-row flex-wrap items-center gap-x-2">
             <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
             {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
@@ -92,13 +112,8 @@ export function AgendaRequestDetail(props: {
                 className="h-1.5 flex-1 rounded-full"
                 style={{
                   backgroundColor:
-                    line.status === "met" || line.status === "waived"
-                      ? colors.mint
-                      : line.status === "claimed"
-                        ? colors.zen
-                        : line.status === "rejected"
-                          ? colors.red
-                          : colors.line,
+                    line.status === "open" ? colors.line : lineColor(colors, AGENDA_LINE_TONE[line.status]),
+                  opacity: line.status === "unverified" ? 0.45 : 1,
                 }}
               />
             ))}
@@ -117,7 +132,8 @@ export function AgendaRequestDetail(props: {
                   <SymbolView
                     name={LINE_ICON[line.status]}
                     size={18}
-                    tintColor={line.status === "met" ? colors.mint : colors.muted}
+                    accessibilityLabel={m(AGENDA_LINE_LABEL[line.status])}
+                    tintColor={lineColor(colors, AGENDA_LINE_TONE[line.status])}
                   />
                   <Text className="flex-1" style={{ color: colors.ink }}>
                     {line.quote}
