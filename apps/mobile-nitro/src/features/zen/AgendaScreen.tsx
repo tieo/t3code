@@ -1,3 +1,5 @@
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { RuntimeRequestControls, LapsedSecretControls, Tick } from "./ZenOverviewRow.tsx";
 import type { ZenRowItem } from "@t3tools/client-runtime/state/zen-overview";
@@ -5,6 +7,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   agendaSecret,
   agendaDetail,
+  agendaBrief,
+  agendaPreview,
+  readOptionLabel,
   candidateSessions,
   suggestionFeeds,
   suggestionControls,
@@ -37,7 +42,8 @@ import {
 import { msg } from "gt-i18n";
 import { Fragment, useSyncExternalStore, useState, useRef, useEffect } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
@@ -136,8 +142,15 @@ export function AgendaScreen() {
         }}
       />
       {current && (
-        <View layout={{ paddingHorizontal: 14, paddingVertical: 1 }}>
-          <SegmentedControl height={48} options={options} selected={scope} onSelect={selectScope} />
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 1, alignItems: "flex-end" }}>
+          <View layout={{ width: "100%", maxWidth: 300 }}>
+            <SegmentedControl
+              height={48}
+              options={options}
+              selected={scope}
+              onSelect={selectScope}
+            />
+          </View>
         </View>
       )}
       <ScrollPage
@@ -152,7 +165,12 @@ export function AgendaScreen() {
               (!host || host === environmentId),
           )
           .map(({ environmentId, host }) => (
-            <Text key={environmentId} color={theme.warningForeground}>
+            <Text
+              key={environmentId}
+              color={theme.secondary}
+              fontSize={13}
+              layout={{ paddingVertical: 4 }}
+            >
               {m(msg`Unavailable: ${{ host }}`)}
             </Text>
           ))}
@@ -164,9 +182,11 @@ export function AgendaScreen() {
         {visible.slice(0, limit).map((row, index) => {
           const section = agendaSection(row),
             open = row.key === expanded;
+          const brief = agendaBrief(row);
           const detail = agendaDetail(row, now, locale),
             owner = source(row),
             original = source(row, true);
+          const secondary = agendaPreview(row, brief, detail);
           const color = [
             theme.warningForeground,
             theme.done,
@@ -227,15 +247,16 @@ export function AgendaScreen() {
                 />
                 <View layout={{ flex: 1 }}>
                   <Text
-                    fontSize={15}
+                    fontSize={open ? 18 : 15}
+                    lineHeight={open ? 24 : 20}
                     color={theme.foreground}
                     {...(open ? {} : { numberOfLines: 2 })}
                   >
-                    {row.text}
+                    {brief.heading}
                   </Text>
-                  {!open && detail.secondary && (
+                  {!open && secondary && (
                     <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
-                      {detail.secondary}
+                      {markdownLinkLabels(secondary)}
                     </Text>
                   )}
                 </View>
@@ -245,41 +266,45 @@ export function AgendaScreen() {
               </Pressable>
               {open && (
                 <View layout={{ gap: 8, paddingLeft: 28, paddingBottom: 14 }}>
-                  <Text color={color}>
-                    {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
-                    {detail.eta ?? ""}
-                  </Text>
-                  {detail.tick && <Tick tick={detail.tick} />}
-                  {link(owner)}
-                  {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
-                  {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
-                  {detail.changes.length > 0 && (
-                    <Text color={theme.foreground} fontWeight="medium">
-                      {m(msg("What changed?"))}
+                  <BriefBody key={row.key} row={row} brief={brief} visual={!!owner}>
+                    <Text color={color}>
+                      {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
+                      {detail.eta ?? ""}
                     </Text>
-                  )}
-                  {detail.changes.map((line) => (
-                    <Text key={line} color={theme.foreground}>
-                      {line}
-                    </Text>
-                  ))}
-                  {detail.original && (
-                    <>
+                    {detail.tick && <Tick tick={detail.tick} />}
+                    {link(owner)}
+
+                    {detail.context && (
+                      <Text color={theme.foreground}>{markdownLinkLabels(detail.context)}</Text>
+                    )}
+                    {detail.changes.length > 0 && (
                       <Text color={theme.foreground} fontWeight="medium">
-                        {m(msg("Original request"))}
+                        {m(msg("What changed?"))}
                       </Text>
-                      <Text color={theme.secondary}>{detail.original}</Text>
-                      {original && row.messageId && row.requestId ? (
-                        <SourceExcerpt
-                          key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                          row={row}
-                        />
-                      ) : original ? (
-                        link(null)
-                      ) : null}
-                      {original !== owner && link(original)}
-                    </>
-                  )}
+                    )}
+                    {detail.changes.map((line) => (
+                      <Text key={line} color={theme.foreground}>
+                        {line}
+                      </Text>
+                    ))}
+                    {detail.original && (
+                      <>
+                        <Text color={theme.foreground} fontWeight="medium">
+                          {m(msg("Original request"))}
+                        </Text>
+                        <Text color={theme.secondary}>{markdownLinkLabels(detail.original)}</Text>
+                        {original && row.messageId && row.requestId ? (
+                          <SourceExcerpt
+                            key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                            row={row}
+                          />
+                        ) : original ? (
+                          link(null)
+                        ) : null}
+                        {original !== owner && link(original)}
+                      </>
+                    )}
+                  </BriefBody>
                 </View>
               )}
             </View>
@@ -393,26 +418,48 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
     >
       {row.kind === "decide" && (
         <View layout={{ height: Math.min(144, 48 * (row.options?.length ?? 0)) }}>
-          <ScrollPage paddingHorizontal={0}>
-            {row.options?.map((value) => (
-              <Pressable
-                key={value}
-                style={{ opacity: locked ? 0.5 : 1 }}
-                onPress={() => pick(value)}
-                layout={{
-                  minHeight: 48,
-                  justifyContent: "center",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                {option === value && <Icon name="checkmark" size={16} color={theme.done} />}
-                <Text color={option === value ? theme.done : theme.foreground} layout={{ flex: 1 }}>
-                  {value}
-                </Text>
-              </Pressable>
-            ))}
+          <ScrollPage safeArea={false} paddingHorizontal={0}>
+            {row.options?.map((value) => {
+              const label = readOptionLabel(value);
+              const picked = value === option;
+              return (
+                <Pressable
+                  key={value}
+                  style={{ opacity: locked ? 0.5 : 1 }}
+                  onPress={() => pick(value)}
+                  layout={{
+                    minHeight: 48,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                  }}
+                >
+                  <View
+                    layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 1 }}
+                    style={{ background: theme.border }}
+                  />
+                  <Icon
+                    name={picked ? "checkmark.circle.fill" : "circle"}
+                    size={19}
+                    color={picked ? theme.done : theme.iconMuted}
+                  />
+                  <Text
+                    fontSize={16}
+                    lineHeight={21}
+                    color={picked ? theme.done : theme.foreground}
+                    layout={{ flexShrink: 1 }}
+                  >
+                    {markdownLinkLabels(label.label)}
+                  </Text>
+                  {label.recommended && (
+                    <Text color={theme.done} fontSize={12} layout={{ flexShrink: 1 }}>
+                      {m(msg("Recommended"))}
+                      {label.certainty !== null ? ` · ${label.certainty}%` : ""}
+                    </Text>
+                  )}
+                </Pressable>
+              );
+            })}
           </ScrollPage>
         </View>
       )}
@@ -422,7 +469,17 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
           {status === "unconfirmed" ? m(msg("Delivery unknown")) : m(msg("Failed"))}
         </Text>
       )}
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View
+        style={{ background: theme.card, cornerRadius: 24, borderColor: theme.border }}
+        layout={{
+          borderWidth: 1,
+          paddingLeft: 12,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          marginVertical: 6,
+        }}
+      >
         {row.url && isWebUrl(row.url) && (
           <Pressable
             layout={{ minHeight: 48, justifyContent: "center" }}
@@ -462,30 +519,94 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
             placeholder={option ? m(msg("Add a note")) : m(msg("Your own answer"))}
           />
         )}
-        {row.step !== "phone" && (
-          <Pressable
+        {row.kind === "decide" && row.step !== "phone" && !pending && !row.deliveryFailures ? (
+          <View
+            layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
             style={{ opacity: disabled ? 0.5 : 1 }}
-            onPress={() => void submit()}
-            layout={{ minHeight: 48, justifyContent: "center" }}
           >
-            <Text color={disabled ? theme.muted : theme.primary}>
-              {pending
-                ? m(msg("Sending…"))
-                : row.deliveryFailures
-                  ? m(msg("Retry"))
-                  : row.kind === "act"
-                    ? m(msg("Done"))
-                    : row.kind === "decide"
-                      ? m(msg("Send answer"))
-                      : m(msg("Mark as seen"))}
-            </Text>
-          </Pressable>
+            <View
+              layout={{ width: 34, height: 34, alignItems: "center", justifyContent: "center" }}
+              style={{ cornerRadius: 17, background: theme.primary }}
+            >
+              <Icon name="arrow.up" size={18} color={theme.primaryForeground} />
+            </View>
+            <MenuOverlay
+              items={[]}
+              onSelect={() => {}}
+              accessibilityTitle={m(msg("Send answer"))}
+              onPress={() => void submit()}
+            />
+          </View>
+        ) : (
+          row.step !== "phone" && (
+            <Pressable
+              style={{ opacity: disabled ? 0.5 : 1 }}
+              onPress={() => void submit()}
+              layout={{ minHeight: 48, justifyContent: "center" }}
+            >
+              <Text color={disabled ? theme.muted : theme.primary}>
+                {pending
+                  ? m(msg("Sending…"))
+                  : row.deliveryFailures
+                    ? m(msg("Retry"))
+                    : row.kind === "act"
+                      ? m(msg("Done"))
+                      : row.kind === "decide"
+                        ? m(msg("Send answer"))
+                        : m(msg("Mark as seen"))}
+              </Text>
+            </Pressable>
+          )
         )}
       </View>
     </View>
   );
 }
 
+function BriefBody({
+  row,
+  brief,
+  visual,
+  children,
+}: {
+  row: AgendaRow;
+  brief: ReturnType<typeof agendaBrief>;
+  visual: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const theme = useTheme(),
+    m = useMessages();
+  return (
+    <>
+      {!!brief.summary && (
+        <Text color={theme.secondary} fontSize={15} lineHeight={21}>
+          {brief.summary}
+        </Text>
+      )}
+      {brief.links.map(({ href, label }) =>
+        isWebUrl(href) ? (
+          <Pressable
+            key={href}
+            layout={{ minHeight: 48, justifyContent: "center" }}
+            onPress={() => openUrl(href)}
+          >
+            <Text color={theme.primary}>{label}</Text>
+          </Pressable>
+        ) : null,
+      )}
+      {visual && row.visuals.length > 0 && <AgendaVisual row={row} />}
+      <Pressable
+        layout={{ minHeight: 48, justifyContent: "center" }}
+        onPress={() => setOpen(!open)}
+      >
+        <Text color={theme.primary}>{m(msg("Details"))}</Text>
+      </Pressable>
+
+      {open && children}
+    </>
+  );
+}
 function AgendaVisual({ row }: { row: AgendaRow }) {
   const option = useSyncExternalStore(
     zenReading.subscribe,
@@ -503,8 +624,6 @@ function AgendaVisual({ row }: { row: AgendaRow }) {
 }
 
 export function AgendaReviewScreen() {
-  const [details, setDetails] = useState<string | null>(null);
-
   const { keys, scope, current } = useRoute().params as DetailRoutes["AgendaReview"];
   const m = useMessages(),
     theme = useTheme();
@@ -524,6 +643,7 @@ export function AgendaReviewScreen() {
     else setIndex(next);
   };
   const detail = row && agendaDetail(row, now, locale);
+  const brief = row && agendaBrief(row);
   const owner = row && source(row);
   const items = [
     ...(previous === null
@@ -545,57 +665,91 @@ export function AgendaReviewScreen() {
     },
   ];
 
+  const insets = useSafeArea("top", "left", "right");
+  const { height } = useScreenSize();
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: row?.title ?? m(msg("Unavailable")) }}
-        menu={{ title: m(msg("More")), items }}
-      />
+    <View
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+      style={{ background: theme.screen }}
+    >
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 16,
+          paddingRight: 4,
+          minHeight: 52,
+        }}
+      >
+        <View layout={{ flex: 1 }}>
+          <ScrollView
+            key={row?.key}
+            isNestedScrollingEnabled
+            layout={{ maxHeight: Math.max(72, height * 0.25) }}
+          >
+            <ScrollViewContent layout={{ paddingVertical: 8 }}>
+              <Text color={theme.foreground} fontWeight="medium" fontSize={18} lineHeight={24}>
+                {brief?.heading ?? m(msg("Unavailable"))}
+              </Text>
+            </ScrollViewContent>
+          </ScrollView>
+        </View>
+        <View layout={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
+          <Icon name="ellipsis" size={20} color={theme.foreground} />
+          <MenuOverlay
+            accessibilityTitle={m(msg("More"))}
+            items={items.map(({ id, title, icon }) => ({
+              id,
+              title,
+              systemImage: icon,
+              on: false,
+              group: "",
+              disabled: false,
+            }))}
+            onSelect={(id) => items.find((item) => item.id === id)?.onPress()}
+          />
+        </View>
+      </View>
       <Fragment key={row?.key ?? "missing"}>
-        <ScrollPage paddingHorizontal={16}>
-          {row && detail && (
+        <ScrollPage safeArea={false} paddingHorizontal={16}>
+          {row && detail && brief && (
             <View layout={{ gap: 10 }}>
-              <Text color={theme.secondary}>
-                {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
-                {detail.eta ?? ""}
-              </Text>
-              <Text color={theme.foreground} fontWeight="medium">
-                {row.text}
-              </Text>
-              {detail.tick && <Tick tick={detail.tick} />}
-              {owner && <Text color={theme.secondary}>{owner.title}</Text>}
-              {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
-              <Pressable
-                layout={{ minHeight: 48, justifyContent: "center" }}
-                onPress={() => setDetails(details === row.key ? null : row.key)}
-              >
-                <Text color={theme.primary}>{m(msg("Details"))}</Text>
-              </Pressable>
-              {details === row.key && (
-                <>
-                  {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
-                  {detail.changes.length > 0 && (
-                    <Text color={theme.secondary}>{m(msg("What changed?"))}</Text>
-                  )}
-                  {detail.changes.map((line) => (
-                    <Text key={line} color={theme.foreground}>
-                      {line}
-                    </Text>
-                  ))}
-                  {detail.original && (
-                    <>
-                      <Text color={theme.secondary}>{m(msg("Original request"))}</Text>
-                      <Text color={theme.foreground}>{detail.original}</Text>
-                    </>
-                  )}
-                  {source(row, true) && row.messageId && (
-                    <SourceExcerpt
-                      key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                      row={row}
-                    />
-                  )}
-                </>
-              )}
+              <BriefBody key={row.key} row={row} brief={brief} visual={!!owner}>
+                <Text color={theme.secondary}>
+                  {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
+                  {detail.eta ?? ""}
+                </Text>
+                {detail.tick && <Tick tick={detail.tick} />}
+                {owner && <Text color={theme.secondary}>{owner.title}</Text>}
+                {detail.context && (
+                  <Text color={theme.foreground}>{markdownLinkLabels(detail.context)}</Text>
+                )}
+                {detail.changes.length > 0 && (
+                  <Text color={theme.secondary}>{m(msg("What changed?"))}</Text>
+                )}
+                {detail.changes.map((line) => (
+                  <Text key={line} color={theme.foreground}>
+                    {line}
+                  </Text>
+                ))}
+                {detail.original && (
+                  <>
+                    <Text color={theme.secondary}>{m(msg("Original request"))}</Text>
+                    <Text color={theme.foreground}>{markdownLinkLabels(detail.original)}</Text>
+                  </>
+                )}
+                {source(row, true) && row.messageId && (
+                  <SourceExcerpt
+                    key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                    row={row}
+                  />
+                )}
+              </BriefBody>
             </View>
           )}
         </ScrollPage>

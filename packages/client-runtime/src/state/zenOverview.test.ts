@@ -19,6 +19,9 @@ import {
   createCandidateSession,
   suggestionControls,
   agendaDetail,
+  agendaBrief,
+  agendaPreview,
+  readOptionLabel,
   agendaSecret,
   agendaVisualIndex,
   agendaAnswer,
@@ -1182,6 +1185,40 @@ it("Agenda keeps an unlinked choice and filters by environment plus source, even
       "",
     ),
   ).toBeNull();
+  const brief = agendaBrief({
+    ...decision,
+    text: "Build complete. Which [view](https://example.org/a?b=c) opens first? Keep both.",
+    progress: "Deployment completed on the test host.",
+    waitingFor: null,
+  });
+  expect(brief.heading).toBe("Which view opens first?");
+  expect(brief.summary).toBe("Build complete.\nKeep both.");
+  expect(brief.links).toEqual([{ href: "https://example.org/a?b=c", label: "view" }]);
+  for (const text of [
+    "First? Second?",
+    "Build complete. Choose either session.",
+    "Use a = b ? c : d",
+  ]) {
+    expect(agendaBrief({ ...decision, text }).heading).toBe(text);
+  }
+  const isolated = {
+    ...decision,
+    text: "Which view?",
+    context: null,
+    progress: "Deployment completed",
+    waitingFor: null,
+  };
+  expect(
+    agendaPreview(isolated, agendaBrief(isolated), agendaDetail(isolated, Date.parse(NOW))),
+  ).toBeUndefined();
+  expect(agendaDetail(isolated, Date.parse(NOW)).changes).toContain("Deployment completed");
+  const offered = "Trial (Recommended, 70 %)";
+  expect(readOptionLabel(offered)).toEqual({ label: "Trial", recommended: true, certainty: 70 });
+  expect(agendaAnswer({ ...decision, options: [offered] }, offered, "note")).toEqual({
+    itemId: decision.id,
+    option: offered,
+    note: "note",
+  });
   const visual = {
     ...decision,
     visuals: ["B", "A"].map((title) => ({ title, attachmentId: title, height: 300 })),

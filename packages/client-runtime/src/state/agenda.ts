@@ -1,3 +1,4 @@
+import { extractMarkdownLinks, markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import { formatEta } from "./infoItems.ts";
 import type { AtomRegistry } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
@@ -336,6 +337,74 @@ export function agendaSecret(row: AgendaRow) {
   return row.kind === "secret" && !row.runtime && row.available
     ? { environmentId: row.environmentId, itemId: InfoItemId.make(row.id) }
     : null;
+}
+
+/**
+ * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
+ * certainty when they give one: "Wait for the reset (Recommended, 80 %)". Only that mark counts as
+ * a recommendation; an option without it is shown as offered.
+ */
+const RECOMMENDED_MARK = /\s*\((?:recommended|empfohlen)(?:\s*[,:;]\s*(\d{1,3})\s*%)?\)\s*$/i;
+
+export interface ZenOptionLabel {
+  readonly label: string;
+  readonly recommended: boolean;
+  /** Percent, or null when the agent gave no certainty. */
+  readonly certainty: number | null;
+}
+
+export function readOptionLabel(label: string): ZenOptionLabel {
+  const match = RECOMMENDED_MARK.exec(label);
+  if (match === null) return { label, recommended: false, certainty: null };
+  const percent = match[1] === undefined ? null : Number.parseInt(match[1], 10);
+  return {
+    label: label.slice(0, match.index).trimEnd() || label,
+    recommended: true,
+    certainty: percent !== null && percent >= 0 && percent <= 100 ? percent : null,
+  };
+}
+
+export function agendaPreview(
+  row: AgendaRow,
+  brief: ReturnType<typeof agendaBrief>,
+  detail: ReturnType<typeof agendaDetail>,
+) {
+  if (brief.summary) return brief.summary;
+  if (row.kind !== "decide" && row.kind !== "act") return detail.secondary;
+  // A progress note belongs to the underlying request, not necessarily this decision.
+  return [row.waitingFor, detail.context].find(
+    (line) =>
+      line?.trim() && line.trim() !== row.text.trim() && line.trim() !== detail.original?.trim(),
+  );
+}
+
+// Hermes does not always provide Intl.Segmenter. Only lift a single standalone
+// question. A declarative or ambiguous brief must stay readable in its entirety.
+export function agendaBrief(row: AgendaRow) {
+  const text = markdownLinkLabels(row.text).trim();
+  const links = row.text.includes("](")
+    ? [...new Map(extractMarkdownLinks(row.text).map((link) => [link.href, link])).values()]
+    : [];
+  const end = text.indexOf("?");
+  if (
+    row.kind !== "decide" ||
+    end < 1 ||
+    /\s/.test(text.charAt(end - 1)) ||
+    end !== text.lastIndexOf("?") ||
+    text.includes("`") ||
+    (end + 1 < text.length && !/\s/.test(text.charAt(end + 1)))
+  ) {
+    return { heading: text, summary: "", links };
+  }
+  const prefix = text.slice(0, end);
+  const start =
+    Math.max(prefix.lastIndexOf("\n"), prefix.lastIndexOf(". "), prefix.lastIndexOf("! ")) + 1;
+  const heading = text.slice(start, end + 1).trim();
+  if (heading === "?") return { heading: text, summary: "", links };
+  const summary = [text.slice(0, start).trim(), text.slice(end + 1).trim()]
+    .filter(Boolean)
+    .join("\n");
+  return { heading, summary, links };
 }
 
 export function agendaDetail(row: AgendaRow, now: number, locale?: string) {

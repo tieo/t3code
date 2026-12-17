@@ -284,7 +284,11 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen name="AgendaSuggestions" component={AgendaSuggestionsScreen} />
-      <DetailStack.Screen name="AgendaReview" component={AgendaReviewScreen} />
+      <DetailStack.Screen
+        name="AgendaReview"
+        component={AgendaReviewScreen}
+        options={{ headerShown: Platform.OS !== "android" }}
+      />
       <DetailStack.Screen
         name="ZenOverview"
         component={ZenOverviewScreen}
