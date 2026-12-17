@@ -235,7 +235,11 @@ function limitedThreadPlan(
         ),
     )?.driver;
   const group = dead === undefined ? seatGroups.get(context.failedInstanceId) : dead.group;
-  const inGroup = (instanceId: string) => seatGroups.get(instanceId) === group;
+  // A seat without a group has no other seat: the thread may only change model on it.
+  const inGroup = (instanceId: string) =>
+    group === undefined
+      ? instanceId === context.failedInstanceId
+      : seatGroups.get(instanceId) === group;
   const deadOn = (instanceId: ProviderInstanceId) =>
     dead?.instanceIds.has(instanceId) || context.deadInstances?.includes(instanceId);
   const limitedOn = (instanceId: string) =>

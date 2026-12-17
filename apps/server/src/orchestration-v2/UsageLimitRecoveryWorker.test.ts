@@ -358,6 +358,45 @@ describe("seatMoveCommands", () => {
     assert.isNotNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
   });
 
+  it("keeps a thread of a seat without a group on that seat, down the chain and when it dies", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    const chainOn = {
+      ...moveOn,
+      chain: [{ driver: source.driver, model: "claude-haiku" }],
+      tryOtherSeats: true,
+    };
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, new Map(), chainOn));
+    const failed = { ...thread, lastErrorClass: "seat_unavailable" as const };
+    assert.deepStrictEqual(
+      seatFailureCommands(failed, context(), providers, nowMs, new Map(), chainOn),
+      { type: "exhausted" },
+    );
+    // Its own other model, on its own seat, is no seat move.
+    const roomOnHaiku = context({
+      failedModel: "claude-opus",
+      limitedInstances: [
+        { instanceId: failedOn, model: "claude-opus", resetAt: thread.usageLimitResetAt! },
+      ],
+    });
+    const haikuFree = provider("claude-a", [
+      window(100, { modelIds: ["claude-opus"] }),
+      window(5, { modelIds: ["claude-haiku"] }),
+    ]);
+    assert.deepStrictEqual(
+      switchTarget(
+        seatMoveCommands(
+          thread,
+          roomOnHaiku,
+          [haikuFree, providers[1]!],
+          nowMs,
+          new Map(),
+          chainOn,
+        ),
+      ),
+      { instanceId: ProviderInstanceId.make("claude-a"), model: "claude-haiku" },
+    );
+  });
+
   it("never moves to an instance that is itself limited", () => {
     const providers = [
       source,
