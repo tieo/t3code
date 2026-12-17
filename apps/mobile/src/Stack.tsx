@@ -153,7 +153,8 @@ import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { ZenEtaHistorySheet } from "./features/zen-overview/ZenEtaHistorySheet";
-import { AgendaReviewScreen, AgendaSuggestionsScreen } from "./features/zen-overview/AgendaScreen";
+import { AgendaItemScreen } from "./features/agenda/AgendaItemScreen";
+import { AgendaSuggestionsScreen } from "./features/agenda/AgendaSuggestionsScreen";
 import { ZenOverviewRouteScreen } from "./features/zen-overview/ZenOverviewRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -836,8 +837,8 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: AgendaSuggestionsScreen,
       options: pageRoute(),
     }),
-    AgendaReview: createNativeStackScreen({
-      screen: AgendaReviewScreen,
+    AgendaItem: createNativeStackScreen({
+      screen: AgendaItemScreen,
       options: pageRoute(),
     }),
     ZenOverview: createNativeStackScreen({

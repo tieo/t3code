@@ -16,7 +16,7 @@ import {
 } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AgendaScreen } from "./AgendaScreen";
+import { AgendaScreen } from "../agenda/AgendaScreen";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
