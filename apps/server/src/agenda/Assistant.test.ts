@@ -588,10 +588,8 @@ const decision = (prompt: string) =>
 it.effect("stores the mock each option of an applied decision links, under the row's id", () =>
   Effect.gen(function* () {
     const calls: Array<Parameters<DecisionMocks.DecisionMocks["Service"]["ingest"]>[0]> = [];
-    const { layer } = yield* setup(
-      decision,
-      yield* packOn(),
-      (input) => Effect.sync(() => calls.push(input)).pipe(Effect.as({ ingested: 2 })),
+    const { layer } = yield* setup(decision, yield* packOn(), (input) =>
+      Effect.sync(() => calls.push(input)).pipe(Effect.as({ ingested: 2 })),
     );
     yield* Effect.gen(function* () {
       yield* seed;
@@ -619,13 +617,10 @@ it.effect("stores the mock each option of an applied decision links, under the r
 
 it.effect("a mock that cannot be stored is reported and does not fail the row", () =>
   Effect.gen(function* () {
-    const { layer, reports } = yield* setup(
-      decision,
-      yield* packOn(),
-      () =>
-        Effect.fail(
-          new DecisionMocks.DecisionMocksStorageError({ operation: "store", cause: "disk" }),
-        ),
+    const { layer, reports } = yield* setup(decision, yield* packOn(), () =>
+      Effect.fail(
+        new DecisionMocks.DecisionMocksStorageError({ operation: "store", cause: "disk" }),
+      ),
     );
     yield* Effect.gen(function* () {
       yield* seed;

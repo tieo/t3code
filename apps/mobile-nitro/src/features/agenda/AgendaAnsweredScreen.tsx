@@ -91,7 +91,10 @@ export function AgendaAnsweredScreen() {
                   </Text>
                 </View>
                 <Text fontSize={12} color={theme.secondary}>
-                  {formatAge(Math.max(0, Math.floor((now - Date.parse(view.answeredAt)) / 60000)), m)}
+                  {formatAge(
+                    Math.max(0, Math.floor((now - Date.parse(view.answeredAt)) / 60000)),
+                    m,
+                  )}
                 </Text>
               </View>
               {view.questions.map((question) => (
@@ -110,8 +113,7 @@ export function AgendaAnsweredScreen() {
                     </Text>
                   </View>
                   <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
-                    {question.picked ??
-                      (question.answered ? m(msg("Answered")) : m(msg("Open")))}
+                    {question.picked ?? (question.answered ? m(msg("Answered")) : m(msg("Open")))}
                   </Text>
                 </View>
               ))}

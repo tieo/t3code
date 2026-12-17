@@ -66,9 +66,7 @@ export function AgendaDecisionView(props: {
                 <Text style={{ color: selected ? colors.ink : colors.muted }}>
                   {question.number}
                 </Text>
-                {done ? (
-                  <SymbolView name="checkmark" size={14} tintColor={colors.muted} />
-                ) : null}
+                {done ? <SymbolView name="checkmark" size={14} tintColor={colors.muted} /> : null}
               </Pressable>
             );
           })}

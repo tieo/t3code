@@ -11,7 +11,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 /** Runs a scan while mounted and shows how far it is, then how it ended. */
-export function AgendaScan(props: { readonly environmentId: EnvironmentId; readonly onClose: () => void }) {
+export function AgendaScan(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onClose: () => void;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const result = useAtomValue(

@@ -460,7 +460,9 @@ describe("row views", () => {
     if (view.kind !== "decide") throw new Error("kind");
     expect(view.subject).toBe("Which host?");
     expect(view.answerable).toBe(true);
-    expect(view.questions.map((q) => [q.number, q.state, q.answerable, q.answer?.optionId ?? null])).toEqual([
+    expect(
+      view.questions.map((q) => [q.number, q.state, q.answerable, q.answer?.optionId ?? null]),
+    ).toEqual([
       [1, "answered", false, "p80"],
       [2, "open", true, null],
     ]);

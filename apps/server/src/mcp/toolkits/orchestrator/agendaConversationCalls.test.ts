@@ -176,30 +176,34 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
     }),
   );
 
-  it.effect("answers with free words and refuses an unknown option, a missing choice and a ghost", () =>
-    Effect.gen(function* () {
-      yield* decide("shadow:ab:0", "A or B?", ["A", "B"]);
-      yield* Ref.set(sent, []);
-      const wrong = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: rowOf("shadow:ab:0"), optionId: "9" }),
-      );
-      assert.strictEqual(wrong.code, "invalid_request");
-      const neither = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: rowOf("shadow:ab:0") }),
-      );
-      assert.strictEqual(neither.code, "invalid_request");
-      const ghost = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: "shadow:none:0" as never, reply: "yes" as never }),
-      );
-      assert.strictEqual(ghost.code, "invalid_request");
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
-      const free = yield* agendaConversationAnswer({
-        itemId: rowOf("shadow:ab:0"),
-        reply: "Neither, use C" as never,
-      });
-      assert.strictEqual(free.words, "Neither, use C");
-      assert.deepStrictEqual(yield* Ref.get(sent), [{ threadId: deciding, text: "Neither, use C" }]);
-    }),
+  it.effect(
+    "answers with free words and refuses an unknown option, a missing choice and a ghost",
+    () =>
+      Effect.gen(function* () {
+        yield* decide("shadow:ab:0", "A or B?", ["A", "B"]);
+        yield* Ref.set(sent, []);
+        const wrong = yield* Effect.flip(
+          agendaConversationAnswer({ itemId: rowOf("shadow:ab:0"), optionId: "9" }),
+        );
+        assert.strictEqual(wrong.code, "invalid_request");
+        const neither = yield* Effect.flip(
+          agendaConversationAnswer({ itemId: rowOf("shadow:ab:0") }),
+        );
+        assert.strictEqual(neither.code, "invalid_request");
+        const ghost = yield* Effect.flip(
+          agendaConversationAnswer({ itemId: "shadow:none:0" as never, reply: "yes" as never }),
+        );
+        assert.strictEqual(ghost.code, "invalid_request");
+        assert.deepStrictEqual(yield* Ref.get(sent), []);
+        const free = yield* agendaConversationAnswer({
+          itemId: rowOf("shadow:ab:0"),
+          reply: "Neither, use C" as never,
+        });
+        assert.strictEqual(free.words, "Neither, use C");
+        assert.deepStrictEqual(yield* Ref.get(sent), [
+          { threadId: deciding, text: "Neither, use C" },
+        ]);
+      }),
   );
 
   it.effect("echoes the item it is told to show", () =>

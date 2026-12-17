@@ -2291,10 +2291,8 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
       completeWhen: (scan) => scan.state !== "running",
     }),
-    agendaAssistantScanPermission: createCommandPermissions(
-      runtime,
-      WS_METHODS.agendaAssistantScan,
-    ).permissionAtom,
+    agendaAssistantScanPermission: createCommandPermissions(runtime, WS_METHODS.agendaAssistantScan)
+      .permissionAtom,
     agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:agenda:live",
       tag: WS_METHODS.agendaSubscribe,

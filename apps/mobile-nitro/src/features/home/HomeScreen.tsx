@@ -1856,11 +1856,7 @@ function ChatsContent() {
           ],
           onSelect: (id) => {
             if (id === "agenda") {
-              selectSplitDetail<DetailRoutes, "Agenda">(
-                stackNavigation,
-                splitRole,
-                "Agenda",
-              );
+              selectSplitDetail<DetailRoutes, "Agenda">(stackNavigation, splitRole, "Agenda");
             }
           },
         }}

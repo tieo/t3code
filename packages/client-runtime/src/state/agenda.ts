@@ -264,18 +264,20 @@ const MOCK_FRAME_HEIGHT = 600;
 export function agendaVisuals(
   item: Pick<AgendaItem, "decisionQuestions" | "decisionMocks" | "visuals">,
 ) {
-  const own = (item.decisionQuestions ?? []).flatMap((question) => question.options).flatMap((option) => {
-    const mock = agendaChoiceMock(item, option.id);
-    return mock !== undefined && "attachmentId" in mock
-      ? [
-          {
-            attachmentId: mock.attachmentId,
-            title: option.label,
-            height: mock.height ?? MOCK_FRAME_HEIGHT,
-          },
-        ]
-      : [];
-  });
+  const own = (item.decisionQuestions ?? [])
+    .flatMap((question) => question.options)
+    .flatMap((option) => {
+      const mock = agendaChoiceMock(item, option.id);
+      return mock !== undefined && "attachmentId" in mock
+        ? [
+            {
+              attachmentId: mock.attachmentId,
+              title: option.label,
+              height: mock.height ?? MOCK_FRAME_HEIGHT,
+            },
+          ]
+        : [];
+    });
   if (own.length === 0) return item.visuals;
   const named = new Set(own.map((page) => page.title));
   return [...own, ...item.visuals.filter((page) => !named.has(page.title))];

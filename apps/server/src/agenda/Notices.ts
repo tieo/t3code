@@ -105,10 +105,7 @@ export class Notices extends Context.Service<
     readonly subscribeAgenda: (
       options?: AgendaSubscribeInput,
     ) => Stream.Stream<AgendaPage, InfoItemsStorageError>;
-    readonly prune: () => Effect.Effect<
-      { readonly items: number },
-      InfoItemsStorageError
-    >;
+    readonly prune: () => Effect.Effect<{ readonly items: number }, InfoItemsStorageError>;
   }
 >()("t3/agenda/Notices") {}
 

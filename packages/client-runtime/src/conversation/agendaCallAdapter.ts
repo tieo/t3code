@@ -1,8 +1,4 @@
-import {
-  CallPortError,
-  createCallDriver,
-  type CallCapture,
-} from "./callDriver.ts";
+import { CallPortError, createCallDriver, type CallCapture } from "./callDriver.ts";
 import {
   latestFocus,
   replyOf,

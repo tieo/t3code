@@ -46,7 +46,10 @@ export function AgendaScan(props: {
       </View>
       {scan && !failedToStart ? (
         <>
-          <View className="h-1 overflow-hidden rounded-full" style={{ backgroundColor: colors.panel }}>
+          <View
+            className="h-1 overflow-hidden rounded-full"
+            style={{ backgroundColor: colors.panel }}
+          >
             <View
               className="h-1"
               style={{
@@ -58,7 +61,9 @@ export function AgendaScan(props: {
           <Text style={{ fontSize: 13, color: colors.muted }}>
             {gt`${{ read: scan.read }} of ${{ passes: scan.passes }} read, ${{ failed: scan.failed }} failed, ${{ changed: scan.changed }} changed`}
           </Text>
-          {scan.reason ? <Text style={{ fontSize: 13, color: colors.gold }}>{scan.reason}</Text> : null}
+          {scan.reason ? (
+            <Text style={{ fontSize: 13, color: colors.gold }}>{scan.reason}</Text>
+          ) : null}
         </>
       ) : null}
     </View>

@@ -16,7 +16,9 @@ export function AgendaScan({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const result = useAtomValue(serverEnvironment.agendaAssistantScanLive({ environmentId, input: {} }));
+  const result = useAtomValue(
+    serverEnvironment.agendaAssistantScanLive({ environmentId, input: {} }),
+  );
   const scan = result._tag === "Success" ? agendaScanProgress(result.value) : null;
   const failedToStart = result._tag === "Failure";
   return (
@@ -47,7 +49,9 @@ export function AgendaScan({
           <p className="text-xs text-muted-foreground tabular-nums">
             {gt`${{ read: scan.read }} of ${{ passes: scan.passes }} read, ${{ failed: scan.failed }} failed, ${{ changed: scan.changed }} changed`}
           </p>
-          {scan.reason ? <p className="text-xs text-destructive-foreground">{scan.reason}</p> : null}
+          {scan.reason ? (
+            <p className="text-xs text-destructive-foreground">{scan.reason}</p>
+          ) : null}
         </>
       ) : failedToStart ? null : (
         <progress className="h-1 w-full" aria-label={gt`Scan progress`} />

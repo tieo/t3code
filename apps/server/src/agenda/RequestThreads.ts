@@ -24,7 +24,10 @@ const quoted = (text: string) => `> ${text.replaceAll("\n", "\n> ")}`;
 
 /** Each ask as its message wrote it, oldest first; the request text where none can be read. */
 const firstMessage = (asks: ReadonlyArray<string>, fallback: string) =>
-  `Work on this request of the user, quoted as they asked it:\n\n${(asks.length > 0 ? asks : [fallback])
+  `Work on this request of the user, quoted as they asked it:\n\n${(asks.length > 0
+    ? asks
+    : [fallback]
+  )
     .map(quoted)
     .join("\n\n")}`;
 

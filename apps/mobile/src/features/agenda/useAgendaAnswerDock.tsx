@@ -79,7 +79,9 @@ export function useAgendaAnswerDock(input: {
   const editable = flow.phase === "draft" || flow.phase === "failed";
   const send = () => agendaDrafts.dispatch(row.flowKey, { type: "send", now: Date.now() });
   const attach = async () => {
-    const result = await pickComposerImages({ existingCount: agendaDrafts.files(row.flowKey).size });
+    const result = await pickComposerImages({
+      existingCount: agendaDrafts.files(row.flowKey).size,
+    });
     for (const image of result.images) agendaDrafts.attach(row.flowKey, image.id, image);
     setNotice(result.error);
   };

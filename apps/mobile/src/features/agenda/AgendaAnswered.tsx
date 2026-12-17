@@ -65,7 +65,9 @@ export function AgendaAnswered(props: {
           className="min-h-[48px] justify-center px-4"
           onPress={() => void load(list)}
         >
-          <Text style={{ color: colors.gold }}>{gt`The answered decisions could not be read. Retry`}</Text>
+          <Text
+            style={{ color: colors.gold }}
+          >{gt`The answered decisions could not be read. Retry`}</Text>
         </Pressable>
       ) : null}
       <LegendList

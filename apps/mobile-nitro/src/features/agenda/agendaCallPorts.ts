@@ -28,7 +28,10 @@ import { runSpeech } from "../../state/voice.ts";
 import { createAudioPlayer } from "../../ui/AudioPlayer.ts";
 import { buildModelOptions } from "../modelPicker/modelOptions.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
-import type { AgendaCallDeps, AgendaCallThread } from "@t3tools/client-runtime/conversation/agendaCallAdapter";
+import type {
+  AgendaCallDeps,
+  AgendaCallThread,
+} from "@t3tools/client-runtime/conversation/agendaCallAdapter";
 
 const unreachable = (message: string) => new CallPortError({ kind: "unreachable", message });
 const CALL_OWNER = "agenda-call";

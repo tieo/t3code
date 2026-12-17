@@ -91,7 +91,9 @@ const questionsOf = (item: AgendaItem) =>
           options: question.options.map((option) => ({
             id: option.id,
             label: option.label,
-            ...(option.recommended === undefined ? {} : { certainty: option.recommended.certainty }),
+            ...(option.recommended === undefined
+              ? {}
+              : { certainty: option.recommended.certainty }),
           })),
         }))
     : [

@@ -26,7 +26,10 @@ import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { readAloudController } from "../read-aloud/playback";
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { agendaFailureWords } from "./agendaServerActionsLive";
-import type { AgendaCallDeps, AgendaCallThread } from "@t3tools/client-runtime/conversation/agendaCallAdapter";
+import type {
+  AgendaCallDeps,
+  AgendaCallThread,
+} from "@t3tools/client-runtime/conversation/agendaCallAdapter";
 
 const unreachable = (message: string) => new CallPortError({ kind: "unreachable", message });
 const CALL_OWNER = "agenda-call";
