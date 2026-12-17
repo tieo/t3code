@@ -644,7 +644,6 @@
   "073385b60f0e5c2c": "Nutzungslimits sind für diesen Anbieter nicht verfügbar",
   "0739a81c1e02a6b3": "Angemeldet.",
   "073ad21690501dcf": "Aktualisiere die Desktop-App, um Snapshots zu nutzen.",
-  "07431e120b002edb": ["Zen-Übersicht öffnen: ", ["count"], " Sessions"],
   "074b2e6983bd5858": "Füge eine Pull-Request-URL ein oder gib 123 / #123 ein.",
   "074d225fd9ccdd66": "Aktuelle Version der Anwendung.",
   "074ed33cf9045725": "Android-Geräte",
@@ -2340,7 +2339,6 @@
     " und versuche es dann erneut."
   ],
   "1bbfd30a652f7e0f": "oder ohne Projekt starten",
-  "1bc21c4e81de4496": "Vorheriges Element (←)",
   "1bc708752a0c225c": "Pull-Request-Vorlagen befolgen",
   "1bcc50cc8d8214f3": "Optionale ID der ACP-Authentifizierungsmethode. Standardmäßig wird die erste vom Agenten verwaltete Methode gewählt.",
   "1bccddb2dd8150c9": [
@@ -6876,7 +6874,6 @@
   "49b406b255637447": "Vorschau nur für Dateien unter 50 MB.",
   "49be54dbb30869ff": [["hours"], " Std. ", ["seconds"], " s"],
   "49bebc42afdc9546": "Der Ordnername endet mit einem Leerzeichen oder einem anderen Leerraumzeichen. Projektpfade können diese Zeichen am Ende nicht beibehalten. Benenne den Ordner um und wähle ihn erneut aus.",
-  "49c03292943f1a4c": "Nächstes Element",
   "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
   "49c4ec00e1d9271b": "Hänge einen Pull Request über seine URL an diesen Thread an oder über seine Nummer im Repository dieses Threads.",
   "49c58ff64bf64d07": "Dieses Repository hat mehr Personen mit Zugriff, als hier aufgelistet sind. Suche, um sie zu finden.",
@@ -8510,7 +8507,6 @@
   "5ac1024352ce36a5": "Inhalt der Einstellungen",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "5acca1ba87880a88": ["Punkt ", ["index"], " von ", ["total"]],
-  "5ad17e619ed4e704": ["Zu ", ["item"], " wechseln"],
   "5ad5aa4104cfe16f": "Mehrere Umgebungen",
   "5ada4dd68270c9ff": "Hinzugefügt",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
@@ -9338,7 +9334,6 @@
   "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "64fa1bde8774e016": "Letzte Apps",
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
-  "651de4a1f6ea7060": ["seit ", ["time"]],
   "6526628c1a28d2a6": "Der Entwurf hat sich während der Vorbereitung dieser Nachricht geändert. Prüfe ihn und sende erneut.",
   "652b166e9c350086": "Genehmigung ausstehend",
   "652d49a870f94e28": ["Kontext komprimiert: ", ["before"], " → ", ["after"], " Tokens"],
@@ -19925,7 +19920,6 @@
   "d1def024f139f121": "Bereit für Review",
   "d1e2a4e443e39c86": "Wähle zuerst ein Issue aus",
   "d1e37949be64f38d": "Schließen",
-  "d1e509892f907eea": "Verbundene Computer anzeigen",
   "d1e5de2eda5d830b": "Lokales Gerät",
   "d1e6755c9ba29266": [
     "Diese Adresse gibt sich als ",
@@ -20652,7 +20646,6 @@
   "d951ede18d88ab8c": "Neu schreiben",
   "d951f80d14c53fe4": "Mikrofonton konnte nicht aufgenommen werden. Versuch es erneut.",
   "d953677bb0d9bf59": "Übergeordneten Thread in diesem Chat öffnen",
-  "d9589a26890ead2d": "Nächstes Element (→)",
   "d963b815412a7698": "Tastenkürzel kopieren",
   "d967b0104ee266d8": "Hat Konflikte",
   "d97769037cd3f5c1": "Persönlicher Skill",
@@ -21019,7 +21012,6 @@
   "dd6d9503934ab707": "Bestehendes aktualisieren",
   "dd7535564926eee7": "Installiere das Aufnahme-Hilfsprogramm, um fortzufahren",
   "dd81334a29f184d5": "Monitor für inaktiven Host",
-  "dd875531932531d4": "Zen verlassen (Esc)",
   "dd875ef79956ae6a": "Andere widerrufen",
   "dd89d1ad1667ec1e": ["Seit ", ["duration"], " verbunden"],
   "dd955cc248d3f3c2": [
@@ -23429,7 +23421,6 @@
   "f844c41fac2d339c": "Aktuell",
   "f854bef94bef8739": "fehlgeschlagen",
   "f857fb59247dda45": "Diesen Thread auf einen anderen Rechner verschieben?",
-  "f85e96ecc7665a61": "Vorheriges Element",
   "f8629709823c09c4": "Führe ihn in einem Terminal aus, wenn du bereit für das Update bist.",
   "f86dc7ceaa1160a9": "Warteschlange: Letzte eingereihte Nachricht bearbeiten",
   "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
@@ -23465,7 +23456,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Wartende Elemente",
   "f8df23da823ee450": "Der Nachweis für die Umgebungsverknüpfung konnte nicht abgerufen werden.",
   "f8dffda1d3226be0": "T3 Connect ist nicht verfügbar. Versuche es erneut.",
   "f8eb9982a2ef2897": "Eine Ansicht öffnen",

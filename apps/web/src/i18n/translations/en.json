@@ -647,7 +647,6 @@
   "073385b60f0e5c2c": "Usage limits are unavailable for this provider",
   "0739a81c1e02a6b3": "Signed in.",
   "073ad21690501dcf": "Update the desktop app to use snapshots.",
-  "07431e120b002edb": ["Open the Zen overview of ", ["count"], " sessions"],
   "074b2e6983bd5858": "Paste a pull request URL or enter 123 / #123.",
   "074d225fd9ccdd66": "Current version of the application.",
   "074ed33cf9045725": "Android Devices",
@@ -2324,7 +2323,6 @@
     ", then retry."
   ],
   "1bbfd30a652f7e0f": "or start without a project",
-  "1bc21c4e81de4496": "Previous item (←)",
   "1bc708752a0c225c": "Follow pull request templates",
   "1bcc50cc8d8214f3": "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
   "1bccddb2dd8150c9": [
@@ -6776,7 +6774,6 @@
   "49b406b255637447": "Preview limited to files under 50 MB.",
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "49bebc42afdc9546": "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
-  "49c03292943f1a4c": "Next item",
   "49c4cd88ca4d260a": "No activity in this window.",
   "49c4ec00e1d9271b": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
   "49c58ff64bf64d07": "This repository has more people with access than are listed here. Search to find them.",
@@ -8390,7 +8387,6 @@
   "5ac1024352ce36a5": "Settings content",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "5acca1ba87880a88": ["Item ", ["index"], " of ", ["total"]],
-  "5ad17e619ed4e704": ["Go to ", ["item"]],
   "5ad5aa4104cfe16f": "Multiple environments",
   "5ada4dd68270c9ff": "Added",
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
@@ -9212,7 +9208,6 @@
   "64f4418aeb64d5dc": "Add a 1Password account, then pick it as the source of a provider variable.",
   "64fa1bde8774e016": "Recents",
   "65188586054eb059": [["failed"], " of ", ["total"], " failing"],
-  "651de4a1f6ea7060": ["since ", ["time"]],
   "6526628c1a28d2a6": "Draft changed while preparing this message. Review it and send again.",
   "652b166e9c350086": "Pending Approval",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
@@ -19603,7 +19598,6 @@
   "d1def024f139f121": "Ready for review",
   "d1e2a4e443e39c86": "Select an issue first",
   "d1e37949be64f38d": "Close",
-  "d1e509892f907eea": "Show connected machines",
   "d1e5de2eda5d830b": "Local device",
   "d1e6755c9ba29266": [
     "That address claims to be ",
@@ -20325,7 +20319,6 @@
   "d951ede18d88ab8c": "Rewrite",
   "d951f80d14c53fe4": "Could not record microphone audio. Try again.",
   "d953677bb0d9bf59": "Open parent thread in this chat",
-  "d9589a26890ead2d": "Next item (→)",
   "d963b815412a7698": "Copy shortcut",
   "d967b0104ee266d8": "Has conflicts",
   "d97769037cd3f5c1": "Personal Skill",
@@ -20679,7 +20672,6 @@
   "dd6d9503934ab707": "Update existing",
   "dd7535564926eee7": "Install the capture helper to continue",
   "dd81334a29f184d5": "Idle host monitor",
-  "dd875531932531d4": "Leave Zen (Esc)",
   "dd875ef79956ae6a": "Revoke others",
   "dd89d1ad1667ec1e": ["Connected for ", ["duration"]],
   "dd955cc248d3f3c2": [
@@ -23056,7 +23048,6 @@
   "f844c41fac2d339c": "Current",
   "f854bef94bef8739": "failed",
   "f857fb59247dda45": "Move this thread to another machine?",
-  "f85e96ecc7665a61": "Previous item",
   "f8629709823c09c4": "Run it in a terminal when you are ready to update.",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
   "f86e7e678621647e": "Could not add machine",
@@ -23092,7 +23083,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Waiting items",
   "f8df23da823ee450": "Could not obtain environment link proof.",
   "f8dffda1d3226be0": "T3 Connect is unavailable. Try again.",
   "f8eb9982a2ef2897": "Open a surface",

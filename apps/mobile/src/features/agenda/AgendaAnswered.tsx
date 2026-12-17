@@ -43,6 +43,7 @@ export function AgendaAnswered(props: {
       setView(settleAgendaAnswered(list, result)),
     );
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the first page from the server for this environment; the request is the outside system
   useEffect(() => {
     let current = true;
     void read({ environmentId, input: {} }).then((result) => {

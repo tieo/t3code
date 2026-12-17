@@ -690,13 +690,13 @@ export function AgendaItemScreen() {
   };
   const rawRow = row ? raw.get(row.key) : undefined;
   // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
-  const [stepper] = useState(() => ({ current: { step } }));
+  const stepperRef = useRef({ step });
   useEffect(() => {
-    stepper.current = { step };
+    stepperRef.current = { step };
   });
   // One recognizer per view it is attached to.
-  const swipe = useMemo(() => [makeSwipe(stepper)], [stepper]);
-  const bodySwipe = useMemo(() => [makeSwipe(stepper)], [stepper]);
+  const swipe = useMemo(() => [makeSwipe(stepperRef)], []);
+  const bodySwipe = useMemo(() => [makeSwipe(stepperRef)], []);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

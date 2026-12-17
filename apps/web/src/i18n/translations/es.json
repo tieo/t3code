@@ -641,7 +641,6 @@
   "073385b60f0e5c2c": "Los límites de uso no están disponibles para este proveedor",
   "0739a81c1e02a6b3": "Sesión iniciada.",
   "073ad21690501dcf": "Actualiza la app de escritorio para usar las capturas.",
-  "07431e120b002edb": ["Abrir el resumen de Zen de ", ["count"], " sesiones"],
   "074b2e6983bd5858": "Pega la URL de una pull request o introduce 123 / #123.",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
   "074ed33cf9045725": "Dispositivos Android",
@@ -2344,7 +2343,6 @@
     ", y vuelve a intentarlo."
   ],
   "1bbfd30a652f7e0f": "o empieza sin proyecto",
-  "1bc21c4e81de4496": "Elemento anterior (←)",
   "1bc708752a0c225c": "Seguir las plantillas de pull request",
   "1bcc50cc8d8214f3": "ID opcional del método de autenticación ACP. De forma predeterminada se selecciona el primer método gestionado por el agente.",
   "1bccddb2dd8150c9": [
@@ -6854,7 +6852,6 @@
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
-  "49c03292943f1a4c": "Elemento siguiente",
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "49c4ec00e1d9271b": "Adjunta una pull request a este hilo por su URL, o por su número para el repositorio de este hilo.",
   "49c58ff64bf64d07": "Este repositorio tiene más personas con acceso de las que aparecen aquí. Busca para encontrarlas.",
@@ -8496,7 +8493,6 @@
   "5ac1024352ce36a5": "Contenido de los ajustes",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "5acca1ba87880a88": ["Elemento ", ["index"], " de ", ["total"]],
-  "5ad17e619ed4e704": ["Ir a ", ["item"]],
   "5ad5aa4104cfe16f": "Varios entornos",
   "5ada4dd68270c9ff": "Añadido",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
@@ -9328,7 +9324,6 @@
   "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
   "64fa1bde8774e016": "Recientes",
   "65188586054eb059": [["failed"], " de ", ["total"], " fallando"],
-  "651de4a1f6ea7060": ["desde las ", ["time"]],
   "6526628c1a28d2a6": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a enviarlo.",
   "652b166e9c350086": "Aprobación pendiente",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
@@ -19869,7 +19864,6 @@
   "d1def024f139f121": "Lista para revisión",
   "d1e2a4e443e39c86": "Selecciona primero una issue",
   "d1e37949be64f38d": "Cerrar",
-  "d1e509892f907eea": "Mostrar los equipos conectados",
   "d1e5de2eda5d830b": "Dispositivo local",
   "d1e6755c9ba29266": [
     "Esa dirección dice ser ",
@@ -20586,7 +20580,6 @@
   "d951ede18d88ab8c": "Reescribir",
   "d951f80d14c53fe4": "No se pudo grabar el audio del micrófono. Inténtalo de nuevo.",
   "d953677bb0d9bf59": "Abrir el hilo principal en este chat",
-  "d9589a26890ead2d": "Elemento siguiente (→)",
   "d963b815412a7698": "Copiar atajo",
   "d967b0104ee266d8": "Tiene conflictos",
   "d97769037cd3f5c1": "Skill personal",
@@ -20946,7 +20939,6 @@
   "dd6d9503934ab707": "Actualizar el existente",
   "dd7535564926eee7": "Instala el asistente de captura para continuar",
   "dd81334a29f184d5": "Monitor del host inactivo",
-  "dd875531932531d4": "Salir de Zen (Esc)",
   "dd875ef79956ae6a": "Revocar los demás",
   "dd89d1ad1667ec1e": ["Conectado durante ", ["duration"]],
   "dd955cc248d3f3c2": [
@@ -23357,7 +23349,6 @@
   "f844c41fac2d339c": "Actual",
   "f854bef94bef8739": "fallida",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
-  "f85e96ecc7665a61": "Elemento anterior",
   "f8629709823c09c4": "Ejecútalo en una terminal cuando quieras actualizar.",
   "f86dc7ceaa1160a9": "Cola: editar el último mensaje en cola",
   "f86e7e678621647e": "No se pudo añadir el equipo",
@@ -23393,7 +23384,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Elementos en espera",
   "f8df23da823ee450": "No se pudo obtener la prueba de vinculación del entorno.",
   "f8dffda1d3226be0": "T3 Connect no está disponible. Vuelve a intentarlo.",
   "f8eb9982a2ef2897": "Abrir una vista",

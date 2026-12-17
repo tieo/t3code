@@ -11,11 +11,6 @@ import type { createServerEnvironmentAtoms } from "./server.ts";
 export type NamedAgendaProject = Pick<EnvironmentThreadShell, "environmentId" | "projectId">;
 export type AgendaScope = "all" | "project" | "thread";
 type Host = Pick<EnvironmentConnectionSummary, "environmentId" | "environmentLabel" | "isEnabled">;
-type Project = {
-  readonly id: NamedAgendaProject["projectId"];
-  readonly environmentId: EnvironmentId;
-  readonly title: string;
-};
 
 function distinguish<T extends { title: string }>(items: readonly T[]) {
   const count = new Map<string, number>();
@@ -54,39 +49,6 @@ export function agendaCandidateScopes(
         threadId: scope === "thread" ? active!.id : null,
       },
     }));
-}
-export function agendaProjectOptions(projects: readonly Project[], environments: readonly Host[]) {
-  const labels = new Map(agendaHosts(environments).map((h) => [h.id, h.title]));
-  const names = new Set<string>(),
-    repeated = new Set<string>();
-  for (const p of projects) {
-    if (names.has(p.title)) repeated.add(p.title);
-    names.add(p.title);
-  }
-  return distinguish(
-    projects
-      .filter((p) => labels.has(p.environmentId))
-      .map(({ environmentId, id: projectId, title }) => ({
-        scope: { environmentId, projectId },
-        id: JSON.stringify([environmentId, projectId]),
-        title: repeated.has(title) ? title + " · " + labels.get(environmentId) : title,
-      })),
-  );
-}
-export function filterAgenda(
-  rows: readonly AgendaRow[],
-  host: string | null,
-  query: string | null,
-) {
-  const needle = query?.trim().toLocaleLowerCase();
-  return rows.filter(
-    (row) =>
-      (!host || row.environmentId === host) &&
-      (!needle ||
-        [row.text, row.title, row.context, row.original, row.waitingFor, row.progress].some(
-          (value) => value?.toLocaleLowerCase().includes(needle),
-        )),
-  );
 }
 
 export type AgendaReviewParams = {
@@ -251,7 +213,7 @@ function agendaSection(row: AgendaRow) {
 }
 
 /** The stored mock of one option of a decide entry, found by the option's id. */
-export function agendaChoiceMock(row: Pick<AgendaItem, "decisionMocks">, optionId: string) {
+function agendaChoiceMock(row: Pick<AgendaItem, "decisionMocks">, optionId: string) {
   return row.decisionMocks?.[optionId];
 }
 
@@ -261,9 +223,7 @@ const MOCK_FRAME_HEIGHT = 600;
  * A decide entry's pages: each option's own stored mock first, named by the option; the pages
  * bound by run order stay for options without one.
  */
-export function agendaVisuals(
-  item: Pick<AgendaItem, "decisionQuestions" | "decisionMocks" | "visuals">,
-) {
+function agendaVisuals(item: Pick<AgendaItem, "decisionQuestions" | "decisionMocks" | "visuals">) {
   const own = (item.decisionQuestions ?? [])
     .flatMap((question) => question.options)
     .flatMap((option) => {

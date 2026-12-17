@@ -684,7 +684,6 @@
   "073385b60f0e5c2c": "Limity użycia są niedostępne dla tego dostawcy",
   "0739a81c1e02a6b3": "Zalogowano.",
   "073ad21690501dcf": "Zaktualizuj aplikację na pulpit, aby używać snapshotów.",
-  "07431e120b002edb": ["Otwórz przegląd Zen. Sesje: ", ["count"]],
   "074b2e6983bd5858": "Wklej adres URL pull requesta lub wpisz 123 / #123.",
   "074d225fd9ccdd66": "Bieżąca wersja aplikacji.",
   "074ed33cf9045725": "Urządzenia Android",
@@ -2451,7 +2450,6 @@
     ", a następnie spróbuj ponownie."
   ],
   "1bbfd30a652f7e0f": "albo zacznij bez projektu",
-  "1bc21c4e81de4496": "Poprzedni element (←)",
   "1bc708752a0c225c": "Zastosuj się do szablonów pull requestów",
   "1bcc50cc8d8214f3": "Opcjonalny identyfikator metody uwierzytelniania ACP. Domyślnie wybierana jest pierwsza metoda zarządzana przez agenta.",
   "1bccddb2dd8150c9": [
@@ -7248,7 +7246,6 @@
   "49b406b255637447": "Podgląd ograniczony do plików poniżej 50 MB.",
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
   "49bebc42afdc9546": "Nazwa tego folderu kończy się białym znakiem, którego nie można zachować w ścieżce projektu. Zmień nazwę folderu i wybierz go ponownie.",
-  "49c03292943f1a4c": "Następny element",
   "49c4cd88ca4d260a": "Brak aktywności w tym oknie.",
   "49c4ec00e1d9271b": "Dołącz pull request do tego wątku przez jego adres URL lub numer w repozytorium tego wątku.",
   "49c58ff64bf64d07": "To repozytorium ma więcej osób z dostępem niż wymieniono tutaj. Wyszukaj, aby je znaleźć.",
@@ -8991,7 +8988,6 @@
   "5ac1024352ce36a5": "Treść ustawień",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "5acca1ba87880a88": ["Pozycja ", ["index"], " z ", ["total"]],
-  "5ad17e619ed4e704": ["Przejdź do: ", ["item"]],
   "5ad5aa4104cfe16f": "Wiele środowisk",
   "5ada4dd68270c9ff": "Dodano",
   "5adabd515ad931c3": "użycie źródła CLIProxyAPI CLI proxy hub limit subskrypcja limity zarządzanie klucz dodaj usuń",
@@ -9894,7 +9890,6 @@
   "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "64fa1bde8774e016": "Ostatnie",
   "65188586054eb059": [["failed"], " z ", ["total"], " nieudanych"],
-  "651de4a1f6ea7060": ["od ", ["time"]],
   "6526628c1a28d2a6": "Wersja robocza zmieniła się podczas przygotowywania tej wiadomości. Przejrzyj ją i wyślij ponownie.",
   "652b166e9c350086": "Oczekuje na zatwierdzenie",
   "652d49a870f94e28": ["Kompaktowanie kontekstu: ", ["before"], " → ", ["after"], " tokenów"],
@@ -21266,7 +21261,6 @@
   "d1def024f139f121": "Gotowy do przeglądu",
   "d1e2a4e443e39c86": "Najpierw wybierz zgłoszenie",
   "d1e37949be64f38d": "Zamknij",
-  "d1e509892f907eea": "Pokaż połączone komputery",
   "d1e5de2eda5d830b": "Urządzenie lokalne",
   "d1e6755c9ba29266": [
     "Ten adres podaje się za ",
@@ -22014,7 +22008,6 @@
   "d951ede18d88ab8c": "Przepisz",
   "d951f80d14c53fe4": "Nie udało się nagrać dźwięku z mikrofonu. Spróbuj ponownie.",
   "d953677bb0d9bf59": "Otwórz wątek nadrzędny w tym czacie",
-  "d9589a26890ead2d": "Następny element (→)",
   "d963b815412a7698": "Kopiuj skrót",
   "d967b0104ee266d8": "Z konfliktami",
   "d97769037cd3f5c1": "Umiejętność osobista",
@@ -22426,7 +22419,6 @@
   "dd6d9503934ab707": "Zaktualizuj istniejący",
   "dd7535564926eee7": "Zainstaluj pomocnika przechwytywania, aby kontynuować",
   "dd81334a29f184d5": "Monitor bezczynnego hosta",
-  "dd875531932531d4": "Opuść Zen (Esc)",
   "dd875ef79956ae6a": "Unieważnij pozostałe",
   "dd89d1ad1667ec1e": ["Połączono od ", ["duration"]],
   "dd955cc248d3f3c2": [
@@ -24942,7 +24934,6 @@
   "f844c41fac2d339c": "Bieżący",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "f857fb59247dda45": "Przenieść ten wątek na inny komputer?",
-  "f85e96ecc7665a61": "Poprzedni element",
   "f8629709823c09c4": "Uruchom je w terminalu, gdy będziesz gotowy do aktualizacji.",
   "f86dc7ceaa1160a9": "Kolejka: Edytuj ostatnią wiadomość w kolejce",
   "f86e7e678621647e": "Nie udało się dodać komputera",
@@ -24978,7 +24969,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Oczekujące elementy",
   "f8df23da823ee450": "Nie udało się uzyskać dowodu linku środowiska.",
   "f8dffda1d3226be0": "T3 Connect jest niedostępne. Spróbuj ponownie.",
   "f8eb9982a2ef2897": "Otwórz powierzchnię",

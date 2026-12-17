@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/agenda-v3";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { GestureRecognizerState, PanGestureRecognizer, Text, View } from "nitro-ui-renderer";
 
@@ -241,18 +241,23 @@ export function AgendaScreen() {
   const marks = agendaTrackMarks(list.track, scrubbed ?? firstVisibleKey(flat, offset));
   const pitch = trackPitch(ticks.length, height - 260);
   // The finger rests on a tick first; the drag then moves from that tick.
-  const [anchor] = useState(() => ({ current: 0 }));
-  const [latest] = useState(() => ({ current: { ticks, pitch, open } }));
+  const anchorRef = useRef(0);
+  const latestRef = useRef({ ticks, pitch, open });
   useEffect(() => {
-    latest.current = { ticks, pitch, open };
+    latestRef.current = { ticks, pitch, open };
   });
   const scrub = useMemo(() => {
     const pan = new PanGestureRecognizer();
     pan.minimumNumberOfTouches = 1;
     pan.maximumNumberOfTouches = 1;
     pan.onPan = (recognizer, view) => {
-      const { ticks: keys, pitch: step, open: openItem } = latest.current;
-      const index = scrubIndex(anchor.current, recognizer.translation(view).y, step, keys.length);
+      const { ticks: keys, pitch: step, open: openItem } = latestRef.current;
+      const index = scrubIndex(
+        anchorRef.current,
+        recognizer.translation(view).y,
+        step,
+        keys.length,
+      );
       const key = index === null ? null : (keys[index] ?? null);
       switch (recognizer.state) {
         case GestureRecognizerState.Changed:
@@ -269,7 +274,7 @@ export function AgendaScreen() {
       }
     };
     return [pan];
-  }, [anchor, latest]);
+  }, []);
   const empty = order.length === 0;
 
   return (
@@ -347,7 +352,7 @@ export function AgendaScreen() {
                   key={mark.key}
                   onPress={() => open(mark.key)}
                   onPressStart={() => {
-                    anchor.current = Math.max(0, ticks.indexOf(mark.key));
+                    anchorRef.current = Math.max(0, ticks.indexOf(mark.key));
                   }}
                   layout={{ height: pitch, justifyContent: "center" }}
                 >

@@ -638,7 +638,6 @@
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
   "0739a81c1e02a6b3": "Inloggad.",
   "073ad21690501dcf": "Uppdatera skrivbordsappen för att använda ögonblicksbilder.",
-  "07431e120b002edb": ["Öppna Zen-översikten. Sessioner: ", ["count"]],
   "074b2e6983bd5858": "Klistra in en pull request-URL eller ange 123 / #123.",
   "074d225fd9ccdd66": "Programmets aktuella version.",
   "074ed33cf9045725": "Android-enheter",
@@ -2331,7 +2330,6 @@
     " och försök sedan igen."
   ],
   "1bbfd30a652f7e0f": "eller starta utan projekt",
-  "1bc21c4e81de4496": "Föregående objekt (←)",
   "1bc708752a0c225c": "Följ mallar för pull requests",
   "1bcc50cc8d8214f3": "Valfritt ID för ACP-autentiseringsmetod. Som standard väljs den första metoden som agenten hanterar.",
   "1bccddb2dd8150c9": [
@@ -6802,7 +6800,6 @@
   "49b406b255637447": "Förhandsvisning är begränsad till filer under 50 MB.",
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "49bebc42afdc9546": "Mappnamnet slutar med ett blanktecken som inte kan bevaras i en projektsökväg. Byt namn på mappen och välj den igen.",
-  "49c03292943f1a4c": "Nästa objekt",
   "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
   "49c4ec00e1d9271b": "Koppla en pull request till den här tråden med dess URL, eller med dess nummer för trådens repo.",
   "49c58ff64bf64d07": "Fler personer har åtkomst till det här repot än som listas här. Sök för att hitta dem.",
@@ -8430,7 +8427,6 @@
   "5ac1024352ce36a5": "Inställningsinnehåll",
   "5ac8ffe5a0115823": "språk lokal översättning svenska swedish english engelska deutsch tyska español spanska français franska português portugisiska brasil brasiliansk kinesiska 中文 japanska 日本語 koreanska 한국어 ryska русский sprache idioma langue 语言 言語 언어 язык",
   "5acca1ba87880a88": ["Punkt ", ["index"], " av ", ["total"]],
-  "5ad17e619ed4e704": ["Gå till ", ["item"]],
   "5ad5aa4104cfe16f": "Flera miljöer",
   "5ada4dd68270c9ff": "Tillagd",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
@@ -9259,7 +9255,6 @@
   "64f4418aeb64d5dc": "Lägg till ett 1Password-konto och välj det sedan som källa för en leverantörsvariabel.",
   "64fa1bde8774e016": "Senaste",
   "65188586054eb059": [["failed"], " av ", ["total"], " misslyckas"],
-  "651de4a1f6ea7060": ["sedan ", ["time"]],
   "6526628c1a28d2a6": "Utkastet ändrades medan meddelandet förbereddes. Granska det och skicka igen.",
   "652b166e9c350086": "Väntar på godkännande",
   "652d49a870f94e28": ["Kontexten komprimerades ", ["before"], " → ", ["after"], " token"],
@@ -19721,7 +19716,6 @@
   "d1def024f139f121": "Redo för granskning",
   "d1e2a4e443e39c86": "Välj ett ärende först",
   "d1e37949be64f38d": "Stäng",
-  "d1e509892f907eea": "Visa anslutna datorer",
   "d1e5de2eda5d830b": "Lokal enhet",
   "d1e6755c9ba29266": [
     "Den adressen påstår sig vara ",
@@ -20444,7 +20438,6 @@
   "d951ede18d88ab8c": "Skriv om",
   "d951f80d14c53fe4": "Kunde inte spela in ljud från mikrofonen. Försök igen.",
   "d953677bb0d9bf59": "Öppna den överordnade tråden i den här chatten",
-  "d9589a26890ead2d": "Nästa objekt (→)",
   "d963b815412a7698": "Kopiera kortkommando",
   "d967b0104ee266d8": "Har konflikter",
   "d97769037cd3f5c1": "Personlig färdighet",
@@ -20808,7 +20801,6 @@
   "dd6d9503934ab707": "Uppdatera befintligt",
   "dd7535564926eee7": "Installera fångsthjälpen för att fortsätta",
   "dd81334a29f184d5": "Övervakning av inaktiv värd",
-  "dd875531932531d4": "Lämna Zen (Esc)",
   "dd875ef79956ae6a": "Återkalla andra",
   "dd89d1ad1667ec1e": ["Ansluten i ", ["duration"]],
   "dd955cc248d3f3c2": [
@@ -23196,7 +23188,6 @@
   "f844c41fac2d339c": "Aktuellt",
   "f854bef94bef8739": "misslyckad",
   "f857fb59247dda45": "Flytta den här tråden till en annan maskin?",
-  "f85e96ecc7665a61": "Föregående objekt",
   "f8629709823c09c4": "Kör det i en terminal när du är redo att uppdatera.",
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
   "f86e7e678621647e": "Det gick inte att lägga till datorn",
@@ -23232,7 +23223,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Väntande objekt",
   "f8df23da823ee450": "Kunde inte hämta bevis för miljölänken.",
   "f8dffda1d3226be0": "T3 Connect är inte tillgängligt. Försök igen.",
   "f8eb9982a2ef2897": "Öppna en yta",

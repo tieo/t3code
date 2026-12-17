@@ -514,7 +514,6 @@ function AnswerPanel({
   actions: ItemActions;
 }) {
   const gt = useGT();
-  const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<
     { phase: "loading" } | { phase: "error" } | { phase: "ready"; text: string; truncated: boolean }
   >({ phase: "loading" });
@@ -530,7 +529,7 @@ function AnswerPanel({
     return () => {
       current = false;
     };
-  }, [message, attempt, loadAnswer]);
+  }, [message, loadAnswer]);
   const text = loaded.phase === "ready" ? loaded.text : null;
   return (
     <>
@@ -554,7 +553,9 @@ function AnswerPanel({
                 variant="outline"
                 onClick={() => {
                   setLoaded({ phase: "loading" });
-                  setAttempt(attempt + 1);
+                  void loadAnswer(message).then((result) => {
+                    setLoaded(result ? { phase: "ready", ...result } : { phase: "error" });
+                  });
                 }}
               >
                 {gt`Retry`}
