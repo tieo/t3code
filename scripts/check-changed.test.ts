@@ -321,6 +321,17 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(result.stdout).toContain("fixture stderr: exec");
 });
 
+it("refuses a Node major other than the one package.json engines names", () => {
+  using project = launcherFixture({
+    "package.json": JSON.stringify({ type: "module", engines: { node: "1.0.0" } }),
+  });
+  project.write(project.source, "export const value = 2;\n");
+  const result = project.run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("package.json engines asks for 1.0.0. Run it with Node 1.");
+  expect(project.calls()).toEqual([]);
+});
+
 it("runs the whole suite a changed setup file reaches, and every suite for the root config's", () => {
   using project = launcherFixture({
     "vite.config.ts": `export default { test: { setupFiles: [new URL("./packages/example/rootEnv.ts", import.meta.url).pathname] } };\n`,

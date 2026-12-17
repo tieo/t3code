@@ -493,6 +493,14 @@ const decodeManifest = Schema.decodeEffect(
   ),
 );
 
+const decodeEngines = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      engines: Schema.optional(Schema.Struct({ node: Schema.optional(Schema.String) })),
+    }),
+  ),
+);
+
 // Import specifiers other packages use for a changed file under packages/: the
 // subpath exports that resolve to it. The bare "." barrel is skipped, since
 // everything imports it.
@@ -652,6 +660,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
   const inRoot = (file: string) => path.join(root, file);
+
+  // Another Node major fails in ways that read as code defects: Node 22 does not list
+  // node:sea as a built-in, so Vite tries to bundle it for jsdom suites.
+  const wantNode = (yield* decodeEngines(yield* fs.readFileString(inRoot("package.json")))).engines
+    ?.node;
+  const wantMajor = wantNode?.split(".")[0];
+  if (wantNode !== undefined && process.versions.node.split(".")[0] !== wantMajor) {
+    return yield* Effect.fail(
+      `check:changed: runs on Node ${process.versions.node}, but package.json engines asks for ${wantNode}. Run it with Node ${wantMajor}.`,
+    );
+  }
 
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
