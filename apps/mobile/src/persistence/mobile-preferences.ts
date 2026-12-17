@@ -71,8 +71,10 @@ const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const ThreadListFilters = Schema.Struct({
   /** One host to show, saved before the filter kept hidden hosts; migrated once hosts load. */
   environmentId: Schema.NullOr(EnvironmentId),
+  /** One project to show, saved before the filter kept hidden projects; migrated once projects load. */
   projectKey: Schema.NullOr(Schema.String),
   hiddenEnvironmentIds: Schema.optional(Schema.Array(Schema.String)),
+  hiddenProjectKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 

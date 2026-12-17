@@ -184,7 +184,7 @@ const zenOverviewAtom = Atom.family((key: string) => {
       turnEnds: data.turnEnds,
       now: new Date(get(zenNowAtom)).toISOString(),
       // The key already names only the shown hosts.
-      shown: NO_ENVIRONMENTS,
+      shown: null,
     });
   });
 });
@@ -196,12 +196,17 @@ const zenOverviewAtom = Atom.family((key: string) => {
 function useZenMachines() {
   const workspaceEnvironments = useWorkspaceEnvironments();
   const options = useMemo(() => hostFilterOptions(workspaceEnvironments), [workspaceEnvironments]);
-  const { options: listOptions, setSelectedEnvironmentId } = useHomeListOptions(options);
+  const { options: listOptions, setHiddenEnvironmentIds } = useHomeListOptions(options);
   const shownIds = listOptions.shownEnvironmentIds;
   return {
     environments: options.filter((option) => hostFilterAdmits(shownIds, option.environmentId)),
     all: options,
-    hosts: { options, shown: shownIds, show: setSelectedEnvironmentId },
+    hosts: {
+      options,
+      shown: shownIds,
+      hidden: listOptions.hiddenEnvironmentIds,
+      setHidden: setHiddenEnvironmentIds,
+    },
   };
 }
 

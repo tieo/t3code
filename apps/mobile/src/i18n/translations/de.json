@@ -14584,5 +14584,21 @@
     " verschwindet"
   ],
   "9846c0b342a3fd6c": ["Das Zurücksetzen auf ", ["time"], " wird rückgängig gemacht"],
-  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"]
+  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"],
+  "bedc05316a5e37f5": "Nur anzeigen",
+  "688241b862164b77": "Keine Threads passen zum Filter",
+  "5f7479e5a23929cc": "Ändere den Filter, um mehr Threads zu sehen.",
+  "6cecf6b05caea42f": "Keine Umgebungen",
+  "be186309bc160b94": "Keine Projekte",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Projekt"],
+        "other": [["count"], " Projekte"]
+      }
+    ]
+  ],
+  "1357d9bace803677": "Keine Hosts angezeigt. Zeigt jeden Host"
 }

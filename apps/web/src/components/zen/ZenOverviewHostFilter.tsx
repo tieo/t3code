@@ -1,5 +1,8 @@
-import { isHostReachable, toggleHostFilter } from "@t3tools/client-runtime/state/host-filter";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  hostFilterAdmits,
+  isHostReachable,
+  toggleHiddenValue,
+} from "@t3tools/client-runtime/state/host-filter";
 import { useGT } from "gt-react";
 import { CloudOffIcon, LayersIcon, ServerIcon, XIcon } from "lucide-react";
 
@@ -16,22 +19,13 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  */
 export function ZenOverviewHostFilter(props: { readonly hosts: ReturnType<typeof useHostScope> }) {
   const gt = useGT();
-  const { options, chosen, setChosen } = props.hosts;
-  if (options.length < 2 && chosen.length === 0) return null;
-  const shown = options.filter((option) => chosen.includes(option.environmentId));
-  const active = shown.length > 0;
-  const anyUnreachable = shown.some((option) => !isHostReachable(option.connectionState));
-  const names = shown.map((option) => option.label).join(", ");
-  const toggle = (environmentId: EnvironmentId) => {
-    const next =
-      chosen.length === 0
-        ? options
-            .map((option) => option.environmentId)
-            .filter((candidate) => candidate !== environmentId)
-        : toggleHostFilter(chosen, environmentId);
-    setChosen(next.length === options.length ? [] : next);
-  };
-  const facet = shown.length === 1 ? gt`Host` : gt`Hosts`;
+  const { options, shown, hidden, setHidden } = props.hosts;
+  if (options.length < 2 && shown === null) return null;
+  const shownOptions = options.filter((option) => hostFilterAdmits(shown, option.environmentId));
+  const active = shown !== null;
+  const anyUnreachable = shownOptions.some((option) => !isHostReachable(option.connectionState));
+  const names = shownOptions.map((option) => option.label).join(", ");
+  const facet = shownOptions.length === 1 ? gt`Host` : gt`Hosts`;
   const triggerLabel = active
     ? gt`Change filter: ${{ facet }} ${{ values: names }}`
     : gt`Filter hosts`;
@@ -58,7 +52,7 @@ export function ZenOverviewHostFilter(props: { readonly hosts: ReturnType<typeof
           {active ? <span className="min-w-0 truncate">{names}</span> : null}
         </SharedTooltipTrigger>
         <MenuPopup align="end" side="bottom">
-          <MenuCheckboxItem checked={!active} onCheckedChange={() => setChosen([])}>
+          <MenuCheckboxItem checked={!active} onCheckedChange={() => setHidden([])}>
             <span className="flex min-w-0 items-center gap-2">
               <LayersIcon aria-hidden className="size-3.5" />
               <span className="min-w-0 flex-1 truncate">{gt`All hosts`}</span>
@@ -68,8 +62,8 @@ export function ZenOverviewHostFilter(props: { readonly hosts: ReturnType<typeof
           {options.map((option) => (
             <MenuCheckboxItem
               key={option.environmentId}
-              checked={!active || chosen.includes(option.environmentId)}
-              onCheckedChange={() => toggle(option.environmentId)}
+              checked={hostFilterAdmits(shown, option.environmentId)}
+              onCheckedChange={() => setHidden(toggleHiddenValue(hidden, option.environmentId))}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <HostConnectionIcon host={option} className="size-3.5 shrink-0" />
@@ -87,7 +81,7 @@ export function ZenOverviewHostFilter(props: { readonly hosts: ReturnType<typeof
               size="icon-sm"
               variant="ghost-muted"
               aria-label={gt`Show all hosts`}
-              onClick={() => setChosen([])}
+              onClick={() => setHidden([])}
             />
           }
         >

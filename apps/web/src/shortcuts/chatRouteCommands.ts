@@ -22,15 +22,12 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import {
-  pickableProjectGroups,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   buildSidebarProjectSnapshots,
-  resolveSidebarProjectScopeKeys,
+  resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
@@ -154,18 +151,18 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "chat.new": (event) => {
         const groups = readProjectGroups();
         const settings = getClientSettings();
-        const scopeKeys = resolveSidebarProjectScopeKeys({
+        const uiState = useUiStateStore.getState();
+        const { shownProjectGroups } = resolveSidebarProjectScope({
           groups,
-          keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+          hidden: uiState.sidebarHiddenProjectKeys,
+          toMigrate: uiState.sidebarProjectScopeKeysToMigrate,
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           // The folder sidebar's header button always opens the picker.
-          scopedProjectGroups: settings.boringSidebarEnabled
-            ? []
-            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          scopedProjectGroups: settings.boringSidebarEnabled ? [] : (shownProjectGroups ?? []),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {

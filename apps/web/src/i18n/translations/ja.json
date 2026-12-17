@@ -7558,9 +7558,7 @@
   "783b07af89f80cc1": "スレッドが見つかりません",
   "d2cf12aeca5d43e8": [["hosts"], " にアクティブなスレッドはありません"],
   "ddb475cc14343367": [["hosts"], " にはまだスレッドがありません"],
-  "ca631f58b4dc43da": "これらのプロジェクトにアクティブなスレッドはありません",
   "90ed733a01d81862": [["project"], " にアクティブなスレッドはありません"],
-  "88ebc386a522f422": "これらのプロジェクトにはまだスレッドがありません",
   "cbe7b2d6bc34a814": [["project"], " にはまだスレッドがありません"],
   "9d9449dceadb1b2c": [
     [
@@ -20599,11 +20597,9 @@
   "90a349d827d1dcf5": "下書きを破棄",
   "8d4d8703385830cb": "ホスト",
   "f90f0350d232b28f": "スレッドを絞り込む",
-  "8f773b67e4b0b24e": [["values"], " で絞り込み中"],
   "35de6c93d32746da": "ホストとプロジェクトを絞り込む",
   "7d9a44ad34b0fa86": "ホストとプロジェクトを絞り込む…",
   "9072c4dd23c30d70": "一致するホストやプロジェクトはありません。",
-  "d05b4fa596ad7d3e": "切り替え",
   "1595800797b062fa": "これだけ",
   "3ec5fb24a1d31358": "クリア",
   "b341aa2a30dcec74": "これだけ",
@@ -20708,7 +20704,6 @@
     ]
   ],
   "5d951bbad16901a1": "ピン留め済み",
-  "1ed8b01e4d69abc3": [["names"], " をフィルターに追加"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23107,5 +23102,22 @@
     "は削除されます"
   ],
   "9846c0b342a3fd6c": [["time"], " への復元が取り消されます"],
-  "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"]
+  "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"],
+  "8ade16286415acb9": "No active threads match the filter",
+  "688241b862164b77": "No threads match the filter",
+  "e81f6773345ad219": ["Hide ", ["project"]],
+  "051067687fd7afe7": ["Hide ", ["host"]],
+  "f398f71f320219f1": "Show every host",
+  "1fb09646b75dcf28": "Show every project",
+  "cea0442d41c44127": ["Show only ", ["value"]],
+  "ae631eda5a6ae55d": ["Show ", ["value"]],
+  "6b88fb4e0ae5b3ab": ["Hide ", ["value"]],
+  "a2368380cc8f628a": ["Filter threads: hiding ", ["values"]],
+  "910af16c58238d22": "Hide all hosts",
+  "b2c15ccfb8be95fb": "Hide all projects",
+  "b3479e7eb296fafe": "hide or show",
+  "6066e550af466e1a": [["shown"], " of ", ["total"]],
+  "9cad03cf640282f8": "Hidden hosts",
+  "33c60a4eaa144f7f": "Hidden projects",
+  "9ce9d9ddd821f25e": ["Show ", ["names"]]
 }

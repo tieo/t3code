@@ -1188,6 +1188,22 @@ describe("filterVisibleThreadListThreads", () => {
     ).toEqual(["thread-unknown-project"]);
   });
 
+  it("lists every host without a host filter and none when the filter hides every host", () => {
+    const thread = {
+      environmentId: EnvironmentId.make("environment-here"),
+      id: ThreadId.make("thread"),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make("thread"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    };
+    expect(filterVisibleThreadListThreads([thread], { environmentIds: null })).toHaveLength(1);
+    expect(filterVisibleThreadListThreads([thread], { environmentIds: [] })).toEqual([]);
+  });
+
   it("keeps the open thread listed when a filter hides it", () => {
     const here = EnvironmentId.make("environment-here");
     const open = {

@@ -14,7 +14,6 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
-  resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
 
@@ -49,7 +48,7 @@ export function buildHomeProjectScopes(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly environmentId: EnvironmentId | null;
-    /** The hosts a host filter shows; null or empty shows every host. */
+    /** The hosts a host filter shows; null shows every host, an empty list none. */
     readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
@@ -58,7 +57,7 @@ export function buildHomeProjectScopes(
   const projects = input.projects.filter(
     (project) =>
       (input.environmentId === null || project.environmentId === input.environmentId) &&
-      (!input.environmentIds?.length || input.environmentIds.includes(project.environmentId)),
+      (input.environmentIds == null || input.environmentIds.includes(project.environmentId)),
   );
   return buildProjectGroups(
     {
@@ -95,24 +94,6 @@ export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectS
       }),
     ),
   );
-}
-
-/** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */
-export function resolveHomeProjectFilterScope(
-  scopes: ReadonlyArray<HomeProjectScope>,
-  projects: ReadonlyArray<EnvironmentProject>,
-  options: {
-    readonly selectedProjectKey: string | null;
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
-  },
-): HomeProjectScope | null {
-  // A legacy per-environment scratch key resolves here; the stored value is only
-  // rewritten when the user picks a filter.
-  const key = resolveScratchProjectScopeKey(options.selectedProjectKey, projects, {
-    sidebarProjectGroupingMode: options.projectGroupingMode,
-    sidebarProjectGroupingOverrides: {},
-  });
-  return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
 }
 
 export function findHomeProjectScope(

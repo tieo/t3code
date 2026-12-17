@@ -92,15 +92,15 @@ describe("new thread commands", () => {
     const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
-    const idleKey = buildSidebarProjectSnapshots({
-      projects: [project("idle")],
+    const activeKey = buildSidebarProjectSnapshots({
+      projects: [project("active")],
       groupScratchProjects: true,
       settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
       primaryEnvironmentId: null,
       resolveEnvironmentLabel: () => null,
     })[0]!.projectKey;
-    useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
-    stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+    useUiStateStore.setState({ sidebarHiddenProjectKeys: [activeKey] });
+    stack.defer(() => useUiStateStore.setState({ sidebarHiddenProjectKeys: [] }));
 
     register.mock.calls[0]![0]["chat.new"]!({
       preventDefault: vi.fn(),

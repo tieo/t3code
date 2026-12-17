@@ -7876,9 +7876,7 @@
   "783b07af89f80cc1": "Inga trådar hittades",
   "d2cf12aeca5d43e8": ["Inga aktiva trådar på ", ["hosts"]],
   "ddb475cc14343367": ["Inga trådar på ", ["hosts"], " än"],
-  "ca631f58b4dc43da": "Inga aktiva trådar i de här projekten",
   "90ed733a01d81862": ["Inga aktiva trådar i ", ["project"]],
-  "88ebc386a522f422": "Inga trådar i de här projekten än",
   "cbe7b2d6bc34a814": ["Inga trådar i ", ["project"], " än"],
   "9d9449dceadb1b2c": [
     [
@@ -21387,11 +21385,9 @@
   "90a349d827d1dcf5": "Kasta utkast",
   "8d4d8703385830cb": "Värdar",
   "f90f0350d232b28f": "Filtrera trådar",
-  "8f773b67e4b0b24e": ["Filtrerat efter ", ["values"]],
   "35de6c93d32746da": "Filtrera värdar och projekt",
   "7d9a44ad34b0fa86": "Filtrera värdar och projekt…",
   "9072c4dd23c30d70": "Inga matchande värdar eller projekt.",
-  "d05b4fa596ad7d3e": "växla",
   "1595800797b062fa": "bara denna",
   "3ec5fb24a1d31358": "Rensa",
   "b341aa2a30dcec74": "Bara",
@@ -21506,7 +21502,6 @@
     ]
   ],
   "5d951bbad16901a1": "Fäst",
-  "1ed8b01e4d69abc3": ["Lägg till ", ["names"], " i filtret"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -23984,5 +23979,22 @@
     " försvinner"
   ],
   "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
-  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]]
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
+  "8ade16286415acb9": "No active threads match the filter",
+  "688241b862164b77": "No threads match the filter",
+  "e81f6773345ad219": ["Hide ", ["project"]],
+  "051067687fd7afe7": ["Hide ", ["host"]],
+  "f398f71f320219f1": "Show every host",
+  "1fb09646b75dcf28": "Show every project",
+  "cea0442d41c44127": ["Show only ", ["value"]],
+  "ae631eda5a6ae55d": ["Show ", ["value"]],
+  "6b88fb4e0ae5b3ab": ["Hide ", ["value"]],
+  "a2368380cc8f628a": ["Filter threads: hiding ", ["values"]],
+  "910af16c58238d22": "Hide all hosts",
+  "b2c15ccfb8be95fb": "Hide all projects",
+  "b3479e7eb296fafe": "hide or show",
+  "6066e550af466e1a": [["shown"], " of ", ["total"]],
+  "9cad03cf640282f8": "Hidden hosts",
+  "33c60a4eaa144f7f": "Hidden projects",
+  "9ce9d9ddd821f25e": ["Show ", ["names"]]
 }

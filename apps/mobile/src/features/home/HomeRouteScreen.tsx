@@ -32,17 +32,13 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { HomeScreen } from "./HomeScreen";
-import { useHomeListOptions } from "./home-list-options";
+import { useHomeListOptions, useHomeProjectFilter } from "./home-list-options";
 import {
   runWhenHomeCovered,
   useAtomValueWhileVisible,
   useHomeRouteVisible,
 } from "./home-route-visibility";
-import {
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  sortHomeProjectScopes,
-} from "./homeThreadList";
+import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
 import {
@@ -55,7 +51,8 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { workspaceListFilterIcon } from "../layout/workspace/WorkspaceListHeader.types";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { buildHomeListFilterMenuItems } from "./home-list-filter-menu";
+import { homeListFilterEnvironments } from "./home-list-filter-environments";
 
 export function HomeRouteScreen() {
   return <HomeThreadsScreen />;
@@ -162,11 +159,13 @@ export function HomeThreadsScreen({
     () => homeListFilterEnvironments(workspaceEnvironments, machines),
     [workspaceEnvironments, machines],
   );
+  const listApi = useHomeListOptions(environments);
   const {
     options: listOptions,
-    setSelectedEnvironmentId,
-    setSelectedProjectKey,
-  } = useHomeListOptions(environments);
+    setHiddenEnvironmentIds,
+    setHiddenProjectKeys,
+    clearFilters,
+  } = listApi;
   const { shownEnvironmentIds } = listOptions;
   const projectScopes = useMemo(
     () =>
@@ -196,9 +195,9 @@ export function HomeThreadsScreen({
       })),
     [projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${shownEnvironmentIds.join(",") || "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const projectFilter = useHomeProjectFilter(listApi, projectScopes, projects);
+  const filterActive = shownEnvironmentIds !== null || projectFilter.shownScopes !== null;
+  const selectionResetKey = `${shownEnvironmentIds?.join(",") ?? "all"}:${projectFilter.shownScopes?.map((scope) => scope.key).join(",") ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -227,15 +226,15 @@ export function HomeThreadsScreen({
     accessibilityLabel: gt`Search threads`,
   };
   const filter = {
-    customized: shownEnvironmentIds.length > 0 || selectedProjectKey !== null,
+    customized: filterActive,
     items: buildHomeListFilterMenuItems(
       {
         environments,
         projects: projectFilterOptions,
-        shownEnvironmentIds,
-        selectedProjectKey,
-        onEnvironmentChange: setSelectedEnvironmentId,
-        onProjectChange: setSelectedProjectKey,
+        hiddenEnvironmentIds: listOptions.hiddenEnvironmentIds,
+        hiddenProjectKeys: projectFilter.hiddenKeys,
+        onHiddenEnvironmentsChange: setHiddenEnvironmentIds,
+        onHiddenProjectsChange: setHiddenProjectKeys,
         ...(!destinationPicker && hasSelectableThreads && !effectiveSelection.active
           ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
           : {}),
@@ -288,8 +287,9 @@ export function HomeThreadsScreen({
         onMoveThread={moveThread}
         onRenameThread={renameThread}
         onRegenerateThreadTitle={regenerateThreadTitle}
-        onEnvironmentChange={setSelectedEnvironmentId}
-        onProjectChange={setSelectedProjectKey}
+        onHiddenEnvironmentsChange={setHiddenEnvironmentIds}
+        onHiddenProjectsChange={setHiddenProjectKeys}
+        onResetFilters={clearFilters}
         onOpenSettings={() => selectTab("settings")}
         onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}
@@ -320,7 +320,9 @@ export function HomeThreadsScreen({
         projectSortOrder={listOptions.projectSortOrder}
         searchQuery={searchQuery}
         shownEnvironmentIds={shownEnvironmentIds}
-        selectedProjectKey={selectedProjectKey}
+        hiddenEnvironmentIds={listOptions.hiddenEnvironmentIds}
+        hiddenProjectKeys={projectFilter.hiddenKeys}
+        projectFilter={projectFilter}
         selection={effectiveSelection}
         threads={threads}
         visible={visible}

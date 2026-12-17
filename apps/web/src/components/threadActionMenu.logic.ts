@@ -9,7 +9,9 @@ export type ThreadActionMenuId =
   | "popout"
   | "new-thread-on-branch"
   | "filter-by-project"
+  | "hide-project"
   | "filter-by-host"
+  | "hide-host"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -119,6 +121,7 @@ export interface ThreadActionMenuState {
   readonly branch: string | null;
   readonly projectFilter?: {
     readonly label: string;
+    /** The filter shows only this project. */
     readonly isActive: boolean;
   } | null;
   /** Offered when threads come from more than one host. */
@@ -663,6 +666,11 @@ export function buildThreadActionMenuItems(
               : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
             icon: "folder-tree",
           },
+          {
+            id: "hide-project" as const,
+            label: resolve(msg`Hide ${{ project: state.projectFilter.label }}`),
+            icon: "eye-off",
+          },
         ]
       : []),
     ...(state.hostFilter
@@ -673,6 +681,11 @@ export function buildThreadActionMenuItems(
               ? resolve(msg("Show all hosts"))
               : resolve(msg`Filter by ${{ host: state.hostFilter.label }}`),
             icon: "server",
+          },
+          {
+            id: "hide-host" as const,
+            label: resolve(msg`Hide ${{ host: state.hostFilter.label }}`),
+            icon: "eye-off",
           },
         ]
       : []),

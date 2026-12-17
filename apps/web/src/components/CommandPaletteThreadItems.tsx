@@ -90,7 +90,7 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
 function useConnectedThreadSearch(query: string) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
-  const { chosen: hostScope } = useHostScope();
+  const { shown: hostScope } = useHostScope();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
     .filter(
       (environment) =>
@@ -132,14 +132,14 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const { chosen: hostScope } = useHostScope();
+  const { shown: hostScope } = useHostScope();
   const allThreads = useVisibleThreadShells();
   const query = input.query.trim();
   const exactThreadId = query
     ? allThreads.find((thread) => thread.handoff?.state === "departed" && thread.id === query)?.id
     : undefined;
   const threads =
-    hostScope.length === 0
+    hostScope === null
       ? allThreads
       : allThreads.filter((thread) => hostFilterAdmits(hostScope, thread.environmentId));
   const { environments } = useEnvironments();

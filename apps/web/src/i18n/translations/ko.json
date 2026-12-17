@@ -7452,9 +7452,7 @@
   "783b07af89f80cc1": "스레드를 찾을 수 없음",
   "d2cf12aeca5d43e8": [["hosts"], "에 활성 스레드가 없습니다"],
   "ddb475cc14343367": [["hosts"], "에 아직 스레드가 없습니다"],
-  "ca631f58b4dc43da": "이 프로젝트들에 활성 스레드가 없습니다",
   "90ed733a01d81862": [["project"], "에 활성 스레드가 없습니다"],
-  "88ebc386a522f422": "이 프로젝트들에 아직 스레드가 없습니다",
   "cbe7b2d6bc34a814": [["project"], "에 아직 스레드가 없습니다"],
   "9d9449dceadb1b2c": [
     [
@@ -20442,11 +20440,9 @@
   "90a349d827d1dcf5": "초안 삭제",
   "8d4d8703385830cb": "호스트",
   "f90f0350d232b28f": "스레드 필터",
-  "8f773b67e4b0b24e": [["values"], "(으)로 필터링됨"],
   "35de6c93d32746da": "호스트 및 프로젝트 필터",
   "7d9a44ad34b0fa86": "호스트 및 프로젝트 필터…",
   "9072c4dd23c30d70": "일치하는 호스트나 프로젝트가 없습니다.",
-  "d05b4fa596ad7d3e": "전환",
   "1595800797b062fa": "이것만",
   "3ec5fb24a1d31358": "지우기",
   "b341aa2a30dcec74": "이것만",
@@ -20551,7 +20547,6 @@
     ]
   ],
   "5d951bbad16901a1": "고정됨",
-  "1ed8b01e4d69abc3": [["names"], "을(를) 필터에 추가"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -22939,5 +22934,22 @@
     "이(가) 사라집니다"
   ],
   "9846c0b342a3fd6c": [["time"], " 상태로 되돌린 작업이 취소됩니다"],
-  "7b0f8e7797f72fc3": ["대화를 ", ["time"], " 이전 상태로 되돌립니다"]
+  "7b0f8e7797f72fc3": ["대화를 ", ["time"], " 이전 상태로 되돌립니다"],
+  "8ade16286415acb9": "No active threads match the filter",
+  "688241b862164b77": "No threads match the filter",
+  "e81f6773345ad219": ["Hide ", ["project"]],
+  "051067687fd7afe7": ["Hide ", ["host"]],
+  "f398f71f320219f1": "Show every host",
+  "1fb09646b75dcf28": "Show every project",
+  "cea0442d41c44127": ["Show only ", ["value"]],
+  "ae631eda5a6ae55d": ["Show ", ["value"]],
+  "6b88fb4e0ae5b3ab": ["Hide ", ["value"]],
+  "a2368380cc8f628a": ["Filter threads: hiding ", ["values"]],
+  "910af16c58238d22": "Hide all hosts",
+  "b2c15ccfb8be95fb": "Hide all projects",
+  "b3479e7eb296fafe": "hide or show",
+  "6066e550af466e1a": [["shown"], " of ", ["total"]],
+  "9cad03cf640282f8": "Hidden hosts",
+  "33c60a4eaa144f7f": "Hidden projects",
+  "9ce9d9ddd821f25e": ["Show ", ["names"]]
 }

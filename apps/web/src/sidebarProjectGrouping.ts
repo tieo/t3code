@@ -12,6 +12,12 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  hiddenFromChosen,
+  hostFilterAdmits,
+  shownValues,
+  type ShownValues,
+} from "@t3tools/client-runtime/state/host-filter";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
@@ -115,7 +121,7 @@ function resolveSidebarProjectScopeKey(input: {
   return group?.projectKey ?? (input.canClearMissingScope ? null : input.key);
 }
 
-export function resolveSidebarProjectScopeKeys(input: {
+function resolveSidebarProjectScopeKeys(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly keys: ReadonlyArray<string>;
   readonly settings?: ProjectGroupingSettings;
@@ -126,24 +132,52 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
-export function resolveSidebarProjectScope(
-  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
-) {
-  const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
-    (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
-  );
-  const projectGroups = pickableProjectGroups(input.groups).filter((group) =>
-    projectScopeKeys.includes(group.projectKey),
-  );
+/**
+ * The project filter, stored as hidden projects so one added later shows. null admits every
+ * project. A choice of projects saved before reads as itself until every project has loaded,
+ * then `migrated` holds the hidden keys to store in its place.
+ */
+export function resolveSidebarProjectScope(input: {
+  readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
+  readonly hidden: ReadonlyArray<string>;
+  readonly toMigrate?: ReadonlyArray<string>;
+  readonly settings?: ProjectGroupingSettings;
+  readonly canClearMissingScope?: boolean;
+}) {
+  const pickable = pickableProjectGroups(input.groups);
+  const pickableKeys = pickable.map((group) => group.projectKey);
+  const toMigrate = input.toMigrate ?? [];
+  const chosen =
+    toMigrate.length === 0
+      ? []
+      : resolveSidebarProjectScopeKeys({ ...input, keys: toMigrate }).filter((key) =>
+          pickableKeys.includes(key),
+        );
+  // Hidden keys that name no group stay as stored, so a project that returns comes back hidden.
+  const hiddenKeys =
+    toMigrate.length > 0
+      ? hiddenFromChosen(chosen, pickableKeys)
+      : resolveSidebarProjectScopeKeys({
+          ...input,
+          keys: input.hidden,
+          canClearMissingScope: false,
+        });
+  const migrated = toMigrate.length > 0 && input.canClearMissingScope ? hiddenKeys : null;
+  const shownKeys = shownValues(pickableKeys, hiddenKeys);
+  const shownProjectGroups =
+    shownKeys === null ? null : pickable.filter((group) => shownKeys.includes(group.projectKey));
+  const hiddenProjectGroups = pickable.filter((group) => hiddenKeys.includes(group.projectKey));
   const scopedProjectKeys =
-    projectGroups.length === 0
+    shownKeys === null
       ? null
       : new Set(
-          projectGroups.flatMap((group) =>
-            group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
-          ),
+          input.groups
+            .filter((group) => !hiddenKeys.includes(group.projectKey))
+            .flatMap((group) =>
+              group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+            ),
         );
-  return { projectScopeKeys, projectGroups, scopedProjectKeys };
+  return { hiddenKeys, shownProjectGroups, hiddenProjectGroups, scopedProjectKeys, migrated };
 }
 
 export function buildPhysicalToLogicalProjectKeyMap(input: {
@@ -243,14 +277,16 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
-  /** The sidebar's host filter: a group with a member on a chosen host targets that member. */
-  hostScope?: ReadonlyArray<EnvironmentId>;
+  /** The sidebar's host filter: a group with a member on a shown host targets that member. */
+  hostScope?: ShownValues<EnvironmentId>;
 }) {
-  const hostScope = input.hostScope ?? [];
+  const hostScope = input.hostScope ?? null;
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
     const pickable = group.memberProjects.filter(isPickableProjectMember);
-    const onChosenHosts = pickable.filter((project) => hostScope.includes(project.environmentId));
+    const onChosenHosts = pickable.filter((project) =>
+      hostFilterAdmits(hostScope, project.environmentId),
+    );
     // A project only on hidden hosts keeps its own target, so it can still be started.
     const members = onChosenHosts.length > 0 ? onChosenHosts : pickable;
     const isPreferred = preferredProjectRef
@@ -283,7 +319,7 @@ export function buildSidebarProjectPickerEntries(input: {
         group,
         targetProject,
         isPreferred,
-        onHiddenHostsOnly: hostScope.length > 0 && onChosenHosts.length === 0,
+        onHiddenHostsOnly: hostScope !== null && onChosenHosts.length === 0,
       },
     ];
   });

@@ -6,11 +6,7 @@ import {
   undelivered,
 } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  hideHostsBut,
-  hostFilterOptions,
-  savedHostFilter,
-} from "@t3tools/client-runtime/state/host-filter";
+import { hostFilterOptions, savedHostFilter } from "@t3tools/client-runtime/state/host-filter";
 import {
   createZenOverviewDeriver,
   zenUnknownHosts,
@@ -51,33 +47,27 @@ const hostOptionsAtom = Atom.make((get) =>
 
 /**
  * The thread list's saved host filter, which the overview shares, so the hosts it shows are the
- * ones the list shows. `shown` is empty when every host shows.
+ * ones the list shows. `shown` is null when every host shows and empty when every host is hidden;
+ * `hidden` is what the filter stores.
  */
 export const hostFilterAtom = Atom.make((get) => {
   const options = get(hostOptionsAtom);
   const saved = get(preferencesAtom).threadListFilters;
   const legacy = saved.hiddenEnvironmentIds === undefined ? saved.environmentId : null;
-  const { shown } = savedHostFilter(
+  const { shown, migrated } = savedHostFilter(
     { hidden: saved.hiddenEnvironmentIds ?? [], toMigrate: legacy === null ? [] : [legacy] },
     options,
   );
-  return { options, shown };
+  return { options, shown, hidden: migrated ?? saved.hiddenEnvironmentIds ?? [] };
 });
 
-/** Shows only these hosts in the thread list and the overview; none shows every host. */
-export function showHosts(shown: ReadonlyArray<EnvironmentId>): void {
-  const filters = readPreferences().threadListFilters;
+/** Stores the hosts the thread list and the overview hide; every other host shows. */
+export function setHiddenHosts(hidden: ReadonlyArray<string>): void {
   void savePreferences({
     threadListFilters: {
-      ...filters,
+      ...readPreferences().threadListFilters,
       environmentId: null,
-      hiddenEnvironmentIds: [
-        ...hideHostsBut(
-          shown,
-          filters.hiddenEnvironmentIds ?? [],
-          appAtomRegistry.get(hostFilterAtom).options,
-        ),
-      ],
+      hiddenEnvironmentIds: [...hidden],
     },
   });
 }

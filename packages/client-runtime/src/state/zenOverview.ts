@@ -11,7 +11,12 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { hostFilterAdmits, isHostReachable, type HostFilterOption } from "./hostFilter.ts";
+import {
+  hostFilterAdmits,
+  isHostReachable,
+  type HostFilterOption,
+  type ShownValues,
+} from "./hostFilter.ts";
 import type { ClientInfoItem, ClientTurnEnd } from "./infoItems.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -598,14 +603,14 @@ export function stabilizeZenOverview(previous: ZenOverview | null, next: ZenOver
 }
 
 type ZenOverviewInput = Parameters<typeof deriveZenOverview>[0] & {
-  /** The hosts the host filter shows; empty shows every host. */
-  readonly shown: ReadonlyArray<EnvironmentId>;
+  /** The hosts the host filter shows; null shows every host. */
+  readonly shown: ShownValues<EnvironmentId>;
 };
 
 /** The overview of the shown hosts only; the same object when every row is on a shown host. */
 function zenOverviewForHosts(
   overview: ZenOverview,
-  shown: ReadonlyArray<EnvironmentId>,
+  shown: ShownValues<EnvironmentId>,
 ): ZenOverview {
   const admits = (environmentId: EnvironmentId) => hostFilterAdmits(shown, environmentId);
   if (
@@ -660,7 +665,7 @@ export function createZenOverviewDeriver(): (input: ZenOverviewInput) => ZenOver
         overview: stabilizeZenOverview(derived?.overview ?? null, deriveZenOverview(input)),
       };
     }
-    const shown = input.shown.join("\n");
+    const shown = input.shown === null ? "*" : input.shown.join("\n");
     if (narrowed === null || narrowed.from !== derived.overview || narrowed.shown !== shown) {
       const overview = zenOverviewForHosts(derived.overview, input.shown);
       narrowed = {
@@ -683,7 +688,7 @@ export function createZenOverviewDeriver(): (input: ZenOverviewInput) => ZenOver
 export function zenUnknownHosts(input: {
   readonly notLoaded: ReadonlyArray<EnvironmentId>;
   readonly options: ReadonlyArray<HostFilterOption>;
-  readonly shown: ReadonlyArray<EnvironmentId>;
+  readonly shown: ShownValues<EnvironmentId>;
 }): ReadonlyArray<EnvironmentId> {
   const notLoaded = new Set(input.notLoaded);
   const listed = new Set(input.options.map((option) => option.environmentId));

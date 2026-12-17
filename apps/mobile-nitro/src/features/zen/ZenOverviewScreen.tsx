@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toggleHiddenValue, type ShownValues } from "@t3tools/client-runtime/state/host-filter";
 import {
   zenFocus,
   zenMove,
@@ -45,7 +46,7 @@ import { ZenRow, type ZenRowActions, ZenRowActionsContext } from "./ZenOverviewR
 import {
   hostFilterAtom,
   machineLabelsAtom,
-  showHosts,
+  setHiddenHosts,
   unknownHostsAtom,
   zenOverviewAtom,
 } from "./zenState.ts";
@@ -55,7 +56,9 @@ type HostChips = {
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
-  readonly shown: ReadonlyArray<EnvironmentId>;
+  /** The hosts shown: null for every host, an empty list for none. */
+  readonly shown: ShownValues<EnvironmentId>;
+  readonly hidden: ReadonlyArray<string>;
 };
 
 type Rows = {
@@ -114,16 +117,16 @@ function LimitRow(props: { readonly limit: ZenLimitPill }) {
   );
 }
 
-/** The host filter the thread list shares: every host, or the one it is narrowed to. */
+/** The host filter the thread list shares: each host shows or hides on a tap. */
 function HostRow(props: { readonly hosts: HostChips }) {
   const theme = useTheme();
   const m = useMessages();
   const chips = [
-    { id: null, label: m(msg("All environments")), on: props.hosts.shown.length === 0 },
+    { id: null, label: m(msg("All environments")), on: props.hosts.shown === null },
     ...props.hosts.options.map((option) => ({
       id: option.environmentId,
       label: option.label,
-      on: props.hosts.shown.includes(option.environmentId),
+      on: props.hosts.shown?.includes(option.environmentId) ?? true,
     })),
   ];
   return (
@@ -133,7 +136,15 @@ function HostRow(props: { readonly hosts: HostChips }) {
       {chips.map((chip) => (
         <Pressable
           key={chip.id ?? "all"}
-          onPress={() => showHosts(chip.id === null ? [] : [chip.id])}
+          onPress={() =>
+            setHiddenHosts(
+              chip.id === null
+                ? props.hosts.hidden.filter(
+                    (id) => !props.hosts.options.some((option) => option.environmentId === id),
+                  )
+                : toggleHiddenValue(props.hosts.hidden, chip.id),
+            )
+          }
           layout={{
             flexDirection: "row",
             alignItems: "center",
@@ -339,7 +350,7 @@ function ZenScreen() {
           left.data.limit.provider === right.data.limit.provider &&
           left.data.limit.eta === right.data.limit.eta,
         host: (left, right) =>
-          left.data.hosts.shown.join() === right.data.hosts.shown.join() &&
+          (left.data.hosts.shown?.join() ?? null) === (right.data.hosts.shown?.join() ?? null) &&
           left.data.hosts.options.map((option) => option.label).join() ===
             right.data.hosts.options.map((option) => option.label).join(),
         notice: (left, right) => left.data.text === right.data.text,
@@ -371,7 +382,7 @@ function ZenScreen() {
         key: `limit:${limit.environmentId}:${limit.key}`,
         data: { limit },
       })),
-      ...(hostFilter.options.length < 2 && hostFilter.shown.length === 0
+      ...(hostFilter.options.length < 2 && hostFilter.shown === null
         ? []
         : [{ type: "host" as const, key: "host", data: { hosts: hostFilter } }]),
       ...(unknownText === null

@@ -1064,14 +1064,13 @@ export function resolveScopedNewThreadProjectRef<
     readonly memberProjectRefs: readonly TRef[];
   }[];
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
-  /** The sidebar's host filter; a project on several hosts starts on one it shows. */
-  hostScope?: ReadonlyArray<string>;
+  /** The sidebar's host filter, null for every host; a project on several hosts starts on one it shows. */
+  hostScope?: ReadonlyArray<string> | null;
 }): TRef | null {
   const [group, ...otherGroups] = input.scopedProjectGroups;
   if (input.shiftKey || !group || otherGroups.length > 0) return null;
-  const hostScope = input.hostScope ?? [];
-  const shown = (environmentId: string) =>
-    hostScope.length === 0 || hostScope.includes(environmentId);
+  const hostScope = input.hostScope ?? null;
+  const shown = (environmentId: string) => hostScope === null || hostScope.includes(environmentId);
   const memberAt = (environmentId: string, projectId: string) =>
     shown(environmentId)
       ? group.memberProjectRefs.find(

@@ -34,12 +34,12 @@ export function useZenOverview(): ZenOverviewState {
     infoItems: info.items,
     turnEnds: info.turnEnds,
     now,
-    shown: hosts.chosen,
+    shown: hosts.shown,
   });
   const unknown = zenUnknownHosts({
     notLoaded: [...info.unknown, ...open.unknown],
     options: hosts.options,
-    shown: hosts.chosen,
+    shown: hosts.shown,
   });
   return {
     overview,

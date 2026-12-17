@@ -1497,7 +1497,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       render={
         <button
           type="button"
-          aria-label={gt`Add ${{ names: props.outsideFilter.names }} to the filter`}
+          aria-label={gt`Show ${{ names: props.outsideFilter.names }}`}
           onClick={(event) => {
             event.stopPropagation();
             props.outsideFilter?.onShow();
@@ -1505,7 +1505,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           className="inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
-      label={gt`Add ${{ names: props.outsideFilter.names }} to the filter`}
+      label={gt`Show ${{ names: props.outsideFilter.names }}`}
     >
       <FunnelXIcon aria-hidden className="size-3 shrink-0" />
     </SharedTooltipTrigger>

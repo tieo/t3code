@@ -314,6 +314,8 @@ export function NavigationBar(props: {
 /** One exclusive section of a filter menu, typed by its values. */
 export type FilterGroup = {
   readonly items: ReadonlyArray<NavigationFilter>;
+  /** The chip's text where it is not the one selected item's title, as for a multi-select. */
+  readonly label?: string;
   readonly select: (id: string) => boolean;
 };
 

@@ -1,4 +1,4 @@
-import { hostFilterOptions, resolveHostFilter } from "@t3tools/client-runtime/state/host-filter";
+import { hostFilterOptions, savedHostFilter } from "@t3tools/client-runtime/state/host-filter";
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
 import {
@@ -97,7 +97,8 @@ import {
   useWorkspaceTabsSelector,
 } from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
+import { resolveHomeProjectFilter, savedProjectFilter } from "../home/home-project-filter";
+import { buildHomeProjectScopes } from "../home/homeThreadList";
 import {
   newTaskDestination,
   newTaskFilteredProject,
@@ -648,24 +649,37 @@ function AdaptiveWorkspaceLayoutContent(
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-    const shownEnvironmentIds = resolveHostFilter(
-      listFilters?.hiddenEnvironmentIds ?? [],
-      hostFilterOptions(environments),
+    const hostOptions = hostFilterOptions(environments);
+    const { shown: shownEnvironmentIds } = savedHostFilter(
+      {
+        hidden: listFilters?.hiddenEnvironmentIds ?? [],
+        toMigrate:
+          listFilters?.hiddenEnvironmentIds === undefined && listFilters?.environmentId
+            ? [listFilters.environmentId]
+            : [],
+      },
+      hostOptions,
     );
     const listEnvironmentId = newTaskListEnvironmentId(
-      shownEnvironmentIds.length === 1 ? shownEnvironmentIds[0] : listFilters?.environmentId,
+      shownEnvironmentIds?.length === 1 ? shownEnvironmentIds[0] : null,
       environments,
     );
-    const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({
-        projects,
-        environmentId: listEnvironmentId,
-        environmentIds: shownEnvironmentIds,
-        projectGroupingMode,
-      }),
+    const projectScopes = buildHomeProjectScopes({
       projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
-    );
+      environmentId: listEnvironmentId,
+      environmentIds: shownEnvironmentIds,
+      projectGroupingMode,
+    });
+    const savedProjects = savedProjectFilter(listFilters);
+    // Exactly one project shown is the new task's default, as the one shown host is.
+    const shownProjectScopes = resolveHomeProjectFilter({
+      scopes: projectScopes,
+      projects,
+      projectGroupingMode,
+      hidden: savedProjects.hidden,
+      toMigrate: savedProjects.toMigrate,
+    }).shownScopes;
+    const filteredScope = shownProjectScopes?.length === 1 ? shownProjectScopes[0]! : null;
     const connectedEnvironmentIds = new Set(
       environments
         .filter((environment) => environment.connectionState === "connected")

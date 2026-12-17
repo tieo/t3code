@@ -109,7 +109,7 @@ function ZenScreen() {
   });
   const { overview, hosts, unknownMachines, now } = useZenOverview();
   const shownNames = hosts.options
-    .filter((option) => hosts.shown.includes(option.environmentId))
+    .filter((option) => hosts.shown?.includes(option.environmentId))
     .map((option) => option.label)
     .join(", ");
   const projects = useProjects();
@@ -292,14 +292,18 @@ function ZenScreen() {
   const header = (
     <View className="gap-2 px-4 pb-1 pt-2">
       <View className="flex-row flex-wrap items-center gap-1">
-        {!index || hosts.shown.length === 0 ? null : (
+        {!index || hosts.shown === null ? null : (
           <Chip
             icon="desktopcomputer"
             trailingIcon="xmark"
             selected
-            label={shownNames}
-            accessibilityLabel={gt`Showing ${{ host: shownNames }} only. Shows every host`}
-            onPress={() => hosts.show(null)}
+            label={shownNames || gt`No environments`}
+            accessibilityLabel={
+              shownNames
+                ? gt`Showing ${{ host: shownNames }} only. Shows every host`
+                : gt`No hosts shown. Shows every host`
+            }
+            onPress={() => hosts.setHidden([])}
           />
         )}
         {!reviewing && canUndo ? (
@@ -408,7 +412,7 @@ function ZenScreen() {
         onBack={back}
         guardBack={!index}
         menus={
-          hosts.options.length < 2 && hosts.shown.length === 0
+          hosts.options.length < 2 && hosts.shown === null
             ? []
             : [
                 {
@@ -418,10 +422,10 @@ function ZenScreen() {
                     {
                       environments: hosts.options,
                       projects: [],
-                      shownEnvironmentIds: hosts.shown,
-                      selectedProjectKey: null,
-                      onEnvironmentChange: hosts.show,
-                      onProjectChange: () => {},
+                      hiddenEnvironmentIds: hosts.hidden,
+                      hiddenProjectKeys: [],
+                      onHiddenEnvironmentsChange: hosts.setHidden,
+                      onHiddenProjectsChange: () => {},
                     },
                     m,
                   ),

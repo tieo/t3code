@@ -1,4 +1,4 @@
-import { toggleHostFilter } from "@t3tools/client-runtime/state/host-filter";
+import { hostFilterAdmits, toggleHiddenValue } from "@t3tools/client-runtime/state/host-filter";
 import { useGT } from "gt-react";
 import { CheckIcon, ListFilterIcon, ServerIcon } from "lucide-react";
 
@@ -15,11 +15,11 @@ export const HOST_FILTER_GROUP = "host-filter";
 const chosenMark = (chosen: boolean) =>
   chosen ? <CheckIcon className="size-4 shrink-0 text-primary" aria-hidden /> : undefined;
 
-/** The sidebar's host filter as palette rows; each host toggles, the palette stays open. */
+/** The sidebar's host filter as palette rows; each host hides or shows, the palette stays open. */
 export function useCommandPaletteHostFilterItem(): CommandPaletteSubmenuItem | null {
   const gt = useGT();
-  const { options, chosen, setChosen } = useHostScope();
-  if (options.length < 2 && chosen.length === 0) return null;
+  const { options, shown, hidden, setHidden } = useHostScope();
+  if (options.length < 2 && shown === null) return null;
   return {
     kind: "submenu",
     value: "action:filter-threads-by-host",
@@ -38,10 +38,10 @@ export function useCommandPaletteHostFilterItem(): CommandPaletteSubmenuItem | n
             title: gt`All hosts`,
             searchTerms: [gt`All hosts`, "all"],
             icon: <ServerIcon className={ITEM_ICON_CLASS} />,
-            checked: chosen.length === 0,
-            titleTrailingContent: chosenMark(chosen.length === 0),
+            checked: shown === null,
+            titleTrailingContent: chosenMark(shown === null),
             keepOpen: true,
-            run: async () => setChosen([]),
+            run: async () => setHidden([]),
           },
           ...options.map((option) => ({
             kind: "action" as const,
@@ -49,10 +49,10 @@ export function useCommandPaletteHostFilterItem(): CommandPaletteSubmenuItem | n
             title: option.label,
             searchTerms: [option.label],
             icon: <HostConnectionIcon host={option} className={ITEM_ICON_CLASS} />,
-            checked: chosen.includes(option.environmentId),
-            titleTrailingContent: chosenMark(chosen.includes(option.environmentId)),
+            checked: hostFilterAdmits(shown, option.environmentId),
+            titleTrailingContent: chosenMark(hostFilterAdmits(shown, option.environmentId)),
             keepOpen: true,
-            run: async () => setChosen(toggleHostFilter(chosen, option.environmentId)),
+            run: async () => setHidden(toggleHiddenValue(hidden, option.environmentId)),
           })),
         ],
       },

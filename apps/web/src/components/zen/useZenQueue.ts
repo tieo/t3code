@@ -117,9 +117,6 @@ export interface ZenQueueState {
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   /** Connected machines whose open requests are not known, by name. */
   readonly unknownMachines: ReadonlyArray<string>;
-  /** The hosts the queue is narrowed to, by name; empty when it shows every host. */
-  readonly hostScope: ReadonlyArray<string>;
-  readonly clearHostScope: () => void;
 }
 
 /** Open requests of every known machine, and the connected machines whose requests are unknown. */
@@ -148,21 +145,21 @@ export function useZenQueue(): ZenQueueState {
   const hostScope = useHostScope();
   // The sidebar's host filter narrows the queue too, so both show the same machines.
   const environments = allEnvironments.filter((environment) =>
-    hostFilterAdmits(hostScope.chosen, environment.environmentId),
+    hostFilterAdmits(hostScope.shown, environment.environmentId),
   );
   const connectedSet = new Set(
-    connectedIds.filter((environmentId) => hostFilterAdmits(hostScope.chosen, environmentId)),
+    connectedIds.filter((environmentId) => hostFilterAdmits(hostScope.shown, environmentId)),
   );
   const requests = useOpenRequests();
   const open = {
-    items: requests.items.filter((item) => hostFilterAdmits(hostScope.chosen, item.environmentId)),
-    unknown: requests.unknown.filter((id) => hostFilterAdmits(hostScope.chosen, id)),
+    items: requests.items.filter((item) => hostFilterAdmits(hostScope.shown, item.environmentId)),
+    unknown: requests.unknown.filter((id) => hostFilterAdmits(hostScope.shown, id)),
   };
   const now = useZenNow();
   const scopedShells =
-    hostScope.chosen.length === 0
+    hostScope.shown === null
       ? shells
-      : shells.filter((shell) => hostFilterAdmits(hostScope.chosen, shell.environmentId));
+      : shells.filter((shell) => hostFilterAdmits(hostScope.shown, shell.environmentId));
   const items = deriveZenQueue({ threads: scopedShells, openItems: open.items, now });
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
@@ -185,9 +182,5 @@ export function useZenQueue(): ZenQueueState {
     unknownMachines: open.unknown.map(
       (id) => environments.find((environment) => environment.environmentId === id)?.label ?? id,
     ),
-    hostScope: environments.flatMap((environment) =>
-      hostScope.chosen.includes(environment.environmentId) ? [environment.label] : [],
-    ),
-    clearHostScope: () => hostScope.setChosen([]),
   };
 }

@@ -661,7 +661,7 @@ function OpenCommandPaletteDialog(props: {
   const hostFilterItem = useCommandPaletteHostFilterItem();
   const hostScope = useHostScope();
   const hostScopeLabels = hostScope.options.flatMap((option) =>
-    hostScope.chosen.includes(option.environmentId) ? [option.label] : [],
+    hostScope.shown?.includes(option.environmentId) ? [option.label] : [],
   );
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -788,7 +788,7 @@ function OpenCommandPaletteDialog(props: {
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
-    hostScope: hostScope.chosen,
+    hostScope: hostScope.shown,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,
@@ -1140,7 +1140,7 @@ function OpenCommandPaletteDialog(props: {
           const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
           const contextualProjectIsEligible =
             contextualProjectRef !== null &&
-            hostFilterAdmits(hostScope.chosen, contextualProjectRef.environmentId) &&
+            hostFilterAdmits(hostScope.shown, contextualProjectRef.environmentId) &&
             group?.memberProjects.some(
               (member) =>
                 member.environmentId === contextualProjectRef.environmentId &&

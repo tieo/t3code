@@ -3,15 +3,22 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import {
   hostFilterShowsProject,
   isHostReachable,
+  showOnlyValue,
+  shownValues,
+  toggleAllHidden,
+  toggleHiddenValue,
   type HostFilterOption,
 } from "@t3tools/client-runtime/state/host-filter";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   CheckIcon,
   CloudOffIcon,
+  EyeOffIcon,
   FolderIcon,
   ListFilterIcon,
+  MinusIcon,
   RefreshCwIcon,
   ServerIcon,
   XIcon,
@@ -19,7 +26,9 @@ import {
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { create } from "zustand";
 
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { environmentCatalog } from "../../connection/catalog";
@@ -43,40 +52,42 @@ type FilterItem =
   | {
       readonly kind: "host";
       readonly value: string;
+      readonly key: string;
       readonly label: string;
       readonly host: HostFilterOption;
     }
   | {
       readonly kind: "project";
       readonly value: string;
+      readonly key: string;
       readonly label: string;
       readonly project: SidebarProjectSnapshot;
-      /** Every member is on a host the filter hides, so choosing it shows nothing. */
+      /** Every member is on a host the filter hides, so showing it shows nothing. */
       readonly onHiddenHosts: boolean;
     };
 
-interface FilterGroup {
-  readonly value: "hosts" | "projects";
-  readonly label: string;
-  readonly items: ReadonlyArray<FilterItem>;
-}
-
 export interface SidebarFilterProps {
   readonly hosts: ReadonlyArray<HostFilterOption>;
-  readonly chosenHostIds: ReadonlyArray<EnvironmentId>;
-  readonly onHostsChange: (environmentIds: ReadonlyArray<EnvironmentId>) => void;
+  /** Hosts the thread list hides; a host added later shows. */
+  readonly hiddenHostIds: ReadonlyArray<string>;
+  readonly onHiddenHostsChange: (environmentIds: ReadonlyArray<string>) => void;
   readonly projects: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly chosenProjects: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly onProjectsChange: (projectKeys: ReadonlyArray<string>) => void;
+  /** Projects the thread list hides; a project added later shows. */
+  readonly hiddenProjectKeys: ReadonlyArray<string>;
+  readonly onHiddenProjectsChange: (projectKeys: ReadonlyArray<string>) => void;
   /** Where a project lives, named only when projects span hosts. */
   readonly projectHostsLabel: (project: SidebarProjectSnapshot) => string | null;
-  readonly onProjectContextMenu: (
-    event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLInputElement>,
-    project: SidebarProjectSnapshot,
-  ) => void;
+  readonly onProjectSettings: (project: SidebarProjectSnapshot) => void;
 }
 
 const hostValue = (environmentId: EnvironmentId) => `host:${environmentId}`;
+
+/** A few names whole, a long list as its first names and a count. */
+function nameList(names: ReadonlyArray<string>): string {
+  return names.length <= 3
+    ? names.join(", ")
+    : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+}
 const projectValue = (projectKey: string) => `project:${projectKey}`;
 
 export function HostConnectionIcon(props: { host: HostFilterOption; className?: string }) {
@@ -97,50 +108,46 @@ export function setSidebarFilterMenuOpen(open: boolean) {
   useSidebarFilterMenuStore.setState({ open });
 }
 
-/** One filter for the thread list: hosts and projects, each any number or all. */
+/**
+ * One filter for the thread list over hosts and projects. Every value starts shown and a row
+ * toggles it, like a spreadsheet column filter; Only shows one value of its group.
+ */
 export function SidebarFilterMenu(props: SidebarFilterProps) {
   const gt = useGT();
   const open = useSidebarFilterMenuStore((store) => store.open);
   const highlightedRef = useRef<FilterItem | null>(null);
-  const showHosts = props.hosts.length > 1 || props.chosenHostIds.length > 0;
-  const groups: FilterGroup[] = [
-    ...(showHosts
-      ? [
-          {
-            value: "hosts" as const,
-            label: gt`Hosts`,
-            items: props.hosts.map((host): FilterItem => ({
-              kind: "host",
-              value: hostValue(host.environmentId),
-              label: host.label,
-              host,
-            })),
-          },
-        ]
-      : []),
-    {
-      value: "projects" as const,
-      label: gt`Projects`,
-      // Projects on shown hosts first; the rest stay pickable, greyed with their hosts.
-      items: props.projects
-        .map((project): FilterItem => ({
-          kind: "project",
-          value: projectValue(project.projectKey),
-          label: project.displayName,
-          project,
-          onHiddenHosts: !hostFilterShowsProject(
-            project.memberProjectRefs.map((ref) => ref.environmentId),
-            props.chosenHostIds,
-          ),
-        }))
-        .sort(
-          (left, right) =>
-            Number(left.kind === "project" && left.onHiddenHosts) -
-            Number(right.kind === "project" && right.onHiddenHosts),
-        ),
-    },
-  ];
-  const allItems = groups.flatMap((group) => group.items);
+  const hostIds = props.hosts.map((host) => host.environmentId);
+  const projectKeys = props.projects.map((project) => project.projectKey);
+  const shownHosts = shownValues(hostIds, props.hiddenHostIds);
+  const showHosts = props.hosts.length > 1 || shownHosts !== null;
+  const hostItems = showHosts
+    ? props.hosts.map((host): FilterItem => ({
+        kind: "host",
+        value: hostValue(host.environmentId),
+        key: host.environmentId,
+        label: host.label,
+        host,
+      }))
+    : [];
+  // Projects on shown hosts first; the rest stay listed, greyed with their hosts.
+  const projectItems = props.projects
+    .map((project): FilterItem => ({
+      kind: "project",
+      value: projectValue(project.projectKey),
+      key: project.projectKey,
+      label: project.displayName,
+      project,
+      onHiddenHosts: !hostFilterShowsProject(
+        project.memberProjectRefs.map((ref) => ref.environmentId),
+        shownHosts,
+      ),
+    }))
+    .sort(
+      (left, right) =>
+        Number(left.kind === "project" && left.onHiddenHosts) -
+        Number(right.kind === "project" && right.onHiddenHosts),
+    );
+  const allItems = [...hostItems, ...projectItems];
   const [query, setQuery] = useState("");
   const filter = ComboboxPrimitive.useFilter();
   const controller = useVirtualizedCombobox();
@@ -158,37 +165,88 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
         ),
       ),
     ].join(", ");
-  const chosenValues = new Set([
-    ...props.chosenHostIds.map(hostValue),
-    ...props.chosenProjects.map((project) => projectValue(project.projectKey)),
-  ]);
-  const selected = allItems.filter((item) => chosenValues.has(item.value));
-  const apply = (items: ReadonlyArray<FilterItem>) => {
-    const hosts = items.flatMap((item) => (item.kind === "host" ? [item.host.environmentId] : []));
-    const projects = items.flatMap((item) =>
-      item.kind === "project" ? [item.project.projectKey] : [],
-    );
-    if (
-      hosts.length !== props.chosenHostIds.length ||
-      hosts.some((id, index) => id !== props.chosenHostIds[index])
-    ) {
-      props.onHostsChange(hosts);
-    }
-    if (
-      projects.length !== props.chosenProjects.length ||
-      projects.some((key, index) => key !== props.chosenProjects[index]?.projectKey)
-    ) {
-      props.onProjectsChange(projects);
-    }
+  const isHidden = (item: FilterItem) =>
+    (item.kind === "host" ? props.hiddenHostIds : props.hiddenProjectKeys).includes(item.key);
+  const shownItems = allItems.filter((item) => !isHidden(item));
+  const hiddenItems = allItems.filter(isHidden);
+  const facet = (kind: FilterItem["kind"]) =>
+    kind === "host"
+      ? { hidden: props.hiddenHostIds, listed: hostIds, change: props.onHiddenHostsChange }
+      : {
+          hidden: props.hiddenProjectKeys,
+          listed: projectKeys,
+          change: props.onHiddenProjectsChange,
+        };
+  const toggle = (item: FilterItem) => {
+    const { hidden, change } = facet(item.kind);
+    change(toggleHiddenValue(hidden, item.key));
   };
-  // "Only" narrows the item's own facet to it and leaves the other facet as it is.
-  const only = (item: FilterItem) =>
-    apply([...selected.filter((candidate) => candidate.kind !== item.kind), item]);
-  const activeCount = selected.length;
+  const only = (item: FilterItem) => {
+    const { hidden, listed, change } = facet(item.kind);
+    change(showOnlyValue(hidden, listed, item.key));
+  };
+  const toggleGroup = (kind: FilterItem["kind"]) => {
+    const { hidden, listed, change } = facet(kind);
+    change(toggleAllHidden(hidden, listed));
+  };
+  const isOnlyShown = (item: FilterItem) => {
+    const { hidden, listed } = facet(item.kind);
+    const shown = shownValues(listed, hidden);
+    return shown !== null && shown.length === 1 && shown[0] === item.key;
+  };
+  const onlyLabel = (item: FilterItem) =>
+    isOnlyShown(item)
+      ? item.kind === "host"
+        ? gt`Show every host`
+        : gt`Show every project`
+      : gt`Show only ${{ value: item.label }}`;
+  const openRowMenu = (
+    event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLInputElement>,
+    item: FilterItem,
+    position: { x: number; y: number },
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const api = readLocalApi();
+    if (!api) return;
+    const hidden = isHidden(item);
+    void (async () => {
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show(
+          [
+            {
+              id: "only",
+              label: onlyLabel(item),
+              icon: item.kind === "host" ? "server" : "folder-tree",
+            },
+            hidden
+              ? { id: "toggle", label: gt`Show ${{ value: item.label }}`, icon: "check" }
+              : { id: "toggle", label: gt`Hide ${{ value: item.label }}`, icon: "eye-off" },
+            ...(item.kind === "project"
+              ? [{ id: "settings", label: gt`Project settings`, icon: "settings" }]
+              : []),
+          ],
+          position,
+          "nativeEvent" in event && event.type === "contextmenu"
+            ? contextMenuSourceOf(event as MouseEvent<HTMLElement>)
+            : "keyboard",
+        ),
+      );
+      if (clicked._tag === "Failure") return;
+      if (clicked.value === "only") only(item);
+      if (clicked.value === "toggle") toggle(item);
+      if (clicked.value === "settings" && item.kind === "project") {
+        setSidebarFilterMenuOpen(false);
+        props.onProjectSettings(item.project);
+      }
+    })();
+  };
+  const hiddenCount = hiddenItems.length;
   const triggerLabel =
-    activeCount === 0
+    hiddenCount === 0
       ? gt`Filter threads`
-      : gt`Filtered by ${{ values: selected.map((item) => item.label).join(", ") }}`;
+      : gt`Filter threads: hiding ${{ values: nameList(hiddenItems.map((item) => item.label)) }}`;
+  const groupLabel = (kind: FilterItem["kind"]) => (kind === "host" ? gt`Hosts` : gt`Projects`);
 
   return (
     <Combobox<FilterItem, true>
@@ -199,8 +257,12 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
       autoHighlight
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
-      value={selected}
-      onValueChange={(items) => apply(items)}
+      value={shownItems}
+      onValueChange={(items) => {
+        const next = new Set(items.map((item) => item.value));
+        const changed = allItems.find((item) => next.has(item.value) === isHidden(item));
+        if (changed) toggle(changed);
+      }}
       open={open}
       onOpenChange={(open, eventDetails) => {
         if (eventDetails.isCanceled) return;
@@ -218,9 +280,9 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
     >
       <ComboboxTrigger render={<SidebarHeaderIconButton label={triggerLabel} />}>
         <ListFilterIcon className="size-4" />
-        {activeCount > 0 ? (
+        {hiddenCount > 0 ? (
           <span className="pointer-events-none absolute -top-0.5 -right-0.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-4xs leading-none font-semibold text-primary-foreground tabular-nums">
-            {activeCount}
+            {hiddenCount}
           </span>
         ) : null}
       </ComboboxTrigger>
@@ -245,11 +307,12 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
               only(item);
               return;
             }
-            if (
-              item.kind === "project" &&
-              (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
-            ) {
-              props.onProjectContextMenu(event, item.project);
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              const row = document.getElementById(
+                event.currentTarget.getAttribute("aria-activedescendant") ?? "",
+              );
+              const bounds = (row ?? event.currentTarget).getBoundingClientRect();
+              openRowMenu(event, item, { x: bounds.left, y: bounds.bottom });
             }
           }}
         />
@@ -258,27 +321,36 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
           items={keys}
           controller={controller}
           searchQuery={query}
-          initialSelectedIndex={filtered.findIndex((item) => chosenValues.has(item.value))}
-          extraData={selected}
+          initialSelectedIndex={filtered.findIndex(isHidden)}
+          extraData={hiddenItems}
           aria-multiselectable
           renderItem={(_, index) => {
             const item = filtered[index]!;
-            const heading =
-              filtered[index - 1]?.kind !== item.kind
-                ? groups.find((group) => group.items[0]?.kind === item.kind)?.label
-                : undefined;
+            const firstOfGroup = filtered[index - 1]?.kind !== item.kind;
             return (
               <div>
-                {heading && (
-                  <div className="px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">
-                    {heading}
-                  </div>
-                )}
+                {firstOfGroup ? (
+                  <SidebarFilterGroupHeading
+                    label={groupLabel(item.kind)}
+                    toggleLabel={(all) =>
+                      item.kind === "host"
+                        ? all
+                          ? gt`Hide all hosts`
+                          : gt`Show all hosts`
+                        : all
+                          ? gt`Hide all projects`
+                          : gt`Show all projects`
+                    }
+                    listed={item.kind === "host" ? hostIds : projectKeys}
+                    hidden={item.kind === "host" ? props.hiddenHostIds : props.hiddenProjectKeys}
+                    onToggle={() => toggleGroup(item.kind)}
+                  />
+                ) : null}
                 <SidebarFilterRow
                   index={index}
                   count={keys.length}
                   item={item}
-                  isChosen={chosenValues.has(item.value)}
+                  isHidden={isHidden(item)}
                   hostsLabel={
                     item.kind !== "project"
                       ? null
@@ -286,10 +358,11 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
                         ? hostNames(item.project)
                         : props.projectHostsLabel(item.project)
                   }
+                  onlyLabel={onlyLabel(item)}
                   onOnly={() => only(item)}
-                  onContextMenu={(event) => {
-                    if (item.kind === "project") props.onProjectContextMenu(event, item.project);
-                  }}
+                  onContextMenu={(event) =>
+                    openRowMenu(event, item, { x: event.clientX, y: event.clientY })
+                  }
                 />
               </div>
             );
@@ -297,12 +370,19 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
         />
         <div className="flex items-center gap-1.5 border-t border-border/70 px-3 py-1.5 text-xs text-muted-foreground">
           <Kbd>Enter</Kbd>
-          <span>{gt({ context: "filter key hint" })`toggle`}</span>
+          <span>{gt({ context: "filter key hint" })`hide or show`}</span>
           <Kbd>Shift+Enter</Kbd>
           <span>{gt({ context: "filter key hint" })`only`}</span>
           <span className="flex-1" />
-          {activeCount > 0 ? (
-            <Button size="xs" variant="ghost-muted" onClick={() => apply([])}>
+          {hiddenCount > 0 ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => {
+                props.onHiddenHostsChange([]);
+                props.onHiddenProjectsChange([]);
+              }}
+            >
               {gt`Clear`}
             </Button>
           ) : null}
@@ -312,12 +392,57 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
   );
 }
 
+/** A group's heading with its own check box: all shown, some (a dash), or none. */
+function SidebarFilterGroupHeading(props: {
+  label: string;
+  /** What a click on the check box does, given whether every value shows now. */
+  toggleLabel: (all: boolean) => string;
+  listed: ReadonlyArray<string>;
+  hidden: ReadonlyArray<string>;
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  const shown = shownValues(props.listed, props.hidden);
+  const shownCount = shown === null ? props.listed.length : shown.length;
+  const all = shown === null;
+  const none = shownCount === 0;
+  return (
+    <div className="flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={all ? true : none ? false : "mixed"}
+        aria-label={props.toggleLabel(all)}
+        tabIndex={-1}
+        className={cn(
+          "grid size-4 shrink-0 cursor-pointer place-items-center rounded-sm border border-input outline-none",
+          !none && "border-primary bg-primary text-primary-foreground",
+        )}
+        // Keeps focus and the highlight in the search field.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={props.onToggle}
+      >
+        {all ? (
+          <CheckIcon className="size-3 text-current" strokeWidth={3} />
+        ) : none ? null : (
+          <MinusIcon className="size-3 text-current" strokeWidth={3} />
+        )}
+      </button>
+      <span className="flex-1">{props.label}</span>
+      <span className="font-normal tabular-nums">
+        {gt`${{ shown: shownCount }} of ${{ total: props.listed.length }}`}
+      </span>
+    </div>
+  );
+}
+
 function SidebarFilterRow(props: {
   index: number;
   count: number;
   item: FilterItem;
-  isChosen: boolean;
+  isHidden: boolean;
   hostsLabel: string | null;
+  onlyLabel: string;
   onOnly: () => void;
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
 }) {
@@ -345,28 +470,30 @@ function SidebarFilterRow(props: {
         aria-hidden
         className={cn(
           "grid size-4 shrink-0 place-items-center rounded-sm border border-input",
-          props.isChosen && "border-primary bg-primary text-primary-foreground",
+          !props.isHidden && "border-primary bg-primary text-primary-foreground",
         )}
       >
-        {props.isChosen ? <CheckIcon className="size-3 text-current" strokeWidth={3} /> : null}
+        {props.isHidden ? null : <CheckIcon className="size-3 text-current" strokeWidth={3} />}
       </span>
-      {item.kind === "host" ? (
-        <HostConnectionIcon host={item.host} className="size-4" />
-      ) : (
-        <ProjectFavicon
-          defer
-          project={item.project}
-          fallbackProjects={groupIconFallbacks(item.project.memberProjects, item.project)}
-          className="size-4 shrink-0"
-        />
-      )}
+      <span className={cn("flex shrink-0", props.isHidden && "opacity-50")}>
+        {item.kind === "host" ? (
+          <HostConnectionIcon host={item.host} className="size-4" />
+        ) : (
+          <ProjectFavicon
+            defer
+            project={item.project}
+            fallbackProjects={groupIconFallbacks(item.project.memberProjects, item.project)}
+            className="size-4 shrink-0"
+          />
+        )}
+      </span>
       <span
         className={cn(
           "min-w-0 flex-1 truncate text-sm",
-          props.isChosen && "font-medium text-foreground",
+          props.isHidden && "text-muted-foreground line-through decoration-muted-foreground/60",
           item.kind === "project" &&
             item.onHiddenHosts &&
-            !props.isChosen &&
+            !props.isHidden &&
             "text-muted-foreground",
         )}
         dir={item.kind === "project" ? textDirection(item.label) : undefined}
@@ -378,20 +505,27 @@ function SidebarFilterRow(props: {
           {meta}
         </span>
       ) : null}
-      <Button
-        size="micro"
-        variant="outline"
-        tabIndex={-1}
-        className="hidden shrink-0 group-data-highlighted/filter-row:inline-flex"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          props.onOnly();
-        }}
+      <SharedTooltipTrigger
+        label={props.onlyLabel}
+        side="right"
+        render={
+          <Button
+            size="micro"
+            variant="outline"
+            tabIndex={-1}
+            aria-label={props.onlyLabel}
+            className="hidden shrink-0 group-data-highlighted/filter-row:inline-flex"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onOnly();
+            }}
+          />
+        }
       >
         {gt({ context: "filter to only this value" })`Only`}
-      </Button>
+      </SharedTooltipTrigger>
     </ComboboxItem>
   );
 }
@@ -416,7 +550,7 @@ function HostStateLabel(props: { host: HostFilterOption }) {
   }
 }
 
-/** The active filter on the sidebar itself: one chip per facet, each removable. */
+/** What the filter hides, on the sidebar itself: one chip per group, each removable. */
 export function SidebarActiveFilters(props: {
   hosts: ReadonlyArray<HostFilterOption>;
   projects: ReadonlyArray<SidebarProjectSnapshot>;
@@ -427,21 +561,13 @@ export function SidebarActiveFilters(props: {
 }) {
   const gt = useGT();
   if (props.hosts.length === 0 && props.projects.length === 0) return null;
-  const anyUnreachable = props.hosts.some((host) => !isHostReachable(host.connectionState));
   return (
     <div className="flex flex-wrap items-center gap-1 pt-1.5" role="group" aria-label={gt`Filter`}>
       {props.hosts.length > 0 ? (
         <FilterChip
-          icon={
-            anyUnreachable ? (
-              <CloudOffIcon className="size-3.5" />
-            ) : (
-              <ServerIcon className="size-3.5" />
-            )
-          }
-          facet={props.hosts.length === 1 ? gt`Host` : gt`Hosts`}
+          icon={<ServerIcon className="size-3.5" />}
+          facet={gt`Hidden hosts`}
           values={props.hosts.map((host) => host.label)}
-          muted={anyUnreachable}
           removeLabel={gt`Show all hosts`}
           onOpen={props.onOpen}
           onRemove={props.onClearHosts}
@@ -449,23 +575,9 @@ export function SidebarActiveFilters(props: {
       ) : null}
       {props.projects.length > 0 ? (
         <FilterChip
-          icon={
-            props.projects.length === 1 ? (
-              <ProjectFavicon
-                project={props.projects[0]!}
-                fallbackProjects={groupIconFallbacks(
-                  props.projects[0]!.memberProjects,
-                  props.projects[0]!,
-                )}
-                className="size-3.5"
-              />
-            ) : (
-              <FolderIcon className="size-3.5" />
-            )
-          }
-          facet={props.projects.length === 1 ? gt`Project` : gt`Projects`}
+          icon={<FolderIcon className="size-3.5" />}
+          facet={gt`Hidden projects`}
           values={props.projects.map((project) => project.displayName)}
-          muted={false}
           removeLabel={gt`Show all projects`}
           onOpen={props.onOpen}
           onRemove={props.onClearProjects}
@@ -484,7 +596,6 @@ function FilterChip(props: {
   icon: ReactNode;
   facet: string;
   values: ReadonlyArray<string>;
-  muted: boolean;
   removeLabel: string;
   onOpen: () => void;
   onRemove: () => void;
@@ -498,27 +609,23 @@ function FilterChip(props: {
         ? props.values.join(", ")
         : `${first} +${rest.length}`;
   return (
-    <span
-      className={cn(
-        "inline-flex h-6 max-w-full min-w-0 items-center rounded-md border border-sidebar-border text-xs",
-        props.muted
-          ? "text-sidebar-muted-foreground"
-          : "bg-sidebar-row-hover text-sidebar-foreground",
-      )}
-    >
+    <span className="inline-flex h-6 max-w-full min-w-0 items-center rounded-md border border-sidebar-border bg-sidebar-row-hover text-xs text-sidebar-foreground">
       <SharedTooltipTrigger
-        label={gt`Change filter: ${{ facet: props.facet }} ${{ values: props.values.join(", ") }}`}
+        label={gt`Change filter: ${{ facet: props.facet }} ${{ values: nameList(props.values) }}`}
         render={
           <button
             type="button"
-            aria-label={gt`${{ facet: props.facet }}: ${{ values: props.values.join(", ") }}`}
+            aria-label={gt`${{ facet: props.facet }}: ${{ values: nameList(props.values) }}`}
             className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-l-md pr-1 pl-1.5 outline-none hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
             onClick={props.onOpen}
           />
         }
       >
         <span className="flex shrink-0 text-(--sidebar-icon-color)">{props.icon}</span>
-        <span className="min-w-0 truncate">{shown}</span>
+        <EyeOffIcon className="size-3 shrink-0 text-sidebar-muted-foreground" />
+        <span className="min-w-0 truncate text-sidebar-muted-foreground line-through decoration-sidebar-muted-foreground/60">
+          {shown}
+        </span>
       </SharedTooltipTrigger>
       <SharedTooltipTrigger
         label={props.removeLabel}
@@ -537,7 +644,7 @@ function FilterChip(props: {
   );
 }
 
-/** A chosen host this client cannot reach: its threads are not known, and it can be retried. */
+/** A shown host this client cannot reach: its threads are not known, and it can be retried. */
 export function SidebarUnreachableHost(props: {
   host: HostFilterOption;
   hasKnownThreads: boolean;

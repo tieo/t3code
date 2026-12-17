@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  resolveSidebarProjectScope,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -214,5 +215,91 @@ describe("environment grouping", () => {
     });
     expect(entry?.onHiddenHostsOnly).toBe(true);
     expect(entry?.targetProject.environmentId).toBe(remoteEnvironmentId);
+  });
+
+  it("says every project lives on hidden hosts when every host is hidden", () => {
+    const groups = buildSidebarProjectSnapshots({
+      projects: [makeProject()],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+
+    const [entry] = buildSidebarProjectPickerEntries({
+      groups,
+      preferredProjectRef: null,
+      hostScope: [],
+    });
+    expect(entry?.onHiddenHostsOnly).toBe(true);
+  });
+});
+
+describe("sidebar project filter", () => {
+  const groupsOf = (names: ReadonlyArray<string>) =>
+    buildSidebarProjectSnapshots({
+      projects: names.map((name) =>
+        makeProject({ id: ProjectId.make(name), title: name, workspaceRoot: `/work/${name}` }),
+      ),
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+  const keyOf = (groups: ReturnType<typeof groupsOf>, name: string) =>
+    groups.find((group) => group.displayName === name)!.projectKey;
+  const names = (groups: ReadonlyArray<{ displayName: string }> | null) =>
+    groups === null ? null : groups.map((group) => group.displayName);
+
+  it("shows every project and filters no thread while nothing is hidden", () => {
+    const scope = resolveSidebarProjectScope({ groups: groupsOf(["a", "b"]), hidden: [] });
+    expect(scope.shownProjectGroups).toBeNull();
+    expect(scope.scopedProjectKeys).toBeNull();
+  });
+
+  it("shows every project but the hidden ones, and a project added later", () => {
+    const groups = groupsOf(["a", "b", "c"]);
+    const scope = resolveSidebarProjectScope({ groups, hidden: [keyOf(groups, "b")] });
+    expect(names(scope.shownProjectGroups)).toEqual(["a", "c"]);
+    expect(names(scope.hiddenProjectGroups)).toEqual(["b"]);
+    expect([...scope.scopedProjectKeys!]).toEqual([
+      `${primaryEnvironmentId}:a`,
+      `${primaryEnvironmentId}:c`,
+    ]);
+  });
+
+  it("shows no project when every project is hidden", () => {
+    const groups = groupsOf(["a", "b"]);
+    const scope = resolveSidebarProjectScope({ groups, hidden: groups.map((g) => g.projectKey) });
+    expect(scope.shownProjectGroups).toEqual([]);
+    expect([...scope.scopedProjectKeys!]).toEqual([]);
+  });
+
+  it("keeps a hidden project that is gone hidden, so it returns hidden", () => {
+    const groups = groupsOf(["a"]);
+    const scope = resolveSidebarProjectScope({ groups, hidden: ["gone"] });
+    expect(scope.shownProjectGroups).toBeNull();
+    expect(scope.hiddenKeys).toEqual(["gone"]);
+  });
+
+  it("turns a saved choice of projects into every other project hidden once projects load", () => {
+    const groups = groupsOf(["a", "b", "c"]);
+    const scope = resolveSidebarProjectScope({
+      groups,
+      hidden: [],
+      toMigrate: [keyOf(groups, "b")],
+      canClearMissingScope: true,
+    });
+    expect(names(scope.shownProjectGroups)).toEqual(["b"]);
+    expect(scope.migrated).toEqual([keyOf(groups, "a"), keyOf(groups, "c")]);
+  });
+
+  it("shows the saved choice until every project has loaded, then migrates", () => {
+    const groups = groupsOf(["a", "b"]);
+    const before = resolveSidebarProjectScope({
+      groups,
+      hidden: [],
+      toMigrate: [keyOf(groups, "b")],
+    });
+    expect(names(before.shownProjectGroups)).toEqual(["b"]);
+    expect(before.migrated).toBeNull();
   });
 });

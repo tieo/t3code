@@ -16,6 +16,15 @@ describe("decodePreferences", () => {
     expect(decoded.threadListFilters).toEqual({ environmentId: "env-1", projectKey: null });
   });
 
+  it("keeps the hidden projects a filter saved", () => {
+    const decoded = decodePreferences(
+      JSON.stringify({
+        threadListFilters: { environmentId: null, projectKey: null, hiddenProjectKeys: ["p1"] },
+      }),
+    );
+    expect(decoded.threadListFilters.hiddenProjectKeys).toEqual(["p1"]);
+  });
+
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);

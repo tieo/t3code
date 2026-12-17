@@ -110,7 +110,8 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
 ): T[] {
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
-  const environmentIds = options.environmentIds?.length ? new Set(options.environmentIds) : null;
+  // null lists every host; an empty list is a filter that hides every host.
+  const environmentIds = options.environmentIds == null ? null : new Set(options.environmentIds);
   const keepThreadKey = options.keepThreadKey ?? null;
   const kept = (thread: T) =>
     keepThreadKey !== null &&

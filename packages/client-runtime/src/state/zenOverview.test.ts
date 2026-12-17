@@ -816,7 +816,7 @@ describe("createZenOverviewDeriver", () => {
       openItems: [] as Array<ZenOpenItem>,
       turnEnds: [],
       now: NOW,
-      shown: [] as Array<EnvironmentId>,
+      shown: null as ReadonlyArray<EnvironmentId> | null,
     };
   };
   const rowsOf = (overview: ZenOverview) => overview.sections.flatMap((section) => section.rows);
@@ -880,7 +880,7 @@ describe("the overview under a host filter", () => {
   it("shows every host when nothing is hidden, and only the shown hosts otherwise", () => {
     const derive = createZenOverviewDeriver();
     const world = twoHosts();
-    const all = derive({ ...world, shown: [] });
+    const all = derive({ ...world, shown: null });
     expect(hostsOf(all).toSorted()).toEqual([env, other]);
     expect(all.limits.map((limit) => limit.environmentId).toSorted()).toEqual([env, other]);
 
@@ -889,6 +889,8 @@ describe("the overview under a host filter", () => {
     expect(narrowed.limits.map((limit) => limit.environmentId)).toEqual([other]);
     // Start counts what needs you and new results on the shown host only.
     expect(narrowed.start).toBe(2);
+
+    expect(hostsOf(derive({ ...world, shown: [] }))).toEqual([]);
   });
 
   it("keeps the narrowed overview as the same object until the data or the shown hosts change", () => {
@@ -916,7 +918,7 @@ describe("zenUnknownHosts", () => {
 
   it("lists shown hosts whose items have not loaded and shown hosts it cannot reach", () => {
     expect(
-      zenUnknownHosts({ notLoaded: [EnvironmentId.make("laptop")], options, shown: [] }),
+      zenUnknownHosts({ notLoaded: [EnvironmentId.make("laptop")], options, shown: null }),
     ).toEqual(["laptop", "server", "nas"]);
   });
 

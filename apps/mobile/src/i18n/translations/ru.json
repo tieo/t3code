@@ -15393,5 +15393,21 @@
     ") исчезает"
   ],
   "9846c0b342a3fd6c": ["Возврат к ", ["time"], " отменяется"],
-  "7b0f8e7797f72fc3": ["Возвращает разговор к состоянию до ", ["time"]]
+  "7b0f8e7797f72fc3": ["Возвращает разговор к состоянию до ", ["time"]],
+  "bedc05316a5e37f5": "Show only",
+  "688241b862164b77": "No threads match the filter",
+  "5f7479e5a23929cc": "Change the filter to see more threads.",
+  "6cecf6b05caea42f": "No environments",
+  "be186309bc160b94": "No projects",
+  "2efc3a752cd1f1d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " project"],
+        "other": [["count"], " projects"]
+      }
+    ]
+  ],
+  "1357d9bace803677": "No hosts shown. Shows every host"
 }

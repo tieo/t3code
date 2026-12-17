@@ -391,9 +391,9 @@ describe("sidebar render isolation", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarProjectSortOrder: "manual" });
 
-    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
-    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
-    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+    const previousHiddenKeys = useUiStateStore.getState().sidebarHiddenProjectKeys;
+    useUiStateStore.getState().setSidebarHiddenProjectKeys([]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenProjectKeys(previousHiddenKeys));
 
     const projects = Array.from({ length: 120 }, (_, index) =>
       project(`project-${String(index).padStart(3, "0")}`),
@@ -509,33 +509,30 @@ describe("sidebar render isolation", () => {
       ),
     ).toBe(false);
 
-    // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
+    // Search stays isolated from thread rows and hides via Enter.
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
     await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}{Escape}");
     await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+    expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual([
       "local:/projects/project-095",
     ]);
 
-    vi.mocked(projectFaviconUrlAtom).mockClear();
-    await userEvent.click(screen.getByLabelText("Filtered by project-095"));
+    await userEvent.click(screen.getByLabelText("Filter threads: hiding project-095"));
     const reopenedSearch = page.getByPlaceholder("Filter hosts and projects...");
-    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
-    await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
-    expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
-
-    await userEvent.type(reopenedSearch, "project-001");
-    await expect.element(page.getByText("project-001")).toBeVisible();
+    await userEvent.type(reopenedSearch, "project-095");
+    // A hidden row stays listed, unchecked, so it can be shown again.
+    await expect
+      .element(page.getByRole("option", { name: /project-095/ }))
+      .toHaveAttribute("aria-selected", "false");
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
 
     await userEvent.type(reopenedSearch, "project-096");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() =>
-      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual([
         "local:/projects/project-095",
         "local:/projects/project-096",
       ]),
@@ -1596,7 +1593,7 @@ describe("sidebar host filter", () => {
     );
 
     await expect.element(screen.getByText("Laptop thread")).toBeVisible();
-    const marker = screen.getByLabelText("Add laptop to the filter");
+    const marker = screen.getByLabelText("Show laptop");
     await expect.element(marker).toBeVisible();
     expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop, desktop]);
     await expect.element(screen.getByText("Server thread")).toBeVisible();
