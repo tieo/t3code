@@ -74,6 +74,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as AgendaAssistant from "../agenda/Assistant.ts";
 import * as Notices from "../agenda/Notices.ts";
 import * as Requests from "../agenda/Requests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -459,6 +460,7 @@ export const layerProduction = Layer.mergeAll(
   // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
   Requests.layer,
   Notices.layerProvided,
+  AgendaAssistant.layer.pipe(Layer.provide(Requests.layer)),
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

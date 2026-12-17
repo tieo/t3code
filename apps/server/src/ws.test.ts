@@ -186,6 +186,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as AgendaAssistant from "./agenda/Assistant.ts";
 import * as Notices from "./agenda/Notices.ts";
 import { TextGeneration } from "./textGeneration/TextGeneration.ts";
 import * as Requests from "./agenda/Requests.ts";
@@ -1697,6 +1698,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(Requests.Requests)({}),
   Layer.mock(Notices.Notices)({}),
+  Layer.mock(AgendaAssistant.AgendaAssistant)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

@@ -5,6 +5,7 @@ import {
   GitCommandError,
   OpenItemsError,
   InfoItemsError,
+  AgendaAssistantError,
   type InfoItemId,
   type InfoItemsAnswerInput,
   OrchestrationDispatchCommandError,
@@ -177,6 +178,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import { deliverAnswer, explainDecision } from "./agenda/Delivery.ts";
 import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
+import * as AgendaAssistant from "./agenda/Assistant.ts";
 import * as Notices from "./agenda/Notices.ts";
 import * as Requests from "./agenda/Requests.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -2113,6 +2115,7 @@ export const layerWsRpc = (
       const toOpenItemsError = (error: { readonly message: string }) =>
         new OpenItemsError({ message: error.message });
       const infoItems = yield* Notices.Notices;
+      const agendaAssistant = yield* AgendaAssistant.AgendaAssistant;
       const decisionContext = yield* Effect.context<
         | Notices.Notices
         | TextGeneration.TextGeneration
@@ -3447,6 +3450,10 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.agendaSource]: (input) =>
           infoItems.agendaSource(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaAssistantReplay]: (input) =>
+          agendaAssistant
+            .replay(input)
+            .pipe(Effect.mapError((error) => new AgendaAssistantError({ message: error.message }))),
         [WS_METHODS.agendaSubscribe]: (input) =>
           infoItems.subscribeAgenda(input).pipe(Stream.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsSubscribe]: (_input) =>

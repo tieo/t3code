@@ -101,13 +101,13 @@ export const explainDecision = Effect.fn("Delivery.explainDecision")(function* (
     prefix: "t3-decision-",
   });
   const result = yield* (yield* TextGeneration.TextGeneration)
-    .generateTranscriptionPostProcessing({
+    .generateAgendaText({
       cwd,
       prompt,
       modelSelection: textGenerationModelSelection,
     })
     .pipe(Effect.timeout("30 seconds"));
-  const text = result.transcription.trim();
+  const text = result.answer.trim();
   if (!text)
     return yield* new Notices.InfoItemRefusedError({
       reason: "The model returned no explanation.",
@@ -180,18 +180,18 @@ const make = Effect.gen(function* () {
     const { textGenerationModelSelection } = yield* settings.getSettings;
     // Providers run in a working directory; the check must not read a checkout.
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-info-check-" });
-    const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+    const generated = yield* textGeneration.generateAgendaText({
       cwd,
       prompt: shadowCheckPrompt(lastMessage),
       modelSelection: textGenerationModelSelection,
     });
     const ranOn = generated.ranOn ?? textGenerationModelSelection;
     yield* infos.recordCheckModel({ runId, model: ranOn.model });
-    const verdict = parseShadowVerdict(generated.transcription);
+    const verdict = parseShadowVerdict(generated.answer);
     if (verdict === null) {
       return yield* Effect.logWarning("info shadow check answered in no known form", {
         runId,
-        answer: generated.transcription.slice(0, 200),
+        answer: generated.answer.slice(0, 200),
       });
     }
     yield* infos.recordLabel({

@@ -560,6 +560,11 @@ import {
   OpenItemsSubscribeInput,
 } from "./openItems.ts";
 import {
+  AgendaAssistantError,
+  AgendaAssistantReplayInput,
+  AgendaAssistantReplayResult,
+} from "./agendaAssistant.ts";
+import {
   InfoItemsAck,
   InfoItemsAnswerInput,
   InfoItemsError,
@@ -808,6 +813,7 @@ export const WS_METHODS = {
   agendaCandidateDecide: "agenda.candidateDecide",
   agendaSource: "agenda.source",
   agendaSubscribe: "agenda.subscribe",
+  agendaAssistantReplay: "agenda.assistant.replay",
   infoItemsSubscribe: "infoItems.subscribe",
   infoItemsMarkDelivered: "infoItems.markDelivered",
   infoItemsMarkSeen: "infoItems.markSeen",
@@ -2964,6 +2970,12 @@ const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
   error: infoItemsError,
 });
 
+const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
+  payload: AgendaAssistantReplayInput,
+  success: AgendaAssistantReplayResult,
+  error: AgendaAssistantError,
+});
+
 const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
   payload: AgendaSubscribeInput,
   success: AgendaPage,
@@ -3251,6 +3263,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgendaCandidateDecideRpc,
   WsAgendaSourceRpc,
   WsAgendaSubscribeRpc,
+  WsAgendaAssistantReplayRpc,
   WsInfoItemsSubscribeRpc,
   WsInfoItemsMarkDeliveredRpc,
   WsInfoItemsMarkSeenRpc,

@@ -15,14 +15,11 @@ Not a result: progress, plans, what the agent will do next, acknowledgements, qu
 
 Answer "none" when the last message carries no result or failure. Otherwise answer "result: " or "failure: " followed by what the user needs to know, in at most two sentences, using the message's own words, under 300 characters.`;
 
-const OUTPUT_FORMAT =
-  'Return only a JSON object with a single "transcription" string holding your answer. Do not include Markdown fences or commentary.';
-
 const MESSAGE_LIMIT = 6_000;
 
 export function shadowCheckPrompt(lastMessage: string): string {
   const message = Array.from(lastMessage).slice(-MESSAGE_LIMIT).join("");
-  return `${SHADOW_CHECK_INSTRUCTIONS}\n\n<last_message>\n${message}\n</last_message>\n\n${OUTPUT_FORMAT}`;
+  return `${SHADOW_CHECK_INSTRUCTIONS}\n\n<last_message>\n${message}\n</last_message>`;
 }
 
 export type ShadowVerdict =
@@ -32,16 +29,16 @@ export type ShadowVerdict =
       readonly inferred: { readonly kind: "result" | "failure"; readonly text: string };
     };
 
-/** Some models put the whole requested JSON object inside its own `transcription` field. */
-function unwrapTranscription(answer: string): string {
+/** Some models put the whole requested JSON object inside its own `answer` field. */
+function unwrapAnswer(answer: string): string {
   if (!answer.startsWith("{")) return answer;
   try {
     const parsed: unknown = JSON.parse(answer);
     return typeof parsed === "object" &&
       parsed !== null &&
-      "transcription" in parsed &&
-      typeof parsed.transcription === "string"
-      ? parsed.transcription.trim()
+      "answer" in parsed &&
+      typeof parsed.answer === "string"
+      ? parsed.answer.trim()
       : answer;
   } catch {
     return answer;
@@ -50,7 +47,7 @@ function unwrapTranscription(answer: string): string {
 
 /** The check's answer, or null when it is neither form; an unreadable answer labels nothing. */
 export function parseShadowVerdict(answer: string): ShadowVerdict | null {
-  const trimmed = unwrapTranscription(answer.trim()).replace(/^["'`]+|["'`]+$/g, "");
+  const trimmed = unwrapAnswer(answer.trim()).replace(/^["'`]+|["'`]+$/g, "");
   if (/^none\.?$/i.test(trimmed)) return { label: "no_miss" };
   const match = /^(result|failure)\s*:\s*([\s\S]+)$/i.exec(trimmed);
   if (match === null) return null;

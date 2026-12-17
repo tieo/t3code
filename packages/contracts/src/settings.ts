@@ -1159,6 +1159,19 @@ export const SourceControlWritingStyleSettings = Schema.Struct({
 });
 export type SourceControlWritingStyleSettings = typeof SourceControlWritingStyleSettings.Type;
 
+/** The Agenda assistant: off while `packPath` is empty, so behaviour stays as without it. */
+export const AgendaAssistantSettings = Schema.Struct({
+  /** Null follows textGenerationModelSelection. */
+  modelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  packPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  budgetUsdPerDay: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(2)),
+  ),
+});
+export type AgendaAssistantSettings = typeof AgendaAssistantSettings.Type;
+
 const LegacySourceControlWritingStyle = TrimmedString.pipe(
   Schema.decodeTo(
     Schema.toType(SourceControlWritingStyleSettings),
@@ -1771,6 +1784,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   reviewGuideInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  agendaAssistant: AgendaAssistantSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2433,6 +2447,13 @@ export const ServerSettingsPatch = Schema.Struct({
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
+  agendaAssistant: Schema.optionalKey(
+    Schema.Struct({
+      modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+      packPath: Schema.optionalKey(TrimmedString),
+      budgetUsdPerDay: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),
