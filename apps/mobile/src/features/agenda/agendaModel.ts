@@ -1,3 +1,4 @@
+import type { CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import type {
   AgendaBlockedTarget,
   AgendaEtaDisplay,
@@ -142,9 +143,65 @@ export function agendaMockFrame(mock: AgendaOptionV3["mock"]): AgendaMockFrame {
   }
 }
 
-/** The whole answer text of an answer row, where the server sends it. */
-export function readAnswerText(row: unknown): string | null {
-  if (typeof row !== "object" || row === null || !("answerText" in row)) return null;
-  const { answerText } = row;
-  return typeof answerText === "string" && answerText.trim() !== "" ? answerText : null;
+export type AgendaCallView = "idle" | "pending" | "live" | "paused" | "typing" | "failed";
+
+/** What the orb shows: only the phase the call driver reports. */
+export function agendaCallView(call: Pick<CallState, "phase">): AgendaCallView {
+  switch (call.phase) {
+    case "idle":
+    case "ended":
+      return "idle";
+    case "starting":
+      return "pending";
+    case "paused":
+      return "paused";
+    case "typing":
+      return "typing";
+    case "failed":
+      return "failed";
+    case "listening":
+    case "hearing":
+    case "transcribing":
+    case "thinking":
+    case "speaking":
+      return "live";
+  }
+}
+
+/** The row an assistant's focus names: its `itemId` is the row's id. */
+export function agendaSpokenRow<Row extends { readonly id: string }>(
+  rows: readonly Row[],
+  subject: { readonly itemId: string } | null,
+) {
+  return subject === null ? null : (rows.find((row) => row.id === subject.itemId) ?? null);
+}
+
+export type AgendaChatMessage = {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+};
+
+/** The last messages of a thread for the receded chat: settled user and assistant text, oldest first. */
+export function agendaChatMessages(
+  items: readonly {
+    readonly type: string;
+    readonly id?: string;
+    readonly messageId?: string;
+    readonly text?: string;
+    readonly streaming?: boolean;
+  }[],
+  limit: number,
+): AgendaChatMessage[] {
+  const messages: AgendaChatMessage[] = [];
+  for (const item of items) {
+    if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+    if (item.streaming === true || !item.text || item.text.trim() === "") continue;
+    messages.push({
+      id: item.messageId ?? item.id ?? String(messages.length),
+      role: item.type === "user_message" ? "user" : "assistant",
+      text: item.text.trim(),
+    });
+  }
+  return messages.slice(-limit);
 }

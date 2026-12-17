@@ -1,9 +1,10 @@
-import type { AgendaCallState } from "@t3tools/client-runtime/state/agenda-stage-v3";
+import type { CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
+import { agendaCallView } from "./agendaModel";
 
 export function OrbDisc(props: { readonly size: number; readonly dimmed?: boolean }) {
   const colors = useZenColors();
@@ -32,39 +33,56 @@ export function OrbDisc(props: { readonly size: number; readonly dimmed?: boolea
   );
 }
 
-/** The header orb: a 40 dp disc in a 48 dp target. A tap starts the conversation. */
-export function AgendaOrbButton(props: {
-  readonly call: AgendaCallState;
-  readonly onPress: () => void;
-}) {
+/** The header orb: a 40 dp disc in a 48 dp target. A tap starts the conversation, and ends a running one. */
+export function AgendaOrbButton(props: { readonly call: CallState; readonly onPress: () => void }) {
   const gt = useGT();
   const hover = gt`Talk it through: the assistant reads each open item and takes your spoken answers`;
+  const view = agendaCallView(props.call);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={hover}
-      accessibilityState={{ busy: props.call.phase === "failed" && props.call.pending }}
+      accessibilityState={{ busy: view === "pending", selected: view === "live" }}
       className="h-12 w-12 items-center justify-center"
       onPress={props.onPress}
-      accessibilityHint={hover}
     >
-      <OrbDisc size={40} dimmed={props.call.phase === "failed"} />
+      <OrbDisc size={40} dimmed={view === "failed" || view === "paused"} />
     </Pressable>
   );
 }
 
-/** A 72 dp bar at the bottom of the list while a call runs; it replaces the Review pill. */
+function usePhaseWords() {
+  const gt = useGT();
+  return {
+    starting: gt`Starting`,
+    listening: gt`Listening`,
+    hearing: gt`Hearing you`,
+    transcribing: gt`Writing it down`,
+    thinking: gt`Thinking`,
+    speaking: gt`Speaking`,
+    paused: gt`Paused`,
+    typing: gt`Waiting for your text`,
+  } as const;
+}
+
+/** A 72 dp bar at the bottom of the list while a call runs. */
 export function AgendaMiniBar(props: {
   readonly subject: string;
   readonly position: { readonly index: number; readonly total: number } | null;
   readonly kindIcon: Parameters<typeof SymbolView>[0]["name"];
-  readonly call: AgendaCallState;
+  readonly call: CallState;
   readonly onOpen: () => void;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
   const colors = useZenColors();
-  const failed = props.call.phase === "failed" ? props.call : null;
+  const words = usePhaseWords();
+  const { failure, phase } = props.call;
+  const line =
+    failure?.message ??
+    (props.subject !== ""
+      ? props.subject.slice(0, 80)
+      : (words[phase as keyof typeof words] ?? ""));
   return (
     <View
       className="h-[72px] flex-row items-center gap-2 border-t px-3"
@@ -75,22 +93,21 @@ export function AgendaMiniBar(props: {
         accessibilityLabel={gt`Toggle the call`}
         className="h-12 w-12 items-center justify-center"
         onPress={props.onToggle}
-        accessibilityHint={gt`Toggle the call`}
       >
-        <OrbDisc size={32} dimmed={failed !== null} />
+        <OrbDisc size={32} dimmed={failure !== null} />
       </Pressable>
       <Pressable
         accessibilityRole="button"
+        accessibilityHint={gt`Back to the item being spoken`}
         className="min-h-[48px] flex-1 flex-row items-center gap-2"
         onPress={props.onOpen}
-        accessibilityHint={gt`Back to the item being spoken`}
       >
         <Text
           numberOfLines={2}
           className="flex-1"
-          style={{ color: failed ? colors.red : colors.ink }}
+          style={{ color: failure ? colors.red : colors.ink }}
         >
-          {failed ? failed.words : props.subject.slice(0, 80)}
+          {line}
         </Text>
         {props.position ? (
           <View className="flex-row items-center gap-1">
@@ -108,9 +125,9 @@ export function AgendaMiniBar(props: {
 
 const BARS = 8;
 
-/** The call row, 76 dp: orb with a ring, level bars, Type, Pause or Play, and End. */
+/** The call row, 76 dp: orb with a ring, level bars, Type, Pause or Resume, and End. */
 export function AgendaCallRow(props: {
-  readonly paused: boolean;
+  readonly call: CallState;
   /** Eight levels from 0 to 1; zeros while no sound is heard. */
   readonly levels: readonly number[];
   readonly onType: () => void;
@@ -119,13 +136,16 @@ export function AgendaCallRow(props: {
 }) {
   const gt = useGT();
   const colors = useZenColors();
+  const words = usePhaseWords();
+  const paused = props.call.phase === "paused";
   return (
     <View className="h-[76px] flex-row items-center gap-3 px-3">
       <View
         className="items-center justify-center rounded-full border-2"
-        style={{ width: 68, height: 68, borderColor: props.paused ? colors.line : colors.zen }}
+        style={{ width: 68, height: 68, borderColor: paused ? colors.line : colors.zen }}
+        accessibilityLabel={words[props.call.phase as keyof typeof words]}
       >
-        <OrbDisc size={56} dimmed={props.paused} />
+        <OrbDisc size={56} dimmed={paused} />
       </View>
       <View className="h-10 flex-1 flex-row items-center gap-1" accessibilityElementsHidden>
         {Array.from({ length: BARS }, (_, index) => (
@@ -141,8 +161,8 @@ export function AgendaCallRow(props: {
       </View>
       <CallButton icon="keyboard" label={gt`Type`} onPress={props.onType} />
       <CallButton
-        icon={props.paused ? "play.fill" : "pause.fill"}
-        label={props.paused ? gt`Resume` : gt`Pause`}
+        icon={paused ? "play.fill" : "pause.fill"}
+        label={paused ? gt`Resume` : gt`Pause`}
         onPress={props.onPause}
       />
       <Pressable
@@ -151,7 +171,6 @@ export function AgendaCallRow(props: {
         className="h-12 w-12 items-center justify-center rounded-full"
         style={{ backgroundColor: colors.red }}
         onPress={props.onEnd}
-        accessibilityHint={gt`End the call`}
       >
         <SymbolView name="xmark" size={20} tintColor={colors.bg} />
       </Pressable>
@@ -172,10 +191,59 @@ function CallButton(props: {
       className="h-12 w-12 items-center justify-center rounded-full"
       style={{ backgroundColor: colors.panel }}
       onPress={props.onPress}
-      accessibilityHint={props.label}
     >
       <SymbolView name={props.icon} size={20} tintColor={colors.ink} />
     </Pressable>
+  );
+}
+
+/** The note field a call opens for Type: the call waits, Send or Close brings it back. */
+export function AgendaCallTypeRow(props: {
+  readonly value: string;
+  readonly onChange: (text: string) => void;
+  readonly onSend: () => void;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const canSend = props.value.trim() !== "";
+  return (
+    <View className="min-h-[76px] flex-row items-center gap-1 px-3">
+      <TextInput
+        autoFocus
+        accessibilityLabel={gt`Type to the assistant`}
+        placeholder={gt`Type to the assistant`}
+        placeholderTextColor={colors.muted}
+        value={props.value}
+        onChangeText={props.onChange}
+        multiline
+        className="flex-1 px-2 py-2"
+        style={{ color: colors.ink, maxHeight: 112 }}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Close`}
+        className="h-12 w-12 items-center justify-center"
+        onPress={props.onClose}
+      >
+        <SymbolView name="xmark" size={20} tintColor={colors.muted} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Send`}
+        accessibilityState={{ disabled: !canSend }}
+        disabled={!canSend}
+        className="h-12 w-12 items-center justify-center rounded-full"
+        style={{ backgroundColor: canSend ? colors.zen : colors.line }}
+        onPress={props.onSend}
+      >
+        <SymbolView
+          name="arrow.up"
+          size={20}
+          tintColor={canSend ? colors.primaryText : colors.muted}
+        />
+      </Pressable>
+    </View>
   );
 }
 
@@ -188,7 +256,8 @@ const FAILURE_ICON = {
 
 /** A failure replaces the call row in place: the source's words and the one control that fixes it. */
 export function AgendaCallFailureRow(props: {
-  readonly call: Extract<AgendaCallState, { phase: "failed" }>;
+  readonly failure: NonNullable<CallState["failure"]>;
+  readonly pending: boolean;
   readonly onAllow: () => void;
   readonly onRetry: () => void;
   readonly onPickVoice: () => void;
@@ -196,22 +265,22 @@ export function AgendaCallFailureRow(props: {
 }) {
   const gt = useGT();
   const colors = useZenColors();
-  const { call } = props;
+  const { failure } = props;
   return (
     <View className="min-h-[76px] flex-row items-center gap-3 px-3" accessibilityRole="alert">
       <OrbDisc size={40} dimmed />
-      <SymbolView name={FAILURE_ICON[call.cause]} size={18} tintColor={colors.red} />
+      <SymbolView name={FAILURE_ICON[failure.kind]} size={18} tintColor={colors.red} />
       <Text className="flex-1" style={{ color: colors.ink }}>
-        {call.words}
+        {failure.message}
       </Text>
-      {call.cause === "mic_denied" ? (
+      {failure.kind === "mic_denied" ? (
         <TextButton label={gt`Allow`} onPress={props.onAllow} />
       ) : (
         <>
-          {call.cause === "voice_unavailable" ? (
+          {failure.kind === "voice_unavailable" ? (
             <TextButton label={gt`Pick another voice`} onPress={props.onPickVoice} />
           ) : null}
-          <TextButton label={gt`Retry`} disabled={call.pending} onPress={props.onRetry} />
+          <TextButton label={gt`Retry`} disabled={props.pending} onPress={props.onRetry} />
         </>
       )}
       <Pressable
@@ -220,7 +289,6 @@ export function AgendaCallFailureRow(props: {
         className="h-12 w-12 items-center justify-center rounded-full"
         style={{ backgroundColor: colors.red }}
         onPress={props.onEnd}
-        accessibilityHint={gt`End the call`}
       >
         <SymbolView name="xmark" size={20} tintColor={colors.bg} />
       </Pressable>

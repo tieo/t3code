@@ -9,9 +9,12 @@ import {
 import { agendaListV3, type AgendaRowV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  agendaCallView,
+  agendaChatMessages,
   agendaDockModel,
   agendaMockFrame,
   agendaRowChips,
+  agendaSpokenRow,
   etaText,
   formatClock,
 } from "./agendaModel";
@@ -221,5 +224,47 @@ describe("answer dock", () => {
       sendEnabled: true,
       failure: "offline",
     });
+  });
+});
+
+describe("call view", () => {
+  it("shows only the phase the driver reports", () => {
+    const view = (phase: Parameters<typeof agendaCallView>[0]["phase"]) =>
+      agendaCallView({ phase });
+    expect(view("idle")).toBe("idle");
+    expect(view("ended")).toBe("idle");
+    expect(view("starting")).toBe("pending");
+    for (const phase of ["listening", "hearing", "transcribing", "thinking", "speaking"] as const) {
+      expect(view(phase)).toBe("live");
+    }
+    expect(view("paused")).toBe("paused");
+    expect(view("typing")).toBe("typing");
+    expect(view("failed")).toBe("failed");
+  });
+
+  it("finds the row the assistant is speaking about by its item id, and none when it names none", () => {
+    const rows = [{ id: "a" }, { id: "b" }];
+    expect(agendaSpokenRow(rows, { itemId: "b" })).toBe(rows[1]);
+    expect(agendaSpokenRow(rows, { itemId: "zz" })).toBeNull();
+    expect(agendaSpokenRow(rows, null)).toBeNull();
+  });
+});
+
+describe("receded chat", () => {
+  it("keeps the last settled user and assistant messages, oldest first", () => {
+    const items = [
+      { type: "user_message", messageId: "m1", text: "first" },
+      { type: "reasoning", text: "thinking" },
+      { type: "assistant_message", messageId: "m2", text: "second", streaming: false },
+      { type: "assistant_message", messageId: "m3", text: "typing…", streaming: true },
+      { type: "user_message", messageId: "m4", text: "  " },
+      { type: "user_message", messageId: "m5", text: "third" },
+    ];
+    expect(agendaChatMessages(items, 10)).toEqual([
+      { id: "m1", role: "user", text: "first" },
+      { id: "m2", role: "assistant", text: "second" },
+      { id: "m5", role: "user", text: "third" },
+    ]);
+    expect(agendaChatMessages(items, 2).map((message) => message.id)).toEqual(["m2", "m5"]);
   });
 });
