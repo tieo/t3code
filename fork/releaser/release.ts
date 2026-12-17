@@ -735,7 +735,17 @@ function build(values: Map<string, string | true>): void {
   // Tags too: the base is the upstream release tag main is rebased onto.
   run("git", ["-C", repo, "fetch", "--force", "--tags", "--quiet", "origin", "main", sha]);
 
-  const worktree = NodePath.join(root, "builds", `${sha.slice(0, 12)}-${Date.now()}`);
+  // A failed build keeps its checkout for diagnosis; a day later no release can still be using it.
+  const builds = NodePath.join(root, "builds");
+  for (const name of NodeFS.existsSync(builds) ? NodeFS.readdirSync(builds) : []) {
+    const started = Number(name.split("-").at(-1));
+    if (Number.isFinite(started) && Date.now() - started > 24 * 60 * 60 * 1000) {
+      log(`Removing the checkout of an old build, ${name}`);
+      NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
+    }
+  }
+  run("git", ["-C", repo, "worktree", "prune"]);
+  const worktree = NodePath.join(builds, `${sha.slice(0, 12)}-${Date.now()}`);
   run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
   run("git", ["-C", worktree, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"]);
   run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
