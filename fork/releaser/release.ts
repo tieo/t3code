@@ -32,6 +32,7 @@ const REQUEUE = "FORK_VALIDATION_REQUEUE";
 const {
   archiveFromReceipts,
   matchingReleaseImage,
+  publishedCliCheckBase,
   releaseProfile,
   smallValidationKey,
   validationKeyMem,
@@ -154,6 +155,7 @@ function read(
   args: ReadonlyArray<string>,
   cwd?: string,
   env?: NodeJS.ProcessEnv,
+  timeout?: number,
 ): string {
   return NodeChildProcess.execFileSync(command, args, {
     cwd,
@@ -161,6 +163,7 @@ function read(
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 64 * 1024 * 1024,
+    timeout,
   }).trim();
 }
 
@@ -890,6 +893,55 @@ function resolveSha(rev: string): string {
   return sha;
 }
 
+function previousCliCheckBase(target: string): string {
+  const readRelease = (command: string, args: ReadonlyArray<string>) =>
+    read(command, args, undefined, { ...process.env, GIT_TERMINAL_PROMPT: "0" }, 30_000);
+  let release: { tagName?: string };
+  let refs: string;
+  let sums: string;
+  try {
+    release = JSON.parse(
+      readRelease("gh", ["release", "view", "--repo", REPO, "--json", "tagName,isDraft,assets"]),
+    );
+    if (
+      !release ||
+      typeof release.tagName !== "string" ||
+      !/^fork-v\d+\.\d+\.\d+(?:-[\w.]+)?-[a-f0-9]{7,40}$/.test(release.tagName)
+    ) {
+      throw new Error("latest release is not a CLI archive");
+    }
+    const tagRef = `refs/tags/${release.tagName}`;
+    refs = readRelease("git", ["ls-remote", REPO_URL, tagRef, `${tagRef}^{}`]);
+    sums = readRelease("gh", [
+      "release",
+      "download",
+      release.tagName,
+      "--repo",
+      REPO,
+      "--pattern",
+      "SHA256SUMS",
+      "--output",
+      "-",
+    ]);
+  } catch (error) {
+    throw new Error(
+      "Could not read the previous CLI release. Pass --check-base with an explicit ancestor",
+      { cause: error },
+    );
+  }
+  return publishedCliCheckBase({
+    release,
+    refs,
+    sums,
+    target,
+    isAncestor: (base: string, head: string) =>
+      NodeChildProcess.spawnSync("git", ["merge-base", "--is-ancestor", base, head], {
+        stdio: "ignore",
+        timeout: 10_000,
+      }).status === 0,
+  });
+}
+
 // Set inside the release's own unit to the file its exit code goes to.
 const EXIT_FILE_ENV = "FORK_RELEASE_EXIT_FILE";
 const WATCH_INTERVAL_MS = 5000;
@@ -1133,11 +1185,14 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   }
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
-  const checkBase = values.has("check-base")
-    ? resolveSha(stringFlag(values, "check-base"))
-    : undefined;
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
+  const checkBase = values.has("validate-only")
+    ? undefined
+    : values.has("check-base")
+      ? resolveSha(stringFlag(values, "check-base"))
+      : previousCliCheckBase(sha);
+  if (checkBase) log(`Affected checks use ${checkBase} as their base.`);
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");

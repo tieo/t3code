@@ -37,6 +37,49 @@ function archiveFromReceipts(sha, gate, archive) {
   return name;
 }
 
+function publishedCliCheckBase({ release, sums, refs, target, isAncestor }) {
+  const fail = (message) => {
+    throw new Error(`${message}. Pass --check-base with an explicit ancestor`);
+  };
+  const tag = release?.tagName;
+  const match = /^fork-v(\d+\.\d+\.\d+(?:-[\w.]+)?)-([a-f0-9]{7,40})$/.exec(tag);
+  if (!match || release.isDraft !== false || !Array.isArray(release.assets)) {
+    return fail("The latest release is not a published CLI archive");
+  }
+
+  const name = `t3-${match[1]}-linux-x64.tar.gz`;
+  const archive = release.assets.find((asset) => asset?.name === name);
+  const digest = /^sha256:([a-f0-9]{64})$/.exec(archive?.digest)?.[1];
+  if (
+    !digest ||
+    !release.assets.some((asset) => asset?.name === "SHA256SUMS") ||
+    sums.trim() !== `${digest}  ${name}`
+  ) {
+    return fail("The latest CLI archive checksum could not be verified");
+  }
+
+  const tagRef = `refs/tags/${tag}`;
+  const hashes = new Map(
+    refs
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [sha, ref] = line.split("\t");
+        return [ref, sha];
+      }),
+  );
+  const sha = hashes.get(`${tagRef}^{}`) ?? hashes.get(tagRef);
+  if (
+    !/^[a-f0-9]{40}$/.test(sha) ||
+    !sha.startsWith(match[2]) ||
+    sha === target ||
+    !isAncestor(sha, target)
+  ) {
+    return fail(`Published release ${tag} is not a strict ancestor of the candidate`);
+  }
+  return sha;
+}
+
 // The release planner only narrows a complete, successful baseline. A change to
 // the workspace graph or test scripts must first establish another baseline.
 function selectSuites(names, receipt, fingerprint, changes, ci) {
@@ -111,6 +154,7 @@ function validationKeyMem(key) {
 module.exports = {
   archiveFromReceipts,
   matchingReleaseImage,
+  publishedCliCheckBase,
   releaseProfile,
   selectSuites,
   validationSuites,
