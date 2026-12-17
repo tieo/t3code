@@ -326,6 +326,7 @@
   "apps/server/src/serverRuntimeStartup.autoPull.test.ts",
   "apps/server/src/serverRuntimeStartup.test.ts",
   "apps/server/src/serviceLauncher.test.ts",
+  "apps/server/src/sessionEditor/TranscriptRecord.test.ts",
   "apps/server/src/sourceControl/SourceControlDiscovery.test.ts",
   "apps/server/src/sourceControl/SourceControlProviderRegistry.test.ts",
   "apps/server/src/sourceControl/SourceControlRepositoryService.test.ts",
