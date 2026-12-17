@@ -77,15 +77,30 @@ const readAgenda = Effect.fn("Agenda.conversation.read")(function* () {
   return [...items.values()];
 });
 
-/** A decision without stored option ids still answers by place: "1" is its first option. */
-const optionsOf = (item: AgendaItem) =>
-  item.decisionOptions?.map((option) => ({
-    id: option.id,
-    label: option.label,
-    ...(option.recommended === undefined ? {} : { certainty: option.recommended.certainty }),
-  })) ??
-  item.options?.map((label, index) => ({ id: String(index + 1), label })) ??
-  [];
+/**
+ * The open questions of a decision. A row whose options were stored before questions existed
+ * answers by place: "1" is its first option.
+ */
+const questionsOf = (item: AgendaItem) =>
+  item.decisionQuestions !== undefined
+    ? item.decisionQuestions
+        .filter((question) => question.state === "open")
+        .map((question) => ({
+          id: question.id,
+          text: question.text,
+          options: question.options.map((option) => ({
+            id: option.id,
+            label: option.label,
+            ...(option.recommended === undefined ? {} : { certainty: option.recommended.certainty }),
+          })),
+        }))
+    : [
+        {
+          id: item.id,
+          text: item.text,
+          options: (item.options ?? []).map((label, index) => ({ id: String(index + 1), label })),
+        },
+      ];
 
 const project = (item: AgendaItem): AgendaConversationItem => ({
   itemId: item.id as AgendaConversationItem["itemId"],
@@ -95,7 +110,7 @@ const project = (item: AgendaItem): AgendaConversationItem => ({
   text: cut(item.text),
   at: item.at,
   ...(item.decisionState === undefined ? {} : { decisionState: item.decisionState }),
-  ...(item.kind === "decide" ? { options: optionsOf(item) } : {}),
+  ...(item.kind === "decide" ? { questions: questionsOf(item) } : {}),
 });
 
 export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")(function* (
@@ -140,25 +155,42 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
     return yield* failure("invalid_request", "This item has no deciding thread to answer in.");
   }
   const deciding = item.threadId;
+  const open = questionsOf(item);
+  const question =
+    input.questionId === undefined
+      ? open[0]
+      : open.find((candidate) => candidate.id === input.questionId);
+  if (question === undefined) {
+    return yield* failure(
+      "invalid_request",
+      input.questionId === undefined
+        ? "This decision has no open question."
+        : `${input.questionId} is not an open question of this item. Read the Agenda again for its question ids.`,
+    );
+  }
   let words: string;
   if (input.optionId !== undefined) {
-    const option = optionsOf(item).find((candidate) => candidate.id === input.optionId);
+    const option = question.options.find((candidate) => candidate.id === input.optionId);
     if (option === undefined) {
       return yield* failure(
         "invalid_request",
-        `${input.optionId} is not an option of this item. Read the Agenda again for its option ids.`,
+        `${input.optionId} is not an option of this question. Read the Agenda again for its option ids.`,
       );
     }
     words = [spoken(option.label), input.note].filter((part) => part !== undefined).join("\n");
   } else {
     words = input.reply!;
   }
+  // A message that answers one of several questions says which, so the reader of the thread
+  // can tell it from the others still open.
+  if (open.length > 1) words = `Re: ${question.text}\n${words}`;
+  const key = open.length > 1 ? `${item.id}:${question.id}` : item.id;
   yield* engine
     .dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make(`server:agenda-answer:${item.id}`),
+      commandId: CommandId.make(`server:agenda-answer:${key}`),
       threadId: deciding,
-      messageId: MessageId.make(`message:agenda-answer:${item.id}`),
+      messageId: MessageId.make(`message:agenda-answer:${key}`),
       text: words,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },

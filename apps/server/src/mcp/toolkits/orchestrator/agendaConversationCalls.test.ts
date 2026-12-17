@@ -58,6 +58,9 @@ const decide = (id: string, question: string, labels: ReadonlyArray<string>) =>
     return options;
   });
 
+/** The Agenda row a decide entry joins: one per deciding message. */
+const rowOf = (entryId: string) => `shadow:m-${entryId}` as never;
+
 const stores = Notices.layer.pipe(
   Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -85,17 +88,17 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
       const options = yield* decide("shadow:host:0", "Which host first?", ["host-a", "host-b"]);
       const { items, total } = yield* agendaConversationRead({});
       assert.strictEqual(total, 1);
-      assert.strictEqual(items[0]?.itemId, "shadow:host:0");
+      assert.strictEqual(items[0]?.itemId, rowOf("shadow:host:0"));
       assert.strictEqual(items[0]?.kind, "decide");
       assert.strictEqual(items[0]?.threadId, deciding);
       assert.deepStrictEqual(
-        items[0]?.options?.map((option) => [option.id, option.label]),
+        items[0]?.questions?.[0]?.options.map((option) => [option.id, option.label]),
         options.map((option) => [option.id, option.label]),
       );
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered' WHERE entry_id='shadow:host:0'`;
       const after = yield* agendaConversationRead({});
-      assert.isFalse(after.items.some((item) => item.itemId === "shadow:host:0"));
+      assert.isFalse(after.items.some((item) => item.itemId === rowOf("shadow:host:0")));
     }),
   );
 
@@ -115,7 +118,7 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
       const { items } = yield* agendaConversationRead({});
       assert.deepStrictEqual(
         items.map((item) => item.itemId),
-        ["shadow:open:0", "shadow:yours:0"],
+        [rowOf("shadow:open:0"), "shadow:yours:0"],
       );
     }),
   );
@@ -125,7 +128,7 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
       const options = yield* decide("shadow:ship:0", "Ship now or later?", ["Now", "Later"]);
       yield* Ref.set(sent, []);
       const answered = yield* agendaConversationAnswer({
-        itemId: "shadow:ship:0" as never,
+        itemId: rowOf("shadow:ship:0"),
         optionId: options[1]!.id,
         note: "after the release" as never,
       });
@@ -136,16 +139,53 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
     }),
   );
 
+  it.effect("answers the one question it names and leaves the others of the row open", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* decide("shadow:multi:0", "Which host?", ["h1", "h2"]);
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,end_offset,
+          quote,options_json,decision_state,created_at)
+        VALUES ('shadow:m-shadow:multi:0:50','decide',${deciding},'m-shadow:multi:0',50,60,'Which port?',
+          ${JSON.stringify([{ id: "m-shadow:multi:0:60", start: 60, end: 62, label: "80" }])},'open',
+          '2026-12-17T10:00:00.000Z')`;
+      yield* Ref.set(sent, []);
+      const item = (yield* agendaConversationRead({})).items.find(
+        (candidate) => candidate.itemId === rowOf("shadow:multi:0"),
+      );
+      assert.deepStrictEqual(
+        item?.questions?.map((question) => question.text),
+        ["Which host?", "Which port?"],
+      );
+      const second = item!.questions![1]!;
+      yield* agendaConversationAnswer({
+        itemId: rowOf("shadow:multi:0"),
+        questionId: second.id,
+        optionId: second.options[0]!.id,
+      });
+      assert.deepStrictEqual(yield* Ref.get(sent), [
+        { threadId: deciding, text: "Re: Which port?\n80" },
+      ]);
+      const unknown = yield* Effect.flip(
+        agendaConversationAnswer({
+          itemId: rowOf("shadow:multi:0"),
+          questionId: "nope",
+          reply: "x" as never,
+        }),
+      );
+      assert.strictEqual(unknown.code, "invalid_request");
+    }),
+  );
+
   it.effect("answers with free words and refuses an unknown option, a missing choice and a ghost", () =>
     Effect.gen(function* () {
       yield* decide("shadow:ab:0", "A or B?", ["A", "B"]);
       yield* Ref.set(sent, []);
       const wrong = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: "shadow:ab:0" as never, optionId: "9" }),
+        agendaConversationAnswer({ itemId: rowOf("shadow:ab:0"), optionId: "9" }),
       );
       assert.strictEqual(wrong.code, "invalid_request");
       const neither = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: "shadow:ab:0" as never }),
+        agendaConversationAnswer({ itemId: rowOf("shadow:ab:0") }),
       );
       assert.strictEqual(neither.code, "invalid_request");
       const ghost = yield* Effect.flip(
@@ -154,7 +194,7 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
       assert.strictEqual(ghost.code, "invalid_request");
       assert.deepStrictEqual(yield* Ref.get(sent), []);
       const free = yield* agendaConversationAnswer({
-        itemId: "shadow:ab:0" as never,
+        itemId: rowOf("shadow:ab:0"),
         reply: "Neither, use C" as never,
       });
       assert.strictEqual(free.words, "Neither, use C");

@@ -3362,7 +3362,15 @@ export const layerWsRpc = (
             Effect.mapError(toInfoItemsError),
           ),
         [WS_METHODS.agendaRetryDecisionMock]: (input) =>
-          decisionMocks.retry({ entryId: input.itemId, optionId: input.optionId }).pipe(
+          (input.questionId.startsWith(`${input.itemId}:`)
+            ? decisionMocks.retry({ entryId: input.questionId, optionId: input.optionId })
+            : Effect.fail(
+                new DecisionMocks.DecisionMocksNotFoundError({
+                  entryId: input.questionId,
+                  optionId: input.optionId,
+                }),
+              )
+          ).pipe(
             Effect.map((mock) => ({ itemId: input.itemId, optionId: input.optionId, mock })),
             Effect.mapError(toInfoItemsError),
           ),

@@ -5,7 +5,7 @@ import { InfoItemId } from "./infoItems.ts";
 
 /**
  * What the Agenda assistant reads to talk a user through his open items. It carries each item
- * as a spoken-sized record: the text is cut, the options keep the ids `agenda_answer` takes.
+ * as a spoken-sized record: the text is cut, the questions and their options keep the ids `agenda_answer` takes.
  */
 export const AgendaConversationItem = Schema.Struct({
   itemId: InfoItemId,
@@ -16,12 +16,20 @@ export const AgendaConversationItem = Schema.Struct({
   text: Schema.String,
   at: Schema.String,
   decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
-  options: Schema.optional(
+  /** On decisions: the questions still open, in the order the message asked them. */
+  questions: Schema.optional(
     Schema.Array(
       Schema.Struct({
+        /** The id `agenda_answer` takes as `questionId`. */
         id: Schema.String,
-        label: Schema.String,
-        certainty: Schema.optional(Schema.NullOr(Schema.Number)),
+        text: Schema.String,
+        options: Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            label: Schema.String,
+            certainty: Schema.optional(Schema.NullOr(Schema.Number)),
+          }),
+        ),
       }),
     ),
   ),
@@ -41,9 +49,13 @@ export const AgendaConversationReadResult = Schema.Struct({
 });
 export type AgendaConversationReadResult = typeof AgendaConversationReadResult.Type;
 
-/** A decision is answered by one of its option ids, with an optional note, or by a free reply. */
+/**
+ * One question of a decision is answered by one of its option ids, with an optional note, or by
+ * a free reply. Without `questionId` the first open question is answered.
+ */
 export const AgendaConversationAnswerInput = Schema.Struct({
   itemId: InfoItemId,
+  questionId: Schema.optional(Schema.String),
   optionId: Schema.optional(Schema.String),
   note: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
   reply: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),

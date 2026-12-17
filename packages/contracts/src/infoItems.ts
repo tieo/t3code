@@ -423,8 +423,10 @@ export type AgendaStartRequestThreadResult = typeof AgendaStartRequestThreadResu
 
 /** Reruns the mock ingest of one option of a decide entry, whose recorded link is read again. */
 export const AgendaRetryDecisionMockInput = Schema.Struct({
-  /** The decide entry's `id`. */
+  /** The decide row's `id`. */
   itemId: Schema.String,
+  /** The question of the row that offers the option, as `decisionQuestions[].id`. */
+  questionId: Schema.String,
   optionId: Schema.String,
 });
 export type AgendaRetryDecisionMockInput = typeof AgendaRetryDecisionMockInput.Type;
