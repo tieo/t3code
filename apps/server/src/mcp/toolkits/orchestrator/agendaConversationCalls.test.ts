@@ -171,7 +171,7 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
         title: "Focus",
       });
       assert.deepStrictEqual(shown, {
-        itemId: "shadow:focus:0",
+        itemId: "shadow:focus:0" as never,
         position: 2,
         total: 5,
         title: "Focus",

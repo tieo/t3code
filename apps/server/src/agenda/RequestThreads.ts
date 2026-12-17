@@ -85,7 +85,9 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   const projectId =
     input.projectId ??
     (yield* threads.getThreadShell(ThreadId.make(item.threadId)).pipe(
-      Effect.map((shell) => shell.projectId),
+      Effect.flatMap((shell) =>
+        shell === null ? refuse("The thread that asked is gone.") : Effect.succeed(shell.projectId),
+      ),
       Effect.mapError(fail),
     ));
   const project = yield* projects.getById(projectId).pipe(Effect.mapError(fail));

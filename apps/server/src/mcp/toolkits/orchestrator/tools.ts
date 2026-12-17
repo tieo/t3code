@@ -62,6 +62,7 @@ import * as Struct from "effect/Struct";
 import * as Jobs from "../../../jobs/Jobs.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as Notices from "../../../agenda/Notices.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -86,6 +87,12 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+/** The Agenda tools read the Agenda through the notices service. */
+const infoItemDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  Notices.Notices,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,

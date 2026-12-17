@@ -136,6 +136,10 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
   if (item === undefined || (item.kind !== "decide" && item.kind !== "act") || !waitsOnUser(item)) {
     return yield* failure("invalid_request", `No open decision has the id ${input.itemId}.`);
   }
+  if (item.threadId === null) {
+    return yield* failure("invalid_request", "This item has no deciding thread to answer in.");
+  }
+  const deciding = item.threadId;
   let words: string;
   if (input.optionId !== undefined) {
     const option = optionsOf(item).find((candidate) => candidate.id === input.optionId);
@@ -153,7 +157,7 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
     .dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:agenda-answer:${item.id}`),
-      threadId: item.threadId,
+      threadId: deciding,
       messageId: MessageId.make(`message:agenda-answer:${item.id}`),
       text: words,
       attachments: [],
@@ -170,7 +174,7 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
         ),
       ),
     );
-  return { itemId: input.itemId, threadId: item.threadId, words };
+  return { itemId: input.itemId, threadId: deciding, words };
 });
 
 export const agendaConversationFocus = Effect.fn("Agenda.conversation.focus")(function* (

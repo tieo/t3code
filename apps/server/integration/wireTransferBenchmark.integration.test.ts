@@ -198,6 +198,7 @@ import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.t
 import * as ReviewService from "../src/review/ReviewService.ts";
 import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as AgendaAssistant from "../src/agenda/Assistant.ts";
+import * as DecisionMocks from "../src/agenda/DecisionMocks.ts";
 import * as Notices from "../src/agenda/Notices.ts";
 import * as Requests from "../src/agenda/Requests.ts";
 import * as SecretCheck from "../src/secrets/SecretCheck.ts";
@@ -1406,6 +1407,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           Layer.provide(layerCoreServices),
         ),
         Layer.mock(AgendaAssistant.AgendaAssistant)({}),
+        Layer.mock(DecisionMocks.DecisionMocks)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),

@@ -1334,9 +1334,7 @@ const make = Effect.gen(function* () {
       yield* reconsider(turn.model);
       yield* changed;
     },
-    Effect.mapError((error) =>
-      error._tag === "InfoItemsStorageError" ? error : storageError("label a turn in")(error),
-    ),
+    Effect.mapError(storageError("label a turn in")),
   );
 
   const recordFeltMiss = Effect.fn("Notices.recordFeltMiss")(
