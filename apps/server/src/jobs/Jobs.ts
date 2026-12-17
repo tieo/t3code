@@ -261,6 +261,28 @@ const jobWakeText = (input: {
   ].join("\n");
 };
 
+// Shell wrappers, such as Claude Code's, run the agent's command through `eval '<command>'`.
+const commandLabel = (command: string) => {
+  const evaluated = /\beval '((?:[^']|'"'"')*)'/.exec(command)?.[1]?.replaceAll(`'"'"'`, "'");
+  const text = (evaluated ?? command).replaceAll(/\s+/g, " ").trim();
+  return text.length > 160 ? `${text.slice(0, 159)}…` : text;
+};
+
+const handedOverWakeText = (kept: Pick<AgentScope.HandedOverScope, "processes">) =>
+  [
+    "Background work this thread started before the T3 server restarted kept running through the restart, and has now ended. Its exit status is unknown, since its shell was not T3's child: judge the result from its output.",
+    ...kept.processes.map((process) => {
+      const tail = process.outputPath === undefined ? "" : outputTail(process.outputPath);
+      return [
+        `- ${commandLabel(process.command)}`,
+        process.outputPath === undefined
+          ? "  Output: not written to a file."
+          : `  Output: ${process.outputPath}`,
+        ...(tail.length === 0 ? [] : ["  Last lines:", tail.replace(/^/gm, "    ")]),
+      ].join("\n");
+    }),
+  ].join("\n");
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -649,6 +671,57 @@ const make = Effect.gen(function* () {
     if (expired.length) yield* infos.notifyAgenda();
   });
 
+  /**
+   * Background work an agent's CLI left running through a server restart: the thread is woken
+   * once its scope empties. Its processes were not this server's children, so no exit status.
+   */
+  const handoverWakeFailures = new Map<string, number>();
+  const settleHandedOver = Effect.fn("Jobs.settleHandedOver")(function* (
+    kept: AgentScope.HandedOverScope,
+  ) {
+    const thread = yield* projections
+      .findThread(ThreadId.make(kept.threadId))
+      .pipe(Effect.mapError(storageError("read the thread of")));
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
+      return yield* agentScope.settleHandedOver(kept.unit, true);
+    if (!kept.ended) return;
+    const text = handedOverWakeText(kept);
+    const sent = yield* Effect.exit(
+      threads.dispatch({
+        type: "message.dispatch",
+        // The unit is unique per launch, so a second dispatch after a crash is a no-op.
+        commandId: CommandId.make(`command:t3-handover:${kept.unit}`),
+        threadId: thread.id,
+        messageId: MessageId.make(`message:t3-handover:${kept.unit}`),
+        text,
+        attachments: [],
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Background work kept through the restart ended",
+          detail: text,
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      }),
+    );
+    if (sent._tag === "Success") {
+      handoverWakeFailures.delete(kept.unit);
+      return yield* agentScope.settleHandedOver(kept.unit, false);
+    }
+    const failures = (handoverWakeFailures.get(kept.unit) ?? 0) + 1;
+    handoverWakeFailures.set(kept.unit, failures);
+    if (failures < MAX_WAKE_ATTEMPTS) return;
+    handoverWakeFailures.delete(kept.unit);
+    yield* agentScope.settleHandedOver(kept.unit, false);
+    yield* Effect.logError("Gave up waking a thread for background work kept through a restart", {
+      unit: kept.unit,
+      threadId: kept.threadId,
+      cause: sent.cause,
+    });
+  });
+
   // One sweep at a time: a timed sweep beside another would send one job's wake twice.
   const sweepLock = Semaphore.makeUnsafe(1);
   const sweep: JobsShape["sweep"] = Effect.gen(function* () {
@@ -676,6 +749,16 @@ const make = Effect.gen(function* () {
         Effect.catch((error) =>
           Effect.logWarning("Could not record a T3 job's wake", {
             jobId: row.job_id,
+            error: error.message,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.forEach(yield* agentScope.handedOver, (kept) =>
+      settleHandedOver(kept).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not check background work kept through a restart", {
+            unit: kept.unit,
             error: error.message,
           }),
         ),

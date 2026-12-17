@@ -292,6 +292,8 @@ describe("CursorAgentSdkProcessRunner", () => {
               kill: () => Effect.succeed(false),
               controlGroups: Effect.undefined,
               clear: () => Effect.void,
+              handedOver: Effect.succeed([]),
+              settleHandedOver: () => Effect.void,
             }),
           );
 

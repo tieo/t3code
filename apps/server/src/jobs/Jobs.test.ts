@@ -9,7 +9,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { InfoItemId, ThreadId } from "@t3tools/contracts";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, type HandedOverScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -58,6 +58,9 @@ const jobsLayer = (input: {
   readonly dispatchFails?: boolean;
   /** Threads whose delegated task the service settled because a job could not wake them. */
   readonly released?: Array<ThreadId>;
+  /** Scopes a stopping server handed over, and those the service has settled. */
+  readonly handedOver?: Array<HandedOverScope>;
+  readonly settled?: Array<{ readonly unit: string; readonly stop: boolean }>;
 }) =>
   Jobs.layer.pipe(
     Layer.provideMerge(Notices.layerProvided),
@@ -100,6 +103,13 @@ const jobsLayer = (input: {
               ...(input.unit === undefined ? {} : { unit: input.unit }),
             }),
           stop: (unit) => Effect.sync(() => input.stoppedUnits?.push(unit)),
+          handedOver: Effect.sync(() => [...(input.handedOver ?? [])]),
+          settleHandedOver: (unit, stop) =>
+            Effect.sync(() => {
+              input.settled?.push({ unit, stop });
+              const index = input.handedOver?.findIndex((kept) => kept.unit === unit) ?? -1;
+              if (index >= 0) input.handedOver?.splice(index, 1);
+            }),
         }),
       ),
     ),
@@ -619,3 +629,60 @@ it.effect("fails a start whose folder cannot be written as a job error, not a de
 it("ends a Windows job's whole process tree", () => {
   assert.deepEqual(windowsTreeKill(4242), ["taskkill", ["/T", "/F", "/PID", "4242"]]);
 });
+
+it.live("wakes its thread once when background work kept through a restart ends", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const outputPath = NodePath.join(stateDir, "shell.output");
+    NodeFS.writeFileSync(outputPath, "line1\nline40\n");
+    const dispatched: Array<Dispatched> = [];
+    const settled: Array<{ readonly unit: string; readonly stop: boolean }> = [];
+    const kept = {
+      unit: "t3code-claude-aaaaaaaa.scope",
+      threadId,
+      ended: false,
+      processes: [
+        {
+          command: `bash -c source snap.sh && eval 'for i in 1 2; do echo line$i; done' < /dev/null`,
+          outputPath,
+        },
+      ],
+    };
+    const handedOver: Array<HandedOverScope> = [kept];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      yield* jobs.sweep;
+      assert.lengthOf(dispatched, 0, "woke the thread while its work still ran");
+      handedOver[0] = { ...kept, ended: true };
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, handedOver, settled })));
+    assert.lengthOf(dispatched, 1);
+    const wake = dispatched[0]!;
+    if (wake.type !== "message.dispatch") return assert.fail("not a message");
+    assert.include(wake.text, "- for i in 1 2; do echo line$i; done");
+    assert.include(wake.text, `Output: ${outputPath}`);
+    assert.include(wake.text, "line40");
+    assert.include(wake.text, "exit status is unknown");
+    assert.deepEqual(settled, [{ unit: kept.unit, stop: false }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.live("stops background work kept through a restart once its thread is archived", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const settled: Array<{ readonly unit: string; readonly stop: boolean }> = [];
+    const handedOver: Array<HandedOverScope> = [
+      { unit: "t3code-claude-bbbbbbbb.scope", threadId, ended: false, processes: [] },
+    ];
+    yield* Jobs.Jobs.pipe(
+      Effect.flatMap((jobs) => jobs.sweep),
+      Effect.provide(
+        jobsLayer({ stateDir, dispatched, handedOver, settled, archived: () => true }),
+      ),
+    );
+    assert.lengthOf(dispatched, 0);
+    assert.deepEqual(settled, [{ unit: "t3code-claude-bbbbbbbb.scope", stop: true }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
