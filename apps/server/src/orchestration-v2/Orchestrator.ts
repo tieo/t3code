@@ -2467,7 +2467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Only starting the queue for a turn the provider began by itself skips the wait: it already runs.
   const holdRunAwaitingCapture = Effect.fn("Orchestrator.holdRunAwaitingCapture")(function* (
     runs: ReadonlyArray<OrchestrationV2Run>,
-    messages: ReadonlyArray<OrchestrationV2Message>,
+    messages: OrchestrationV2ThreadProjection["messages"],
     startingQueue?: { readonly queuedRunId?: RunId | undefined },
   ) {
     const latest = latestStartedRun(runs);
@@ -7810,7 +7810,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       // Disposal emits whole runs. Reuse the cancellations so it cannot put a run back in the queue.
-      const runs = yield* holdRunAwaitingCapture(archive.runs, archive.messages);
+      const runs = yield* holdRunAwaitingCapture(archive.runs, []);
       yield* disposeAllDelegatedCompletionCohorts({
         command,
         events,

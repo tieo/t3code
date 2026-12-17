@@ -9,13 +9,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import {
-  isListedThreadLineage,
-  isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as DateTime from "effect/DateTime";
+import { isListedThreadLineage, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
   delegatedTaskRollUp,

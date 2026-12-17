@@ -2123,7 +2123,10 @@ const FleetScene = memo(function FleetScene({
               )}
             >
               <ClientIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="text-xs font-semibold whitespace-nowrap" dir={textDirection(node.label)}>
+              <span
+                className="text-xs font-semibold whitespace-nowrap"
+                dir={textDirection(node.label)}
+              >
                 {node.label}
               </span>
             </button>

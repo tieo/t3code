@@ -2094,9 +2094,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: [assistantRole, restartNote, userText].filter(Boolean).join("
-
-"),
+              userText: [assistantRole, restartNote, userText].filter(Boolean).join("\n\n"),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:

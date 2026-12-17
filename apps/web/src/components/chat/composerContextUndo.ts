@@ -19,7 +19,6 @@ import {
   getOrCreateComposerDraftPayloads,
   markComposerDraftMounted,
 } from "./composerDraftHistoryCache";
-import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {
   annotation: PreviewAnnotationPayload;

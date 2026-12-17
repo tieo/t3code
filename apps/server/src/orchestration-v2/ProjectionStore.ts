@@ -4362,12 +4362,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ON counts.thread_id = ${threadId} AND counts.run_key = candidate.run_id
           WHERE counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
             AND EXISTS (
+              -- Unary plus keeps the lookup on the run's own items: with in_window
+              -- materialized, SQLite otherwise picks the (thread_id, type, status) index,
+              -- which reads every matching item of the thread.
               SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
               WHERE anchor.thread_id = ${threadId}
                 AND anchor.run_id = candidate.run_id
-                AND anchor.status = 'completed'
+                AND +anchor.status = 'completed'
                 AND anchor.inline_work_output = 0
-                AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
+                AND +anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
         `;
         const completedRunIds = candidateRuns.map((row) => row.run_id);
