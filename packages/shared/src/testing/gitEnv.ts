@@ -24,12 +24,10 @@ for (const name of Object.keys(process.env)) {
 const configDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-test-git-"));
 const emptyFile = NodePath.join(configDir, "empty").replaceAll("\\", "/");
 NodeFS.writeFileSync(emptyFile, "");
-// Unset, excludesFile and attributesFile fall back to ~/.config/git/{ignore,attributes}.
+// Unset, excludesFile falls back to ~/.config/git/ignore. core.attributesFile stays unset:
+// checkpoint capture spends a git command on a configured value, which tests count.
 const globalConfig = NodePath.join(configDir, "config");
-NodeFS.writeFileSync(
-  globalConfig,
-  `[core]\n\texcludesFile = ${emptyFile}\n\tattributesFile = ${emptyFile}\n`,
-);
+NodeFS.writeFileSync(globalConfig, `[core]\n\texcludesFile = ${emptyFile}\n`);
 process.env.GIT_CONFIG_GLOBAL = globalConfig;
 process.env.GIT_CONFIG_NOSYSTEM = "1";
 afterAll(() => NodeFS.rmSync(configDir, { recursive: true, force: true }));
