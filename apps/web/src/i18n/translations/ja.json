@@ -23151,5 +23151,14 @@
   "c3d277e832247945": "リンクされた環境",
   "f164c9289b344ca4": [["label"], " 上"],
   "9684f670d6cded03": "文字起こしの実行先",
-  "926e6fe34e465a63": "音声 スピーチ stt 詳細 実行先 gpu リンク 環境 リモート ホスト"
+  "926e6fe34e465a63": "音声 スピーチ stt 詳細 実行先 gpu リンク 環境 リモート ホスト",
+  "24d9eed339b3d2ff": "No environment to talk to",
+  "cd9ab792aa36c2ca": "Cannot reach the assistant",
+  "89d274fd78cde002": "T3 Code could not open the assistant",
+  "9e7efc7aa9e65225": "Assistant",
+  "7098214a8c91070e": "The assistant did not take the message",
+  "63ea24ce5d2720d6": "Call dropped",
+  "511ee3c284b29a42": "Talk it through",
+  "8061c2e4e7350182": "Type",
+  "cc542f625db37f50": "End call"
 }

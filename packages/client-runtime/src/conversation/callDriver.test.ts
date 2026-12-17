@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { createCallDriver, CallPortError, type CallCapture, type CallPorts } from "./callDriver.ts";
 
@@ -19,6 +19,8 @@ function fakeCapture(transcript: string) {
   return capture;
 }
 
+const clock = { now: 0, tasks: new Set<() => void>() };
+
 function setup(options: { transcripts?: string[]; sendFails?: boolean } = {}) {
   const transcripts = options.transcripts ?? ["pick the second one"];
   const captures: ReturnType<typeof fakeCapture>[] = [];
@@ -32,7 +34,8 @@ function setup(options: { transcripts?: string[]; sendFails?: boolean } = {}) {
       return capture;
     },
     send: async (turn, text) => {
-      if (options.sendFails) throw new CallPortError("unreachable", "Cannot reach the host");
+      if (options.sendFails)
+        throw new CallPortError({ kind: "unreachable", message: "Cannot reach the host" });
       sent.push({ turn, text });
     },
     play: (text, signal) =>
@@ -41,7 +44,11 @@ function setup(options: { transcripts?: string[]; sendFails?: boolean } = {}) {
         finishPlayback = resolve;
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
-    now: () => performance.now(),
+    now: () => clock.now,
+    every: (_ms, tick) => {
+      clock.tasks.add(tick);
+      return () => clock.tasks.delete(tick);
+    },
   };
   const driver = createCallDriver(ports);
   return {
@@ -54,7 +61,15 @@ function setup(options: { transcripts?: string[]; sendFails?: boolean } = {}) {
   };
 }
 
-const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+/** Moves the call's clock in poll-sized steps, letting each step's promises settle. */
+async function tick(ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+    clock.now += 50;
+    for (const task of clock.tasks) task();
+    for (let settle = 0; settle < 8; settle += 1) await Promise.resolve();
+  }
+  for (let settle = 0; settle < 8; settle += 1) await Promise.resolve();
+}
 
 async function speakOneTurn(h: ReturnType<typeof setup>) {
   h.latest().setLevel(0.3);
@@ -64,8 +79,10 @@ async function speakOneTurn(h: ReturnType<typeof setup>) {
 }
 
 describe("call driver", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  beforeEach(() => {
+    clock.now = 0;
+    clock.tasks.clear();
+  });
 
   it("runs a spoken turn: listen, end of turn, transcript sent, reply played, listening again", async () => {
     const h = setup();
@@ -118,7 +135,7 @@ describe("call driver", () => {
   it("shows a microphone refusal as mic_denied in the source's words", async () => {
     const h = setup();
     h.driver.ports.openCapture = async () => {
-      throw new CallPortError("mic_denied", "Microphone access is off");
+      throw new CallPortError({ kind: "mic_denied", message: "Microphone access is off" });
     };
     await h.driver.start();
     expect(h.driver.getState().failure).toEqual({

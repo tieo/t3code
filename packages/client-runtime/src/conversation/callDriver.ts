@@ -3,6 +3,8 @@
  * call machine asks for and feeds the machine what happens. A client supplies the ports (capture,
  * send, play); the loop itself is the same on web and native.
  */
+import * as Schema from "effect/Schema";
+
 import {
   initialCall,
   isMicOpen,
@@ -22,15 +24,10 @@ import {
 } from "./turnDetector.ts";
 
 /** A port failure with the words of its source, which the call shows as they are. */
-export class CallPortError extends Error {
-  constructor(
-    readonly kind: CallFailureKind,
-    message: string,
-  ) {
-    super(message);
-    this.name = "CallPortError";
-  }
-}
+export class CallPortError extends Schema.TaggedError<CallPortError>()("CallPortError", {
+  kind: Schema.Literals(["mic_denied", "unreachable", "voice_unavailable", "call_dropped"]),
+  message: Schema.String,
+}) {}
 
 export interface CallCapture {
   /** Microphone level, 0 to 1. */
@@ -47,6 +44,8 @@ export interface CallPorts {
   /** Speaks `text`; resolves when it ends or `signal` aborts, rejects when it cannot play. */
   play(text: string, signal: AbortSignal): Promise<void>;
   now(): number;
+  /** Calls `tick` every `ms` until the returned function is called. */
+  every(ms: number, tick: () => void): () => void;
 }
 
 export interface CallTraceEntry {
@@ -57,8 +56,10 @@ export interface CallTraceEntry {
 
 const POLL_MS = 50;
 
+const isCallPortError = Schema.is(CallPortError);
+
 const failureOf = (cause: unknown, fallback: CallFailureKind) =>
-  cause instanceof CallPortError
+  isCallPortError(cause)
     ? { kind: cause.kind, message: cause.message }
     : { kind: fallback, message: cause instanceof Error ? cause.message : String(cause) };
 
@@ -72,7 +73,7 @@ export function createCallDriver(
   const trace: CallTraceEntry[] = [];
   let capture: CallCapture | null = null;
   let opening: Promise<void> | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let stopTimer: (() => void) | null = null;
   let detector: TurnDetectorState = initialTurnDetector;
   let playback: AbortController | null = null;
   let generation = 0;
@@ -93,8 +94,8 @@ export function createCallDriver(
   }
 
   function stopPolling() {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
+    stopTimer?.();
+    stopTimer = null;
     detector = initialTurnDetector;
   }
 
@@ -118,7 +119,7 @@ export function createCallDriver(
         }
         capture = opened;
         if (state.phase === "starting") dispatch({ type: "micReady" });
-        timer = setInterval(poll, POLL_MS);
+        stopTimer = driver.ports.every(POLL_MS, poll);
       })
       .catch((cause) => {
         if (mine !== generation) return;
