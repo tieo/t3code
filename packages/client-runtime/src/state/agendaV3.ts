@@ -277,6 +277,7 @@ export function agendaStageOf(view: AgendaDecideView, question: AgendaQuestionVi
 
 /** An answer to one of several questions names it first, so the thread can tell which it answers. */
 export function agendaAnswerPrefix(stage: Pick<AgendaStageView, "count" | "subject">) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- the prefix is part of the message the agent reads, not UI copy
   return stage.count > 1 ? `Re: ${stage.subject}\n` : "";
 }
 
@@ -403,8 +404,7 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
                 optionId: picked,
                 quote: question.answer.quote,
                 elsewhere:
-                  question.answer.quote !== null &&
-                  question.answer.quote.threadId !== row.threadId,
+                  question.answer.quote !== null && question.answer.quote.threadId !== row.threadId,
               }
             : null,
           partial: question.state === "open" && question.answer !== null,
