@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { latestFocus, replyOf, spokenForm } from "./callText.ts";
+
+describe("spokenForm", () => {
+  it("drops markdown marks, links and thread references so only words are spoken", () => {
+    expect(
+      spokenForm(
+        "**First**, the notes: see [the thread](https://x.test/a) and <t3-thread://v2/e/t>.\n- Internal\n- Public",
+      ),
+    ).toBe("First, the notes: see the thread and. Internal. Public");
+  });
+
+  it("keeps plain sentences as they are", () => {
+    expect(spokenForm("Done. I sent Public to the release notes thread.")).toBe(
+      "Done. I sent Public to the release notes thread.",
+    );
+  });
+});
+
+describe("latestFocus", () => {
+  const tool = (toolName: string, input: unknown) => ({ type: "dynamic_tool", toolName, input });
+
+  it("takes the last agenda_focus call, however the server names the tool", () => {
+    expect(
+      latestFocus([
+        tool("mcp__t3-code__agenda_focus", { itemId: "a", position: 1, total: 3 }),
+        { type: "assistant_message" },
+        tool("agenda_focus", { itemId: "b", position: 2, total: 3 }),
+      ]),
+    ).toEqual({ itemId: "b", index: 2, total: 3 });
+  });
+
+  it("is null before the assistant shows any item and ignores other tools", () => {
+    expect(latestFocus([tool("agenda_read", {}), { type: "assistant_message" }])).toBeNull();
+    expect(latestFocus([tool("agenda_focus", { position: 1 })])).toBeNull();
+  });
+});
+
+describe("replyOf", () => {
+  const runs = [
+    { id: "r1", userMessageId: "m1", status: "completed" },
+    { id: "r2", userMessageId: "m2", status: "running" },
+    { id: "r3", userMessageId: "m3", status: "failed" },
+  ];
+  const items = [
+    { type: "assistant_message", runId: "r1", text: "Done." },
+    { type: "assistant_message", runId: "r2", text: "partial", streaming: true },
+  ];
+
+  it("is ready with the text once the run completed", () => {
+    expect(replyOf("m1", runs, items)).toEqual({ status: "ready", text: "Done." });
+  });
+
+  it("stays pending while its run goes on or has not started", () => {
+    expect(replyOf("m2", runs, items)).toEqual({ status: "pending" });
+    expect(replyOf("m9", runs, items)).toEqual({ status: "pending" });
+  });
+
+  it("reports a run that ended without a reply as failed", () => {
+    expect(replyOf("m3", runs, items)).toEqual({ status: "failed" });
+  });
+});
