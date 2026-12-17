@@ -140,6 +140,14 @@ export function seatModelsMayShareQuota(
   );
 }
 
+/**
+ * Whether a seat can take no turn whatever its readings say: the service refused it (an account
+ * disabled, an unpaid plan) or its last check failed. Room on such a seat is never room.
+ */
+export function seatCannotRun(seat: Pick<ServerProvider, "status" | "availability">): boolean {
+  return seat.status === "error" || seat.availability === "unavailable";
+}
+
 /** Whether `seat` runs a thread in `runtimeMode` as it is: one that lists other modes clamps it to approval-required. */
 export function seatRunsRuntimeMode(
   seat: Pick<ServerProvider, "supportedRuntimeModes">,
@@ -272,7 +280,7 @@ function chainSeatCandidates(
       !seat.enabled ||
       !seat.installed ||
       seat.auth.status === "unauthenticated" ||
-      !isProviderAvailable(seat) ||
+      seatCannotRun(seat) ||
       groupOf(seat.instanceId) !== group ||
       !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, seat.instanceId) ||
       // A seat that lacks the thread's mode would clamp it to approval-required and stall it.

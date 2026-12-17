@@ -13,7 +13,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { modelFavoriteChanges, resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
-import { pickBySeatRoom, seatModelRoom } from "@t3tools/shared/usageLimits";
+import { pickBySeatRoom, seatCannotRun, seatModelRoom } from "@t3tools/shared/usageLimits";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 type Favorite = ModelPreferences["favorites"][number];
@@ -131,7 +131,13 @@ export function modelPickerSeats(
         return provider === current?.instanceId && model === activeSlug;
       });
       if (selected !== undefined) return selected;
-      const eligible = disabled ? bucket.filter((row) => !disabled(row)) : bucket;
+      // A seat that cannot run never stands for its model while another seat can.
+      const runnable = bucket.filter((row) => {
+        const seat = byId.get(identify(row).provider);
+        return seat !== undefined && !seatCannotRun(seat);
+      });
+      const open = runnable.length > 0 ? runnable : bucket;
+      const eligible = disabled ? open.filter((row) => !disabled(row)) : open;
       if (eligible.length <= 1) return eligible[0] ?? bucket[0]!;
       const candidates = eligible.map((row) => {
         const { provider: instanceId, model } = identify(row);

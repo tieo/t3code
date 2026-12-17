@@ -359,6 +359,8 @@ export function limitedThreadContinuation(
   const current = context.currentModelSelection;
   const ownSeat = providers.find((provider) => provider.instanceId === current.instanceId);
   if (ownSeat === undefined || current.instanceId !== context.failedInstanceId) return null;
+  // A seat that cannot run never frees for this thread, whatever its readings say.
+  const ownWaits = seatReady(ownSeat) && !context.deadInstances?.includes(ownSeat.instanceId);
   const ownResetMs = thread.usageLimitResetAt == null ? null : Date.parse(thread.usageLimitResetAt);
   const manuallyChanged =
     context.failedModel !== undefined &&
@@ -374,7 +376,7 @@ export function limitedThreadContinuation(
   );
   if (plan.target !== null) return null;
   const seats = [
-    { provider: ownSeat, model: current.model },
+    ...(ownWaits ? [{ provider: ownSeat, model: current.model }] : []),
     ...plan.weighed.map((candidate) => ({
       provider: candidate.provider,
       model: candidate.selection.model,

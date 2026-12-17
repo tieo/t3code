@@ -31,7 +31,7 @@ import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import { syncModelChain } from "./modelChain.ts";
-import { pickBySeatRoom, seatModelRoom } from "./usageLimits.ts";
+import { pickBySeatRoom, seatCannotRun, seatModelRoom } from "./usageLimits.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -138,6 +138,7 @@ export function textGenerationRoomSelection(input: {
         !seat.enabled ||
         !seat.installed ||
         seat.auth.status === "unauthenticated" ||
+        seatCannotRun(seat) ||
         !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, seat.instanceId)
       ) {
         return [];

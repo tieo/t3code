@@ -537,6 +537,27 @@ describe("new thread model chain", () => {
     ).toEqual({ instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" });
   });
 
+  it("never starts on a seat that cannot run, whatever its readings say", () => {
+    // Antigravity refusing a disabled account (status error, unavailable) while
+    // its quota reads still show room.
+    const refused = {
+      status: "error" as const,
+      availability: "unavailable" as const,
+      unavailableReason: "Antigravity access is disabled for this account.",
+    };
+    expect(
+      start(
+        [
+          { ...seat("agy-a", antigravity, 10, ["gemini-neon", "claude-opus"]), ...refused },
+          { ...seat("agy-b", antigravity, 10, ["gemini-neon", "claude-opus"]), status: "error" },
+          seat("claude-a", claudeAgent, 100, ["claude-opus"]),
+          seat("claude-b", claudeAgent, 95, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" });
+  });
+
   it("keeps the default when every seat of its group is full", () => {
     expect(
       start(

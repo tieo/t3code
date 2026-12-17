@@ -190,6 +190,38 @@ describe("seatMoveCommands", () => {
     return command?.type === "provider.switch" ? command.modelSelection : undefined;
   };
 
+  it("never moves to a seat that cannot run, and waits when none of the others can", () => {
+    const refused = {
+      status: "error" as const,
+      availability: "unavailable" as const,
+      unavailableReason: "Access is disabled for this account.",
+    };
+    const unavailable = provider("claude-b", [window(10)], refused);
+    assert.deepStrictEqual(
+      switchTarget(
+        seatMoveCommands(
+          thread,
+          context(),
+          [source, unavailable, provider("claude-c", [window(50)])],
+          nowMs,
+          groups,
+          moveOn,
+        ),
+      ),
+      { instanceId: ProviderInstanceId.make("claude-c"), model: "claude-opus" },
+    );
+    assert.isNull(
+      seatMoveCommands(
+        thread,
+        context(),
+        [source, unavailable, provider("claude-c", [window(10)], { status: "error" })],
+        nowMs,
+        groups,
+        moveOn,
+      ),
+    );
+  });
+
   it("stays put without another instance", () => {
     assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups, moveOn));
   });
@@ -2576,6 +2608,25 @@ describe("a thread whose every seat is full", () => {
     assert.deepStrictEqual(
       resumed?.map((command) => command.type),
       ["message.dispatch"],
+    );
+  });
+
+  it("never waits for its own seat once that seat cannot run", () => {
+    const readings = seats("2026-12-17T09:40:00.000Z").map((provider) =>
+      provider.instanceId === "claudeAgent"
+        ? ({ ...provider, status: "error", availability: "unavailable" } as ServerProvider)
+        : provider,
+    );
+    assert.deepStrictEqual(
+      UsageLimitRecoveryWorker.limitedThreadContinuation(
+        l3code.thread,
+        l3code.context,
+        readings,
+        morning,
+        groups,
+        rule,
+      ),
+      { at: codex1Reset, instanceId: ProviderInstanceId.make("codex-work-1") },
     );
   });
 
