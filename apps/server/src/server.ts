@@ -678,6 +678,8 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(SeatUsageReadings.layer),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  // DecisionMocks renders option pages with it; the same instance the preview routes use.
+  Layer.provide(PreviewBrowser.layer),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
