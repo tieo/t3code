@@ -300,9 +300,12 @@ it("limits only third party Antigravity models and clears the badge at reset", a
     if (model.slug.startsWith("gemini-")) {
       await expect.element(badge).not.toBeInTheDocument();
     } else {
-      await expect.element(badge).toBeVisible();
+      await expect.element(badge).toBeInTheDocument();
       const badgeLabel = badge.element();
-      expect(badgeLabel.scrollWidth).toBeLessThanOrEqual(badgeLabel.clientWidth);
+      expect(badgeLabel.closest("[data-slot=badge]")?.getAttribute("title")).toMatch(/^Limited/);
+      if (!badgeLabel.classList.contains("sr-only")) {
+        expect(badgeLabel.scrollWidth).toBeLessThanOrEqual(badgeLabel.clientWidth);
+      }
     }
   }
   await act(async () => {
@@ -453,7 +456,7 @@ it("shows a seat whose usage was never read as not known yet and a full one with
     .toBeVisible();
 });
 
-it("keeps every usage badge on one line at the row end at every width", async () => {
+it("keeps names on one line and usage badges on one right edge at every width", async () => {
   const seat = ProviderInstanceId.make("claudeAgent");
   const names = [
     "Claude Fable 5.2",
@@ -462,6 +465,12 @@ it("keeps every usage badge on one line at the row end at every width", async ()
     "Claude Haiku 5.5",
     "Claude Opus 5.5 (Thinking)",
     "Gemini 3.8 Flash (Medium)",
+    "Claude Opus 5",
+    "Claude Sonnet 5",
+    "Claude Haiku 5",
+    "Claude Opus 4.8",
+    "Claude Sonnet 4.8",
+    "Claude Haiku 4.8",
   ];
   const models = names.map((name, index) => ({
     slug: `model-${index}`,
@@ -485,6 +494,18 @@ it("keeps every usage badge on one line at the row end at every width", async ()
       skills: [],
     },
   ]);
+  const jumpBindings: ResolvedKeybindingsConfig = Array.from({ length: 9 }, (_, index) => ({
+    command: `modelPicker.jump.${index + 1}` as ResolvedKeybindingsConfig[number]["command"],
+    shortcut: {
+      key: String(index + 1),
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      modKey: true,
+    },
+    whenAst: { type: "identifier", name: "modelPickerOpen" },
+  }));
   for (const width of [360, 1024, 1920]) {
     await page.viewport(width, 900);
     await using _screen = await render(
@@ -494,32 +515,71 @@ it("keeps every usage badge on one line at the row end at every width", async ()
         model="model-0"
         lockedProvider={null}
         instanceEntries={entries}
+        keybindings={jumpBindings}
         modelOptionsByInstance={new Map([[seat, models]])}
         triggerAriaLabel="Choose model"
         onInstanceModelChange={() => {}}
       />,
     );
     await page.getByRole("button", { name: "Choose model" }).click();
-    const badgeRights = new Set<number>();
-    for (const name of names) {
-      const row = page.getByRole("option", {
+    const rowOf = (name: string) =>
+      page.getByRole("option", {
         name: new RegExp(`^${name.replace(/[.()]/g, "\\$&")}\\s*,`),
       });
-      const badge = row.getByText("Not known yet");
-      await expect.element(badge).toBeVisible();
+    await expect.element(rowOf(names[0]!)).toBeInTheDocument();
+    const rowObservers = vi
+      .spyOn(ResizeObserver.prototype, "observe")
+      .mockName("ResizeObserver.observe");
+    const badgeFormQueries = vi.spyOn(Element.prototype, "querySelectorAll");
+    for (const name of names) {
+      await expect.element(rowOf(name)).toBeInTheDocument();
+      rowOf(name).element().scrollIntoView({ block: "nearest" });
+    }
+    expect(
+      rowObservers.mock.calls.filter(([target]) => target.closest("[role=option]") !== null),
+      `rows observed while scrolling at ${width}px`,
+    ).toEqual([]);
+    expect(
+      badgeFormQueries.mock.calls.filter(([selector]) =>
+        selector.includes("data-model-usage-slot"),
+      ),
+      `badge form decided while scrolling at ${width}px`,
+    ).toEqual([]);
+    rowObservers.mockRestore();
+    badgeFormQueries.mockRestore();
+    const badgeInsets = new Set<number>();
+    const forms = new Set<string>();
+    for (const name of names) {
+      const row = rowOf(name);
+      await expect.element(row).toBeInTheDocument();
+      row.element().scrollIntoView({ block: "nearest" });
+      const where = `${name} at ${width}px`;
       const rowRect = row.element().getBoundingClientRect();
-      const pill = badge.element().closest("[data-slot=badge]") ?? badge.element();
+      const pill = row.element().querySelector<HTMLElement>("[data-slot=badge]")!;
+      expect(pill.title, where).toBe("Not known yet");
+      expect(pill.textContent, where).toContain("Not known yet");
       const pillRect = pill.getBoundingClientRect();
-      const label = [...row.element().querySelectorAll("div")]
-        .find((element) => element.firstChild?.textContent === name)!
-        .getBoundingClientRect();
+      const label = [...row.element().querySelectorAll("div")].find(
+        (element) => element.firstChild?.textContent === name,
+      )!;
+      expect(label.getBoundingClientRect().height, where).toBeLessThan(24);
       expect(
         Math.abs(pillRect.top + pillRect.height / 2 - (rowRect.top + rowRect.height / 2)),
-        `${name} at ${width}px`,
+        where,
       ).toBeLessThan(2);
-      expect(label.right, `${name} at ${width}px`).toBeLessThanOrEqual(pillRect.left);
-      badgeRights.add(Math.round(pillRect.right));
+      expect(label.getBoundingClientRect().right, where).toBeLessThanOrEqual(pillRect.left);
+      const text = pill.querySelector("span")!;
+      if (pillRect.width < 32) {
+        forms.add("icon");
+      } else {
+        forms.add("full");
+        expect(text.scrollWidth, where).toBeLessThanOrEqual(text.clientWidth);
+        expect(label.scrollWidth, where).toBeLessThanOrEqual(label.clientWidth);
+      }
+      badgeInsets.add(Math.round(rowRect.right - pillRect.right));
     }
-    expect(badgeRights.size, `badge column at ${width}px`).toBe(1);
+    expect([...badgeInsets], `badge right edge at ${width}px`).toHaveLength(1);
+    expect([...forms], `badge forms at ${width}px`).toHaveLength(1);
+    if (width === 360) expect([...forms], "badge form at 360px").toEqual(["icon"]);
   }
 });
