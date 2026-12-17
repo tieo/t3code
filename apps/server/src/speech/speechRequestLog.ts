@@ -13,6 +13,7 @@ export type SpeechRequestOutcome = "ok" | "failed" | "interrupted" | "closed";
  * worker that keeps a CPU busy with no request open can be told from one doing its work.
  */
 export interface SpeechRequest {
+  readonly id: number;
   readonly kind: SpeechRequestKind;
   readonly startedAt: number;
   backend: SpeechRequestBackend;
@@ -25,7 +26,11 @@ const SAMPLE_RATE = 16_000;
 export const speechAudioSeconds = (byteLength: number, encoding: SpeechAudioEncoding) =>
   byteLength / (encoding === "pcm16" ? 2 : 4) / SAMPLE_RATE;
 
+// Unique per server process, which is what pairs a start with its end in the log.
+let lastRequestId = 0;
+
 const fields = (request: SpeechRequest) => ({
+  requestId: request.id,
   kind: request.kind,
   backend: request.backend,
   audioSeconds: Math.round(request.audioSeconds * 10) / 10,
@@ -40,6 +45,7 @@ export const startSpeechRequest = Effect.fnUntraced(function* (
 ) {
   const request: SpeechRequest = {
     kind,
+    id: ++lastRequestId,
     startedAt: yield* Clock.currentTimeMillis,
     backend,
     audioSeconds,
