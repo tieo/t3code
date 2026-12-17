@@ -1,5 +1,7 @@
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
+  type EnvironmentId,
+  type EnvironmentSpeechHost,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechInstall,
   type EnvironmentSpeechModelDownload,
@@ -21,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -46,9 +49,21 @@ import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
+import * as RemoteSpeech from "./RemoteSpeech.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const PREPARED_MODEL_IDLE_MS = 5 * 60_000;
+
+// A linked speech host that misses one of these deadlines is given up for the rest of the
+// recording, which this machine finishes from the audio it kept. Opening includes the host's
+// model load; a frame answered later than this would show words too late to read along.
+const HOST_OPEN_TIMEOUT = "30 seconds";
+const HOST_FEED_TIMEOUT = "10 seconds";
+const HOST_FINISH_TIMEOUT = "30 seconds";
+const HOST_STATUS_TIMEOUT = "2 seconds";
+// An upload is answered once whole; a host far slower than real time is as good as gone.
+const hostTranscribeTimeout = (samples: number) =>
+  Duration.millis(30_000 + (samples / 16_000) * 500);
 
 export class SpeechInvalidAudioError extends Schema.TaggedError<SpeechInvalidAudioError>()(
   "SpeechInvalidAudioError",
@@ -213,6 +228,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
+  const remote = yield* RemoteSpeech.RemoteSpeech;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -525,6 +541,39 @@ const make = Effect.gen(function* () {
       .updateSettings(patch)
       .pipe(Effect.mapError((cause) => new SpeechOperationError({ operation, cause })));
 
+  // How the last recording sent to each speech host ended, for the status.
+  const hostOutcomes = new Map<EnvironmentId, "remote" | "fallback">();
+  const fellBack = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    operation: string,
+    cause: unknown,
+  ) {
+    hostOutcomes.set(environmentId, "fallback");
+    yield* Effect.logError("speech host failed, transcribing on this machine", {
+      environmentId,
+      operation,
+      cause,
+    });
+  });
+
+  const hostStatus = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+  ): Effect.fn.Return<EnvironmentSpeechHost> {
+    const answered = yield* remote
+      .status(environmentId)
+      .pipe(Effect.timeout(HOST_STATUS_TIMEOUT), Effect.result);
+    if (Result.isFailure(answered)) return { environmentId, state: "unreachable" };
+    const { label, status } = answered.success;
+    return {
+      environmentId,
+      label,
+      state: hostOutcomes.get(environmentId) === "fallback" ? "fallback" : "remote",
+      ...(status.supported
+        ? { model: status.model, accelerated: status.benchmarkTier === "accelerated" }
+        : {}),
+    };
+  });
+
   const currentStatus = Effect.fn("SpeechService.currentStatus")(function* (
     settings: SettingsSnapshot,
   ): Effect.fn.Return<EnvironmentSpeechStatus> {
@@ -585,6 +634,7 @@ const make = Effect.gen(function* () {
       modelUnloadTimeout: settings.speechModelUnloadTimeout,
       modelLoadState: activeOperation || loading ? "busy" : model ? "loaded" : "unloaded",
       gpuDevices,
+      ...(settings.speechHost === null ? {} : { host: yield* hostStatus(settings.speechHost) }),
     };
   });
 
@@ -776,6 +826,21 @@ const make = Effect.gen(function* () {
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
     function* (pcmBytes, options) {
       const settings = yield* readSettings("transcription");
+      const host = settings.speechHost;
+      if (host !== null) {
+        const pcm = yield* Effect.try({
+          try: () => decodeSpeechPcm(pcmBytes),
+          catch: (cause) => speechError("transcription", cause),
+        });
+        const answered = yield* remote
+          .transcribe(host, pcmBytes, options)
+          .pipe(Effect.timeout(hostTranscribeTimeout(pcm.length)), Effect.result);
+        if (Result.isSuccess(answered)) {
+          hostOutcomes.set(host, "remote");
+          return answered.success;
+        }
+        yield* fellBack(host, "transcription", answered.failure);
+      }
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
@@ -1079,6 +1144,92 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /**
+   * A recording on the linked speech host. Every chunk is also kept here, so when the host fails or
+   * misses a deadline this machine opens its own stream, replays the recording into it and
+   * finishes it; the client only sees revisions keep rising.
+   */
+  const openHostedStream = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    options: SpeechTranscriptionOptions,
+    wire: SpeechStreamWire,
+    session: Scope.Closeable,
+  ) {
+    const operation = "streaming transcription";
+    const hostScope = yield* Scope.fork(session);
+    const openLocal = openStream(options, wire).pipe(Scope.provide(session));
+    const opened = yield* remote
+      .openStream(environmentId, options, wire)
+      .pipe(Scope.provide(hostScope), Effect.timeout(HOST_OPEN_TIMEOUT), Effect.result);
+    if (Result.isFailure(opened)) {
+      yield* Scope.close(hostScope, Exit.void);
+      yield* fellBack(environmentId, "start", opened.failure);
+      return yield* openLocal;
+    }
+    const hosted = opened.success;
+    let local: SpeechStream | undefined;
+    const received: Array<Uint8Array> = [];
+    let revision = 0;
+    let localBase = 0;
+    const fromLocal = (update: Effect.Success<ReturnType<SpeechStream["feed"]>>) => {
+      revision = localBase + update.revision;
+      return { revision, text: update.text };
+    };
+    const fallBack = Effect.fnUntraced(function* (step: string, cause: unknown) {
+      yield* Scope.close(hostScope, Exit.void);
+      yield* fellBack(environmentId, step, cause);
+      const stream = yield* openLocal;
+      local = stream;
+      localBase = revision;
+      let update: Effect.Success<ReturnType<SpeechStream["feed"]>> | undefined;
+      for (const pcm of received) update = yield* stream.feed(pcm);
+      return update;
+    });
+    const stream: SpeechStream = {
+      feed: Effect.fn("SpeechService.hostedFeed")(function* (bytes: Uint8Array) {
+        if (local) return fromLocal(yield* local.feed(bytes));
+        if (bytes.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
+          return yield* new SpeechInvalidAudioError({
+            byteLength: bytes.byteLength,
+            message: "Speech stream audio limit exceeded.",
+          });
+        // Refused here as the local stream would, so bad audio is never taken for a host failure.
+        yield* Effect.try({
+          try: () => decodeSpeechPcm(bytes, wire.audioEncoding),
+          catch: (cause) => speechError(operation, cause),
+        });
+        // WebSocket frames can be pooled buffers that are reused once this returns.
+        const pcm = Uint8Array.from(bytes);
+        received.push(pcm);
+        const answered = yield* hosted
+          .feed(pcm)
+          .pipe(Effect.timeout(HOST_FEED_TIMEOUT), Effect.result);
+        if (Result.isSuccess(answered)) {
+          revision = answered.success.revision;
+          return answered.success;
+        }
+        const update = yield* fallBack("feed", answered.failure);
+        return update ? fromLocal(update) : { revision, text: null };
+      }),
+      finish: Effect.gen(function* () {
+        if (!local) {
+          const answered = yield* hosted.finish.pipe(
+            Effect.timeout(HOST_FINISH_TIMEOUT),
+            Effect.result,
+          );
+          if (Result.isSuccess(answered)) {
+            hostOutcomes.set(environmentId, "remote");
+            yield* Scope.close(hostScope, Exit.void);
+            return answered.success;
+          }
+          yield* fallBack("finish", answered.failure);
+        }
+        return yield* local!.finish;
+      }),
+    };
+    return stream;
+  });
+
   return SpeechService.of({
     status: freshStatus("status"),
     models: readModels,
@@ -1100,10 +1251,12 @@ const make = Effect.gen(function* () {
       wire = DEFAULT_STREAM_WIRE,
     ) {
       const session = yield* Scope.fork(yield* Effect.scope);
-      return yield* openStream(options, wire).pipe(
-        Scope.provide(session),
-        Effect.onError((cause) => Scope.close(session, Exit.failCause(cause))),
-      );
+      const settings = yield* readSettings("streaming transcription");
+      return yield* (
+        settings.speechHost === null
+          ? openStream(options, wire).pipe(Scope.provide(session))
+          : openHostedStream(settings.speechHost, options, wire, session)
+      ).pipe(Effect.onError((cause) => Scope.close(session, Exit.failCause(cause))));
     }),
     downloadModel: Effect.fn("SpeechService.downloadModel")(function* (modelId) {
       yield* requireSupported;
