@@ -14,6 +14,7 @@ import {
   changedInputCategories,
   compactStepOutput,
   dependentTests,
+  checkKinds,
   exportSpecifiers,
   memoryNeed,
   parseProcStatus,
@@ -490,17 +491,30 @@ it("refuses to start where the host has less memory than the run needs", () => {
 
 it("sizes a run by its heaviest lone step or its largest side by side steps", () => {
   const steps = [
-    { memoryKind: "check", weight: 4 },
-    { memoryKind: "knip" },
-    { memoryKind: "test" },
-    { memoryKind: "i18n" },
+    { memoryKinds: ["check (apps/server)"], weight: 4 },
+    { memoryKinds: ["knip"] },
+    { memoryKinds: ["test"] },
+    { memoryKinds: ["i18n"] },
   ];
-  // check 2 GiB alone; knip 3.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
+  // check 5.5 GiB alone; knip 3.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
   expect(memoryNeed(steps, {}, 4) / 1024 ** 3).toBe(7.5);
   // One slot: the largest single step.
-  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(4);
+  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(6);
   // A measured peak replaces the default, the highest of the recent ones counting.
-  expect(memoryNeed(steps, { knip: [1024 ** 3, 2 * 1024 ** 3] }, 1) / 1024 ** 3).toBe(3);
+  expect(
+    memoryNeed(steps, { "check (apps/server)": [1024 ** 3, 2 * 1024 ** 3] }, 1) / 1024 ** 3,
+  ).toBe(4);
+  // A check over web and a package needs what web needs.
+  expect(
+    memoryNeed([{ memoryKinds: ["check (apps/web)", "check (packages/shared)"] }], {}, 1) /
+      1024 ** 3,
+  ).toBe(8.5);
+  expect(
+    checkKinds(
+      [{ dir: "apps/web" }, { dir: "packages/shared" }],
+      ["apps/web/src/a.tsx", "apps/web", "packages/shared/src/b.ts", "vite.config.ts"],
+    ),
+  ).toEqual(["check (apps/web)", "check (packages/shared)", "check (.)"]);
 });
 
 it("sums a step's memory over its whole process tree and nothing outside it", () => {

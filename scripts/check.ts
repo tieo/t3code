@@ -12,7 +12,14 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { vitePlusCommand } from "./check-changed-command.ts";
-import { makeMemoryMonitor, memoryNeed, readPeaks, recordPeaks } from "./check-changed.ts";
+import { readWorkspace } from "../.github/scripts/ci-changes.cjs";
+import {
+  checkKinds,
+  makeMemoryMonitor,
+  memoryNeed,
+  readPeaks,
+  recordPeaks,
+} from "./check-changed.ts";
 import { memoryGate } from "./lib/memory-gate.ts";
 
 const vp = Effect.fn("check.vp")(function* (
@@ -39,12 +46,21 @@ export const check = Effect.fn("check")(function* (input: {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
-  // Peaks are kept with check:changed's; a run without paths reads the whole workspace.
-  const kind = input.paths.length === 0 ? "check (workspace)" : "check";
+  // Peaks are kept with check:changed's, per package the paths fall in; a run without
+  // paths reads the whole workspace.
+  const kinds =
+    input.paths.length === 0
+      ? ["check (workspace)"]
+      : checkKinds(
+          readWorkspace(),
+          input.paths.map((file) =>
+            path.relative(root, path.resolve(file)).replaceAll("\\", "/").replace(/\/$/, ""),
+          ),
+        );
   const peaks = yield* readPeaks(root);
   yield* memoryGate({
     command: "vp run check",
-    needBytes: memoryNeed([{ memoryKind: kind }], peaks, 1),
+    needBytes: memoryNeed([{ memoryKinds: kinds }], peaks, 1),
     platform,
     ignoreReason: input.ignoreMemory,
   });
@@ -55,7 +71,11 @@ export const check = Effect.fn("check")(function* (input: {
   const lint = yield* vp(["exec", "effect-tsgo", "vp", "check", ...input.paths], memory.track);
   const peak = Math.max(memory.peakOf(astro.pid) ?? 0, memory.peakOf(lint.pid) ?? 0);
   if (lint.code === 0 && peak > 0) {
-    yield* recordPeaks(root, peaks, [{ kind, bytes: peak }]);
+    yield* recordPeaks(
+      root,
+      peaks,
+      kinds.map((kind) => ({ kind, bytes: peak })),
+    );
     yield* Console.log(`vp run check: peak memory ${(peak / 1024 ** 3).toFixed(1)} GiB`);
   }
   return lint.code;

@@ -65,18 +65,26 @@ export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
 
 // Peak memory of a kind of step where this checkout has measured none yet, rounded up
-// from runs of small server and web changes.
+// from measured runs. Type-aware lint loads a package's whole program however few of its
+// files it checks, so a check counts per package: a few web files peaked at 6.4 GiB.
 const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
   // At least what a web change's whole packages need, until a workspace run is measured.
   "check (workspace)": 15,
-  "check (whole packages)": 7.5,
-  check: 2,
+  "check (apps/web)": 8,
   knip: 3.5,
   test: 2.5,
+  // One browser test file peaked at 5.5 GiB.
+  "test (browser)": 6,
   "test (whole suites)": 6,
   i18n: 1,
 };
-const OTHER_STEP_PEAK_GIB = 0.5;
+const defaultPeakGiB = (kind: string) =>
+  DEFAULT_STEP_PEAK_GIB[kind] ??
+  (/^check \((?:apps|evals|scripts|fork)\b/.test(kind)
+    ? 5.5
+    : kind.startsWith("check (")
+      ? 2.5
+      : 0.5);
 // check:changed itself and the processes between it and each step.
 const RUN_OVERHEAD_BYTES = 0.5 * GiB;
 const PEAK_HISTORY = 5;
@@ -85,26 +93,51 @@ const PEAK_HISTORY = 5;
 // others up to one per slot side by side. Each kind counts at the highest of its recent
 // measured peaks, or its default before any.
 const PEAKS_FILE = "node_modules/.cache/check-changed/peaks.json";
+// T3_CHECK_PEAKS_FILE moves the history elsewhere, for tests of the defaults.
+const peaksFile = Effect.fn("checkChanged.peaksFile")(function* (root: string) {
+  const path = yield* Path.Path;
+  return Option.getOrElse(yield* Config.option(Config.String("T3_CHECK_PEAKS_FILE")), () =>
+    path.join(root, PEAKS_FILE),
+  );
+});
+
+// The memory kinds of a check over these paths: one per package the paths fall in, where
+// the paths may be the packages' folders themselves.
+export const checkKinds = (
+  packages: ReadonlyArray<{ readonly dir: string }>,
+  paths: ReadonlyArray<string>,
+) => [
+  ...new Set(
+    paths.map((file) => {
+      const owner = packages
+        .filter((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`))
+        .sort((a, b) => b.dir.length - a.dir.length)[0];
+      return `check (${owner?.dir ?? "."})`;
+    }),
+  ),
+];
 
 export const memoryNeed = (
-  steps: ReadonlyArray<{ readonly memoryKind?: string | undefined; readonly weight?: number }>,
+  steps: ReadonlyArray<{
+    readonly memoryKinds?: ReadonlyArray<string> | undefined;
+    readonly weight?: number | undefined;
+  }>,
   peaks: Readonly<Record<string, ReadonlyArray<number>>>,
   concurrency: number,
 ) => {
-  const estimate = (kind: string | undefined) => {
-    const measured = kind ? peaks[kind] : undefined;
-    return measured && measured.length > 0
-      ? Math.max(...measured)
-      : (kind ? DEFAULT_STEP_PEAK_GIB[kind] : undefined) !== undefined
-        ? DEFAULT_STEP_PEAK_GIB[kind!]! * GiB
-        : OTHER_STEP_PEAK_GIB * GiB;
+  const estimateKind = (kind: string) => {
+    const measured = peaks[kind];
+    return measured && measured.length > 0 ? Math.max(...measured) : defaultPeakGiB(kind) * GiB;
   };
+  // A step that spans several kinds, such as one check over two packages, needs the most.
+  const estimate = (kinds: ReadonlyArray<string> | undefined) =>
+    Math.max(defaultPeakGiB("") * GiB, ...(kinds ?? []).map(estimateKind));
   const alone = steps
     .filter((step) => (step.weight ?? 1) >= concurrency)
-    .map((step) => estimate(step.memoryKind));
+    .map((step) => estimate(step.memoryKinds));
   const sideBySide = steps
     .filter((step) => (step.weight ?? 1) < concurrency)
-    .map((step) => estimate(step.memoryKind))
+    .map((step) => estimate(step.memoryKinds))
     .sort((a, b) => b - a)
     .slice(0, concurrency)
     .reduce((sum, bytes) => sum + bytes, 0);
@@ -120,8 +153,7 @@ const encodePeakHistory = Schema.encodeEffect(PeakHistory);
 // A missing or unreadable history means no measurements yet, so defaults apply.
 export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  return yield* fs.readFileString(path.join(root, PEAKS_FILE)).pipe(
+  return yield* fs.readFileString(yield* peaksFile(root)).pipe(
     Effect.flatMap(decodePeakHistory),
     Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
   );
@@ -141,7 +173,7 @@ export const recordPeaks = Effect.fn("checkChanged.recordPeaks")(function* (
   for (const { kind, bytes } of measured) {
     next[kind] = [...(next[kind] ?? []), bytes].slice(-PEAK_HISTORY);
   }
-  const file = path.join(root, PEAKS_FILE);
+  const file = yield* peaksFile(root);
   yield* Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}`;
@@ -318,7 +350,7 @@ export interface Step<R> {
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
   // Groups the step's measured peak memory with earlier runs of the same kind of step.
-  readonly memoryKind?: string;
+  readonly memoryKinds?: ReadonlyArray<string>;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
 }
@@ -364,7 +396,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           }
         }
         const output = outcome === "FAIL" ? Option.getOrUndefined(result)?.output : undefined;
-        return { name: step.name, outcome, time, output, peakBytes, memoryKind: step.memoryKind };
+        return { name: step.name, outcome, time, output, peakBytes, memoryKinds: step.memoryKinds };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
       const limited = Effect.acquireUseRelease(
@@ -912,7 +944,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly time: string;
     readonly output?: string | undefined;
     readonly peakBytes?: number | undefined;
-    readonly memoryKind?: string | undefined;
+    readonly memoryKinds?: ReadonlyArray<string> | undefined;
   }> = [];
   if (input.format) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
@@ -1190,18 +1222,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               ...checkPaths,
             ]),
             weight: concurrency,
-            memoryKind: checkSelection.why === undefined ? "check" : "check (whole packages)",
+            memoryKinds:
+              checkPaths.length === 0 ? ["check (workspace)"] : checkKinds(packages, checkPaths),
           },
         ]
       : []),
-    ...(runKnip ? [{ ...command("knip", ["run", "knip:check"]), memoryKind: "knip" }] : []),
+    ...(runKnip ? [{ ...command("knip", ["run", "knip:check"]), memoryKinds: ["knip"] }] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
     ...i18nApps.map((dir) => ({
       name: `i18n (${dir})`,
       run: checkCatalogs(dir),
-      memoryKind: "i18n",
+      memoryKinds: ["i18n"],
     })),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
@@ -1213,8 +1246,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             ...command(vitestName, ["test", "run", "--passWithNoTests", ...vitest.filters]),
             // A whole suite starts as many workers as the machine has cores.
             ...(vitest.suites.size > 0
-              ? { weight: concurrency, memoryKind: "test (whole suites)" }
-              : { memoryKind: "test" }),
+              ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
+              : {
+                  memoryKinds: [
+                    vitest.filters.some((file) => /\.browser\.test\./.test(file))
+                      ? "test (browser)"
+                      : "test",
+                  ],
+                }),
             serial: true,
           },
         ]
@@ -1297,9 +1336,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     root,
     peaks,
     results.flatMap((result) =>
-      result.memoryKind && result.peakBytes !== undefined
-        ? [{ kind: result.memoryKind, bytes: result.peakBytes }]
-        : [],
+      result.peakBytes === undefined
+        ? []
+        : (result.memoryKinds ?? []).map((kind) => ({ kind, bytes: result.peakBytes! })),
     ),
   );
   const summary = ["check:changed summary"];
