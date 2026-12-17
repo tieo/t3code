@@ -460,6 +460,7 @@ it("the track lights the first Needs you row that is scrolled to", async () => {
   );
   const scroller = document.querySelector<HTMLElement>("[data-agenda-scroll]")!;
   scroller.scrollTop = 1500;
+  scroller.dispatchEvent(new Event("scroll"));
   await expect
     .poll(() => document.querySelector("[data-agenda-track]")?.getAttribute("aria-valuenow"))
     .not.toBe("1");

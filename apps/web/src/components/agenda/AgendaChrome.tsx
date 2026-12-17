@@ -155,16 +155,9 @@ export function CallOrb({ driver, disabled }: { driver: CallDriver; disabled: bo
 }
 
 /** Shown on the list and in chats only while a call runs; covers no control. */
-export function MiniBar({
-  driver,
-  state,
-  onReturn,
-}: {
-  driver: CallDriver;
-  state: CallState;
-  onReturn: () => void;
-}) {
+export function MiniBar({ driver, onReturn }: { driver: CallDriver; onReturn: () => void }) {
   const gt = useGT();
+  const state = useCallState(driver);
   const failed = state.phase === "failed";
   const paused = state.phase === "paused";
   const subject = state.subject;
@@ -209,14 +202,13 @@ const FAILURE_ICON = {
 /** The call row that replaces the note row while a call runs, or the one control that fixes a failure. */
 export function CallRow({
   driver,
-  state,
   unavailable,
 }: {
   driver: CallDriver;
-  state: CallState;
   unavailable?: VoiceUnavailable | null | undefined;
 }) {
   const gt = useGT();
+  const state = useCallState(driver);
   const [typed, setTyped] = useState("");
   const failed = state.phase === "failed";
   const paused = state.phase === "paused";

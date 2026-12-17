@@ -14,7 +14,7 @@ import { CallOrb, CallRow, isCallLive, useCallState } from "./AgendaChrome";
 function AgendaCallView({ driver }: { driver: CallDriver }) {
   const state = useCallState(driver);
   return isCallLive(state) ? (
-    <CallRow driver={driver} state={state} />
+    <CallRow driver={driver} />
   ) : (
     <CallOrb driver={driver} disabled={false} />
   );

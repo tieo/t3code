@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/agendaV3";
 import {
   AuthOrchestrationReadScope,
+  type DecisionMock,
   MessageId,
   ThreadId,
   type AgendaQuote,
@@ -120,9 +121,7 @@ function AgendaPanel({ current }: AgendaProps) {
   const readAnswerText = useAtomCommand(serverEnvironment.agendaAnswerText);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [mocks, setMocks] = useState<
-    Readonly<
-      Record<string, Readonly<Record<string, NonNullable<AgendaRowV3["decisionMocks"]>[string]>>>
-    >
+    Readonly<Record<string, Readonly<Record<string, DecisionMock>>>>
   >({});
   const callEnvironment =
     current?.environmentId ?? environments.find((env) => env.isEnabled)?.environmentId ?? null;
@@ -580,11 +579,10 @@ function AgendaPanel({ current }: AgendaProps) {
       </div>
       {isCallLive(call) ? (
         opened || call.phase === "failed" ? (
-          <CallRow driver={driver} state={call} unavailable={unavailable} />
+          <CallRow driver={driver} unavailable={unavailable} />
         ) : (
           <MiniBar
             driver={driver}
-            state={call}
             onReturn={() => {
               const item = call.subject && queue.find((row) => row.id === call.subject!.itemId);
               if (item) openAgendaItem(item.key);

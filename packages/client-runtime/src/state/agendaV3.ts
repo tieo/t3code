@@ -26,10 +26,8 @@ export type AgendaDecisionMock =
   | { readonly missing: boolean | string; readonly reason: string };
 export type AgendaEta = NonNullable<AgendaItem["etaState"]>;
 export type AgendaBlockedOn = NonNullable<AgendaItem["blockedOn"]>;
-/** A row as the server sends it, plus the per-option mocks once it sends them. */
-export type AgendaRowV3 = AgendaRow & {
-  readonly decisionMocks?: Readonly<Record<string, AgendaDecisionMock>>;
-};
+/** A row as the server sends it, with the per-option mocks it stores. */
+export type AgendaRowV3 = AgendaRow;
 
 type Kind = "request" | "decide" | "answer" | "act";
 const KINDS: ReadonlySet<string> = new Set<Kind>(["request", "decide", "answer", "act"]);
