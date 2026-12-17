@@ -19,8 +19,10 @@ const missing = (action: string, field: string) =>
   });
 
 export const layer = McpToolAccess.toLayer(ProvidersToolkit, {
-  t3_providers_read: McpToolAccess.reads(() =>
-    Effect.flatMap(ProviderReadout.ProviderReadout, (readout) => readout.read({})),
+  t3_providers_read: McpToolAccess.reads(({ after }) =>
+    Effect.flatMap(ProviderReadout.ProviderReadout, (readout) =>
+      readout.read(after === undefined ? {} : { after }),
+    ),
   ),
   t3_provider_add: McpToolAccess.writesEnvironment(
     ({ driver, instanceId, home, displayName, seatGroup }) =>

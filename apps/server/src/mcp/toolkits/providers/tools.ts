@@ -31,7 +31,15 @@ const ProvidersReadTool = Tool.make("t3_providers_read", {
   ...shared,
   description:
     "Each provider instance's driver, enabled state, home directory, signed-in account and usage limits.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    after: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "A revision already seen: waits up to 25 seconds for a different one, then answers the current readout.",
+      }),
+    ),
+  }),
   success: ProvidersReadout,
 })
   .annotate(Tool.Readonly, true)

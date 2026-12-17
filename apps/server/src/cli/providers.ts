@@ -5,9 +5,11 @@ import {
   ProviderInstanceId,
   ProviderSignIn,
   ProvidersReadout,
+  OrchestratorMcpEnvironmentLinksResult,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,14 +39,19 @@ import {
   withThreadTools,
 } from "./thread.ts";
 
-// The server answers a watch read within 25 seconds; anything slower is a server that stopped.
+// The server answers a watch read within 25 seconds and a linked one adds its round trip; slower
+// is a server or link that stopped.
 const READ_TIMEOUT = Duration.seconds(45);
 // A CLI session has at least 12 hours left when handed out, so a watch signs in again well before.
 const SESSION_REUSE = Duration.hours(1);
+// Servers that predate `after` answer at once, so an unchanged answer waits out this much before the next read.
+const UNCHANGED_READ_SPACING = Duration.seconds(20);
+const retryDelay = (failures: number) => Duration.seconds(Math.min(60, 5 * 2 ** failures));
+const ALL_ENVIRONMENTS = "all";
 
 const watchFlag = Flag.Boolean("watch").pipe(
   Flag.withDescription(
-    "Keep running and print one JSON line each time an account, sign-in or limit changes.",
+    "Keep running: print the readout as one JSON line, then one each time an account, sign-in or limit changes. A line with `unreachable` says the server or linked environment stopped answering; the next line after it is a full readout again.",
   ),
   Flag.withDefault(false),
 );
@@ -101,6 +108,148 @@ const withLocalProviderServer = Effect.fn("cli.providers.localServer")(function*
   );
 });
 
+/** A read the linked environment could not answer; the watch keeps its session and reads again. */
+class LinkDown extends Data.TaggedClass("LinkDown")<{ readonly detail: string }> {}
+
+/**
+ * The lines of one watched readout: the first readout, then each changed revision. An outage prints
+ * one `unreachable` line, however long it lasts, and the first readout after it prints in full.
+ */
+const makeWatcher = (environmentId: string | undefined) => {
+  const tag = environmentId === undefined ? {} : { environmentId };
+  let seen: string | undefined;
+  let failures = 0;
+  return {
+    get seen() {
+      return seen;
+    },
+    get failures() {
+      return failures;
+    },
+    /** Prints the readout if it changed; answers whether it did. */
+    read: (readout: ProvidersReadout) => {
+      failures = 0;
+      if (readout.revision === seen) return Effect.succeed(false);
+      seen = readout.revision;
+      return Effect.as(printJson({ ...tag, ...readout }), true);
+    },
+    lost: (detail: string) => {
+      seen = undefined;
+      failures += 1;
+      return failures === 1 ? printJson({ ...tag, unreachable: detail }) : Effect.void;
+    },
+  };
+};
+type Watcher = ReturnType<typeof makeWatcher>;
+
+/** Reads one readout until a read fails with `E`, which ends the session it reads through. */
+const watchReadout = <E, R>(
+  watcher: Watcher,
+  read: (after: string | undefined) => Effect.Effect<ProvidersReadout | LinkDown, E, R>,
+) =>
+  Effect.forever(
+    Effect.gen(function* () {
+      const started = yield* Clock.currentTimeMillis;
+      const answer = Option.getOrElse(
+        yield* read(watcher.seen).pipe(Effect.timeoutOption(READ_TIMEOUT)),
+        () =>
+          new LinkDown({ detail: `No answer within ${Duration.toSeconds(READ_TIMEOUT)} seconds.` }),
+      );
+      if (answer instanceof LinkDown) {
+        yield* watcher.lost(answer.detail);
+        return yield* Effect.sleep(retryDelay(watcher.failures - 1));
+      }
+      if (yield* watcher.read(answer)) return;
+      const waited = (yield* Clock.currentTimeMillis) - started;
+      const spacing = Duration.toMillis(UNCHANGED_READ_SPACING);
+      if (waited < spacing) yield* Effect.sleep(Duration.millis(spacing - waited));
+    }),
+  );
+
+const isSessionDrop = Schema.is(
+  Schema.Union([ThreadServerUnreachableError, ThreadServerNotRunningError]),
+);
+
+/** Holds a watch over sessions: a session that drops prints `unreachable` and a new one starts. */
+const keepWatching = <E, R>(
+  watchers: () => ReadonlyArray<Watcher>,
+  session: (
+    connected: Effect.Effect<void>,
+  ) => Effect.Effect<void, E | ThreadServerUnreachableError | ThreadServerNotRunningError, R>,
+) => {
+  let failures = 0;
+  const connected = Effect.sync(() => {
+    failures = 0;
+  });
+  const dropped = (error: ThreadServerUnreachableError | ThreadServerNotRunningError) =>
+    Effect.forEach(watchers(), (watcher) => watcher.lost(error.message), { discard: true }).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          failures += 1;
+          return Effect.sleep(retryDelay(failures - 1));
+        }),
+      ),
+    );
+  return Effect.forever(session(connected).pipe(Effect.catchIf(isSessionDrop, dropped)));
+};
+
+/** Watches linked environments through this server's peer link, one session for all of them. */
+const watchEnvironments = Effect.fn("cli.providers.watchEnvironments")(function* (
+  flags: { readonly baseDir: Option.Option<string> },
+  target: string,
+) {
+  const watchers = new Map<string, Watcher>();
+  const watcherFor = (environmentId: string) => {
+    const known = watchers.get(environmentId);
+    if (known !== undefined) return known;
+    const created = makeWatcher(environmentId);
+    watchers.set(environmentId, created);
+    return created;
+  };
+  if (target !== ALL_ENVIRONMENTS) watcherFor(target);
+  // Before the first listing of `all`, an outage has no environment to name.
+  const unlisted = makeWatcher(undefined);
+  return yield* keepWatching(
+    () => (watchers.size === 0 ? [unlisted] : [...watchers.values()]),
+    (connected) =>
+      withThreadTools(
+        { baseDir: flags.baseDir, json: true, clientLabel: "t3 providers cli" },
+        Effect.fn("cli.providers.watchSession")(function* (tools) {
+          const environmentIds =
+            target === ALL_ENVIRONMENTS
+              ? (yield* tools.call(
+                  "t3_environment_links",
+                  {},
+                  OrchestratorMcpEnvironmentLinksResult,
+                )).links
+                  .filter((link) => link.via !== "linker")
+                  .map((link) => link.environmentId)
+              : [target];
+          yield* connected;
+          yield* Effect.forEach(
+            environmentIds,
+            (environmentId) =>
+              watchReadout(watcherFor(environmentId), (after) =>
+                tools
+                  .call(
+                    "t3_providers_read",
+                    { environmentId, ...(after === undefined ? {} : { after }) },
+                    ProvidersReadout,
+                  )
+                  .pipe(
+                    Effect.catchTags({
+                      ThreadToolFailedError: (error) =>
+                        Effect.succeed(new LinkDown({ detail: error.detail })),
+                    }),
+                  ),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }),
+      ),
+  );
+});
+
 const runProviders = Effect.fn("cli.providers")(function* (flags: {
   readonly baseDir: Option.Option<string>;
   readonly environment: Option.Option<string>;
@@ -108,9 +257,10 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
   readonly watch: boolean;
 }) {
   if (Option.isSome(flags.environment)) {
-    if (flags.watch) {
+    if (flags.watch) return yield* watchEnvironments(flags, flags.environment.value);
+    if (flags.environment.value === ALL_ENVIRONMENTS) {
       return yield* new ThreadUsageError({
-        detail: "--watch reads this machine only. Leave out --environment, or --watch.",
+        detail: "--environment all reads every linked environment with --watch only.",
       });
     }
     return yield* withThreadTools(
@@ -121,43 +271,44 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
       }),
     );
   }
-  return yield* withLocalProviderServer(
-    flags,
-    Effect.fnUntraced(function* (origin) {
-      const unreachable = (cause: unknown) => new ThreadServerUnreachableError({ origin, cause });
-      const readWith = (client: RunningServer.ServerClient) => (after: string | undefined) =>
-        client.providers
-          .readout({ headers: {}, query: after === undefined ? {} : { after } })
-          .pipe(Effect.timeout(READ_TIMEOUT), Effect.mapError(unreachable));
-
-      if (!flags.watch) {
+  if (!flags.watch) {
+    return yield* withLocalProviderServer(
+      flags,
+      Effect.fnUntraced(function* (origin) {
+        const unreachable = (cause: unknown) => new ThreadServerUnreachableError({ origin, cause });
         const readout = yield* RunningServer.serverClient(origin, [
           AuthOrchestrationReadScope,
         ]).pipe(
+          Effect.flatMap((client) => client.providers.readout({ headers: {}, query: {} })),
+          Effect.timeout(READ_TIMEOUT),
           Effect.mapError(unreachable),
-          Effect.flatMap((client) => readWith(client)(undefined)),
         );
         return yield* flags.json ? printJson(readout) : printText(readout);
-      }
-
-      let seen: string | undefined;
-      // Each pass holds one session; it reads until the session nears its end, then signs in again.
-      const pass = Effect.gen(function* () {
-        const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
-          Effect.mapError(unreachable),
-        );
-        const read = readWith(client);
-        const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SESSION_REUSE);
-        while ((yield* Clock.currentTimeMillis) < until) {
-          const readout = yield* read(seen);
-          if (readout.revision !== seen) {
-            seen = readout.revision;
-            yield* printJson(readout);
-          }
-        }
-      });
-      return yield* Effect.forever(pass);
-    }),
+      }),
+    );
+  }
+  const watcher = makeWatcher(undefined);
+  // Each session reads until it nears its end, then signs in again; the server's address is read
+  // again each time, so a restart on another port is followed.
+  return yield* keepWatching(
+    () => [watcher],
+    (connected) =>
+      withLocalProviderServer(
+        flags,
+        Effect.fnUntraced(function* (origin) {
+          const unreachable = (cause: unknown) =>
+            new ThreadServerUnreachableError({ origin, cause });
+          const client = yield* RunningServer.serverClient(origin, [
+            AuthOrchestrationReadScope,
+          ]).pipe(Effect.mapError(unreachable));
+          yield* connected;
+          yield* watchReadout(watcher, (after) =>
+            client.providers
+              .readout({ headers: {}, query: after === undefined ? {} : { after } })
+              .pipe(Effect.mapError(unreachable)),
+          ).pipe(Effect.timeoutOption(SESSION_REUSE));
+        }),
+      ),
   );
 });
 
@@ -471,7 +622,12 @@ const signInCommand = Command.make("sign-in").pipe(
 
 export const providersCommand = Command.make("providers", {
   ...projectLocationFlags,
-  environment: environmentFlag,
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription(
+      "Id of a linked environment to read, reached over this server's peer link, or `all` with --watch for every one. Omit for this machine.",
+    ),
+    Flag.optional,
+  ),
   json: jsonFlag,
   watch: watchFlag,
 }).pipe(
