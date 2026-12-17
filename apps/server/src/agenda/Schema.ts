@@ -45,6 +45,73 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     scanned_units INTEGER NOT NULL
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_run ON agenda_intake(thread_id,run_id,role,sequence) WHERE run_id IS NOT NULL`;
+      // The assistant's turn offset per thread: the committed position and message time it read up to.
+      const progress = yield* sql<{
+        readonly name: string;
+      }>`PRAGMA table_info(agenda_extraction_progress)`;
+      if (!progress.some((column) => column.name === "assistant_sequence")) {
+        yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_sequence INTEGER`;
+        yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_at TEXT`;
+      }
+      // Rows are written in the commit only while the assistant is on (an 'assistant' checkpoint),
+      // and a worker drains them after it. An ask is keyed by its message, a turn by its run.
+      // open_items carries no assistant index; these drops clear one from databases that hold it.
+      yield* sql`DROP TRIGGER IF EXISTS open_items_fts_insert`;
+      yield* sql`DROP TRIGGER IF EXISTS open_items_fts_delete`;
+      yield* sql`DROP TRIGGER IF EXISTS open_items_fts_update`;
+      yield* sql`DROP TABLE IF EXISTS open_items_fts`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_queue (
+    queue_id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL, pass TEXT NOT NULL, key TEXT NOT NULL,
+    upto_sequence INTEGER NOT NULL, upto_at TEXT NOT NULL, state TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT, error TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(thread_id,pass,key)
+  )`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_queue_due ON agenda_assistant_queue(state,next_at)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_calls (
+    call_id INTEGER PRIMARY KEY, queue_id INTEGER, thread_id TEXT NOT NULL, pass TEXT NOT NULL,
+    from_sequence INTEGER, upto_sequence INTEGER NOT NULL, pack_version TEXT NOT NULL, model TEXT,
+    input_tokens INTEGER, cached_tokens INTEGER, output_tokens INTEGER, cost_usd REAL,
+    cost_estimated INTEGER NOT NULL DEFAULT 1, result_json TEXT, suggested_json TEXT, error TEXT, attempts INTEGER NOT NULL,
+    state TEXT NOT NULL, at TEXT NOT NULL, duration_ms INTEGER
+  )`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_calls_at ON agenda_assistant_calls(at)`;
+      // Phase 1 shadow of the request store: the shape the Agenda will read, written only by the
+      // assistant and read by nothing the user sees. A real item it names is mirrored under its id.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_items (
+    item_id TEXT PRIMARY KEY, origin TEXT NOT NULL, state TEXT NOT NULL, thread_id TEXT NOT NULL,
+    source_message_id TEXT, asks INTEGER NOT NULL DEFAULT 0, last_ask_at TEXT, lines_moved_at TEXT,
+    reopened_count INTEGER NOT NULL DEFAULT 0, wait_until TEXT, waiting_on TEXT,
+    created_at TEXT NOT NULL, closed_at TEXT, resolution TEXT
+  ) WITHOUT ROWID`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_lines (
+    item_id TEXT NOT NULL, line_id INTEGER NOT NULL, quote TEXT NOT NULL, source_thread_id TEXT,
+    source_message_id TEXT, start_offset INTEGER, end_offset INTEGER, status TEXT NOT NULL,
+    status_at TEXT NOT NULL, status_by TEXT NOT NULL, check_reason TEXT,
+    PRIMARY KEY(item_id,line_id)
+  ) WITHOUT ROWID`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_asks (
+    item_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NOT NULL, start_offset INTEGER NOT NULL,
+    at TEXT NOT NULL, relation TEXT NOT NULL, matched_by TEXT NOT NULL,
+    PRIMARY KEY(message_id,start_offset)
+  ) WITHOUT ROWID`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_asks_item ON agenda_assistant_shadow_asks(item_id)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_evidence (
+    evidence_id INTEGER PRIMARY KEY, item_id TEXT NOT NULL, line_id INTEGER NOT NULL, kind TEXT NOT NULL,
+    ref TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL, resolved TEXT
+  )`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_evidence_item ON agenda_assistant_shadow_evidence(item_id,line_id)`;
+      // Agenda entries: decide, act, and the answer to a question the user asked.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_entries (
+    entry_id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT,
+    start_offset INTEGER, end_offset INTEGER, quote TEXT, options_json TEXT, about_item_id TEXT,
+    question_message_id TEXT, decision_state TEXT NOT NULL, answer_message_id TEXT,
+    created_at TEXT NOT NULL, ended_at TEXT, end_reason TEXT
+  ) WITHOUT ROWID`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_thread ON agenda_assistant_shadow_entries(thread_id,decision_state)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_close_misses (
+    item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,
+    reopened_by_message_id TEXT NOT NULL
+  )`;
       yield* sql`CREATE VIEW IF NOT EXISTS agenda_candidates AS
     SELECT i.thread_id,i.message_id,i.sequence,i.revision,i.role,i.run_id,i.extractor_version,
       json_extract(s.value,'$.kind') AS kind,json_extract(s.value,'$.start') AS start_offset,

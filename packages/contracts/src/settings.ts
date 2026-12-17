@@ -1167,8 +1167,16 @@ export const AgendaAssistantSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   packPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The match step's pack; empty skips the step. */
+  matchPackPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Reads the history since this ISO time once, through the queue; empty reads only new messages. */
+  backfillSince: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   budgetUsdPerDay: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
     Schema.withDecodingDefault(Effect.succeed(2)),
+  ),
+  /** Threads read at once; each thread's passes still run in order. */
+  concurrency: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
   ),
 });
 export type AgendaAssistantSettings = typeof AgendaAssistantSettings.Type;
@@ -2452,7 +2460,12 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
       packPath: Schema.optionalKey(TrimmedString),
+      matchPackPath: Schema.optionalKey(TrimmedString),
+      backfillSince: Schema.optionalKey(TrimmedString),
       budgetUsdPerDay: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+      concurrency: Schema.optionalKey(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })),
+      ),
     }),
   ),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

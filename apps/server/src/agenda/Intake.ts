@@ -114,3 +114,45 @@ const advance = Effect.fnUntraced(function* (
  WHERE last_sequence<excluded.last_sequence RETURNING last_sequence`;
   return updated.length > 0;
 });
+
+const SETTLED = new Set(["completed", "interrupted", "failed", "cancelled"]);
+const CARD_ANSWER = "message:info-answer:";
+
+/**
+ * Queues the Agenda assistant's passes in the commit that makes them due: an ask pass when the
+ * user's own words commit (typed on web or mobile, or a card answer), a turn pass when a run
+ * settles. Nothing is queued while the assistant is off (no 'assistant' checkpoint).
+ */
+export const queueAssistantPass = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  { event, sequence }: OrchestrationV2StoredEvent,
+) {
+  const now = DateTime.formatIso(yield* DateTime.now);
+  if (event.type === "run.updated") {
+    const run = event.payload;
+    if (!SETTLED.has(run.status)) return;
+    const at = run.completedAt === null ? now : DateTime.formatIso(run.completedAt);
+    yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+      SELECT ${event.threadId},'turn',${run.id},${sequence},${at},'waiting',${now},${now}
+      WHERE ${sequence}>=(SELECT first_sequence FROM agenda_checkpoint WHERE source='assistant')
+      ON CONFLICT(thread_id,pass,key) DO NOTHING`;
+    return;
+  }
+  if (event.type !== "message.updated" || event.payload.streaming) return;
+  const message = event.payload;
+  const own =
+    message.threadId === event.threadId &&
+    message.role === "user" &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" ||
+      message.creationSource === "mobile" ||
+      message.id.startsWith(CARD_ANSWER));
+  if (!own) return;
+  // An edited message supersedes its earlier pass.
+  yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+    SELECT ${event.threadId},'ask',${message.id},${sequence},${DateTime.formatIso(message.createdAt)},'waiting',${now},${now}
+    WHERE ${sequence}>=(SELECT first_sequence FROM agenda_checkpoint WHERE source='assistant')
+    ON CONFLICT(thread_id,pass,key) DO UPDATE SET upto_sequence=excluded.upto_sequence,
+      state='waiting',attempts=0,next_at=NULL,error=NULL,updated_at=excluded.updated_at
+    WHERE agenda_assistant_queue.upto_sequence<excluded.upto_sequence`;
+});
