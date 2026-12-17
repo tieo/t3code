@@ -72,7 +72,7 @@ const spanOf = (ref: string) => {
  * Which section an item sits in. Blocked on the user is something he has to do, so it is
  * "Needs you" (his decision, 17 Dec).
  */
-export function sectionOf(item: {
+function sectionOf(item: {
   readonly kind: AgendaItem["kind"];
   readonly state?: AgendaItem["state"];
   readonly blockedOn?: AgendaItem["blockedOn"];
@@ -89,14 +89,14 @@ export function sectionOf(item: {
  * depends on that row alone, so one row's change never re-sends the others. Needs you: decisions,
  * then steps, then requests. Requests: overdue first, then how often he asked.
  */
-export function priorityOf(item: AgendaItem): number {
+function priorityOf(item: AgendaItem): number {
   const kind = item.kind === "decide" ? 0 : item.kind === "act" ? 1 : 2;
   const overdue = item.etaState?.status === "overdue" ? 0 : 1;
   const asks = Math.min(item.asks?.length ?? 0, 99_999);
   return kind * 1e8 + overdue * 1e6 + (99_999 - asks);
 }
 
-export function rank(items: ReadonlyArray<AgendaItem>): AgendaItem[] {
+function rank(items: ReadonlyArray<AgendaItem>): AgendaItem[] {
   return items
     .map((item) => ({
       ...item,
@@ -382,7 +382,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
 });
 
 /** The Agenda row id of a deciding message, which holds all its questions. */
-export const decisionRowId = (messageId: string) => `shadow:${messageId}`;
+const decisionRowId = (messageId: string) => `shadow:${messageId}`;
 
 type Decision = Omit<AgendaAnsweredDecision, "at"> & {
   readonly messageId: string;
