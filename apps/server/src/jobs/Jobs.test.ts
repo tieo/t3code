@@ -56,6 +56,8 @@ const jobsLayer = (input: {
   readonly unit?: string;
   readonly stoppedUnits?: Array<string>;
   readonly dispatchFails?: boolean;
+  /** Threads whose delegated task the service settled because a job could not wake them. */
+  readonly released?: Array<ThreadId>;
 }) =>
   Jobs.layer.pipe(
     Layer.provideMerge(Notices.layerProvided),
@@ -80,6 +82,7 @@ const jobsLayer = (input: {
                 ? Effect.fail(new Error("dispatch refused") as never)
                 : Effect.succeed({} as never);
             }),
+          recoverDelegatedTask: (id) => Effect.sync(() => void input.released?.push(id)),
         }),
         Layer.succeed(AgentScope, {
           ...AgentScope.defaultValue(),
@@ -154,11 +157,12 @@ it.live("keeps a receipt across restart and skips only opted in successful wakes
     const stateDir = tempDir();
     const dispatched: Array<Dispatched> = [];
     const sql = yield* SqlClient.SqlClient;
+    const released: Array<ThreadId> = [];
     const start = (command: string, receiptOnlyOnSuccess?: boolean) =>
       Effect.scoped(
         Effect.gen(function* () {
           const jobs = Context.get(
-            yield* Layer.build(jobsLayer({ stateDir, dispatched })),
+            yield* Layer.build(jobsLayer({ stateDir, dispatched, released })),
             Jobs.Jobs,
           );
           return yield* jobs.start({ threadId, command, cwd: stateDir, receiptOnlyOnSuccess });
@@ -173,8 +177,10 @@ it.live("keeps a receipt across restart and skips only opted in successful wakes
         yield* sweepWhenEnded(jobs, NodePath.dirname(job.outputPath));
       }
       yield* jobs.sweep;
-    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, released })));
     assert.lengthOf(dispatched, 2);
+    // Only the job that ends without a wake settles a task waiting on it.
+    assert.deepEqual(released, [threadId]);
     assert.sameMembers(
       dispatched.map((event) => (event.type === "message.dispatch" ? event.messageId : null)),
       [`message:t3-job:${failed.jobId}`, `message:t3-job:${normal.jobId}`],
@@ -471,6 +477,7 @@ it.live("stops a job through its scope and its stop file, never a signal to its 
     const stateDir = tempDir();
     const dispatched: Array<Dispatched> = [];
     const stoppedUnits: Array<string> = [];
+    const released: Array<ThreadId> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({ threadId, command: "sleep 30", cwd: stateDir });
@@ -482,11 +489,18 @@ it.live("stops a job through its scope and its stop file, never a signal to its 
       assert.isTrue(status.stopped);
     }).pipe(
       Effect.provide(
-        jobsLayer({ stateDir, dispatched, unit: "t3code-job-0123abcd.scope", stoppedUnits }),
+        jobsLayer({
+          stateDir,
+          dispatched,
+          unit: "t3code-job-0123abcd.scope",
+          stoppedUnits,
+          released,
+        }),
       ),
     );
     assert.deepEqual(stoppedUnits, ["t3code-job-0123abcd.scope"]);
     assert.lengthOf(dispatched, 0);
+    assert.deepEqual(released, [threadId]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -494,14 +508,16 @@ it.live("keeps the wake of a job that ended just before its stop arrived", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
     const dispatched: Array<Dispatched> = [];
+    const released: Array<ThreadId> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({ threadId, command: "echo done", cwd: stateDir });
       yield* fileWritten(NodePath.dirname(started.outputPath), JOB_FILES.status);
       assert.deepEqual(yield* jobs.stop({ threadId, jobId: started.jobId }), { state: "ended" });
       yield* jobs.sweep;
-    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, released })));
     assert.lengthOf(dispatched, 1);
+    assert.deepEqual(released, []);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -554,6 +570,7 @@ it.effect("gives up a wake that keeps failing after a bounded number of tries", 
   Effect.gen(function* () {
     const stateDir = tempDir();
     const dispatched: Array<Dispatched> = [];
+    const released: Array<ThreadId> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
@@ -574,9 +591,13 @@ it.effect("gives up a wake that keeps failing after a bounded number of tries", 
         yield* TestClock.adjust("2 hours");
       }
     }).pipe(
-      Effect.provide(jobsLayer({ stateDir, dispatched, launches: false, dispatchFails: true })),
+      Effect.provide(
+        jobsLayer({ stateDir, dispatched, launches: false, dispatchFails: true, released }),
+      ),
     );
     assert.lengthOf(dispatched, 8);
+    // The child never hears of the job, so its delegated task reports that.
+    assert.deepEqual(released, [threadId]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

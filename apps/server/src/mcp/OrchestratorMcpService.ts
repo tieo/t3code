@@ -2340,8 +2340,18 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
+    const childWork = {
+      ...childControls,
+      // A settled task's result stands whatever its child runs next.
+      jobs:
+        task.result === null
+          ? yield* threadManagement
+              .getThreadJobHolds(task.childThreadId)
+              .pipe(Effect.mapError(threadManagementFailure))
+          : [],
+    };
     const childRun = delegatedTaskRun(childControls, task);
-    const progress = delegatedTaskProgress(childControls, {
+    const progress = delegatedTaskProgress(childWork, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
     });
     const followupRuns =
@@ -2353,7 +2363,7 @@ const make = Effect.gen(function* () {
         ? progress.state
         : !isTerminalTaskStatus(taskStatusForRun(taskResultRun))
           ? "working"
-          : delegatedTaskAwaitsWork(followupRuns, childControls)
+          : delegatedTaskAwaitsWork(followupRuns, childWork)
             ? "waiting_for_children"
             : "result_available";
     const heldForRestart =

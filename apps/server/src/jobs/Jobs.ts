@@ -90,6 +90,7 @@ interface JobRow {
   readonly exit_code: number | null;
   readonly wake: "pending" | "sent" | "none" | "failed";
   readonly wake_attempts: number;
+  readonly receipt_only_on_success: number;
 }
 
 export interface JobsShape {
@@ -475,6 +476,21 @@ const make = Effect.gen(function* () {
     return { state: "stopping" as const };
   });
 
+  /**
+   * A delegated task whose child waits on this job reports once the job can no longer wake the
+   * child; a wake that is sent starts the child's turn that reports instead.
+   */
+  const releaseDelegatedTask = (row: JobRow) =>
+    threads.recoverDelegatedTask(ThreadId.make(row.thread_id)).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not settle the delegated task waiting on a T3 job", {
+          jobId: row.job_id,
+          threadId: row.thread_id,
+          cause,
+        }),
+      ),
+    );
+
   const finish = (
     row: JobRow,
     update: { state: JobState; exitCode: number | null; endedAt: string },
@@ -489,6 +505,11 @@ const make = Effect.gen(function* () {
         Effect.sync(() => {
           statusesPending = true;
         }),
+      ),
+      Effect.tap(() =>
+        row.wake === "none" || (row.receipt_only_on_success === 1 && update.state === "exited")
+          ? releaseDelegatedTask(row)
+          : Effect.void,
       ),
     );
 
@@ -589,6 +610,7 @@ const make = Effect.gen(function* () {
     if (attempts >= MAX_WAKE_ATTEMPTS) {
       yield* sql`UPDATE t3_jobs SET wake = 'failed', wake_attempts = ${attempts}
         WHERE job_id = ${row.job_id}`.pipe(Effect.mapError(storageError("update")));
+      yield* releaseDelegatedTask(row);
       // Reported once: the row leaves the owed wakes with this update.
       return yield* Effect.logError("Gave up waking a thread for its ended T3 job", {
         jobId: row.job_id,

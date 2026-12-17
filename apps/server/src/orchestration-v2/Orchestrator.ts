@@ -129,6 +129,7 @@ import {
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
+  type ThreadJobHold,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -258,6 +259,7 @@ import {
   subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
+  jobWakeLost,
   monitorUpdateRunIds,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
@@ -510,6 +512,9 @@ export interface OrchestratorV2Shape {
     childThreadId: ThreadId,
     taskId?: NodeId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly getThreadJobHolds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
   ) => Effect.Effect<
@@ -1837,6 +1842,7 @@ const DELEGATED_CHILD_RUN_WINDOW = 20;
 type DelegatedChildControls = ProjectionRecords<
   "runs" | "messages" | "subagents" | "providerThreads"
 > & {
+  readonly jobs?: ReadonlyArray<ThreadJobHold>;
   /** Set when `runs` holds only what ran since this run, plus older unfinished and task runs. */
   readonly runsFloor?: OrchestrationV2Run | undefined;
 };
@@ -18637,11 +18643,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const readAllDelegatedChildControls = (childThreadId: ThreadId) =>
-    projectionStore.getThreadRecords(
-      childThreadId,
-      ["runs", "messages", "subagents", "providerThreads"],
-      { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
-    );
+    Effect.all({
+      records: projectionStore.getThreadRecords(
+        childThreadId,
+        ["runs", "messages", "subagents", "providerThreads"],
+        { messageRoles: ["user"], delegatedTaskMessagesOnly: true },
+      ),
+      jobs: projectionStore.getThreadJobHolds(childThreadId),
+    }).pipe(Effect.map(({ records, jobs }) => ({ ...records, jobs })));
 
   const readDelegatedChildControls = Effect.fn("Orchestrator.readDelegatedChildControls")(
     function* (
@@ -18663,12 +18672,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return { ...read, messages: [...read.messages, ...messages] };
       });
-      const controls: DelegatedChildControls = yield* withHeldMessages(
-        yield* projectionStore.getDelegatedChildControls(childThreadId, {
-          taskIds,
-          windowSize: DELEGATED_CHILD_RUN_WINDOW,
-        }),
-      );
+      const controls: DelegatedChildControls = {
+        ...(yield* withHeldMessages(
+          yield* projectionStore.getDelegatedChildControls(childThreadId, {
+            taskIds,
+            windowSize: DELEGATED_CHILD_RUN_WINDOW,
+          }),
+        )),
+        jobs: yield* projectionStore.getThreadJobHolds(childThreadId),
+      };
       const progress = delegatedTaskProgress(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
       if (
@@ -18878,6 +18890,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (cancelled && terminalStatus === "failed")
       )
         outcome = terminalStatus = "interrupted";
+      const lostWake =
+        cancelled || stopped ? undefined : jobWakeLost(childControls.jobs ?? [], childRun);
+      if (lostWake !== undefined && terminalStatus === "completed")
+        outcome = terminalStatus = "failed";
       // Every result the child sent is among its own transfers, far fewer than the parent's.
       const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
         "contextTransfers",
@@ -18901,10 +18917,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const now = yield* DateTime.now;
       const runResult = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const notes = [
+        ...(limitHold?.holds === false && limitHold.reason !== undefined && !cancelled
+          ? [limitHold.reason]
+          : []),
+        ...(lostWake === undefined
+          ? []
+          : [
+              `T3 job ${lostWake.label ?? lostWake.jobId} ended, but T3 could not wake the task with its outcome, so the task never read it.`,
+            ]),
+      ];
       const result =
-        limitHold?.holds === false && limitHold.reason !== undefined && !cancelled
-          ? { ...runResult, text: `${runResult.text}\n\n${limitHold.reason}` }
-          : runResult;
+        notes.length === 0
+          ? runResult
+          : { ...runResult, text: [runResult.text, ...notes].join("\n\n") };
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -21424,11 +21450,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
     function* (childThreadId: ThreadId, taskId?: NodeId) {
-      const child = yield* projectionStore.getThreadRecords(
-        childThreadId,
-        ["runs", "messages", "subagents", "providerThreads", "providerTurns", "attempts"],
-        { messageRoles: ["user"] },
-      );
+      const child = {
+        ...(yield* projectionStore.getThreadRecords(
+          childThreadId,
+          ["runs", "messages", "subagents", "providerThreads", "providerTurns", "attempts"],
+          { messageRoles: ["user"] },
+        )),
+        jobs: yield* projectionStore.getThreadJobHolds(childThreadId),
+      };
       if (taskId !== undefined) {
         const runs = delegatedTaskRuns(child, taskId);
         const run = delegatedTaskResultRun(runs);
@@ -21609,6 +21638,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,
+    getThreadJobHolds: Effect.fn("OrchestratorV2.getThreadJobHolds")((threadId) =>
+      projectionStore
+        .getThreadJobHolds(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    ),
     interruptRunFollowingRestart,
     retryFailureHold: Effect.fn("OrchestratorV2.retryFailureHold")(
       function (threadId, failedRunId) {

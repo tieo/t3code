@@ -110,6 +110,7 @@ import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
+  type ThreadJobHold,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -834,6 +835,10 @@ export interface ProjectionStoreV2Shape {
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** The thread's T3 jobs that still run, or whose wake is owed or was given up. */
+  readonly getThreadJobHolds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -8911,6 +8916,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.mapError(controlReadError(childThreadId)),
         ),
       );
+    // The jobs service creates t3_jobs when it starts; a store without it has no jobs.
+    let jobsTableSeen = false;
+    const getThreadJobHolds: ProjectionStoreV2Shape["getThreadJobHolds"] = Effect.fn(
+      "ProjectionStore.getThreadJobHolds",
+    )(function* (threadId) {
+      if (!jobsTableSeen) {
+        const table = yield* sql`SELECT 1 FROM sqlite_master
+          WHERE type = 'table' AND name = 't3_jobs'`.pipe(
+          Effect.mapError(controlReadError(threadId)),
+        );
+        if (table.length === 0) return [];
+        jobsTableSeen = true;
+      }
+      const rows = yield* sql<{
+        readonly job_id: string;
+        readonly label: string | null;
+        readonly state: string;
+        readonly wake: ThreadJobHold["wake"];
+        readonly ended_at: string | null;
+      }>`SELECT job_id, label, state, wake, ended_at FROM t3_jobs
+        WHERE thread_id = ${threadId} AND (state = 'running' OR wake IN ('pending', 'failed'))`.pipe(
+        Effect.mapError(controlReadError(threadId)),
+      );
+      return rows.map((row): ThreadJobHold => ({
+        jobId: row.job_id,
+        label: row.label,
+        running: row.state === "running",
+        wake: row.wake,
+        endedAtMs: row.ended_at === null ? null : Date.parse(row.ended_at),
+      }));
+    });
     const getNextTurnItemOrdinal: ProjectionStoreV2Shape["getNextTurnItemOrdinal"] = (threadId) =>
       sql<{ ordinal: number | null }>`SELECT MAX(ordinal) AS ordinal
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`.pipe(
@@ -13236,6 +13272,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
+      getThreadJobHolds: readOnReader(getThreadJobHolds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),

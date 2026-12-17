@@ -16,7 +16,9 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import {
   backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
+  jobHoldsCompletion,
   type LastTurn,
+  type ThreadJobHold,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -448,10 +450,16 @@ export function delegatedTaskAwaitsWork(
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
     >;
+    /** Jobs belong to the thread, not a run: any of them wakes the child for its next turn. */
+    readonly jobs?: ReadonlyArray<Pick<ThreadJobHold, "running" | "wake">>;
   },
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
+  // A failed turn reports at once, as the original task's does.
+  const resultRun = delegatedTaskResultRun(runs);
+  if (resultRun === undefined || resultRun.status === "failed") return false;
   return (
+    (child.jobs ?? []).some(jobHoldsCompletion) ||
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
     child.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(

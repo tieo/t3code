@@ -108,6 +108,21 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+/** A T3 job a thread started, as far as it decides whether the thread hears of it again. */
+export interface ThreadJobHold {
+  readonly jobId: string;
+  readonly label: string | null;
+  readonly running: boolean;
+  /** The wake its end owes the thread: still owed, sent, none asked for, or given up. */
+  readonly wake: "pending" | "sent" | "none" | "failed";
+  readonly endedAtMs: number | null;
+}
+
+/** A running job, or one whose wake is still owed, starts another turn of its thread. */
+export function jobHoldsCompletion(job: Pick<ThreadJobHold, "running" | "wake">): boolean {
+  return job.running || job.wake === "pending";
+}
+
 /** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */
 export function backgroundWorkNeedsUserAction(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,
