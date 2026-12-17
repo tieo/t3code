@@ -251,6 +251,68 @@
   "4254e3d054697333": ["Nästa återställning ", ["time"]],
   "d476966d0432c477": ["Återställning ", ["time"]],
   "d4111b58decfa721": "Återställningstiden är inte tillgänglig",
+  "032c83196a49923b": "Svaret kunde inte skrivas",
+  "54137343d1b1da95": "Den här tråden laddas fortfarande.",
+  "8c41c0da4f17757f": "Meddelandet nådde inte tråden",
+  "53e49090fa86d27c": "Svar från agendan",
+  "c9d86f68f5e2e61f": "Ångra",
+  "d709f5b9ca38b7d9": "Skickar…",
+  "6958c12e7c5bf16f": "Försök igen",
+  "b00026ab109d7117": "Rekommenderas, säkerheten okänd",
+  "599125dde1188049": ["Rekommenderas ", ["percent"], " %"],
+  "3c1b66a2c683daa3": "Skicka",
+  "b506ac441d03826c": "Lägg till anteckning",
+  "321de757f3cb7b62": "Eget svar",
+  "009cca2f3dd7fb4d": "Chatt",
+  "15166c1be00d83be": "Inte tillgänglig",
+  "ba8d5d38bac36bdf": "Skickat",
+  "408f4d6163ed4752": "Följ upp",
+  "cbc8c349c33c0b8b": "Mer",
+  "e821adbeb7085e2f": "Senare",
+  "8a1f9bbe21d7c3c8": "Föregående",
+  "5eb8c8980296dbfb": "Nästa",
+  "8af7774f81b1b3f0": "Öppna svaret",
+  "7b0aa21dde485b57": "Öppna",
+  "8014fb6245468973": "Ingen mock",
+  "cce6c1008a8c58b1": "Avmarkera det här alternativet",
+  "345b5b83417c978b": "Välj det här alternativet",
+  "d14a69aabac45068": "Zooma ut",
+  "cf03b97005f0af09": "Anpassa hela sidan",
+  "ed87d2a3b152b0c5": "Zooma in",
+  "6c2d7560f06ab8b3": "Helskärm",
+  "553bdd3f41249bc8": "Prata igenom det: assistenten läser upp varje öppet ärende och tar emot dina talade svar",
+  "a4620bf76d66be52": "Tillåt",
+  "44c85665ea289e52": "Avsluta samtalet",
+  "8061c2e4e7350182": "Skriv",
+  "201d23b39a70d0df": "Återuppta",
+  "434e56cd74e98446": "Pausa",
+  "8a29434179934718": "Ingen chatt är öppen",
+  "5dcad1c939784808": ["sen, nu ", ["time"]],
+  "b2292b11540b1d27": ["försenad sedan ", ["time"]],
+  "17d8f1f11f5cd98e": "Tid efterfrågad",
+  "0034e04b42cc62b4": "Ingen tid angiven",
+  "8e87a705b94895b2": "Pågår",
+  "26ea1bc60a71e117": "Väntar på dig",
+  "552052a11ae4c14c": "Inaktiv",
+  "0a85b907cb9dc873": "Klar",
+  "2e72a16278d8b469": "Okänt läge",
+  "9271f6464e102e5a": "Starta tråd",
+  "b47c0218fe32ddd8": "Starta en tråd för den här begäran; din text blir dess första meddelande",
+  "05b287895a866d8d": ["öppna ", ["name"]],
+  "37f93cf8a394f529": "Sök",
+  "7ece8e9f3767d5a2": [["count"], " meddelanden är inte lästa än"],
+  "2606bf21e1cf2128": ["Inte tillgänglig: ", ["host"]],
+  "4d76c55c33a91e34": [["count"], " till"],
+  "d783c50f8d5f6df0": ["Granska ", ["count"]],
+  "89d274fd78cde002": "T3 Code kunde inte öppna assistenten",
+  "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
+  "9e7efc7aa9e65225": "Assistent",
+  "db4c489fa726537f": "Agendasamtal",
+  "9e9ada12d7c7276a": "Röstinmatning är inte tillgänglig",
+  "24d9eed339b3d2ff": "Ingen miljö att tala med",
+  "b381ceb8bff7a478": "Uppspelning är inte tillgänglig",
+  "7098214a8c91070e": "Assistenten tog inte emot meddelandet",
+  "63ea24ce5d2720d6": "Samtalet bröts",
   "7f259835c8818a22": "Ange en URL",
   "f2c28d57ce1b0bae": "Bild-i-bild är inte tillgängligt",
   "3e2baa73d40b4fe6": "Kunde inte öppna den här adressen",
@@ -272,8 +334,6 @@
   "1a6b35db7df4873b": "Klistra in",
   "86f491ccbd4c73bf": "Släpp kontrollen",
   "058972e7c62aada7": "Hård omladdning",
-  "ed87d2a3b152b0c5": "Zooma in",
-  "d14a69aabac45068": "Zooma ut",
   "13db47aa5e216814": "Verklig storlek",
   "00e45eebc0b6d35f": "Rensa cookies",
   "00f4913d10205b85": "Rensa cache",
@@ -317,7 +377,6 @@
   "9145a516edab8a43": "Inte nu",
   "cb565eccaa34e3e7": "Spara eller dela",
   "72c1b10a02a4137e": "Ansluter till webbläsaren...",
-  "6958c12e7c5bf16f": "Försök igen",
   "3a962d28552f422c": "Webbsida",
   "a0ba2f1b544a4004": "Indata till webbläsarsidan",
   "ada53532986920ee": "Sidan har inte visats än. Försök igen om en stund.",
@@ -451,7 +510,6 @@
   "537ec701af9e7cd6": "Kopiera innehåll",
   "25dc9ca4a6b85807": "Kunde inte visa filen",
   "0e209a6a9b297a7d": "Förhandsvisningen är begränsad till den första 1 MB av filen.",
-  "434e56cd74e98446": "Pausa",
   "da538f16f19de0d3": "Läser in…",
   "c8f628c10dd40f1c": "Spela",
   "8d035762fcba998e": "Tabellen är begränsad till de första 100 raderna och 30 kolumnerna. Källa visar resten.",
@@ -693,7 +751,6 @@
   "ea787f86d6102a07": "Aktiva",
   "0cf13c0cce4c25bc": "Snoozade",
   "f8d9f7cd7fdae259": "Klara",
-  "0a85b907cb9dc873": "Klar",
   "e708e26a76b0d6d4": "Dra för att ändra ordning, fästa eller markera som klar. Ändringarna sparas när du släpper.",
   "d01cbbcbbb3545c6": "Flytta upp",
   "020d18c320e5dd3f": "Flytta ned",
@@ -1019,7 +1076,6 @@
       }
     ]
   ],
-  "c9d86f68f5e2e61f": "Ångra",
   "dd633616606eb095": "Sök etiketter",
   "fc859072a76ba3d6": "Sök personer",
   "07c70cd83e3aa30c": "Kunde inte läsa in etiketter",
@@ -2889,7 +2945,6 @@
   "6ae5ca29f022cd56": "Kunde inte ta bort uppgiften",
   "b1da843da12c2933": ["Senaste körningen misslyckades: ", ["error"]],
   "8e922e5211799412": ["Åtgärder för ", ["title"]],
-  "201d23b39a70d0df": "Återuppta",
   "ee3624f690dee81b": "Kör nu",
   "fd18f42dccbb6610": "Ta bort uppgiften?",
   "323911d52a848a99": "Ny schemalagd uppgift",
@@ -3182,7 +3237,6 @@
   "16527af12fd41976": "bottom tabs",
   "c7b50f76847131da": "hide tab",
   "7ed2027465e3ed51": "issues tab",
-  "009cca2f3dd7fb4d": "Chatt",
   "4089d455429d86eb": "uppföljningar",
   "b20b211e83d282ce": "köa",
   "70e10e8240b25752": "styr om",
@@ -3772,7 +3826,6 @@
   "b8cf226928423636": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "840a2c62208b6191": "Ta med konversationen",
   "3edaf4f782a485b3": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
-  "3c1b66a2c683daa3": "Skicka",
   "931fd6b251190295": "Skicka inte",
   "acb2dde56f6e0bf1": "Dölj",
   "ed0e83be5c4c238b": "Visa",
@@ -4035,7 +4088,6 @@
   "fab1b6c87b210073": "Stäng utan att svara",
   "c6fddc4b4b84daae": "Den här anslutningen kan inte skicka svar.",
   "973f9d2f7f28ea63": "Redigera session",
-  "cbc8c349c33c0b8b": "Mer",
   "d842d00ea0b81447": "Gren",
   "7a101aceb8045610": [
     [
@@ -4291,6 +4343,7 @@
   "7d916906b652735a": "Begäran kopierades. Skicka den till din arbetsyteadministratör.",
   "f67e08a6379e5113": "Du har nått arbetsytans gräns för att använda ditt ChatGPT-abonnemang i andra appar. Kopiera en begäran och be administratören för din arbetsyta om högre användningsgränser.",
   "b152a7ea4ea18e5b": "Granska dina användningsinställningar i ChatGPT.",
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
   "b67b773912cc66c3": ["Användningsgränsen har nåtts. Återupptas ", ["date"], "."],
   "848872c6a6fcce86": ["Användningsgränsen har nåtts. Återställdes ", ["date"], "."],
   "e071a7d8652e5d25": ["Användningsgränsen har nåtts. Återställs ", ["date"], "."],
@@ -4565,26 +4618,6 @@
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
   "4a5656545d7afcc7": "Alla typer",
   "4ac409f8bf70ce6e": "Övrigt",
-  "37f93cf8a394f529": "Sök",
-  "80eea8bf570080ab": "Granska",
-  "2606bf21e1cf2128": ["Inte tillgänglig: ", ["host"]],
-  "174c61f6995c288c": "Inga poster",
-  "15166c1be00d83be": "Inte tillgänglig",
-  "1003ae3cb4256f38": "Källan är inte tillgänglig",
-  "da31eb3306ed0420": "Vad har ändrats?",
-  "d324b09482ed9f0c": "Ursprunglig förfrågan",
-  "c5cef962664c63f1": "Ursprungligt meddelande",
-  "d903e67e2412c53b": "Okänd leveransstatus",
-  "7648cd8201317d85": "Misslyckades",
-  "7b0aa21dde485b57": "Öppna",
-  "e72fde0355deef79": "Skicka svar",
-  "b506ac441d03826c": "Lägg till anteckning",
-  "321de757f3cb7b62": "Eget svar",
-  "d709f5b9ca38b7d9": "Skickar…",
-  "acd09d6d9fc1a4fe": "Markera som sedd",
-  "8a1f9bbe21d7c3c8": "Föregående",
-  "e821adbeb7085e2f": "Senare",
-  "a30cf22729b62ba6": "Kö",
   "bd9bc0d18fb455f7": "Okänt ämne",
   "dc2d3976f74595ab": "hölls",
   "4036292c2b0d59d1": ["+", ["late"]],
@@ -4595,6 +4628,7 @@
   "05a0aa5c23674dce": "Inloggningen gick ut",
   "f181f7abb5e561e6": ["+", ["late"]],
   "0c076667094d77c9": ["Skyldigt ", ["age"]],
+  "e72fde0355deef79": "Skicka svar",
   "f092c4323f263cbf": "Öppna",
   "9af6295297277a8c": "Avfärda",
   "bff552dc5d1c0aaa": "Kunde inte avfärda den",
@@ -4612,8 +4646,8 @@
   "297f415036fbc412": "Historik",
   "daf4d93e69ebbc7a": "Inga sessioner",
   "ef4ca51cb08c1802": ["Ännu okänt: ", ["machines"]],
+  "a30cf22729b62ba6": "Kö",
   "35199433f442b058": "Previous",
-  "5eb8c8980296dbfb": "Nästa",
   "743046b086d02fea": "Fråga",
   "0dc37ba565f45d08": "Godkännande",
   "7efda3fe10b30d5c": "Inloggning",
@@ -5027,7 +5061,6 @@
     " på servern."
   ],
   "a279312cbf1d834e": "Väntar i den ursprungliga tråden",
-  "ba8d5d38bac36bdf": "Skickat",
   "d9fb5f81e4193e31": "Inte skickat",
   "f41c35d5ff8f3efe": "Stängd utan att skickas",
   "d71f604a01deec35": "Bugg",
@@ -8073,7 +8106,6 @@
   "43703c21ff64705f": "Aktuellt projekt",
   "f5351bf692afdbf7": "Din tur",
   "a862a706ac0b9e11": "Nya svar",
-  "408f4d6163ed4752": "Följ upp",
   "9f6c523d5c8281ea": "Pågår",
   "c3d067503b300cdb": "Förslag",
   "dabdac6c4b90eb8c": "Löfte",
@@ -8083,12 +8115,20 @@
   "915c92ecde05b381": "Väntar",
   "a97910e8deef4f1d": "Granskning är inte tillgänglig",
   "45e4a6de6b15817b": "Inga förslag",
+  "1003ae3cb4256f38": "Källan är inte tillgänglig",
+  "c5cef962664c63f1": "Ursprungligt meddelande",
   "9141fbfe76a071ce": "Begäran är inte tillgänglig",
   "14a3284409f595d9": "Skapa begäran",
   "2d7bbf4481705a0a": "Befintlig begäran",
   "b134cdbafad69479": "Länka begäran",
   "6d2b2af0d224f363": "Fler förfrågningar",
   "6ff7b6a1f0fc27ba": "Ångra och avvisa begäran",
+  "256c13ce072cd267": "Den här chatten",
+  "9df697d5f989cd8f": "Det här projektet",
+  "4b4347a583a51a97": "Behöver dig",
+  "f22919a6c679eee4": "Pågår",
+  "e2409a74e480d0c1": "Blockerad",
+  "c9f6fab93f8e9c38": "Svar",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
   "355422b3b11276a5": [["size"], " kB"],
@@ -8446,7 +8486,6 @@
   "8d8b4c643b53124b": "Väntande ändringar",
   "a9a4875a4cd4c9ab": "Spara ändring",
   "f1b07f6969cbae2f": "Filnamn",
-  "9df697d5f989cd8f": "Det här projektet",
   "3a456ac5b2d9e712": "Alla projekt",
   "9b1681b19080b539": "Minnet är inte tillgängligt",
   "3884aed6452d553c": "Inga filer",
@@ -8466,6 +8505,100 @@
   "8d511b3d5342825f": "Infoga svar",
   "9a7160012020a576": "Minne",
   "84173d68900b5a55": "Meddelanden",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " redigerat"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " borttaget"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat i början"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat efter ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " får tillbaka sin tidigare text"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " kommer tillbaka"
+  ],
+  "c3ff30a6f874b083": [
+    "Det infogade ",
+    [
+      "role",
+      "select",
+      {
+        "other": "svaret",
+        "user": "meddelandet"
+      }
+    ],
+    " försvinner"
+  ],
+  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -8509,6 +8642,7 @@
   "f5655e9e3559a718": "Arbetar",
   "8f87dd57633cf866": "Behöver godkännande",
   "775c4a4f12684201": "Behöver din input",
+  "7648cd8201317d85": "Misslyckades",
   "cfc3f175863ddf0f": "Stoppad",
   "914c456caa0095e0": ["Läser in plugins för ", ["provider"]],
   "51922e4821d3a5fd": ["Startar MCP-servrar för ", ["provider"]],
@@ -8518,7 +8652,6 @@
   "8d197b81c6f5e184": ["Ansluter till ", ["provider"]],
   "050c92d7ab3abe95": ["Startar ", ["provider"]],
   "f000b56920d8deae": "Startar",
-  "552052a11ae4c14c": "Inaktiv",
   "522d9cf03359e241": "Väntar",
   "a9085ba0260e7e7b": "Slutförd",
   "8faa4d870b9d92cd": "Avbruten",
@@ -11883,6 +12016,7 @@
       ]
     }
   ],
+  "f1f93588e6aae8ba": "Alternativ för trådlistan",
   "da26d922c7e1895b": ["Tvångsstoppa ", ["name"]],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",
@@ -13785,7 +13919,6 @@
   "b8621dc367f22530": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "16d1331d666983ae": "Du kan ändra detta för varje agent under Inställningar → Leverantörer på webben eller i skrivbordsappen.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
-  "a4620bf76d66be52": "Tillåt",
   "25c7d7571a5d3ccf": "Tillåt inte",
   "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "94cdb67e3a37baf6": "Visa kontodetaljer",
@@ -14078,6 +14211,12 @@
       "v": "v"
     }
   ],
+  "80eea8bf570080ab": "Granska",
+  "174c61f6995c288c": "Inga poster",
+  "da31eb3306ed0420": "Vad har ändrats?",
+  "d324b09482ed9f0c": "Ursprunglig förfrågan",
+  "d903e67e2412c53b": "Okänd leveransstatus",
+  "acd09d6d9fc1a4fe": "Markera som sedd",
   "a1d1b1784e0878d9": "Tider",
   "c65e80939a4aa6c0": "Den här sessionen har ingen beräknad tid just nu.",
   "8863a36d3c577aa0": "hölls",
@@ -14153,7 +14292,6 @@
   "2e6d340986340a5d": [["list"], ", byt lista"],
   "90ad2e9842897efe": "Trådar",
   "f90f0350d232b28f": "Filtrera trådar",
-  "f1f93588e6aae8ba": "Alternativ för trådlistan",
   "ae2a38475f21d31b": "Alla avsnitt är dolda",
   "2bd5ef6aa4afc5f4": "Visa ett avsnitt för att lägga tillbaka det i navigeringen.",
   "32dfb3ede9a2a65f": "Redigera navigeringsflikar",
@@ -14302,135 +14440,5 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
-  "b00774799d154e24": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " redigerat"
-  ],
-  "850ba7b668f73ff1": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " borttaget"
-  ],
-  "6107e86b083e5d86": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Svar",
-        "user": "Meddelande"
-      }
-    ],
-    " infogat i början"
-  ],
-  "0faea0a516767696": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Svar",
-        "user": "Meddelande"
-      }
-    ],
-    " infogat efter ",
-    [
-      "anchorRole",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ]
-  ],
-  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
-  "6b6fc40b4d3ded72": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " får tillbaka sin tidigare text"
-  ],
-  "7c9ce2a5df4b2c06": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Svar ", ["number"]],
-        "other": ["Steg ", ["number"]],
-        "user": ["Meddelande ", ["number"]]
-      }
-    ],
-    " kommer tillbaka"
-  ],
-  "c3ff30a6f874b083": [
-    "Det infogade ",
-    [
-      "role",
-      "select",
-      {
-        "other": "svaret",
-        "user": "meddelandet"
-      }
-    ],
-    " försvinner"
-  ],
-  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
-  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
-  "032c83196a49923b": "Svaret kunde inte skrivas",
-  "54137343d1b1da95": "Den här tråden laddas fortfarande.",
-  "8c41c0da4f17757f": "Meddelandet nådde inte tråden",
-  "53e49090fa86d27c": "Svar från agendan",
-  "b00026ab109d7117": "Rekommenderas, säkerheten okänd",
-  "599125dde1188049": ["Rekommenderas ", ["percent"], " %"],
-  "8af7774f81b1b3f0": "Öppna svaret",
-  "8014fb6245468973": "Ingen mock",
-  "cce6c1008a8c58b1": "Avmarkera det här alternativet",
-  "345b5b83417c978b": "Välj det här alternativet",
-  "cf03b97005f0af09": "Anpassa hela sidan",
-  "6c2d7560f06ab8b3": "Helskärm",
-  "553bdd3f41249bc8": "Prata igenom det: assistenten läser upp varje öppet ärende och tar emot dina talade svar",
-  "44c85665ea289e52": "Avsluta samtalet",
-  "8061c2e4e7350182": "Skriv",
-  "8a29434179934718": "Ingen chatt är öppen",
-  "5dcad1c939784808": ["sen, nu ", ["time"]],
-  "b2292b11540b1d27": ["försenad sedan ", ["time"]],
-  "17d8f1f11f5cd98e": "Tid efterfrågad",
-  "0034e04b42cc62b4": "Ingen tid angiven",
-  "8e87a705b94895b2": "Pågår",
-  "26ea1bc60a71e117": "Väntar på dig",
-  "2e72a16278d8b469": "Okänt läge",
-  "9271f6464e102e5a": "Starta tråd",
-  "b47c0218fe32ddd8": "Starta en tråd för den här begäran; din text blir dess första meddelande",
-  "05b287895a866d8d": ["öppna ", ["name"]],
-  "7ece8e9f3767d5a2": [["count"], " meddelanden är inte lästa än"],
-  "4d76c55c33a91e34": [["count"], " till"],
-  "d783c50f8d5f6df0": ["Granska ", ["count"]],
-  "bdb7330f9e1566d9": "Agendasamtalet är inte tillgängligt i den här appen än",
-  "256c13ce072cd267": "Den här chatten",
-  "4b4347a583a51a97": "Behöver dig",
-  "f22919a6c679eee4": "Pågår",
-  "e2409a74e480d0c1": "Blockerad",
-  "c9f6fab93f8e9c38": "Svar"
+  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

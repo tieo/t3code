@@ -251,6 +251,68 @@
   "4254e3d054697333": ["Próxima redefinição ", ["time"]],
   "d476966d0432c477": ["Redefinição ", ["time"]],
   "d4111b58decfa721": "Horário de redefinição indisponível",
+  "032c83196a49923b": "Não foi possível escrever a resposta",
+  "54137343d1b1da95": "Esta conversa ainda está carregando.",
+  "8c41c0da4f17757f": "A mensagem não chegou à conversa",
+  "53e49090fa86d27c": "Resposta da agenda",
+  "c9d86f68f5e2e61f": "Desfazer",
+  "d709f5b9ca38b7d9": "Enviando…",
+  "6958c12e7c5bf16f": "Tentar novamente",
+  "b00026ab109d7117": "Recomendada, certeza desconhecida",
+  "599125dde1188049": ["Recomendada ", ["percent"], " %"],
+  "3c1b66a2c683daa3": "Enviar",
+  "b506ac441d03826c": "Adicionar nota",
+  "321de757f3cb7b62": "Sua própria resposta",
+  "009cca2f3dd7fb4d": "Chat",
+  "15166c1be00d83be": "Indisponível",
+  "ba8d5d38bac36bdf": "Enviado",
+  "408f4d6163ed4752": "Acompanhar",
+  "cbc8c349c33c0b8b": "Mais",
+  "e821adbeb7085e2f": "Depois",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Próximo",
+  "8af7774f81b1b3f0": "Abrir resposta",
+  "7b0aa21dde485b57": "Abrir",
+  "8014fb6245468973": "Sem mock",
+  "cce6c1008a8c58b1": "Desmarcar esta opção",
+  "345b5b83417c978b": "Escolher esta opção",
+  "d14a69aabac45068": "Diminuir zoom",
+  "cf03b97005f0af09": "Ajustar a página inteira",
+  "ed87d2a3b152b0c5": "Aumentar zoom",
+  "6c2d7560f06ab8b3": "Tela cheia",
+  "553bdd3f41249bc8": "Conversar por voz: o assistente lê cada item aberto e recebe suas respostas faladas",
+  "a4620bf76d66be52": "Permitir",
+  "44c85665ea289e52": "Encerrar a chamada",
+  "8061c2e4e7350182": "Digitar",
+  "201d23b39a70d0df": "Retomar",
+  "434e56cd74e98446": "Pausar",
+  "8a29434179934718": "Nenhum chat está aberto",
+  "5dcad1c939784808": ["atrasado, agora ", ["time"]],
+  "b2292b11540b1d27": ["atrasado desde ", ["time"]],
+  "17d8f1f11f5cd98e": "Horário solicitado",
+  "0034e04b42cc62b4": "Sem horário estimado",
+  "8e87a705b94895b2": "Em andamento",
+  "26ea1bc60a71e117": "Aguardando você",
+  "552052a11ae4c14c": "Ocioso",
+  "0a85b907cb9dc873": "Concluído",
+  "2e72a16278d8b469": "Estado desconhecido",
+  "9271f6464e102e5a": "Iniciar conversa",
+  "b47c0218fe32ddd8": "Inicia uma conversa para esta solicitação; seu texto é a primeira mensagem",
+  "05b287895a866d8d": ["abrir ", ["name"]],
+  "37f93cf8a394f529": "Pesquisar",
+  "7ece8e9f3767d5a2": [["count"], " mensagens ainda não lidas"],
+  "2606bf21e1cf2128": ["Indisponível: ", ["host"]],
+  "4d76c55c33a91e34": ["mais ", ["count"]],
+  "d783c50f8d5f6df0": ["Revisar ", ["count"]],
+  "89d274fd78cde002": "O T3 Code não conseguiu abrir o assistente",
+  "4a2910e1cc245da8": "Nenhum provedor disponível",
+  "9e7efc7aa9e65225": "Assistente",
+  "db4c489fa726537f": "Chamada da agenda",
+  "9e9ada12d7c7276a": "A entrada de voz não está disponível",
+  "24d9eed339b3d2ff": "Nenhum ambiente com quem falar",
+  "b381ceb8bff7a478": "Reprodução indisponível",
+  "7098214a8c91070e": "O assistente não recebeu a mensagem",
+  "63ea24ce5d2720d6": "Chamada interrompida",
   "7f259835c8818a22": "Digite uma URL",
   "f2c28d57ce1b0bae": "Picture-in-picture não está disponível",
   "3e2baa73d40b4fe6": "Não foi possível abrir este endereço",
@@ -272,8 +334,6 @@
   "1a6b35db7df4873b": "Colar",
   "86f491ccbd4c73bf": "Liberar o controle",
   "058972e7c62aada7": "Recarregamento forçado",
-  "ed87d2a3b152b0c5": "Aumentar zoom",
-  "d14a69aabac45068": "Diminuir zoom",
   "13db47aa5e216814": "Tamanho real",
   "00e45eebc0b6d35f": "Limpar cookies",
   "00f4913d10205b85": "Limpar cache",
@@ -314,7 +374,6 @@
   "9145a516edab8a43": "Agora não",
   "cb565eccaa34e3e7": "Salvar ou compartilhar",
   "72c1b10a02a4137e": "Conectando ao navegador...",
-  "6958c12e7c5bf16f": "Tentar novamente",
   "3a962d28552f422c": "Página do navegador",
   "a0ba2f1b544a4004": "Entrada da página do navegador",
   "ada53532986920ee": "A página ainda não apareceu. Tente novamente em instantes.",
@@ -448,7 +507,6 @@
   "537ec701af9e7cd6": "Copiar conteúdo",
   "25dc9ca4a6b85807": "Não foi possível exibir este arquivo",
   "0e209a6a9b297a7d": "Pré-visualização limitada ao primeiro 1 MB deste arquivo.",
-  "434e56cd74e98446": "Pausar",
   "da538f16f19de0d3": "Carregando…",
   "c8f628c10dd40f1c": "Reproduzir",
   "8d035762fcba998e": "Tabela limitada às primeiras 100 linhas e 30 colunas. Código-fonte mostra o restante.",
@@ -695,7 +753,6 @@
   "ea787f86d6102a07": "Ativas",
   "0cf13c0cce4c25bc": "Adiadas",
   "f8d9f7cd7fdae259": "Concluídas",
-  "0a85b907cb9dc873": "Concluído",
   "e708e26a76b0d6d4": "Arraste para reordenar, fixar ou concluir. As alterações são salvas quando você solta.",
   "d01cbbcbbb3545c6": "Mover para cima",
   "020d18c320e5dd3f": "Mover para baixo",
@@ -1033,7 +1090,6 @@
       }
     ]
   ],
-  "c9d86f68f5e2e61f": "Desfazer",
   "dd633616606eb095": "Pesquisar rótulos",
   "fc859072a76ba3d6": "Pesquisar pessoas",
   "07c70cd83e3aa30c": "Não foi possível carregar os rótulos",
@@ -2923,7 +2979,6 @@
   "6ae5ca29f022cd56": "Não foi possível excluir a tarefa",
   "b1da843da12c2933": ["A última execução falhou: ", ["error"]],
   "8e922e5211799412": ["Ações de ", ["title"]],
-  "201d23b39a70d0df": "Retomar",
   "ee3624f690dee81b": "Executar agora",
   "fd18f42dccbb6610": "Excluir tarefa?",
   "323911d52a848a99": "Nova tarefa agendada",
@@ -3213,7 +3268,6 @@
   "16527af12fd41976": "bottom tabs",
   "c7b50f76847131da": "hide tab",
   "7ed2027465e3ed51": "issues tab",
-  "009cca2f3dd7fb4d": "Chat",
   "4089d455429d86eb": "mensagens de acompanhamento",
   "b20b211e83d282ce": "fila",
   "70e10e8240b25752": "direcionar",
@@ -3808,7 +3862,6 @@
   "b8cf226928423636": "Isto é tudo o que sai da sua máquina. Nada é enviado até você tocar em Enviar.",
   "840a2c62208b6191": "Incluir a conversa",
   "3edaf4f782a485b3": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
-  "3c1b66a2c683daa3": "Enviar",
   "931fd6b251190295": "Não enviar",
   "acb2dde56f6e0bf1": "Ocultar",
   "ed0e83be5c4c238b": "Mostrar",
@@ -4068,7 +4121,6 @@
   "fab1b6c87b210073": "Dispensar sem responder",
   "c6fddc4b4b84daae": "Esta conexão não pode enviar respostas.",
   "973f9d2f7f28ea63": "Editar sessão",
-  "cbc8c349c33c0b8b": "Mais",
   "d842d00ea0b81447": "Branch",
   "7a101aceb8045610": [
     [
@@ -4324,6 +4376,7 @@
   "7d916906b652735a": "Solicitação copiada. Envie-a ao administrador do seu workspace.",
   "f67e08a6379e5113": "Você atingiu o limite do seu workspace para usar o plano do ChatGPT em outros apps. Copie um pedido para solicitar ao administrador do workspace limites de uso maiores.",
   "b152a7ea4ea18e5b": "Revise suas configurações de uso no ChatGPT.",
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
   "b67b773912cc66c3": ["Limite de uso atingido. Retoma ", ["date"], "."],
   "848872c6a6fcce86": ["Limite de uso atingido. Redefinido em ", ["date"], "."],
   "e071a7d8652e5d25": ["Limite de uso atingido. Redefine ", ["date"], "."],
@@ -4609,26 +4662,6 @@
   "ae256243ff39801c": "Um workflow reúne agentes, código, agendamentos e perguntas para você em uma única execução que sobrevive a reinicializações. Escreva um no seu computador, em Workflows e depois Definições.",
   "4a5656545d7afcc7": "Todos os tipos",
   "4ac409f8bf70ce6e": "Outras",
-  "37f93cf8a394f529": "Pesquisar",
-  "80eea8bf570080ab": "Revisar",
-  "2606bf21e1cf2128": ["Indisponível: ", ["host"]],
-  "174c61f6995c288c": "Nenhum item",
-  "15166c1be00d83be": "Indisponível",
-  "1003ae3cb4256f38": "Fonte indisponível",
-  "da31eb3306ed0420": "O que mudou?",
-  "d324b09482ed9f0c": "Solicitação original",
-  "c5cef962664c63f1": "Mensagem original",
-  "d903e67e2412c53b": "Entrega desconhecida",
-  "7648cd8201317d85": "Falhou",
-  "7b0aa21dde485b57": "Abrir",
-  "e72fde0355deef79": "Enviar resposta",
-  "b506ac441d03826c": "Adicionar nota",
-  "321de757f3cb7b62": "Sua própria resposta",
-  "d709f5b9ca38b7d9": "Enviando…",
-  "acd09d6d9fc1a4fe": "Marcar como visto",
-  "8a1f9bbe21d7c3c8": "Anterior",
-  "e821adbeb7085e2f": "Depois",
-  "a30cf22729b62ba6": "Fila",
   "bd9bc0d18fb455f7": "Tópico desconhecido",
   "dc2d3976f74595ab": "cumprido",
   "4036292c2b0d59d1": ["+", ["late"]],
@@ -4639,6 +4672,7 @@
   "05a0aa5c23674dce": "Login expirado",
   "f181f7abb5e561e6": ["+", ["late"]],
   "0c076667094d77c9": ["Devido ", ["age"]],
+  "e72fde0355deef79": "Enviar resposta",
   "f092c4323f263cbf": "Abrir",
   "9af6295297277a8c": "Dispensar",
   "bff552dc5d1c0aaa": "Não foi possível dispensar",
@@ -4656,8 +4690,8 @@
   "297f415036fbc412": "Histórico",
   "daf4d93e69ebbc7a": "Nenhuma sessão",
   "ef4ca51cb08c1802": ["Ainda sem informação: ", ["machines"]],
+  "a30cf22729b62ba6": "Fila",
   "35199433f442b058": "Previous",
-  "5eb8c8980296dbfb": "Próximo",
   "743046b086d02fea": "Pergunta",
   "0dc37ba565f45d08": "Aprovação",
   "7efda3fe10b30d5c": "Login",
@@ -5066,7 +5100,6 @@
     " no servidor."
   ],
   "a279312cbf1d834e": "Aguardando na thread original",
-  "ba8d5d38bac36bdf": "Enviado",
   "d9fb5f81e4193e31": "Não enviado",
   "f41c35d5ff8f3efe": "Fechado sem enviar",
   "d71f604a01deec35": "Bug",
@@ -8128,7 +8161,6 @@
   "43703c21ff64705f": "Projeto atual",
   "f5351bf692afdbf7": "Sua vez",
   "a862a706ac0b9e11": "Novas respostas",
-  "408f4d6163ed4752": "Acompanhar",
   "9f6c523d5c8281ea": "Em andamento",
   "c3d067503b300cdb": "Sugestões",
   "dabdac6c4b90eb8c": "Compromisso",
@@ -8138,12 +8170,20 @@
   "915c92ecde05b381": "Pendente",
   "a97910e8deef4f1d": "Revisão indisponível",
   "45e4a6de6b15817b": "Nenhuma sugestão",
+  "1003ae3cb4256f38": "Fonte indisponível",
+  "c5cef962664c63f1": "Mensagem original",
   "9141fbfe76a071ce": "Solicitação indisponível",
   "14a3284409f595d9": "Criar solicitação",
   "2d7bbf4481705a0a": "Solicitação existente",
   "b134cdbafad69479": "Vincular solicitação",
   "6d2b2af0d224f363": "Mais solicitações",
   "6ff7b6a1f0fc27ba": "Desfazer e descartar solicitação",
+  "256c13ce072cd267": "Este chat",
+  "9df697d5f989cd8f": "Este projeto",
+  "4b4347a583a51a97": "Precisa de você",
+  "f22919a6c679eee4": "Em andamento",
+  "e2409a74e480d0c1": "Bloqueado",
+  "c9f6fab93f8e9c38": "Respostas",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
@@ -8521,7 +8561,6 @@
   "8d8b4c643b53124b": "Alterações pendentes",
   "a9a4875a4cd4c9ab": "Salvar alteração",
   "f1b07f6969cbae2f": "Nome do arquivo",
-  "9df697d5f989cd8f": "Este projeto",
   "3a456ac5b2d9e712": "Todos os projetos",
   "9b1681b19080b539": "Memória indisponível",
   "3884aed6452d553c": "Nenhum arquivo",
@@ -8541,6 +8580,100 @@
   "8d511b3d5342825f": "Inserir resposta",
   "9a7160012020a576": "Memória",
   "84173d68900b5a55": "Mensagens",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " editada"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " excluída"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida no início"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida depois de ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversa restaurada para ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta ao texto anterior"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta"
+  ],
+  "c3ff30a6f874b083": [
+    "A ",
+    [
+      "role",
+      "select",
+      {
+        "other": "resposta",
+        "user": "mensagem"
+      }
+    ],
+    " inserida some"
+  ],
+  "9846c0b342a3fd6c": ["A restauração para ", ["time"], " é desfeita"],
+  "7b0f8e7797f72fc3": ["Restaura a conversa como estava antes de ", ["time"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
     [
@@ -8584,6 +8717,7 @@
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",
   "775c4a4f12684201": "Precisa da sua resposta",
+  "7648cd8201317d85": "Falhou",
   "cfc3f175863ddf0f": "Parado",
   "914c456caa0095e0": ["Carregando plugins do ", ["provider"]],
   "51922e4821d3a5fd": ["Iniciando servidores MCP do ", ["provider"]],
@@ -8593,7 +8727,6 @@
   "8d197b81c6f5e184": ["Conectando ao ", ["provider"]],
   "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
   "f000b56920d8deae": "Iniciando",
-  "552052a11ae4c14c": "Ocioso",
   "522d9cf03359e241": "Aguardando",
   "a9085ba0260e7e7b": "Concluído",
   "8faa4d870b9d92cd": "Interrompido",
@@ -11969,6 +12102,7 @@
       ]
     }
   ],
+  "f1f93588e6aae8ba": "Opções da lista de threads",
   "da26d922c7e1895b": ["Forçar parada de ", ["name"]],
   "c4664e872a13bbbb": "Filtrar threads por ambiente",
   "52df2c66071357de": "Filtrar threads por projeto",
@@ -13910,7 +14044,6 @@
   "b8621dc367f22530": "O T3 Code lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
   "16d1331d666983ae": "Você pode mudar isso para cada agente em Configurações → Provedores, na web ou no desktop.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
-  "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "Não permitir",
   "95937b8d260b6a03": [["timeLeft"], "% da janela restante"],
   "94cdb67e3a37baf6": "Mostrar detalhes da conta",
@@ -14211,6 +14344,12 @@
       "v": "v"
     }
   ],
+  "80eea8bf570080ab": "Revisar",
+  "174c61f6995c288c": "Nenhum item",
+  "da31eb3306ed0420": "O que mudou?",
+  "d324b09482ed9f0c": "Solicitação original",
+  "d903e67e2412c53b": "Entrega desconhecida",
+  "acd09d6d9fc1a4fe": "Marcar como visto",
   "a1d1b1784e0878d9": "Previsões",
   "c65e80939a4aa6c0": "Esta sessão não tem previsão agora.",
   "8863a36d3c577aa0": "cumprido",
@@ -14286,7 +14425,6 @@
   "2e6d340986340a5d": [["list"], ", trocar de lista"],
   "90ad2e9842897efe": "Threads",
   "f90f0350d232b28f": "Filtrar threads",
-  "f1f93588e6aae8ba": "Opções da lista de threads",
   "ae2a38475f21d31b": "Todas as seções estão ocultas",
   "2bd5ef6aa4afc5f4": "Mostre uma seção para adicioná-la de volta à navegação.",
   "32dfb3ede9a2a65f": "Editar abas de navegação",
@@ -14435,135 +14573,5 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
-  "b00774799d154e24": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Resposta ", ["number"]],
-        "other": ["Etapa ", ["number"]],
-        "user": ["Mensagem ", ["number"]]
-      }
-    ],
-    " editada"
-  ],
-  "850ba7b668f73ff1": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Resposta ", ["number"]],
-        "other": ["Etapa ", ["number"]],
-        "user": ["Mensagem ", ["number"]]
-      }
-    ],
-    " excluída"
-  ],
-  "6107e86b083e5d86": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Resposta",
-        "user": "Mensagem"
-      }
-    ],
-    " inserida no início"
-  ],
-  "0faea0a516767696": [
-    [
-      "role",
-      "select",
-      {
-        "other": "Resposta",
-        "user": "Mensagem"
-      }
-    ],
-    " inserida depois de ",
-    [
-      "anchorRole",
-      "select",
-      {
-        "assistant": ["Resposta ", ["number"]],
-        "other": ["Etapa ", ["number"]],
-        "user": ["Mensagem ", ["number"]]
-      }
-    ]
-  ],
-  "1e70b4f57691e3cd": ["Conversa restaurada para ", ["time"]],
-  "6b6fc40b4d3ded72": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Resposta ", ["number"]],
-        "other": ["Etapa ", ["number"]],
-        "user": ["Mensagem ", ["number"]]
-      }
-    ],
-    " volta ao texto anterior"
-  ],
-  "7c9ce2a5df4b2c06": [
-    [
-      "role",
-      "select",
-      {
-        "assistant": ["Resposta ", ["number"]],
-        "other": ["Etapa ", ["number"]],
-        "user": ["Mensagem ", ["number"]]
-      }
-    ],
-    " volta"
-  ],
-  "c3ff30a6f874b083": [
-    "A ",
-    [
-      "role",
-      "select",
-      {
-        "other": "resposta",
-        "user": "mensagem"
-      }
-    ],
-    " inserida some"
-  ],
-  "9846c0b342a3fd6c": ["A restauração para ", ["time"], " é desfeita"],
-  "7b0f8e7797f72fc3": ["Restaura a conversa como estava antes de ", ["time"]],
-  "032c83196a49923b": "Não foi possível escrever a resposta",
-  "54137343d1b1da95": "Esta conversa ainda está carregando.",
-  "8c41c0da4f17757f": "A mensagem não chegou à conversa",
-  "53e49090fa86d27c": "Resposta da agenda",
-  "b00026ab109d7117": "Recomendada, certeza desconhecida",
-  "599125dde1188049": ["Recomendada ", ["percent"], " %"],
-  "8af7774f81b1b3f0": "Abrir resposta",
-  "8014fb6245468973": "Sem mock",
-  "cce6c1008a8c58b1": "Desmarcar esta opção",
-  "345b5b83417c978b": "Escolher esta opção",
-  "cf03b97005f0af09": "Ajustar a página inteira",
-  "6c2d7560f06ab8b3": "Tela cheia",
-  "553bdd3f41249bc8": "Conversar por voz: o assistente lê cada item aberto e recebe suas respostas faladas",
-  "44c85665ea289e52": "Encerrar a chamada",
-  "8061c2e4e7350182": "Digitar",
-  "8a29434179934718": "Nenhum chat está aberto",
-  "5dcad1c939784808": ["atrasado, agora ", ["time"]],
-  "b2292b11540b1d27": ["atrasado desde ", ["time"]],
-  "17d8f1f11f5cd98e": "Horário solicitado",
-  "0034e04b42cc62b4": "Sem horário estimado",
-  "8e87a705b94895b2": "Em andamento",
-  "26ea1bc60a71e117": "Aguardando você",
-  "2e72a16278d8b469": "Estado desconhecido",
-  "9271f6464e102e5a": "Iniciar conversa",
-  "b47c0218fe32ddd8": "Inicia uma conversa para esta solicitação; seu texto é a primeira mensagem",
-  "05b287895a866d8d": ["abrir ", ["name"]],
-  "7ece8e9f3767d5a2": [["count"], " mensagens ainda não lidas"],
-  "4d76c55c33a91e34": ["mais ", ["count"]],
-  "d783c50f8d5f6df0": ["Revisar ", ["count"]],
-  "bdb7330f9e1566d9": "A conversa da agenda ainda não está disponível neste app",
-  "256c13ce072cd267": "Este chat",
-  "4b4347a583a51a97": "Precisa de você",
-  "f22919a6c679eee4": "Em andamento",
-  "e2409a74e480d0c1": "Bloqueado",
-  "c9f6fab93f8e9c38": "Respostas"
+  "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem."
 }
