@@ -245,7 +245,7 @@ export const layerLinkingEnvironment = <E = never>(
 /** Links `links` to `peer` with a fresh pairing code from it. */
 export const linkTo = (
   links: PeerLinks.PeerLinks["Service"],
-  peer: ServedPeer,
+  peer: Pick<ServedPeer, "auth" | "url">,
   access: AuthMcpClientAccess = "auto",
 ) =>
   peer.auth

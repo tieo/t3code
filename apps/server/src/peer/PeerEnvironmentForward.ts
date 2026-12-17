@@ -44,6 +44,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../assets/AttachmentUpload.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "../auth/http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -68,6 +69,9 @@ const CLIENT_LABEL_MAX_LENGTH = 80;
 
 const DESCRIPTOR_PATH = "/.well-known/t3/environment";
 const ASSET_PATH_PREFIX = "/api/assets/";
+const SIGNED_UPLOAD_PATH = new RegExp(
+  `^${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$`,
+);
 const NO_STORE = { "cache-control": "no-store" };
 
 /** Why a linked environment cannot be forwarded now. */
@@ -660,10 +664,11 @@ const handler = Effect.gen(function* () {
   const path = match?.[2] ?? "/";
   const upgrade = isWebSocketUpgrade(request);
   const reads = request.method === "GET" || request.method === "HEAD";
-  // Public on every environment: the descriptor, which a client reads before it holds a session,
-  // and signed asset URLs, which are their own credential and load where no header can be set.
+  // The descriptor precedes pairing. The linked environment authenticates signed transfers.
   const publicPath =
-    !upgrade && reads && (path === DESCRIPTOR_PATH || path.startsWith(ASSET_PATH_PREFIX));
+    !upgrade &&
+    ((reads && (path === DESCRIPTOR_PATH || path.startsWith(ASSET_PATH_PREFIX))) ||
+      (request.method === "POST" && SIGNED_UPLOAD_PATH.test(path)));
   let session: EnvironmentAuth.AuthenticatedSession | undefined;
   if (!publicPath) session = yield* authenticateClient(request, path === "/ws" ? "rpc" : "media");
   const forward = yield* PeerEnvironmentForward;
