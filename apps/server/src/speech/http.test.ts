@@ -211,6 +211,7 @@ effectIt.live("transcribes chunked audio longer than five minutes", () =>
           selectModel: () => Effect.succeed({ models: [] }),
           cancelDownload: () => Effect.succeed({ models: [] }),
           updateAcceleration: () => Effect.succeed({ supported: false as const, reason: "test" }),
+          updateHost: () => Effect.succeed({ supported: false as const, reason: "test" }),
           updateModelUnloadTimeout: () =>
             Effect.succeed({ supported: false as const, reason: "test" }),
           transcribe,
@@ -501,6 +502,7 @@ effectIt.effect.each([
         selectModel: () => Effect.fail(error),
         cancelDownload: () => Effect.fail(error),
         updateAcceleration: () => Effect.fail(error),
+        updateHost: () => Effect.fail(error),
         updateModelUnloadTimeout: () => Effect.fail(error),
         transcribe,
         startStream: () => Effect.fail(error),

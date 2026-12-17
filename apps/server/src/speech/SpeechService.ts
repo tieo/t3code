@@ -61,6 +61,8 @@ const HOST_OPEN_TIMEOUT = "30 seconds";
 const HOST_FEED_TIMEOUT = "10 seconds";
 const HOST_FINISH_TIMEOUT = "30 seconds";
 const HOST_STATUS_TIMEOUT = "2 seconds";
+const HOST_PROBE_TTL_MS = 15_000;
+const HOST_RECENT = 12;
 // An upload is answered once whole; a host far slower than real time is as good as gone.
 const hostTranscribeTimeout = (samples: number) =>
   Duration.millis(30_000 + (samples / 16_000) * 500);
@@ -199,6 +201,10 @@ export class SpeechService extends Context.Service<
     ) => Effect.Effect<SpeechStream, SpeechError, Scope.Scope>;
     readonly updateAcceleration: (
       acceleration: SpeechAcceleration,
+    ) => Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
+    /** Names the linked environment that transcribes this one's recordings, or null for this one. */
+    readonly updateHost: (
+      environmentId: EnvironmentId | null,
     ) => Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
     readonly updateModelUnloadTimeout: (
       timeout: SpeechModelUnloadTimeout,
@@ -542,13 +548,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new SpeechOperationError({ operation, cause })));
 
   // How the last recording sent to each speech host ended, for the status.
-  const hostOutcomes = new Map<EnvironmentId, "remote" | "fallback">();
+  const hostRecent = new Map<EnvironmentId, Array<"remote" | "local">>();
+  const finishedOn = (environmentId: EnvironmentId, where: "remote" | "local") => {
+    const recent = [...(hostRecent.get(environmentId) ?? []), where].slice(-HOST_RECENT);
+    hostRecent.set(environmentId, recent);
+  };
   const fellBack = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
     operation: string,
     cause: unknown,
   ) {
-    hostOutcomes.set(environmentId, "fallback");
+    finishedOn(environmentId, "local");
     yield* Effect.logError("speech host failed, transcribing on this machine", {
       environmentId,
       operation,
@@ -556,22 +566,65 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const hostStatus = Effect.fnUntraced(function* (
+  // Settings reads the status every second while a model downloads; a host is asked at most
+  // this often.
+  const probes = new Map<
+    EnvironmentId,
+    { readonly at: number; readonly host: EnvironmentSpeechHost }
+  >();
+  const probeHost = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
+    label: string | undefined,
   ): Effect.fn.Return<EnvironmentSpeechHost> {
+    const cached = probes.get(environmentId);
+    if (cached && now() - cached.at < HOST_PROBE_TTL_MS) return cached.host;
     const answered = yield* remote
       .status(environmentId)
       .pipe(Effect.timeout(HOST_STATUS_TIMEOUT), Effect.result);
-    if (Result.isFailure(answered)) return { environmentId, state: "unreachable" };
-    const { label, status } = answered.success;
+    const host: EnvironmentSpeechHost = Result.isFailure(answered)
+      ? {
+          environmentId,
+          ...(label === undefined ? {} : { label }),
+          state:
+            answered.failure._tag === "RemoteSpeechError" && answered.failure.reason === "refused"
+              ? "needs-access"
+              : "unreachable",
+        }
+      : {
+          environmentId,
+          label: answered.success.label,
+          state: "remote",
+          ...(answered.success.status.supported
+            ? {
+                model: answered.success.status.model,
+                accelerated: answered.success.status.benchmarkTier === "accelerated",
+              }
+            : {}),
+        };
+    probes.set(environmentId, { at: now(), host });
+    return host;
+  });
+  const withRecent = (host: EnvironmentSpeechHost): EnvironmentSpeechHost => {
+    const recent = hostRecent.get(host.environmentId as EnvironmentId);
+    if (!recent) return host;
     return {
-      environmentId,
-      label,
-      state: hostOutcomes.get(environmentId) === "fallback" ? "fallback" : "remote",
-      ...(status.supported
-        ? { model: status.model, accelerated: status.benchmarkTier === "accelerated" }
-        : {}),
+      ...host,
+      recent,
+      ...(host.state === "remote" && recent.at(-1) === "local" ? { state: "fallback" } : {}),
     };
+  };
+  const hostsStatus = Effect.fnUntraced(function* (chosen: EnvironmentId | null) {
+    const links = yield* remote.links.pipe(Effect.orElseSucceed(() => []));
+    const hosts = yield* Effect.forEach(
+      links,
+      (link) => probeHost(link.environmentId, link.label).pipe(Effect.map(withRecent)),
+      { concurrency: "unbounded" },
+    );
+    if (chosen === null) return { hosts };
+    const host =
+      hosts.find((entry) => entry.environmentId === chosen) ??
+      withRecent(yield* probeHost(chosen, undefined));
+    return { hosts, host };
   });
 
   const currentStatus = Effect.fn("SpeechService.currentStatus")(function* (
@@ -634,7 +687,7 @@ const make = Effect.gen(function* () {
       modelUnloadTimeout: settings.speechModelUnloadTimeout,
       modelLoadState: activeOperation || loading ? "busy" : model ? "loaded" : "unloaded",
       gpuDevices,
-      ...(settings.speechHost === null ? {} : { host: yield* hostStatus(settings.speechHost) }),
+      ...(yield* hostsStatus(settings.speechHost)),
     };
   });
 
@@ -836,7 +889,7 @@ const make = Effect.gen(function* () {
           .transcribe(host, pcmBytes, options)
           .pipe(Effect.timeout(hostTranscribeTimeout(pcm.length)), Effect.result);
         if (Result.isSuccess(answered)) {
-          hostOutcomes.set(host, "remote");
+          finishedOn(host, "remote");
           return answered.success;
         }
         yield* fellBack(host, "transcription", answered.failure);
@@ -1218,7 +1271,7 @@ const make = Effect.gen(function* () {
             Effect.result,
           );
           if (Result.isSuccess(answered)) {
-            hostOutcomes.set(environmentId, "remote");
+            finishedOn(environmentId, "remote");
             yield* Scope.close(hostScope, Exit.void);
             return answered.success;
           }
@@ -1332,6 +1385,20 @@ const make = Effect.gen(function* () {
         Effect.andThen(freshStatus("acceleration update")),
       ),
     ),
+    updateHost: Effect.fn("SpeechService.updateHost")(function* (environmentId) {
+      if (environmentId !== null) {
+        const links = yield* remote.links.pipe(
+          Effect.mapError((cause) => new SpeechOperationError({ operation: "host update", cause })),
+        );
+        if (!links.some((link) => link.environmentId === environmentId))
+          return yield* new SpeechOperationError({
+            operation: "host update",
+            cause: new Error("No linked environment has this id."),
+          });
+      }
+      yield* writeSettings("host update", { speechHost: environmentId });
+      return yield* freshStatus("host update");
+    }),
     updateModelUnloadTimeout: Effect.fn("SpeechService.updateModelUnloadTimeout")((timeout) =>
       writeSettings("model unload timeout update", { speechModelUnloadTimeout: timeout }).pipe(
         Effect.andThen(freshStatus("model unload timeout update")),

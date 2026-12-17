@@ -83,6 +83,7 @@ import {
   OpenRouterSignInStatus,
   OpenRouterSignInStatusRequest,
   EnvironmentSpeechAccelerationRequest,
+  EnvironmentSpeechHostRequest,
   EnvironmentSpeechModelLinkRequest,
   EnvironmentSpeechModelRequest,
   EnvironmentSpeechModelDownload,
@@ -1184,6 +1185,14 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.post("updateAcceleration", "/api/voice/acceleration", {
       headers: OptionalBearerHeaders,
       payload: EnvironmentSpeechAccelerationRequest,
+      success: EnvironmentSpeechStatus,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("updateHost", "/api/voice/host", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechHostRequest,
       success: EnvironmentSpeechStatus,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),
