@@ -26,7 +26,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { uuidv4 } from "../../lib/uuid";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { useCompactAge } from "../zen-overview/ZenOverviewRow";
+import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaStreamKeys } from "./agendaFlatItems";
 import { agendaCall, useAgendaCall } from "./agendaCall";

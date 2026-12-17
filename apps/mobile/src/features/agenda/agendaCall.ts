@@ -1,7 +1,7 @@
 import type { CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { AppState } from "react-native";
 import { useSyncExternalStore } from "react";
-import { createAgendaCallAdapter } from "./agendaCallAdapter";
+import { createAgendaCallAdapter } from "@t3tools/client-runtime/conversation/agendaCallAdapter";
 import { agendaCallPorts } from "./agendaCallPorts";
 
 let environmentId: string | null = null;

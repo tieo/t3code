@@ -257,7 +257,6 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(NodeCrypto.layer),
       Layer.provide(boxThreads(seen, linkSession)),
       Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-      Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)({})),
       Layer.provide(boxLaunches(seen)),
       Layer.provide(
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
@@ -289,7 +288,12 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           ),
         ),
       ),
-      Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+      Layer.provide(
+        Layer.merge(
+          Layer.mock(PeerLinks.PeerLinks)({}),
+          Layer.mock(Orchestrator.OrchestratorV2)({}),
+        ),
+      ),
     ),
   );
 

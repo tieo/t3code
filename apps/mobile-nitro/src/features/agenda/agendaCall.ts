@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { createAgendaCallAdapter } from "./agendaCallAdapter.ts";
+import { createAgendaCallAdapter } from "@t3tools/client-runtime/conversation/agendaCallAdapter";
 import { agendaCallPorts } from "./agendaCallPorts.ts";
 
 let environmentId: string | null = null;

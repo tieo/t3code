@@ -67,7 +67,6 @@ import {
   type VcsStatusRemoteResult,
   type VcsStatusStreamEvent,
   type WsSubscribeServerConfigRpc,
-  type InfoItemsLiveEvent,
 } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
@@ -2732,48 +2731,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
       yield* wsVcs.close;
-
-      // Info items: one device's live stream while an agent tells three results. After the
-      // snapshot each new item should cost one item on the wire, not the whole list again.
-      const infoItems = Context.get(serviceContext, Notices.Notices);
-      const wsInfo = yield* openWs();
-      const infoEvents = yield* Queue.unbounded<InfoItemsLiveEvent>();
-      yield* wsInfo.client[WS_METHODS.infoItemsSubscribe]({}).pipe(
-        Stream.runForEach((event) => Queue.offer(infoEvents, event)),
-        Scope.provide(wsInfo.scope),
-        Effect.forkIn(wsInfo.scope),
-      );
-      assert.equal((yield* Queue.take(infoEvents)).kind, "snapshot");
-      yield* wsInfo.recorder.awaitFlushed;
-      const beforeInfo = wsInfo.recorder.totals();
-      for (const index of [1, 2, 3]) {
-        yield* infoItems
-          .tell({
-            threadId: STREAM_THREAD_ID,
-            input: {
-              kind: "result",
-              text: `Benchmark result ${index}: the release built and its tests passed on the build host.`,
-            },
-          })
-          .pipe(Effect.orDie);
-        const event = yield* Queue.take(infoEvents);
-        assert.equal(event.kind, "delta");
-        if (event.kind === "delta") assert.equal(event.upserted.length, 1);
-      }
-      yield* wsInfo.recorder.awaitFlushed;
-      const infoTotals = diffWebSocketTransferTotals(wsInfo.recorder.totals(), beforeInfo);
-      yield* Effect.logInfo(
-        `info items: ${Math.round((infoTotals.rxWireBytes + infoTotals.txWireBytes) / 3)} wire bytes per new item per device (${mode})`,
-      );
-      scenarios.push(
-        wsScenarioInput({
-          bucket: "active-streaming-ws",
-          id: "info-items-live",
-          label: "WS info items 3 new results after snapshot",
-          totals: infoTotals,
-        }),
-      );
-      yield* wsInfo.close;
 
       // The thread list's Zen badge holds the open-items and info-items streams open all day.
       // Idle, they send nothing; the window runs from one received frame to the next, which

@@ -391,7 +391,7 @@ describe("row views", () => {
       ],
       decisionMocks: {
         a: { attachmentId: "att-a", title: "A page", bytes: 1200, height: 800 },
-        b: { missing: true, reason: "net::ERR_CONNECTION_TIMED_OUT" },
+        b: { missing: "file:///b", reason: "net::ERR_CONNECTION_TIMED_OUT" },
       },
     });
     const view = list([decision]).sections[0]!.rows[0]!;

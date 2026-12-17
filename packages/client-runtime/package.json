@@ -14,6 +14,7 @@
     "./conversation/turnDetector": "./src/conversation/turnDetector.ts",
     "./conversation/callDriver": "./src/conversation/callDriver.ts",
     "./conversation/callText": "./src/conversation/callText.ts",
+    "./conversation/agendaCallAdapter": "./src/conversation/agendaCallAdapter.ts",
     "./conversation/awaitValue": "./src/conversation/awaitValue.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./personal-settings-sync": {

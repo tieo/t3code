@@ -45,7 +45,7 @@ import { randomUUID } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { openThreadFindOnQuery } from "../chat/threadFindStore";
-import { useOpenItemUrl } from "../infoItems/InfoItemParts";
+import { useOpenItemUrl } from "./useOpenItemUrl";
 import { useZenNow } from "../zen/useZenQueue";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

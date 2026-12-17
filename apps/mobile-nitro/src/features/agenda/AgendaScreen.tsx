@@ -208,7 +208,7 @@ export function AgendaScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const current = (useRoute().params as DetailRoutes["ZenOverview"]) ?? null;
+  const current = (useRoute().params as DetailRoutes["Agenda"]) ?? null;
   const insets = useSafeArea("bottom");
   const { tip, show } = useTip();
   const environments = useAtomValue(workspaceConnections.environmentsAtom);

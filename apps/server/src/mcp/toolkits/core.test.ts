@@ -82,6 +82,7 @@ import * as PeerLinks from "../../peer/PeerLinks.ts";
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)({})),
   // Open items keep their rows in the server database.
   Layer.provide(SqlitePersistence.layerMemory),
 );

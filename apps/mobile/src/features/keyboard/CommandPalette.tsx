@@ -82,7 +82,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
-import { openZenOverview } from "../zen-overview/zen-overview-navigation";
+import { openAgenda } from "../agenda/openAgenda";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -400,7 +400,7 @@ export function CommandPalette(props: {
             ? gt`Agenda`
             : gt({ context: "command, opens the overview of every session" })`Zen overview`,
         searchTerms: ["zen", "results", "requests", "needs you", "owed", "status", "eta"],
-        run: openZenOverview,
+        run: openAgenda,
       },
       {
         key: "archive",

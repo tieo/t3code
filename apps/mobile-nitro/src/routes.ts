@@ -151,17 +151,11 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   };
-  /** Every session in the section its strongest item puts it in, opened from the thread list. */
-  ZenOverview: ScopedThreadRef | undefined;
+  /** The Agenda, opened from the thread list; `current` is the chat it opened from. */
+  Agenda: ScopedThreadRef | undefined;
   /** One Agenda item in the stream; `key` is its row key, `current` the chat the Agenda opened from. */
   AgendaItem: { readonly key: string; readonly current: ScopedThreadRef | null };
   AgendaSuggestions: AgendaSuggestionsParams;
-  /** How one session's eta moved, opened from its row in the Zen overview. */
-  ZenEtaHistory: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemKey: string;
-  };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly environmentId: EnvironmentId;

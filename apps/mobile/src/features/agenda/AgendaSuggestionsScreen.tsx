@@ -30,7 +30,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { workspaceConnections } from "../../state/workspace";
 import { useSyncExternalStore } from "react";
-import { useCompactAge } from "../zen-overview/ZenOverviewRow";
+import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaAtom } from "./useAgendaV3";
 

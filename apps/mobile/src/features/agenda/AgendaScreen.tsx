@@ -13,7 +13,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useHardwareBack } from "../../lib/backHandler";
 import { useProjects } from "../../state/entities";
-import { useCompactAge } from "../zen-overview/ZenOverviewRow";
+import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { KIND_ICON } from "./agendaModel";
 import { agendaCall, useAgendaCall } from "./agendaCall";

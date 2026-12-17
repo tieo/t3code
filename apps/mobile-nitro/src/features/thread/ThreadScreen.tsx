@@ -161,7 +161,6 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { sideChatRequest, ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
-import { ThreadZenPins } from "../zen/ThreadZenPins.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -1601,7 +1600,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     items: headerActions,
                     onSelect: (id) => {
                       if (id === "agenda") {
-                        navigation.push("ZenOverview", threadRef);
+                        navigation.push("Agenda", threadRef);
                       } else if (id === "back-to-agents") {
                         inspectorPreview?.onBackToAgents?.();
                       } else if (id === "sync-retry") {
@@ -1760,7 +1759,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       canOperate={canOperate}
                     />
                   ) : null}
-                  <ThreadZenPins threadRef={threadRef} threadTitle={shell?.title ?? null} />
                 </>
               }
             />

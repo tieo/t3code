@@ -39,7 +39,6 @@ const LISTED_OVERLAY_ROUTES: ReadonlySet<string> = new Set([
   "ThreadBrowserPreview",
   "ThreadSettingsSheet",
   "WorkflowStep",
-  "ZenEtaHistory",
 ]);
 
 // Every route whose `presentation` is a sheet or modal, read from the root stack's config once.
