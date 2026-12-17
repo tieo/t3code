@@ -417,6 +417,36 @@ export const AgendaLine = Schema.Struct({
 });
 export type AgendaLine = typeof AgendaLine.Type;
 
+export const AgendaDecisionOption = Schema.Struct({
+  /** Stable across re-reads: the option's place in its message. */
+  id: Schema.String,
+  label: Schema.String,
+  /** Certainty in percent, 0 to 100, as written ("Recommended, 80 %"); null when unstated. */
+  recommended: Schema.optional(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
+  mock: Schema.optional(Schema.Struct({ href: Schema.String, quote: AgendaQuote })),
+});
+export type AgendaDecisionOption = typeof AgendaDecisionOption.Type;
+
+/** One question of a deciding message, with the options it offered when it asked. */
+export const AgendaDecisionQuestion = Schema.Struct({
+  /** Stable: the question's place in its message. */
+  id: Schema.String,
+  text: Schema.String,
+  quote: AgendaQuote,
+  /** "ended" when a later message withdrew or overtook it. */
+  state: Schema.Literals(["open", "answered", "acted", "ended"]),
+  options: Schema.Array(AgendaDecisionOption),
+  /** The user's answer: the option it picks, if it names one, his words and when he sent them. */
+  answer: Schema.NullOr(
+    Schema.Struct({
+      optionId: Schema.NullOr(Schema.String),
+      quote: Schema.NullOr(AgendaQuote),
+      at: IsoDateTime,
+    }),
+  ),
+});
+export type AgendaDecisionQuestion = typeof AgendaDecisionQuestion.Type;
+
 export const AgendaItem = Schema.Struct({
   remoteBlocker: Schema.optional(AgendaRemoteBlocker),
   id: Schema.String,
@@ -467,19 +497,11 @@ export const AgendaItem = Schema.Struct({
   stalledSince: Schema.optional(Schema.NullOr(IsoDateTime)),
   reopened: Schema.optional(Schema.Number),
   decisionState: Schema.optional(Schema.Literals(["open", "answered", "acted"])),
-  /** On decide entries: the options as the deciding message wrote them, each with its mock link. */
-  decisionOptions: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        /** Stable across re-reads: the option's place in its message. */
-        id: Schema.String,
-        label: Schema.String,
-        /** Certainty in percent, 0 to 100, as written ("Recommended, 80 %"); null when unstated. */
-        recommended: Schema.optional(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
-        mock: Schema.optional(Schema.Struct({ href: Schema.String, quote: AgendaQuote })),
-      }),
-    ),
-  ),
+  /**
+   * On decide and act rows: the questions one message asked, in its order, numbered from 1 by
+   * the client; the row stays while any is open.
+   */
+  decisionQuestions: Schema.optional(Schema.Array(AgendaDecisionQuestion)),
   /** The Agenda section the server puts the row in; the client renders it as given. */
   section: Schema.optional(Schema.Literals(["needs_you", "in_the_works", "blocked", "answers"])),
   /** Rank within the section, lower first; the page comes sorted by it. */
@@ -508,10 +530,6 @@ export const AgendaItem = Schema.Struct({
       quote: Schema.NullOr(AgendaQuote),
     }),
   ),
-  /** The user's answer to a decide entry: the option he picked, if it names one, and his words. */
-  decisionAnswer: Schema.optional(
-    Schema.Struct({ optionId: Schema.NullOr(Schema.String), quote: AgendaQuote }),
-  ),
   /** On kind "answer": the message that answers and the question it answers. */
   answer: Schema.optional(Schema.Struct({ message: AgendaQuote, question: AgendaQuote })),
 });
@@ -527,6 +545,41 @@ export const AgendaPage = Schema.Struct({
   assistantBacklog: Schema.optional(Schema.Number),
 });
 export type AgendaPage = typeof AgendaPage.Type;
+
+export const AGENDA_ANSWERED_MAX_PAGE = 100;
+export const AgendaAnsweredCursor = Schema.Struct({ at: IsoDateTime, id: Schema.String });
+export type AgendaAnsweredCursor = typeof AgendaAnsweredCursor.Type;
+
+/** The decisions the user answered, newest answer first, a page after `before`. */
+export const AgendaAnsweredInput = Schema.Struct({
+  before: Schema.optional(AgendaAnsweredCursor),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: AGENDA_ANSWERED_MAX_PAGE })),
+  ),
+});
+export type AgendaAnsweredInput = typeof AgendaAnsweredInput.Type;
+
+/** One deciding message with at least one answered question; the Agenda row id it had. */
+export const AgendaAnsweredDecision = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["decide", "act"]),
+  threadId: ThreadId,
+  projectId: Schema.NullOr(ProjectId),
+  title: Schema.NullOr(Schema.String),
+  /** When the question was asked. */
+  askedAt: IsoDateTime,
+  /** The latest answer among its questions, the order of the list. */
+  at: IsoDateTime,
+  questions: Schema.Array(AgendaDecisionQuestion),
+});
+export type AgendaAnsweredDecision = typeof AgendaAnsweredDecision.Type;
+
+export const AgendaAnsweredPage = Schema.Struct({
+  items: Schema.Array(AgendaAnsweredDecision),
+  /** Pass as `before` for the next page; null on the last. */
+  next: Schema.NullOr(AgendaAnsweredCursor),
+});
+export type AgendaAnsweredPage = typeof AgendaAnsweredPage.Type;
 
 export const AgendaSourceInput = Schema.Struct({
   sourceRevision: Schema.NullOr(Schema.Number),
