@@ -133,12 +133,7 @@ export function agendaCall(
     case "end":
       return { state: state.phase === "idle" ? state : { phase: "idle" } };
     case "fail":
-      return {
-        state:
-          state.phase === "idle"
-            ? state
-            : { phase: "failed", cause: event.cause, words: event.words, pending: false },
-      };
+      return { state: { phase: "failed", cause: event.cause, words: event.words, pending: false } };
     case "retry":
       return {
         state:
@@ -153,4 +148,43 @@ export function agendaCall(
         state: state.phase === "failed" && state.cause === "mic_denied" ? { ...LIVE } : state,
       };
   }
+}
+
+type ThreadRuntime = {
+  readonly status: string;
+  readonly pendingRuntimeRequest: unknown;
+};
+/**
+ * The chip state of the thread doing a request's work, read from its shell. A thread whose
+ * status this client does not know is unknown, never guessed.
+ */
+export function agendaThreadStateOf(
+  shell: ThreadRuntime | null | undefined,
+): "running" | "waiting_on_you" | "idle" | "done" | "unknown" {
+  if (!shell) return "unknown";
+  if (shell.pendingRuntimeRequest) return "waiting_on_you";
+  switch (shell.status) {
+    case "preparing":
+    case "queued":
+    case "starting":
+    case "running":
+    case "waiting":
+      return "running";
+    case "completed":
+      return "done";
+    case "idle":
+    case "interrupted":
+    case "failed":
+    case "cancelled":
+    case "rolled_back":
+      return "idle";
+    default:
+      return "unknown";
+  }
+}
+
+/** The tick under a finger on the track, or null when the track holds none. */
+export function agendaTrackIndex(x: number, width: number, count: number) {
+  if (count <= 0 || width <= 0) return null;
+  return Math.min(count - 1, Math.max(0, Math.floor((x / width) * count)));
 }
