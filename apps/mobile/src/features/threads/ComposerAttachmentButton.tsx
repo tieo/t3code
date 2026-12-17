@@ -30,6 +30,7 @@ export function ComposerAttachmentButton(props: {
   const label = props.children ? gt`Add image` : gt`Add attachment`;
   const button = props.children ?? (
     <Pressable
+      style={props.size === "large" ? { width: 48, height: 48 } : undefined}
       accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}

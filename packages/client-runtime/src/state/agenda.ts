@@ -1,3 +1,4 @@
+import { extractMarkdownLinks, markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import { formatEta } from "./infoItems.ts";
 import type { AtomRegistry } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
@@ -338,6 +339,94 @@ export function agendaSecret(row: AgendaRow) {
     : null;
 }
 
+/**
+ * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
+ * certainty when they give one: "Wait for the reset (Recommended, 80 %)". Only that mark counts as
+ * a recommendation; an option without it is shown as offered.
+ */
+const RECOMMENDED_MARK = /\s*\((?:recommended|empfohlen)(?:\s*[,:;]\s*(\d{1,3})\s*%)?\)\s*$/i;
+
+export interface ZenOptionLabel {
+  readonly label: string;
+  readonly recommended: boolean;
+  /** Percent, or null when the agent gave no certainty. */
+  readonly certainty: number | null;
+}
+
+export function readOptionLabel(label: string): ZenOptionLabel {
+  const match = RECOMMENDED_MARK.exec(label);
+  if (match === null) return { label, recommended: false, certainty: null };
+  const percent = match[1] === undefined ? null : Number.parseInt(match[1], 10);
+  return {
+    label: label.slice(0, match.index).trimEnd() || label,
+    recommended: true,
+    certainty: percent !== null && percent >= 0 && percent <= 100 ? percent : null,
+  };
+}
+
+export function agendaPreview(
+  row: AgendaRow,
+  brief: ReturnType<typeof agendaBrief>,
+  detail: ReturnType<typeof agendaDetail>,
+) {
+  if (brief.summary) return brief.summary;
+
+  // A progress note belongs to the underlying request, not necessarily this decision.
+  return [row.waitingFor, detail.context].find(
+    (line) =>
+      line?.trim() && line.trim() !== row.text.trim() && line.trim() !== detail.original?.trim(),
+  );
+}
+
+// Hermes does not always provide Intl.Segmenter. Only lift a single standalone
+// question. A declarative or ambiguous brief must stay readable in its entirety.
+export function agendaBrief(row: AgendaRow) {
+  const raw = row.text;
+  const links = raw.includes("](")
+    ? [
+        ...new Map(
+          extractMarkdownLinks(raw)
+            .filter((link) => !legacyPreview(row, link))
+            .map((link) => [link.href, link]),
+        ).values(),
+      ]
+    : [];
+  const text =
+    markdownLinkLabels(
+      raw.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/gu, (match, label: string, href: string) =>
+        legacyPreview(row, { label, href }) ? "" : match,
+      ),
+    ).trim() || markdownLinkLabels(raw);
+  if (
+    row.kind === "decide" &&
+    !text.includes("?") &&
+    /^(choose|pick|select|decide)\b/i.test(text)
+  ) {
+    const first = /^(.+?[.!])\s+([\s\S]+)$/.exec(text);
+    if (first) return { heading: first[1]!, summary: first[2]!.trim(), links };
+  }
+  const end = text.indexOf("?");
+  if (
+    row.kind !== "decide" ||
+    end < 1 ||
+    /\s/.test(text.charAt(end - 1)) ||
+    end !== text.lastIndexOf("?") ||
+    text.includes("`") ||
+    (end + 1 < text.length && !/\s/.test(text.charAt(end + 1)))
+  ) {
+    return { heading: text, summary: "", links };
+  }
+  const prefix = text.slice(0, end);
+  const start =
+    Math.max(prefix.lastIndexOf("\n"), prefix.lastIndexOf(". "), prefix.lastIndexOf("! ")) + 1;
+  const heading = text.slice(start, end + 1).trim();
+  if (heading === "?") return { heading: text, summary: "", links };
+  const summary = [text.slice(0, start).trim(), text.slice(end + 1).trim()]
+    .filter(Boolean)
+    .join("\n");
+  return { heading, summary, links };
+}
+
 export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
   const eta = row.eta ?? (row.kind === "request" ? row.waitUntil : null);
   const original = row.kind === "request" ? row.text : row.original;
@@ -429,14 +518,50 @@ export function agendaSection(row: AgendaRow) {
   return rank[row.kind];
 }
 
+export function agendaList(visible: readonly AgendaRow[], collapsed: readonly number[]) {
+  const counts = new Map<number, number>();
+  const rows = visible.filter((row) => {
+    const section = agendaSection(row),
+      count = counts.get(section) ?? 0;
+    counts.set(section, count + 1);
+    return count === 0 || !collapsed.includes(section);
+  });
+  return { rows, counts };
+}
+
+function legacyPreview(row: AgendaRow, link: { label: string; href: string }, option?: string) {
+  return (
+    row.kind === "decide" &&
+    /\.html?(?:[?#]|$)/i.test(link.href) &&
+    row.options?.some(
+      (value) =>
+        (!option || value === option) &&
+        readOptionLabel(value).label === readOptionLabel(link.label).label,
+    )
+  );
+}
+
 export function agendaVisualIndex(row: AgendaRow, option?: string) {
   const pages = row.visuals;
   if (!row.available || !row.threadId || pages.length === 0) return -1;
-  if (pages.length === 1) return 0;
-  const label = option ?? row.options?.[0];
-  const index = pages.findIndex((page) => page.title === label);
-  if (index >= 0 && pages.findLastIndex((page) => page.title === label) === index) return index;
-  return option === undefined ? 0 : -1;
+  const value = option ?? row.options?.[0];
+  if (value === undefined) return 0;
+  const match = (page: AgendaRow["visuals"][number]) =>
+    readOptionLabel(page.title ?? "").label === readOptionLabel(value).label;
+  const index = pages.findIndex(match);
+  if (index >= 0) return pages.findLastIndex(match) === index ? index : -1;
+  return pages.length === 1 && row.options?.length === 1 && row.options[0] === value ? 0 : -1;
+}
+
+export function agendaPreviews(row: AgendaRow) {
+  if (!row.available || !row.threadId) return [];
+  return row.visuals;
+}
+export function agendaVisualMissing(row: AgendaRow, option?: string) {
+  if (agendaVisualIndex(row, option) >= 0) return false;
+  return extractMarkdownLinks(row.text).some((link) =>
+    legacyPreview(row, link, option ?? row.options?.[0]),
+  );
 }
 
 export function agendaAnswer(
@@ -521,7 +646,11 @@ export function createAgendaControls(
       };
     },
     pending: (key: string) => pending.has(key),
-    async submit(registry: AtomRegistry.AtomRegistry, row: AgendaRow) {
+    async submit(
+      registry: AtomRegistry.AtomRegistry,
+      row: AgendaRow,
+      prepare?: () => Promise<NonNullable<InfoItemsAnswerInput["uploads"]> | null>,
+    ) {
       const { key, environmentId } = row;
       const state = reading.snapshot();
       const option = state.choices[key];
@@ -531,8 +660,20 @@ export function createAgendaControls(
       pending.add(key);
       notify();
       try {
+        const uploads = prepare && input && !input.retryDelivery ? await prepare() : undefined;
+        if (
+          uploads === null ||
+          (uploads &&
+            (uploads.threadId !== row.threadId ||
+              reading.snapshot().choices[key] !== option ||
+              reading.snapshot().replies?.[key] !== state.replies?.[key]))
+        )
+          return false;
         const result = input
-          ? await runAtomCommand(registry, server.answerInfoItem, { environmentId, input })
+          ? await runAtomCommand(registry, server.answerInfoItem, {
+              environmentId,
+              input: uploads ? { ...input, uploads } : input,
+            })
           : await runAtomCommand(registry, server.markInfoItemsDone, {
               environmentId,
               input: { itemIds: [InfoItemId.make(row.id)] },

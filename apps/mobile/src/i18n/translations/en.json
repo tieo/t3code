@@ -4558,8 +4558,6 @@
   "7648cd8201317d85": "Failed",
   "7b0aa21dde485b57": "Open",
   "e72fde0355deef79": "Send answer",
-  "b506ac441d03826c": "Add a note",
-  "321de757f3cb7b62": "Your own answer",
   "d709f5b9ca38b7d9": "Sending…",
   "8a1f9bbe21d7c3c8": "Previous",
   "e821adbeb7085e2f": "Later",
@@ -14208,5 +14206,14 @@
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
   "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "67e3377723770ded": "Choices",
+  "8af63d968921cce1": "Write your answer",
+  "8eb0d68dc003260c": [["previews"], " mocks"],
+  "929542200fbf35bf": "Filter",
+  "9fe82cc5ff72fe82": "Collapse",
+  "ad803ebd9ea19a41": "Optional note",
+  "aff8be65739d9246": "Stop recording",
+  "cd510d9826cff631": "Question",
+  "fffa67d9ee13e2cd": "Dictate"
 }

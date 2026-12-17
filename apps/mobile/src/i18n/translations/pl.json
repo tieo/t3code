@@ -4784,8 +4784,6 @@
   "7648cd8201317d85": "Nieudane",
   "7b0aa21dde485b57": "Otwórz",
   "e72fde0355deef79": "Wyślij odpowiedź",
-  "b506ac441d03826c": "Dodaj notatkę",
-  "321de757f3cb7b62": "Własna odpowiedź",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "8a1f9bbe21d7c3c8": "Poprzednie",
   "e821adbeb7085e2f": "Później",
@@ -15537,5 +15535,14 @@
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
   "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "67e3377723770ded": "Opcje",
+  "8af63d968921cce1": "Wpisz odpowiedź",
+  "8eb0d68dc003260c": [["previews"], " makiet"],
+  "929542200fbf35bf": "Filtruj",
+  "9fe82cc5ff72fe82": "Zwiń",
+  "ad803ebd9ea19a41": "Opcjonalna notatka",
+  "aff8be65739d9246": "Zatrzymaj nagrywanie",
+  "cd510d9826cff631": "Pytanie",
+  "fffa67d9ee13e2cd": "Dyktuj"
 }

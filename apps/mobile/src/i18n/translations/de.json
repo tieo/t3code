@@ -4609,8 +4609,6 @@
   "7648cd8201317d85": "Fehlgeschlagen",
   "7b0aa21dde485b57": "Öffnen",
   "e72fde0355deef79": "Antwort senden",
-  "b506ac441d03826c": "Notiz hinzufügen",
-  "321de757f3cb7b62": "Eigene Antwort",
   "d709f5b9ca38b7d9": "Wird gesendet…",
   "8a1f9bbe21d7c3c8": "Zurück",
   "e821adbeb7085e2f": "Später",
@@ -14485,5 +14483,14 @@
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
   "e438445fb55e1387": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "67e3377723770ded": "Auswahl",
+  "8af63d968921cce1": "Antwort schreiben",
+  "8eb0d68dc003260c": [["previews"], " Entwürfe"],
+  "929542200fbf35bf": "Filter",
+  "9fe82cc5ff72fe82": "Einklappen",
+  "ad803ebd9ea19a41": "Optionale Notiz",
+  "aff8be65739d9246": "Aufnahme stoppen",
+  "cd510d9826cff631": "Frage",
+  "fffa67d9ee13e2cd": "Diktieren"
 }

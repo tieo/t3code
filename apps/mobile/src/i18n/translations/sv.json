@@ -4578,8 +4578,6 @@
   "7648cd8201317d85": "Misslyckades",
   "7b0aa21dde485b57": "Öppna",
   "e72fde0355deef79": "Skicka svar",
-  "b506ac441d03826c": "Lägg till anteckning",
-  "321de757f3cb7b62": "Eget svar",
   "d709f5b9ca38b7d9": "Skickar…",
   "8a1f9bbe21d7c3c8": "Föregående",
   "e821adbeb7085e2f": "Senare",
@@ -14298,5 +14296,14 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "67e3377723770ded": "Alternativ",
+  "8af63d968921cce1": "Skriv ditt svar",
+  "8eb0d68dc003260c": [["previews"], " skisser"],
+  "929542200fbf35bf": "Filtrera",
+  "9fe82cc5ff72fe82": "Dölj",
+  "ad803ebd9ea19a41": "Valfri anteckning",
+  "aff8be65739d9246": "Stoppa inspelning",
+  "cd510d9826cff631": "Fråga",
+  "fffa67d9ee13e2cd": "Diktera"
 }

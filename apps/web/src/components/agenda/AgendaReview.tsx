@@ -1,7 +1,10 @@
 import { useZenNow } from "../zen/useZenQueue";
+
 import {
   agendaSecret,
   agendaSubmitAction,
+  agendaBrief,
+  agendaVisualMissing,
   agendaVisualIndex,
   agendaAnswer,
   agendaDetail,
@@ -52,11 +55,12 @@ import { useOpenItemUrl } from "../infoItems/InfoItemParts";
 import { Button } from "../ui/button";
 import { ZenDock } from "../zen/ZenDock";
 import { ZenOption } from "../zen/ZenOption";
-import { readDecisionQuestion, readOptionLabel } from "../zen/zen.logic";
+import { readOptionLabel } from "../zen/zen.logic";
 import { editZenDraft, sendZenDraft, useReading } from "../zen/zenReading";
 
 export function AgendaReview({
   row,
+  owner,
   source,
   go,
   back,
@@ -64,6 +68,7 @@ export function AgendaReview({
   next,
 }: {
   row: AgendaRow;
+  owner: string | undefined;
   source: React.ReactNode;
   go: (thread: ReturnType<typeof scopeThreadRef>) => void;
   back: () => void;
@@ -72,7 +77,7 @@ export function AgendaReview({
 }) {
   const gt = useGT();
   const header = useRef<HTMLHeadingElement>(null);
-  const decision = row.kind === "decide" ? readDecisionQuestion(row.text) : null;
+  const decision = row.kind === "decide" ? agendaBrief(row) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the newly mounted question after queue navigation
   useEffect(() => {
     header.current?.focus({ preventScroll: true });
@@ -96,10 +101,7 @@ export function AgendaReview({
     manual && manual.option === option
       ? pages.findIndex((p) => p.attachmentId === manual.attachmentId)
       : -1;
-  const index =
-    explicit >= 0
-      ? explicit
-      : agendaVisualIndex(row, option === undefined ? undefined : readOptionLabel(option).label);
+  const index = explicit >= 0 ? explicit : agendaVisualIndex(row, option);
   const visual = pages[index];
   const showing = preview && !!visual && row.available && !!row.threadId;
   function leave() {
@@ -124,9 +126,13 @@ export function AgendaReview({
         <Button size="icon-sm" variant="ghost" aria-label={gt`Back`} onClick={leave}>
           <ArrowLeftIcon />
         </Button>
-        <div className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-          {row.title} · {row.host}
-        </div>
+        <h2
+          ref={header}
+          tabIndex={-1}
+          className="min-w-0 flex-1 max-h-[25dvh] overflow-y-auto py-1 text-base font-medium whitespace-pre-wrap [overflow-wrap:anywhere] outline-none"
+        >
+          {decision?.heading ?? row.text}
+        </h2>
         <Button
           size="icon-sm"
           variant="ghost"
@@ -171,16 +177,25 @@ export function AgendaReview({
             : "min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
         }
       >
-        <h2
-          ref={header}
-          tabIndex={-1}
-          className="text-sm font-medium whitespace-pre-wrap [overflow-wrap:anywhere] outline-none"
-        >
-          {decision?.heading ?? row.text}
-        </h2>
+        {decision?.summary && (
+          <p className="text-sm whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+            {decision.summary}
+          </p>
+        )}
+        {decision && !visual && agendaVisualMissing(row, option) && (
+          <p className="text-sm text-muted-foreground">{gt`Preview unavailable`}</p>
+        )}
         {full && (
           <div className="space-y-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {decision?.summary && <p>{decision.summary}</p>}
+            {owner && row.threadId && (
+              <button
+                type="button"
+                className="block text-left text-primary hover:underline"
+                onClick={() => row.threadId && go(scopeThreadRef(row.environmentId, row.threadId))}
+              >
+                {owner} · {row.host}
+              </button>
+            )}
             {detail.eta}
             {detail.context && <p>{detail.context}</p>}
             {detail.changes.length > 0 && (
@@ -378,7 +393,7 @@ function AnswerDock({
     >
       {options.length > 0 && (
         <div
-          className="min-h-0 space-y-1 overflow-y-auto overscroll-contain"
+          className="min-h-0 divide-y overflow-y-auto overscroll-contain"
           onKeyDown={(event) => {
             if (locked || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key))
               return;
@@ -406,7 +421,8 @@ function AnswerDock({
                 index={index}
                 label={label.label}
                 certainty={label.certainty}
-                recommended={index === 0}
+                recommended={label.recommended}
+                compact
                 multiSelect={false}
                 state={draft?.option === value ? "picked" : "idle"}
                 disabled={locked}
@@ -476,7 +492,7 @@ function AnswerDock({
   );
 }
 
-export function AgendaAction({ row, next }: { row: AgendaRow; next: () => void }) {
+function AgendaAction({ row, next }: { row: AgendaRow; next: () => void }) {
   const gt = useGT();
   const canAct = useEnvironmentScope(row.environmentId, AuthOrchestrationOperateScope);
   const open = useOpenItemUrl(row.environmentId);
@@ -504,32 +520,6 @@ export function AgendaAction({ row, next }: { row: AgendaRow; next: () => void }
         >
           {status === "failed" ? gt`Retry` : gt`Done`}
         </Button>
-      )}
-    </div>
-  );
-}
-
-export function AgendaDelivery({ row }: { row: AgendaRow }) {
-  const gt = useGT();
-  const canAct = useEnvironmentScope(row.environmentId, AuthOrchestrationOperateScope);
-  const retry = useAtomCommand(serverEnvironment.answerInfoItem);
-  const [pending, setPending] = useState(false);
-  const failed = !!row.deliveryFailures;
-  return (
-    <div role="status" className="flex items-center gap-2">
-      {failed && !pending ? gt`Delivery unknown` : gt`Sending…`}
-      {failed && (
-        <Button
-          disabled={pending || !canAct || !row.available}
-          variant="outline"
-          onClick={async () => {
-            setPending(true);
-            await retry({
-              environmentId: row.environmentId,
-              input: { itemId: InfoItemId.make(row.id), retryDelivery: true },
-            }).finally(() => setPending(false));
-          }}
-        >{gt`Retry`}</Button>
       )}
     </div>
   );

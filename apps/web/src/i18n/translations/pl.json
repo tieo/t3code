@@ -17346,7 +17346,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25409,13 +25414,25 @@
   "ad4f257083dbe757": ["Push na to urządzenie z ", ["label"]],
   "68e52f9bd0565c5b": "Alerty wątków na tym urządzeniu, gdy T3 Code jest zamknięty.",
   "8c3407d306fdf4f0": "Wysyłane alerty",
-  "e955755ca81779ed": ["Ostatni push się nie powiódł: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Ostatni push się nie powiódł: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Wymagane dane",
   "cfc3e0a08d83fb25": "Wątek ukończony",
   "207e779a50f7f7fd": "powiadomienie push telefon mobilny web push tło zamknięty",
   "cc457355cf6b28e8": "Inne urządzenia",
   "6009cf0928c3a321": ["Zatrzymaj push na ", ["label"]],
-  "7888632a130a083d": ["Ostatni push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Ostatni push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Przekierowana",
   "f02186ac429d0a25": ["Przez ", ["environment"]],
   "d00ca0d727c9190c": ["Połączenia nie są udostępniane przez ", ["via"]],
@@ -25646,8 +25663,6 @@
   "c78dc35616307f9a": [["label"], ": ", ["usage"], "."],
   "8a1f9bbe21d7c3c8": "Poprzednie",
   "0f5b427987aa98b9": "Wersja robocza",
-  "e6a26e148e451b3e": "Decyzja",
-  "b743666ce6077caa": "Niepowodzenie",
   "44b7c08477214aeb": "Prośba",
   "43703c21ff64705f": "Bieżący projekt",
   "f5351bf692afdbf7": "Twoja kolej",
@@ -25662,8 +25677,6 @@
   "d324b09482ed9f0c": "Pierwotna prośba",
   "1003ae3cb4256f38": "Źródło niedostępne",
   "c5cef962664c63f1": "Pierwotna wiadomość",
-  "acd09d6d9fc1a4fe": "Oznacz jako wyświetlone",
-  "80eea8bf570080ab": "Przejrzyj",
   "7b0aa21dde485b57": "Otwórz",
   "b506ac441d03826c": "Dodaj notatkę",
   "d783c50f8d5f6df0": ["Przejrzyj ", ["count"]],
@@ -25683,5 +25696,6 @@
   "b134cdbafad69479": "Powiąż prośbę",
   "6ff7b6a1f0fc27ba": "Cofnij i odrzuć prośbę",
   "2221ccd92ca41111": "Pokaż lub ukryj Agendę",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "8ee720af9d54a762": "Podgląd niedostępny"
 }

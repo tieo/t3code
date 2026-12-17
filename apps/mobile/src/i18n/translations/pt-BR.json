@@ -4622,8 +4622,6 @@
   "7648cd8201317d85": "Falhou",
   "7b0aa21dde485b57": "Abrir",
   "e72fde0355deef79": "Enviar resposta",
-  "b506ac441d03826c": "Adicionar nota",
-  "321de757f3cb7b62": "Sua própria resposta",
   "d709f5b9ca38b7d9": "Enviando…",
   "8a1f9bbe21d7c3c8": "Anterior",
   "e821adbeb7085e2f": "Depois",
@@ -14431,5 +14429,14 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
   "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "67e3377723770ded": "Opções",
+  "8af63d968921cce1": "Escreva sua resposta",
+  "8eb0d68dc003260c": [["previews"], " modelos"],
+  "929542200fbf35bf": "Filtrar",
+  "9fe82cc5ff72fe82": "Recolher",
+  "ad803ebd9ea19a41": "Nota opcional",
+  "aff8be65739d9246": "Parar gravação",
+  "cd510d9826cff631": "Pergunta",
+  "fffa67d9ee13e2cd": "Ditar"
 }
