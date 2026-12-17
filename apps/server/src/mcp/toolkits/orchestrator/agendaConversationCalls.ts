@@ -1,4 +1,6 @@
 import {
+  CommandId,
+  MessageId,
   type AgendaConversationAnswerInput,
   type AgendaConversationFocusInput,
   type AgendaConversationItem,
@@ -9,7 +11,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { deliverAnswer } from "../../../agenda/Delivery.ts";
 import * as Notices from "../../../agenda/Notices.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import { isAssistantThread } from "../../../orchestration-v2/workspaceAssistant.ts";
@@ -47,6 +48,8 @@ const cut = (text: string) => {
 };
 
 const waitsOnUser = (item: AgendaItem) => {
+  // The server decided the section of every row of the assistant's store.
+  if (item.section !== undefined) return item.section === "needs_you";
   if (item.kind === "secret" || item.kind === "answer") return false;
   if (item.kind === "decide")
     return item.decisionState === undefined || item.decisionState === "open";
@@ -110,6 +113,14 @@ export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")
   };
 });
 
+/** An option's words as the user would say them: a markdown link reads as its text. */
+const spoken = (label: string) => label.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+
+/**
+ * A decision of the assistant's store is answered where it was asked: the user's words go into the
+ * deciding thread as his chat message, and the assistant reads the answer from there on its next
+ * pass. The command and message ids come from the row, so a repeated call sends once.
+ */
 export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(function* (
   input: AgendaConversationAnswerInput,
 ) {
@@ -120,12 +131,12 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
       "Answer with optionId or with reply, not both or neither.",
     );
   }
-  const infos = yield* Notices.Notices;
   const engine = yield* Orchestrator.OrchestratorV2;
   const item = (yield* readAgenda()).find((row) => row.id === input.itemId);
-  if (item === undefined)
-    return yield* failure("invalid_request", `No Agenda item has the id ${input.itemId}.`);
-  let choice: { readonly option: string; readonly note?: string } | { readonly reply: string };
+  if (item === undefined || (item.kind !== "decide" && item.kind !== "act") || !waitsOnUser(item)) {
+    return yield* failure("invalid_request", `No open decision has the id ${input.itemId}.`);
+  }
+  let words: string;
   if (input.optionId !== undefined) {
     const option = optionsOf(item).find((candidate) => candidate.id === input.optionId);
     if (option === undefined) {
@@ -134,19 +145,32 @@ export const agendaConversationAnswer = Effect.fn("Agenda.conversation.answer")(
         `${input.optionId} is not an option of this item. Read the Agenda again for its option ids.`,
       );
     }
-    choice = { option: option.label, ...(input.note === undefined ? {} : { note: input.note }) };
+    words = [spoken(option.label), input.note].filter((part) => part !== undefined).join("\n");
   } else {
-    choice = { reply: input.reply! };
+    words = input.reply!;
   }
-  const answered = yield* infos.answer(input.itemId, choice).pipe(Effect.mapError(storageFailure));
-  const [pending] = yield* infos.pendingAnswers(input.itemId).pipe(Effect.mapError(storageFailure));
-  // A failed delivery stays queued: the delivery sweep sends the stored answer again.
-  if (pending) {
-    yield* deliverAnswer(infos, engine, pending).pipe(
-      Effect.catchCause((cause) => Effect.logError("assistant answer delivery failed", cause)),
+  yield* engine
+    .dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:agenda-answer:${item.id}`),
+      threadId: item.threadId,
+      messageId: MessageId.make(`message:agenda-answer:${item.id}`),
+      text: words,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "server",
+    })
+    .pipe(
+      Effect.timeout("30 seconds"),
+      Effect.mapError(() =>
+        failure(
+          "orchestration_error",
+          "The answer did not reach the deciding thread. Nothing was sent; try again.",
+        ),
+      ),
     );
-  }
-  return { itemId: input.itemId, threadId: answered.threadId, words: answered.words };
+  return { itemId: input.itemId, threadId: item.threadId, words };
 });
 
 export const agendaConversationFocus = Effect.fn("Agenda.conversation.focus")(function* (

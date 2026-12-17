@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Notices from "../../../agenda/Notices.ts";
 import * as Requests from "../../../agenda/Requests.ts";
@@ -36,6 +37,27 @@ const context = (threadId: ThreadId) =>
     issuedAt: 1,
   });
 
+/** A decide entry of the assistant's store, open on the thread that asked. */
+const decide = (id: string, question: string, labels: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const options = labels.map((label, index) => ({
+      id: `${id}:${index * 10}`,
+      start: index * 10,
+      end: index * 10 + label.length,
+      label,
+    }));
+    yield* sql`INSERT OR IGNORE INTO orchestration_v2_projection_threads (thread_id,project_id,title,default_provider,
+      runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${deciding},'project-a','Deciding','codex','full-access','default','2026-12-17T00:00:00.000Z',
+        '2026-12-17T00:00:00.000Z','{}')`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,end_offset,
+        quote,options_json,decision_state,created_at)
+      VALUES (${id},'decide',${deciding},${`m-${id}`},0,10,${question},${JSON.stringify(options)},'open',
+        '2026-12-17T10:00:00.000Z')`;
+    return options;
+  });
+
 const stores = Notices.layer.pipe(
   Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -58,87 +80,98 @@ const base = Layer.mergeAll(
 );
 
 it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tools", (it) => {
-  it.effect("lists what waits on the user, decisions first, with option ids", () =>
+  it.effect("lists the store's decisions that wait on the user, with their option ids", () =>
     Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      yield* infos.tell({
-        threadId: deciding,
-        input: { kind: "result", text: "Build is green.", zenContext: "Your build" },
-      });
-      const decision = yield* infos.tell({
-        threadId: deciding,
-        input: { kind: "decide", text: "Which host first?", options: ["host-a", "host-b"] },
-      });
+      const options = yield* decide("shadow:host:0", "Which host first?", ["host-a", "host-b"]);
       const { items, total } = yield* agendaConversationRead({});
-      assert.strictEqual(items[0]?.itemId, decision.itemId);
+      assert.strictEqual(total, 1);
+      assert.strictEqual(items[0]?.itemId, "shadow:host:0");
       assert.strictEqual(items[0]?.kind, "decide");
+      assert.strictEqual(items[0]?.threadId, deciding);
       assert.deepStrictEqual(
-        items[0]?.options?.map((option) => option.label),
-        ["host-a", "host-b"],
+        items[0]?.options?.map((option) => [option.id, option.label]),
+        options.map((option) => [option.id, option.label]),
       );
-      assert.isTrue(total >= 2);
-      yield* infos.answer(decision.itemId, { option: "host-a" });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered' WHERE entry_id='shadow:host:0'`;
       const after = yield* agendaConversationRead({});
-      assert.isFalse(after.items.some((item) => item.itemId === decision.itemId));
+      assert.isFalse(after.items.some((item) => item.itemId === "shadow:host:0"));
     }),
   );
 
-  it.effect("answers a decision by option id and delivers the words to the deciding thread", () =>
+  it.effect("leaves out requests the user is not the one to move", () =>
     Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const decision = yield* infos.tell({
-        threadId: deciding,
-        input: { kind: "decide", text: "Ship now or later?", options: ["Now", "Later"] },
-      });
+      yield* decide("shadow:open:0", "Pick?", ["x", "y"]);
+      const sql = yield* SqlClient.SqlClient;
+      for (const [id, workState] of [
+        ["shadow:working:0", "in_progress"],
+        ["shadow:yours:0", "needs_user"],
+      ] as const) {
+        yield* sql`INSERT INTO agenda_assistant_shadow_items (item_id,origin,state,thread_id,created_at,work_state,owner_thread_id)
+          VALUES (${id},'assistant','open',${deciding},'2026-12-17T09:00:00.000Z',${workState},${deciding})`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,status,status_at,status_by)
+          VALUES (${id},1,${id},'open','2026-12-17T09:00:00.000Z','test')`;
+      }
       const { items } = yield* agendaConversationRead({});
-      const later = items.find((item) => item.itemId === decision.itemId)?.options?.[1];
-      assert.strictEqual(later?.label, "Later");
+      assert.deepStrictEqual(
+        items.map((item) => item.itemId),
+        ["shadow:open:0", "shadow:yours:0"],
+      );
+    }),
+  );
+
+  it.effect("answers a decision by option id with a chat message in the deciding thread", () =>
+    Effect.gen(function* () {
+      const options = yield* decide("shadow:ship:0", "Ship now or later?", ["Now", "Later"]);
       yield* Ref.set(sent, []);
       const answered = yield* agendaConversationAnswer({
-        itemId: decision.itemId,
-        optionId: later!.id,
-        note: "after the release",
+        itemId: "shadow:ship:0" as never,
+        optionId: options[1]!.id,
+        note: "after the release" as never,
       });
       assert.strictEqual(answered.threadId, deciding);
-      const delivered = yield* Ref.get(sent);
-      assert.strictEqual(delivered.length, 1);
-      assert.strictEqual(delivered[0]?.threadId, deciding);
-      assert.include(delivered[0]?.text, "Later");
-      assert.include(delivered[0]?.text, "after the release");
+      assert.deepStrictEqual(yield* Ref.get(sent), [
+        { threadId: deciding, text: "Later\nafter the release" },
+      ]);
     }),
   );
 
-  it.effect("refuses an unknown option and a missing choice", () =>
+  it.effect("answers with free words and refuses an unknown option, a missing choice and a ghost", () =>
     Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const decision = yield* infos.tell({
-        threadId: deciding,
-        input: { kind: "decide", text: "A or B?", options: ["A", "B"] },
-      });
+      yield* decide("shadow:ab:0", "A or B?", ["A", "B"]);
+      yield* Ref.set(sent, []);
       const wrong = yield* Effect.flip(
-        agendaConversationAnswer({ itemId: decision.itemId, optionId: "9" }),
+        agendaConversationAnswer({ itemId: "shadow:ab:0" as never, optionId: "9" }),
       );
       assert.strictEqual(wrong.code, "invalid_request");
-      const neither = yield* Effect.flip(agendaConversationAnswer({ itemId: decision.itemId }));
+      const neither = yield* Effect.flip(
+        agendaConversationAnswer({ itemId: "shadow:ab:0" as never }),
+      );
       assert.strictEqual(neither.code, "invalid_request");
+      const ghost = yield* Effect.flip(
+        agendaConversationAnswer({ itemId: "shadow:none:0" as never, reply: "yes" as never }),
+      );
+      assert.strictEqual(ghost.code, "invalid_request");
+      assert.deepStrictEqual(yield* Ref.get(sent), []);
+      const free = yield* agendaConversationAnswer({
+        itemId: "shadow:ab:0" as never,
+        reply: "Neither, use C" as never,
+      });
+      assert.strictEqual(free.words, "Neither, use C");
+      assert.deepStrictEqual(yield* Ref.get(sent), [{ threadId: deciding, text: "Neither, use C" }]);
     }),
   );
 
   it.effect("echoes the item it is told to show", () =>
     Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const decision = yield* infos.tell({
-        threadId: deciding,
-        input: { kind: "decide", text: "Focus?", options: ["x", "y"] },
-      });
       const shown = yield* agendaConversationFocus({
-        itemId: decision.itemId,
+        itemId: "shadow:focus:0" as never,
         position: 2,
         total: 5,
         title: "Focus",
       });
       assert.deepStrictEqual(shown, {
-        itemId: decision.itemId,
+        itemId: "shadow:focus:0",
         position: 2,
         total: 5,
         title: "Focus",
