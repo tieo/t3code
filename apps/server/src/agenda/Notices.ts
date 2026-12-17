@@ -1,7 +1,6 @@
 // Delivery, acknowledgement and a verified request outcome are independent.
 // Compatibility clients and Agenda subscribe to the same committed evidence.
 import { assistantAgendaRows } from "./assistantAgenda.ts";
-import { mayAnswerAbout } from "./aboutAccess.ts";
 import { installAgendaSchema } from "./Schema.ts";
 import { makeCandidateReview } from "./Review.ts";
 import { installAgendaChanges } from "./Changes.ts";
@@ -29,20 +28,14 @@ import {
   type InfoMissRate,
   OpenItemId,
   ThreadId,
-  type TellUserInput,
-  tellUserRefusal,
-  isWebUrl,
-  openItemWaitUntilInstant,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -56,7 +49,6 @@ const LIVE_INFO_LIMIT = 200;
 const SEEN_KEPT_HOURS = 24;
 /** Earlier items of a key a slot shows on click. */
 const EARLIER_LIMIT = 3;
-const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
 /**
@@ -73,8 +65,6 @@ export const RESULT_CHECKS_PER_DAY = Math.floor(RESULT_CHECK_BUDGET_USD / RESULT
 const KEEP_DAYS = 30;
 /** Rows each key keeps past that, for its history and how long its runs took. */
 const KEEP_PER_KEY = 10;
-/** Cards a history read returns. */
-const HISTORY_LIMIT = 500;
 /** Result turns a model's miss rate is read over. */
 const RATE_WINDOW = 100;
 /** Below this many result turns a rate says nothing. */
@@ -83,11 +73,6 @@ const SHOW_ABOVE = 0.1;
 const FELT_MISSES_PER_DAY = 3;
 const HIDE_BELOW = 0.05;
 const HIDE_AFTER_DAYS = 7;
-/** Earlier runs of a key needed before T3 estimates how long the next one takes. */
-const DURATION_HISTORY_MIN = 2;
-
-/** A session's one status lives under its own key, so a newer status replaces the older. */
-const statusKey = (threadId: ThreadId) => `status:${threadId}`;
 
 export class InfoItemRefusedError extends Schema.TaggedError<InfoItemRefusedError>()(
   "InfoItemRefusedError",
@@ -180,47 +165,6 @@ const toItem = (row: Row): InfoItem => {
   };
 };
 
-/** Who made a card: older rows carry only their thread. */
-const ownerOf = (row: Pick<Row, "createdBy" | "threadId">): string =>
-  row.createdBy ?? (row.threadId === null ? "t3" : `thread:${row.threadId}`);
-
-/** Who is asking to change a card, so an agent only changes its own and the operator any. */
-export interface InfoItemActor {
-  /** `thread:<id>`, `link:<session>`, `client:<session>`, `user`, `operator` or `t3`. */
-  readonly by: string;
-  /** The user, the operator's full-access CLI, and T3 itself change any card. */
-  readonly mayChangeAny: boolean;
-}
-
-const refusedForOwner = () =>
-  new InfoItemRefusedError({
-    reason:
-      "That card was made by another session. Only that session, or the user, can withdraw or replace it: pick another key.",
-  });
-
-const median = (values: ReadonlyArray<number>) => {
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
-
-/** How long each finished run of a key took, from its first item to the one that ended it. */
-function keyRunDurations(
-  rows: ReadonlyArray<{ readonly createdAt: string; readonly endedAt: string | null }>,
-): Array<number> {
-  const durations: Array<number> = [];
-  let startedAt: number | null = null;
-  for (const row of rows) {
-    const at = Date.parse(row.createdAt);
-    startedAt ??= at;
-    if (row.endedAt !== null) {
-      durations.push(at - startedAt);
-      startedAt = null;
-    }
-  }
-  return durations;
-}
-
 /** Whether inferred items of a model show, given its rate now and since when it stayed low. */
 function nextShowing(input: {
   readonly showing: boolean;
@@ -245,59 +189,9 @@ function nextShowing(input: {
     : { showing: true, lowSince };
 }
 
-/** An eta and who set it: only an agent's own counts against it when it passes. */
-interface Eta {
-  readonly eta: string;
-  readonly etaKind: InfoItemEtaKind;
-  readonly source: "agent" | "t3";
-}
-
-export interface TellInput {
-  readonly threadId: ThreadId | null;
-  readonly input: TellUserInput;
-  /** An end T3 knows from its own data, used when the agent names none. */
-  readonly knownEta?: string | undefined;
-  /** The model of the calling thread, so its overdue slots count against it. */
-  readonly model?: string | undefined;
-  readonly source?: "agent" | "t3" | undefined;
-  /** Who is calling; absent for T3's own writes and for tests that care about neither. */
-  readonly actor?: InfoItemActor | undefined;
-}
-
 export class Notices extends Context.Service<
   Notices,
   {
-    readonly tell: (input: TellInput) => Effect.Effect<
-      {
-        readonly itemId: InfoItemId;
-        readonly state: InfoItemState;
-        readonly answers?: OpenItemId;
-        readonly replaced?: { readonly itemId: InfoItemId; readonly state: InfoItemState };
-        readonly withdrawn?: { readonly itemId: InfoItemId; readonly state: InfoItemState };
-        readonly eta?: string;
-        readonly etaKind?: InfoItemEtaKind;
-      },
-      InfoItemRefusedError | InfoItemsStorageError
-    >;
-    /** Every card of the last month, withdrawn ones included, newest first. */
-    readonly listHistory: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
-    /** Ends a keyed state, as the user dismissing its slot or T3 seeing it over. */
-    readonly endKey: (key: string, by?: string) => Effect.Effect<void, InfoItemsStorageError>;
-    /**
-     * Takes a card away, of any kind, and keeps it in history as withdrawn by `actor`. An actor
-     * who may not change any card withdraws only the ones made by itself.
-     */
-    readonly withdraw: (
-      itemId: InfoItemId,
-      actor: InfoItemActor,
-    ) => Effect.Effect<
-      { readonly itemId: InfoItemId; readonly state: InfoItemState },
-      InfoItemRefusedError | InfoItemsStorageError
-    >;
-    /** Brings back a card the user or operator withdrew, unless a newer card took its key. */
-    readonly restore: (
-      itemId: InfoItemId,
-    ) => Effect.Effect<void, InfoItemRefusedError | InfoItemsStorageError>;
     readonly sweepStale: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly markDelivered: (
       itemIds: ReadonlyArray<InfoItemId>,
@@ -419,7 +313,6 @@ export class Notices extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const random = yield* SecureRandom.SecureRandom;
   const openItems = yield* Requests.Requests;
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
   const storageError = (operation: string) => (cause: unknown) =>
@@ -573,271 +466,6 @@ const make = Effect.gen(function* () {
     sql`UPDATE info_items SET archive_ended_at = NULL
       WHERE archive_ended_at IS NOT NULL AND ${where}`;
 
-  const liveKeyRow = (key: string) =>
-    selectRows(sql.and([sql`key = ${key}`, sql`replaced_by IS NULL`, sql`ended_at IS NULL`])).pipe(
-      Effect.map((rows) => rows.at(0)),
-    );
-
-  /** Now plus the median length of the key's earlier runs, once it has a few. */
-  const estimateFromHistory = Effect.fnUntraced(function* (key: string, at: string) {
-    const rows = yield* sql<{ readonly createdAt: string; readonly endedAt: string | null }>`
-      SELECT created_at AS "createdAt", ended_at AS "endedAt" FROM info_items
-      WHERE key = ${key} ORDER BY created_at, rowid
-    `;
-    const durations = keyRunDurations(rows).filter((duration) => duration > 0);
-    if (durations.length < DURATION_HISTORY_MIN) return undefined;
-    return DateTime.formatIso(
-      DateTime.add(DateTime.makeUnsafe(at), { milliseconds: median(durations) }),
-    );
-  });
-
-  const withdraw = Effect.fn("Notices.withdraw")(
-    function* (itemId: InfoItemId, actor: InfoItemActor) {
-      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
-      if (row === undefined) {
-        return yield* new InfoItemRefusedError({ reason: `${itemId} is no card.` });
-      }
-      if (!actor.mayChangeAny && ownerOf(row) !== actor.by) return yield* refusedForOwner();
-      const at = yield* now;
-      // Withdrawing twice, or a card that is gone already, changes nothing.
-      const changedRows = yield* sql`
-        UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}), withdrawn_at = ${at},
-          withdrawn_by = ${actor.by}, archive_ended_at = NULL
-        WHERE item_id = ${itemId} AND withdrawn_at IS NULL AND replaced_by IS NULL
-        RETURNING item_id
-      `;
-      if (changedRows.length > 0) yield* changed;
-      return { itemId, state: stateOf(row) };
-    },
-    Effect.catchTags({
-      SqlError: (cause) => Effect.fail(storageError("withdraw")(cause)),
-      SchemaError: (cause) => Effect.fail(storageError("withdraw")(cause)),
-    }),
-  );
-
-  const restore = Effect.fn("Notices.restore")(
-    function* (itemId: InfoItemId) {
-      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
-      if (row === undefined || row.withdrawnAt === null) {
-        return yield* new InfoItemRefusedError({ reason: `${itemId} is not withdrawn.` });
-      }
-      if (row.withdrawnBy !== "user" && row.withdrawnBy !== "operator") {
-        return yield* new InfoItemRefusedError({
-          reason: "Only a card the user or operator withdrew comes back.",
-        });
-      }
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          if (row.key !== null && (yield* liveKeyRow(row.key)) !== undefined) {
-            return yield* new InfoItemRefusedError({
-              reason: "A newer card took this card's key, so it stays withdrawn.",
-            });
-          }
-          yield* sql`UPDATE info_items SET ended_at = NULL, withdrawn_at = NULL,
-            withdrawn_by = NULL WHERE item_id = ${itemId} AND replaced_by IS NULL`;
-        }),
-      );
-      yield* changed;
-    },
-    Effect.catchTags({
-      SqlError: (cause) => Effect.fail(storageError("restore")(cause)),
-      SchemaError: (cause) => Effect.fail(storageError("restore")(cause)),
-    }),
-  );
-
-  const tell = Effect.fn("Notices.tell")(
-    function* ({ threadId, input, knownEta, model, source, actor }: TellInput) {
-      const at = yield* now;
-      const refusal = tellUserRefusal(input, at);
-      if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
-      const caller: InfoItemActor = actor ?? {
-        by: threadId === null ? "t3" : `thread:${threadId}`,
-        mayChangeAny: source === "t3" || threadId === null,
-      };
-      if (input.ended === true && input.itemId !== undefined) {
-        const withdrawn = yield* withdraw(input.itemId, caller);
-        return { itemId: withdrawn.itemId, state: withdrawn.state, withdrawn };
-      }
-      const isStatus = input.kind === "status";
-      if (isStatus && threadId === null) {
-        return yield* new InfoItemRefusedError({
-          reason: "status is a session's state, so it needs a thread.",
-        });
-      }
-      const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
-      const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
-      const given =
-        input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
-      // The slot's row is read and replaced in one transaction, so two steps of one key at once
-      // still leave one live slot.
-      const { previous, eta, repeatedJob } = yield* sql.withTransaction(
-        Effect.gen(function* () {
-          if (input.about !== undefined && input.ended !== true) {
-            const [item] = yield* sql<{ askerThreadId: ThreadId; ownerThreadId: ThreadId }>`
-              SELECT asker_thread_id AS "askerThreadId",COALESCE(blocked_on_thread_id,asker_thread_id) AS "ownerThreadId"
-              FROM open_items WHERE item_id=${input.about} AND closed_at IS NULL`;
-            if (!item)
-              return yield* new InfoItemRefusedError({
-                reason: `about ${input.about} is no open item. Leave about out.`,
-              });
-            if (
-              threadId !== null &&
-              threadId !== item.askerThreadId &&
-              threadId !== item.ownerThreadId
-            ) {
-              const rows = yield* sql<{ thread_id: ThreadId; project_id: string }>`
-                SELECT thread_id,project_id FROM orchestration_v2_projection_threads
-                WHERE thread_id IN (${threadId},${item.askerThreadId},${item.ownerThreadId})
-                AND deleted_at IS NULL`;
-              if (
-                !mayAnswerAbout({
-                  callerThreadId: threadId,
-                  item,
-                  projectOf: (id) => rows.find((r) => r.thread_id === id)?.project_id ?? null,
-                })
-              ) {
-                return yield* new InfoItemRefusedError({
-                  reason: `about ${input.about} belongs to another project. Leave about out, or ask its own thread.`,
-                });
-              }
-            }
-          }
-          const previous = key === undefined ? undefined : yield* liveKeyRow(key);
-          if (previous !== undefined && !caller.mayChangeAny && ownerOf(previous) !== caller.by) {
-            return yield* refusedForOwner();
-          }
-          if (
-            isStatus &&
-            !input.ended &&
-            input.about === undefined &&
-            input.key === undefined &&
-            input.url === undefined &&
-            previous?.source === "t3" &&
-            previous.itemId.startsWith("info:job:") &&
-            previous.text === input.text
-          ) {
-            return { previous, eta: undefined, repeatedJob: previous };
-          }
-          // An agent's eta is a guess unless it says a system reported it; T3's own data is
-          // known. A step without one has none: an older eta may not fit the new step.
-          const stated: Eta | undefined =
-            given !== undefined
-              ? { eta: given, etaKind: input.etaKind ?? "estimate", source: "agent" }
-              : knownEta !== undefined
-                ? { eta: knownEta, etaKind: "known", source: "t3" }
-                : undefined;
-          // A session's statuses are different work each time, so their lengths predict nothing.
-          const estimated =
-            stated === undefined &&
-            key !== undefined &&
-            !isStatus &&
-            previous === undefined &&
-            !input.ended
-              ? yield* estimateFromHistory(key, at)
-              : undefined;
-          const eta: Eta | undefined =
-            stated ??
-            (estimated === undefined
-              ? undefined
-              : { eta: estimated, etaKind: "estimate", source: "t3" });
-          const earlierHistory =
-            previous?.etaHistoryJson == null
-              ? []
-              : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
-          const slipped =
-            previous?.eta != null &&
-            previous.etaKind !== null &&
-            eta !== undefined &&
-            eta.eta !== previous.eta;
-          const etaHistory = slipped
-            ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
-                -ETA_HISTORY_LIMIT,
-              )
-            : earlierHistory;
-          if (previous !== undefined) {
-            yield* sql`UPDATE info_items SET replaced_by = ${itemId},
-              withdrawn_at = ${input.ended === true ? at : null},
-              withdrawn_by = ${input.ended === true ? caller.by : null}
-              WHERE item_id = ${previous.itemId}`;
-          }
-          yield* sql`INSERT INTO info_items ${sql.insert({
-            item_id: itemId,
-            kind: input.kind,
-            text: input.text,
-            source: source ?? "agent",
-            thread_id: threadId,
-            about_item_id: input.about ?? null,
-            zen_context: input.zenContext ?? null,
-            key: key ?? null,
-            status_correlation: isStatus ? (input.key ?? null) : null,
-            options_json: input.options === undefined ? null : encodeJson(input.options),
-            url: input.url ?? null,
-            step: input.step ?? null,
-            eta: eta?.eta ?? null,
-            eta_kind: eta?.etaKind ?? null,
-            eta_source: eta?.source ?? null,
-            eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
-            model: model ?? null,
-            created_at: at,
-            created_by: caller.by,
-            ended_at: input.ended === true ? at : null,
-            is_end: input.ended === true ? 1 : 0,
-          })}`;
-          if (
-            threadId !== null &&
-            input.kind === "result" &&
-            input.key !== undefined &&
-            !input.ended
-          ) {
-            yield* sql`UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at}, withdrawn_by = ${caller.by}
-              WHERE key = ${statusKey(threadId)} AND thread_id = ${threadId} AND kind = 'status'
-                AND status_correlation = ${input.key} AND created_by = ${caller.by}
-                AND created_at <= ${at} AND replaced_by IS NULL AND ended_at IS NULL`;
-          }
-          // A phone step has no Done: the session telling anything but a decision has moved on.
-          if (threadId !== null && input.kind !== "decide") {
-            yield* sql`UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
-              done_at = COALESCE(done_at, ${at})
-              WHERE thread_id = ${threadId} AND step = 'phone' AND item_id != ${itemId}
-                AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL`;
-            yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`step = 'phone'`]));
-          }
-          return { previous, eta, repeatedJob: undefined };
-        }),
-      );
-      if (repeatedJob !== undefined) {
-        return { itemId: repeatedJob.itemId, state: stateOf(repeatedJob) };
-      }
-      yield* changed;
-      return {
-        itemId,
-        state: "stored" as const,
-        ...(input.about === undefined ? {} : { answers: input.about }),
-        ...(previous === undefined
-          ? {}
-          : input.ended === true
-            ? { withdrawn: { itemId: previous.itemId, state: stateOf(previous) } }
-            : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
-        ...(eta === undefined ? {} : { eta: eta.eta, etaKind: eta.etaKind }),
-      };
-    },
-    Effect.catchTags({
-      SqlError: (cause) => Effect.fail(storageError("store")(cause)),
-      SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
-    }),
-  );
-  const endKey = Effect.fn("Notices.endKey")(
-    function* (key: string, by = "user") {
-      const at = yield* now;
-      const rows = yield* sql`
-        UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at}, withdrawn_by = ${by}
-        WHERE key = ${key} AND replaced_by IS NULL AND ended_at IS NULL RETURNING item_id
-      `;
-      if (rows.length > 0) yield* changed;
-    },
-    Effect.mapError(storageError("end")),
-  );
-
   const mark = (operation: string, column: "delivered_at" | "seen_at" | "done_at") =>
     Effect.fn(`Notices.${operation}`)(
       function* (itemIds: ReadonlyArray<InfoItemId>) {
@@ -929,7 +557,6 @@ const make = Effect.gen(function* () {
         SELECT item_id FROM agenda_changes WHERE sequence>${after}
       )`;
       const changedIds = after === null ? [] : yield* sql<{ item_id: string }>`${dirty}`;
-      const filter = after === null ? sql`` : sql`AND item_id IN (${dirty})`;
       const rows = yield* sql<
         Omit<AgendaItem, "options" | "visuals" | "eta" | "etaKind"> &
           Pick<Row, "eta" | "etaKind" | "seenAt" | "deliveredAt" | "doneAt"> & {
@@ -948,12 +575,6 @@ const make = Effect.gen(function* () {
         WHERE r.status='queued' AND r.status IN ('queued','preparing','starting','running','waiting')
           AND t.deleted_at IS NULL AND t.archived_at IS NULL AND json_extract(r.payload_json,'$.queueHeld') IS 1
           ${after === null ? sql`` : sql`AND 'held:'||r.run_id IN (${dirty})`}
-        UNION ALL
-        SELECT item_id,kind,text,created_at,thread_id,about_item_id,zen_context,options_json,url,step
-        FROM info_items WHERE ${availableCard} ${filter} AND is_end = 0 AND done_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM agenda_jobs job WHERE job.item_id=info_items.item_id)
-          AND source != 'inferred' AND withdrawn_at IS NULL AND answer IS NULL
-          AND kind='secret'
       )
       SELECT e.id,e.kind,substr(e.text,1,4001) AS text,e.at,e.owner AS "threadId",
         t.project_id AS "projectId",t.title,e.request AS "requestId",e.context,e.optionsJson,e.url,e.step,
@@ -1569,41 +1190,6 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("list")),
   );
 
-  const listHistory = Effect.fn("Notices.listHistory")(
-    function* () {
-      const at = yield* now;
-      const cutoff = DateTime.formatIso(
-        DateTime.subtract(DateTime.makeUnsafe(at), { days: KEEP_DAYS }),
-      );
-      const rows = yield* selectRows(
-        sql.and([sql`is_end = 0`, sql`created_at >= ${cutoff}`]),
-        sql`ORDER BY created_at DESC, rowid DESC LIMIT ${HISTORY_LIMIT}`,
-      );
-      const aboutIds = rows.flatMap((row) => (row.about === null ? [] : [row.about]));
-      const closed =
-        aboutIds.length === 0
-          ? []
-          : yield* sql<{ readonly itemId: string; readonly closedAt: string }>`
-              SELECT item_id AS "itemId", closed_at AS "closedAt" FROM open_items
-              WHERE item_id IN ${sql.in(aboutIds)} AND closed_at IS NOT NULL
-            `;
-      const closedAt = new Map(closed.map((row) => [row.itemId, row.closedAt]));
-      return rows.map((row) => {
-        const item = toItem(row);
-        const aboutClosed = row.about === null ? undefined : closedAt.get(row.about);
-        return item.withdrawn !== undefined ||
-          aboutClosed === undefined ||
-          (item.zenContext !== undefined && (item.kind === "result" || item.kind === "failure"))
-          ? item
-          : { ...item, withdrawn: { by: "t3:open-item-closed", at: aboutClosed } };
-      });
-    },
-    Effect.catchTags({
-      SqlError: (cause) => Effect.fail(storageError("list the history of")(cause)),
-      SchemaError: (cause) => Effect.fail(storageError("list the history of")(cause)),
-    }),
-  );
-
   let lastOldCount = 0;
   const sweepStale = Effect.fn("Notices.sweepStale")(
     function* () {
@@ -1769,16 +1355,12 @@ const make = Effect.gen(function* () {
 
   return Notices.of({
     decisionPrompt,
-    tell,
-    endKey,
-    withdraw,
-    restore,
+    notAResult,
     sweepStale,
     markDelivered,
     markSeen,
     markDone,
     answer,
-    notAResult,
     listLive,
     ...makeCandidateReview(sql, openItems, sources),
     notifyAgenda: Effect.fn("Notices.notifyAgenda")(() => PubSub.publish(sources, undefined)),
@@ -1791,7 +1373,6 @@ const make = Effect.gen(function* () {
     recordLabel,
     claimCheck,
     missRates,
-    listHistory,
     recordCheckModel,
     recordFeltMiss,
     previousTurnUntold,

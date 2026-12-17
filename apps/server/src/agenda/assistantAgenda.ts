@@ -15,6 +15,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 import { isoPlus } from "./assistantQueue.ts";
 
+/** Pages a decision row carries at most. */
+const MAX_VISUALS = 24;
+
 /** A request whose lines did not move for this long shows as stalled ("hasn't moved for days"). */
 const STALL_MS = 48 * 60 * 60 * 1000;
 
@@ -345,6 +348,26 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
             bytes, height, thumbnail_attachment_id AS "thumbnailAttachmentId", missing, reason
           FROM agenda_decision_mocks WHERE entry_id IN ${sql.in(decisionIds)}
           ORDER BY entry_id, option_id`;
+  // The pages the run of a decision's message showed, in run order: what a client shows for an
+  // option that links no page of its own.
+  const pages =
+    decisionIds.length === 0
+      ? []
+      : yield* sql<{
+          readonly entryId: string;
+          readonly attachmentId: string;
+          readonly title: string;
+          readonly height: number;
+        }>`
+          SELECT e.entry_id AS "entryId", v.attachment_id AS "attachmentId",
+            COALESCE(v.title,'') AS title, COALESCE(v.height,0) AS height
+          FROM agenda_assistant_shadow_entries e
+          JOIN orchestration_v2_projection_messages m
+            ON m.thread_id=e.thread_id AND m.message_id=e.message_id
+          JOIN agenda_visual_events v
+            ON v.thread_id=m.thread_id AND v.run_id=m.run_id AND v.attachment_id IS NOT NULL
+          WHERE e.entry_id IN ${sql.in(decisionIds)}
+          ORDER BY e.entry_id, v.ordinal`;
   for (const entry of entries) {
     const base = {
       ...blank,
@@ -374,8 +397,13 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     const decoded = entry.optionsJson === null ? null : decodeOptions(entry.optionsJson);
     const options = decoded !== null && Result.isSuccess(decoded) ? decoded.success : [];
     const entryMocks = mocks.filter((mock) => mock.entryId === entry.id);
+    const visuals = pages
+      .filter((page) => page.entryId === entry.id)
+      .slice(0, MAX_VISUALS)
+      .map(({ attachmentId, title, height }) => ({ attachmentId, title, height }));
     rows.push({
       ...base,
+      visuals,
       kind: entry.kind === "act" ? "act" : "decide",
       decisionState: "open",
       ...(entryMocks.length === 0

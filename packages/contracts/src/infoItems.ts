@@ -11,7 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
-import { AgendaRemoteBlocker, OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
+import { AgendaRemoteBlocker, OpenItemId } from "./orchestratorMcp.ts";
 
 /**
  * Info items: what an agent tells the user through `tell_user`, and what T3 keeps for the user
@@ -60,142 +60,11 @@ export const DecisionMock = Schema.Union([DecisionMockReady, DecisionMockMissing
 export type DecisionMock = typeof DecisionMock.Type;
 export const DecisionMocksByOption = Schema.Record(Schema.String, DecisionMock);
 
-/** The longest text an item may carry, in code points: a card shows it whole. */
-const INFO_ITEM_TEXT_LIMIT = 500;
-const INFO_ITEM_OPTION_LIMIT = 80;
-const INFO_ITEM_MAX_OPTIONS = 6;
-const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
-
 const ZenContext = NonBlankString.check(Schema.isMaxLength(300));
-
-export const TellUserInput = Schema.Struct({
-  kind: TellUserKind.annotate({
-    description:
-      "result: work finished. failure: it did not work. decide: the user must choose (needs `options`). act: the user must do something (needs `url`). status: what this session is doing now, with `eta`.",
-  }),
-  text: NonBlankString.check(Schema.isMaxLength(4_000)).annotate({
-    description: `What the user needs to know, standing alone, at most ${INFO_ITEM_TEXT_LIMIT} characters.`,
-  }),
-  zenContext: Schema.optional(
-    ZenContext.annotate({
-      description:
-        "For a decision, show what each option changes with a concrete example per line in option order. For results or failures, name the question or goal only when worth reading.",
-    }),
-  ),
-  about: Schema.optional(
-    OpenItemId.annotate({ description: "The open item (`open-item:…`) this answers." }),
-  ),
-  key: Schema.optional(
-    Schema.String.annotate({
-      description: "Any kind: a newer card with the same key replaces the older (`check:nightly`).",
-    }),
-  ),
-  ended: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "With `key` or `itemId`: withdraws that card. A status needs neither.",
-    }),
-  ),
-  itemId: Schema.optional(
-    InfoItemId.annotate({
-      description: "With ended:true: the card to withdraw.",
-    }),
-  ),
-  eta: Schema.optional(
-    Schema.String.annotate({ description: "ISO time the status or work is expected to end." }),
-  ),
-  etaKind: Schema.optional(
-    InfoItemEtaKind.annotate({
-      description: "known: a system reported it. estimate (default): your guess.",
-    }),
-  ),
-  options: Schema.optional(
-    Schema.Array(Schema.String).annotate({
-      description: "decide only: 2 to 6 short choices, the recommended one first.",
-    }),
-  ),
-  url: Schema.optional(
-    Schema.String.annotate({ description: "act: the page where the user acts. Others: a link." }),
-  ),
-  step: Schema.optional(
-    InfoItemStep.annotate({
-      description:
-        "act: phone when the user does it on their phone (a form_ask_page link). No Done: `key` with ended:true, your next tell_user other than decide, or its eta ends it.",
-    }),
-  ),
-});
-export type TellUserInput = typeof TellUserInput.Type;
-
-const codePoints = (value: string) => Array.from(value).length;
 
 /** Whether a link is a web page a client may open on a tap; private addresses included. */
 export const isWebUrl = (value: string): boolean =>
   URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
-
-/**
- * Why a `tell_user` call is refused, or null when it is well formed. Checks that span fields live
- * here rather than in the schema, so an agent gets one sentence it can act on.
- */
-export function tellUserRefusal(input: TellUserInput, now: string): string | null {
-  if (
-    input.zenContext !== undefined &&
-    input.kind !== "result" &&
-    input.kind !== "failure" &&
-    input.kind !== "decide"
-  ) {
-    return "zenContext applies to a decision, result or failure.";
-  }
-  if (codePoints(input.text) > INFO_ITEM_TEXT_LIMIT) {
-    return `text is ${codePoints(input.text)} characters; keep it to ${INFO_ITEM_TEXT_LIMIT}, the part the user needs, and link the rest with \`url\`.`;
-  }
-  if (input.key !== undefined && !keyPattern.test(input.key)) {
-    return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
-  }
-  if (input.itemId !== undefined && input.ended !== true) {
-    return "itemId withdraws a card: pass ended:true with it.";
-  }
-  if (input.ended === true) {
-    // A withdrawal shows nothing new, so the fields that shape a card are not checked.
-    if (input.key === undefined && input.itemId === undefined && input.kind !== "status") {
-      return "ended needs the key or itemId of the card it withdraws.";
-    }
-    if (input.key !== undefined && input.itemId !== undefined) {
-      return "ended takes the key or the itemId, not both.";
-    }
-    return null;
-  }
-  if (input.kind === "decide") {
-    const options = input.options ?? [];
-    if (options.length < 2) return 'decide needs options: ["first = recommended", …], 2 to 6.';
-    if (options.length > INFO_ITEM_MAX_OPTIONS) {
-      return `decide takes at most ${INFO_ITEM_MAX_OPTIONS} options.`;
-    }
-    const blank = options.find((option) => option.trim() === "");
-    if (blank !== undefined) return "an option is blank.";
-    const long = options.find((option) => codePoints(option) > INFO_ITEM_OPTION_LIMIT);
-    if (long !== undefined) return `option "${long}" is over ${INFO_ITEM_OPTION_LIMIT} characters.`;
-    if (new Set(options.map((option) => option.trim())).size !== options.length) {
-      return "two options are the same.";
-    }
-  } else if (input.options !== undefined) {
-    return "only decide takes options.";
-  }
-  if (input.step !== undefined && input.kind !== "act") return "only act takes step.";
-  if (input.kind === "act" && input.url === undefined) {
-    return "act needs url: the page where the user does it.";
-  }
-  if (input.url !== undefined) {
-    if (!URL.canParse(input.url)) return "url is not an absolute URL.";
-    // A client opens it on a tap, so only web pages: no tel:, intent: or app deep links.
-    if (!isWebUrl(input.url)) return "url must start with http:// or https://.";
-  }
-  if (input.etaKind !== undefined && input.eta === undefined) return "etaKind needs eta.";
-  if (input.eta !== undefined) {
-    const at = openItemWaitUntilInstant(input.eta);
-    if (at === null) return "eta is not an ISO time like 2026-12-09T19:00:00Z.";
-    if (at <= now) return "eta is in the past.";
-  }
-  return null;
-}
 
 export const InfoItemEtaChange = Schema.Struct({
   eta: IsoDateTime,

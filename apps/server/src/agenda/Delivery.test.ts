@@ -1,13 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
+import { InfoItemId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as Requests from "./Requests.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -24,8 +23,16 @@ const live = ThreadId.make("thread-live");
 const archived = ThreadId.make("thread-archived");
 const asker = ThreadId.make("thread-asker");
 
-const inMinutes = (minutes: number) =>
-  DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
+/** A stored decision card, as an earlier version left it. */
+const card = (threadId: ThreadId, text: string, options: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const itemId = InfoItemId.make(`info:${text}`);
+    yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, options_json, created_at, created_by)
+      VALUES (${itemId}, 'decide', ${text}, 'agent', ${threadId}, ${JSON.stringify(options)},
+        ${new Date().toISOString()}, ${`thread:${threadId}`})`;
+    return { itemId };
+  });
 
 /** `failures` dispatches fail before the next one goes out. */
 const setup = Effect.fnUntraced(function* (failures: number) {
@@ -91,16 +98,10 @@ it.effect("one unreadable answer never prevents another answer from reaching its
       const sql = yield* SqlClient.SqlClient;
       const infos = yield* Notices.Notices;
       const reactions = yield* Delivery.Delivery;
-      const { itemId } = yield* infos.tell({
-        threadId: live,
-        input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
-      });
+      const { itemId } = yield* card(live, "Which build?", ["Signed", "Debug"]);
       yield* infos.answer(itemId, { option: "Debug" });
       yield* sql`UPDATE info_answer_outbox SET attachments_json='invalid' WHERE item_id=${itemId}`;
-      const other = yield* infos.tell({
-        threadId: asker,
-        input: { kind: "decide", text: "When?", options: ["Now", "Tomorrow"] },
-      });
+      const other = yield* card(asker, "When?", ["Now", "Tomorrow"]);
       yield* infos.answer(other.itemId, { option: "Now" });
       yield* reactions.sweep();
       assert.deepStrictEqual(
@@ -124,10 +125,7 @@ it.effect("a committed answer survives a failed dispatch and is delivered once o
     yield* Effect.gen(function* () {
       const infos = yield* Notices.Notices;
       const reactions = yield* Delivery.Delivery;
-      const { itemId } = yield* infos.tell({
-        threadId: live,
-        input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
-      });
+      const { itemId } = yield* card(live, "Which build?", ["Signed", "Debug"]);
       yield* infos.answer(itemId, { option: "Debug", note: "  run first  " });
       yield* reactions.sweep();
       assert.strictEqual((yield* Ref.get(sent)).length, 0);
@@ -139,88 +137,6 @@ it.effect("a committed answer survives a failed dispatch and is delivered once o
       assert.strictEqual(messages[0]?.messageId, `message:info-answer:${itemId}`);
       assert.isTrue(messages[0]?.text.endsWith("Debug\n  run first  "));
       assert.deepStrictEqual(yield* infos.pendingAnswers(), []);
-    }).pipe(Effect.provide(reactor));
-  }),
-);
-it.effect("archiving a session ends its phone step, unarchiving brings back what still holds", () =>
-  Effect.gen(function* () {
-    const { reactor } = yield* setup(0);
-    yield* Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const reactions = yield* Delivery.Delivery;
-      const on = (type: "thread.archived" | "thread.unarchived" | "thread.deleted") =>
-        reactions.handle({ type, threadId: live } as unknown as OrchestrationV2DomainEvent);
-      const shown = infos
-        .listLive()
-        .pipe(
-          Effect.map((list) =>
-            list.items.map((item) => [item.kind, item.text, item.state]).toSorted(),
-          ),
-        );
-      const askPhone = (text: string, eta?: string) =>
-        infos.tell({
-          threadId: live,
-          input: {
-            kind: "act",
-            text,
-            url: "https://forms.example/p/1",
-            step: "phone",
-            ...(eta === undefined ? {} : { eta }),
-          },
-        });
-      yield* askPhone("Type the code.", yield* inMinutes(30));
-      const before = yield* shown;
-      assert.strictEqual(before.length, 1);
-      yield* on("thread.archived");
-      assert.deepStrictEqual(yield* shown, []);
-      yield* on("thread.unarchived");
-      assert.deepStrictEqual(yield* shown, before);
-
-      // Answered elsewhere or past its eta while archived: it stays ended.
-      yield* on("thread.archived");
-      yield* TestClock.adjust("31 minutes");
-      yield* on("thread.unarchived");
-      assert.deepStrictEqual(yield* shown, []);
-
-      // A newer step of the session replaces the one archiving ended.
-      yield* askPhone("Approve in the bank app.");
-      yield* on("thread.archived");
-      yield* askPhone("Scan the QR code.");
-      yield* on("thread.unarchived");
-      assert.deepStrictEqual(yield* shown, [["act", "Scan the QR code.", "stored"]]);
-
-      // Deleting is final.
-      yield* on("thread.archived");
-      yield* on("thread.deleted");
-      yield* on("thread.unarchived");
-      assert.deepStrictEqual(yield* shown, []);
-    }).pipe(Effect.provide(reactor));
-  }),
-);
-
-it.effect("an open request past its waitUntil and a status past its eta wake no session", () =>
-  Effect.gen(function* () {
-    const { sent, reactor } = yield* setup(0);
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const infos = yield* Notices.Notices;
-      const reactions = yield* Delivery.Delivery;
-      const request = yield* (yield* Requests.Requests).create({
-        text: "show the eta",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: live,
-      });
-      yield* sql`UPDATE open_items SET wait_until = ${yield* inMinutes(5)} WHERE item_id = ${request.itemId}`;
-      yield* infos.tell({
-        threadId: live,
-        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
-        model: "model-live",
-      });
-      yield* TestClock.adjust("10 minutes");
-      yield* reactions.sweep();
-      yield* reactions.sweep();
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
     }).pipe(Effect.provide(reactor));
   }),
 );

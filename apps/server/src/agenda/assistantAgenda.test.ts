@@ -162,4 +162,31 @@ describe("Agenda from the assistant's store", () => {
       });
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("a decide row carries the pages its run showed, in run order, as its visuals", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("thread-a");
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('m-pick','thread-a','run-1','assistant',0,'2026-12-17T10:00:00.000Z','2026-12-17T10:00:00.000Z','{}')`;
+      for (const [id, run, ordinal, attachment, title, height] of [
+        ["t2", "run-1", 2, "att-2", "Light", 400],
+        ["t1", "run-1", 1, "att-1", "Dark", 500],
+        ["t3", "run-2", 1, "att-3", "Other run", 300],
+        ["t4", "run-1", 3, null, null, null],
+      ] as const) {
+        yield* sql`INSERT INTO agenda_visual_events (turn_item_id,thread_id,run_id,ordinal,sequence,decision,attachment_id,title,height)
+          VALUES (${id},'thread-a',${run},${ordinal},1,NULL,${attachment},${title},${height})`;
+      }
+      yield* entry("pick", "decide", "thread-a", "2026-12-17T11:00:00.000Z", "[]");
+      yield* entry("lone", "decide", "thread-a", "2026-12-17T12:00:00.000Z", "[]");
+      const rows = yield* assistantAgendaRows(sql, now);
+      assert.deepStrictEqual(rows.find((row) => row.id === "pick")?.visuals, [
+        { attachmentId: "att-1", title: "Dark", height: 500 },
+        { attachmentId: "att-2", title: "Light", height: 400 },
+      ]);
+      assert.deepStrictEqual(rows.find((row) => row.id === "lone")?.visuals, []);
+    }).pipe(Effect.provide(layer)),
+  );
 });
