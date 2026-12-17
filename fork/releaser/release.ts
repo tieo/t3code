@@ -32,8 +32,9 @@ const ANDROID_MEM = "12";
 // takes whichever is largest. The checks reserve the most any of the last runs asked for.
 const CHECK_MEM_FILE = "check-changed-gib.json";
 const CHECK_MEM_RUNS = 10;
-// What check:changed asked for with tests before any run was recorded (13.3 GiB peak, 4 slots).
-const CHECK_MEM_FALLBACK = 15;
+// Before any run is recorded: the release checks peaked at 6.0 to 8.5 GiB in heavy-queue, whose
+// stable fork-checks label raises this once a run peaks higher.
+const CHECK_MEM_FALLBACK = 12;
 const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
@@ -1039,24 +1040,39 @@ function build(values: Map<string, string | true>): void {
   console.log(RESULT_PREFIX + JSON.stringify(result));
 }
 
-/** The most check:changed asked for in the last runs of this profile on the build host. */
+/**
+ * The most check:changed asked for in the last runs of this profile on the build host, capped at
+ * what heavy-queue's batch slice holds there: heavy-queue refuses a larger ask outright.
+ */
 function askedCheckMem(host: string | undefined, profile: string): string {
   if (!host) return String(CHECK_MEM_FALLBACK);
   const result = NodeChildProcess.spawnSync(
     "ssh",
-    [host, `cat scratch/fork-release/cache/${CHECK_MEM_FILE}`],
+    [
+      host,
+      `systemctl show batch.slice -p MemoryMax --value; cat scratch/fork-release/cache/${CHECK_MEM_FILE}`,
+    ],
     { encoding: "utf8", timeout: 30_000 },
   );
+  const [ceilingLine = "", ...rest] = (result.stdout ?? "").split("\n");
+  const ceiling = /^\d+$/.test(ceilingLine.trim())
+    ? Math.floor(Number(ceilingLine) / 2 ** 30)
+    : Number.POSITIVE_INFINITY;
+  let asked: number[] = [];
   try {
-    const asked: number[] = JSON.parse(result.stdout)[profile] ?? [];
-    if (asked.length > 0) return String(Math.max(...asked));
+    asked = JSON.parse(rest.join("\n"))[profile] ?? [];
   } catch {
     // No run has recorded a measure yet, or the host did not answer.
   }
-  log(
-    `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
-  );
-  return String(CHECK_MEM_FALLBACK);
+  if (asked.length === 0) {
+    log(
+      `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
+    );
+  }
+  const wanted = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
+  if (wanted <= ceiling) return String(wanted);
+  log(`check:changed asked for ${wanted} GiB; ${host}'s batch slice holds ${ceiling} GiB.`);
+  return String(ceiling);
 }
 
 function heavyHostNode(host: string): string {
@@ -1393,6 +1409,22 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   // Browser tests miss their timeouts on a busy host's batch cores, so whenever workspace suites
   // run, the web browser project runs as a timing job on the cores heavy-queue keeps for one.
   const browserElsewhere = profile !== "fast" || values.has("validate-only");
+  const running = new Set<NodeChildProcess.ChildProcess>();
+  let stopped: unknown;
+  // The first failing step ends the release: the others would only finish work nobody publishes.
+  // remote-run stops its heavy-queue job when it gets SIGTERM.
+  const allOrStop = async <T extends readonly unknown[]>(steps: {
+    [K in keyof T]: Promise<T[K]>;
+  }): Promise<T> => {
+    try {
+      return (await Promise.all(steps)) as unknown as T;
+    } catch (error) {
+      stopped = error;
+      for (const child of running) child.kill("SIGTERM");
+      await Promise.allSettled(steps);
+      throw error;
+    }
+  };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
@@ -1409,6 +1441,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       if (dryRun) delete env.REMOTE_RUN_PRIORITY;
       else env.REMOTE_RUN_PRIORITY = "release";
       return new Promise<string>((resolve, reject) => {
+        if (stopped !== undefined) return reject(stopped);
         const child = NodeChildProcess.spawn(
           "remote-run",
           [
@@ -1459,6 +1492,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           ],
           { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
         );
+        running.add(child);
+        child.on("close", () => running.delete(child));
         let text = "";
         child.stdout.on("data", (chunk: Buffer) => {
           text += chunk.toString();
@@ -1538,13 +1573,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   if (values.has("validate-only")) {
     const checks = worker("checks");
-    const [validated, browsed] = await Promise.allSettled([
+    const [output] = await allOrStop<[string, void]>([
       checks,
       browserTests(async () => gateImage(await checks).imageId),
     ]);
-    if (validated.status === "rejected") throw validated.reason;
-    if (browsed.status === "rejected") throw browsed.reason;
-    const output = validated.value;
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
       await release(values);
@@ -1583,25 +1615,27 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     return { archiveHost: host, output: await worker("archive") };
   };
   const checks = worker("checks");
-  const [checked, archived, browsed, androided] = await Promise.allSettled([
+  const [checked, archived, , apks] = await allOrStop<
+    [
+      string,
+      Awaited<ReturnType<typeof buildArchive>>,
+      void,
+      Awaited<ReturnType<typeof androidApps>>,
+    ]
+  >([
     checks,
     buildArchive(),
     browserTests(async () => gateImage(await checks).imageId),
     androidApps(),
   ]);
-  if (checked.status === "rejected") throw checked.reason;
-  if (archived.status === "rejected") throw archived.reason;
-  if (browsed.status === "rejected") throw browsed.reason;
-  if (androided.status === "rejected") throw androided.reason;
-  const apks = androided.value;
-  const gate = gateImage(checked.value);
+  const gate = gateImage(checked);
   const readArchiveReceipt = (output: string): BuildResult => {
     const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
     if (!line) throw new Error("Release worker did not return an archive receipt");
     return JSON.parse(line.slice(RESULT_PREFIX.length));
   };
-  let { archiveHost } = archived.value;
-  let result = readArchiveReceipt(archived.value.output);
+  let { archiveHost } = archived;
+  let result = readArchiveReceipt(archived.output);
   if (
     archiveHost !== host &&
     gate.sha === sha &&
@@ -1674,7 +1708,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       "--latest",
     ]);
     log(`Published ${result.tag} in ${elapsed(start)}`);
-    if (profile === "fast" || (profile === "medium" && checked.value.includes("] Reusing "))) {
+    if (profile === "fast" || (profile === "medium" && checked.includes("] Reusing "))) {
       log("Starting separate full validation after publication.");
       await release(
         new Map<string, string | true>([
