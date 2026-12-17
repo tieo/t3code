@@ -14247,6 +14247,7 @@
   "95be9183d2878d55": "Arrêter l’aperçu",
   "95bf8e3208cb4785": "Vu",
   "95cd621651262be3": "Gardez les limites dans les plages indiquées.",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Impossible de lancer l’association à T3 Chat.",
   "95dc8e41958f66ae": [["tool"], " : version inconnue. Afficher les détails"],
   "95e2dbc011342486": ["Diminuer ", ["label"]],
@@ -14273,6 +14274,7 @@
     ]
   ],
   "960a48b69a7e401e": "Impossible de charger l’état du backend WSL.",
+  "960b1ce7ecb97841": [["label"], ": Status unknown since ", ["time"], "."],
   "961326a902d7b9df": ["Retirer ", ["server"], " de T3 Code"],
   "96134ae75e3f865b": [
     [

@@ -9054,6 +9054,7 @@
   "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane do tego samego konta T3 Connect co host.",
   "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "95be9183d2878d55": "Zatrzymaj podgląd",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Nie udało się rozpocząć łączenia T3 Chat.",
   "95e2dbc011342486": ["Zmniejsz ", ["label"]],
   "95f83c7a8fca3def": "Scal z powrotem do źródła",

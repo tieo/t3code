@@ -14189,6 +14189,7 @@
   "95be9183d2878d55": "Detener la vista previa",
   "95bf8e3208cb4785": "Visto",
   "95cd621651262be3": "Mantén los límites dentro de los rangos indicados.",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "No se pudo iniciar la vinculación de T3 Chat.",
   "95dc8e41958f66ae": [["tool"], ": versión desconocida. Mostrar detalles"],
   "95e2dbc011342486": ["Reducir ", ["label"]],
@@ -14215,6 +14216,7 @@
     ]
   ],
   "960a48b69a7e401e": "No se pudo cargar el estado del backend de WSL.",
+  "960b1ce7ecb97841": [["label"], ": Status unknown since ", ["time"], "."],
   "961326a902d7b9df": ["Quitar ", ["server"], " de T3 Code"],
   "96134ae75e3f865b": [
     [

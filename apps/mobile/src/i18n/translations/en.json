@@ -8331,6 +8331,7 @@
   "959db46811a67482": "Check that this device is signed in to the same T3 Connect account as the host.",
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "95be9183d2878d55": "Stop preview",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Could not start T3 Chat linking.",
   "95e2dbc011342486": ["Decrease ", ["label"]],
   "95f83c7a8fca3def": "Merge back to source",

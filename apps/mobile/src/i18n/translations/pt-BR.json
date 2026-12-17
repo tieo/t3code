@@ -8450,6 +8450,7 @@
   "959db46811a67482": "Verifique se este dispositivo está conectado à mesma conta do T3 Connect que o host.",
   "95aa1ee493ef0d9d": "Consultando as máquinas vinculadas…",
   "95be9183d2878d55": "Parar prévia",
+  "95d1408b66065c01": ["Status unknown since ", ["time"]],
   "95d4efeeb910db27": "Não foi possível iniciar a vinculação com o T3 Chat.",
   "95e2dbc011342486": ["Diminuir ", ["label"]],
   "95f83c7a8fca3def": "Mesclar de volta na origem",

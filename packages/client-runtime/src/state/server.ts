@@ -1179,33 +1179,36 @@ export function resolveServerConfigValue(
 }
 
 /**
- * A provider's access reading is current only while the environment's session is live. Otherwise
- * it reads as unknown since that session ended, or since the reading itself when none ran here.
+ * A provider's readings are current only while the environment's session is live. Otherwise each
+ * reads as unknown since that session ended, or since the reading itself when none ran here.
  * `disconnectedAt` is null while connected.
  */
-export function withAccessUnknownWhileDisconnected(
+export function withReadingsUnknownWhileDisconnected(
   config: ServerConfig,
   disconnectedAt: number | null | undefined,
 ): ServerConfig {
-  const stale = (provider: ServerConfig["providers"][number]) =>
-    provider.accessRecovery !== undefined && provider.accessRecovery.unknownSince === undefined;
-  if (disconnectedAt === null || !config.providers.some(stale)) return config;
+  if (disconnectedAt === null || config.providers.length === 0) return config;
+  const since =
+    disconnectedAt === undefined
+      ? undefined
+      : DateTime.formatIso(DateTime.makeUnsafe(disconnectedAt));
   return {
     ...config,
-    providers: config.providers.map((provider) =>
-      stale(provider)
-        ? {
-            ...provider,
-            accessRecovery: {
-              ...provider.accessRecovery!,
-              unknownSince:
-                disconnectedAt === undefined
-                  ? provider.checkedAt
-                  : DateTime.formatIso(DateTime.makeUnsafe(disconnectedAt)),
-            },
-          }
-        : provider,
-    ),
+    providers: config.providers.map((provider) => {
+      const unknownSince = provider.unknownSince ?? since ?? provider.checkedAt;
+      return {
+        ...provider,
+        unknownSince,
+        ...(provider.accessRecovery === undefined
+          ? {}
+          : {
+              accessRecovery: {
+                ...provider.accessRecovery,
+                unknownSince: provider.accessRecovery.unknownSince ?? unknownSince,
+              },
+            }),
+      };
+    }),
   };
 }
 
@@ -1468,10 +1471,10 @@ export function createServerEnvironmentAtoms<R, E>(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
       );
-      if (merged === config) return withAccessUnknownWhileDisconnected(config, disconnectedAt);
+      if (merged === config) return withReadingsUnknownWhileDisconnected(config, disconnectedAt);
       // Keep provider identities stable across config events; the projection already reuses the rest.
       previousProviders = reuseUnchanged(previousProviders, merged.providers);
-      return withAccessUnknownWhileDisconnected(
+      return withReadingsUnknownWhileDisconnected(
         { ...merged, providers: previousProviders },
         disconnectedAt,
       );
