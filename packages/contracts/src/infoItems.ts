@@ -182,21 +182,6 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   return null;
 }
 
-export const TellUserResult = Schema.Struct({
-  itemId: InfoItemId,
-  state: InfoItemState,
-  /** The open item it landed on. */
-  answers: Schema.optional(OpenItemId),
-  /** The item with the same key it replaced, and how far that one got. */
-  replaced: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
-  /** The card an `ended` call withdrew, and how far it had got. */
-  withdrawn: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
-  /** Set when T3 filled the eta from its own data. */
-  eta: Schema.optional(IsoDateTime),
-  etaKind: Schema.optional(InfoItemEtaKind),
-});
-export type TellUserResult = typeof TellUserResult.Type;
-
 export const InfoItemEtaChange = Schema.Struct({
   eta: IsoDateTime,
   etaKind: InfoItemEtaKind,
@@ -344,14 +329,6 @@ export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
 export const InfoItemsItemInput = Schema.Struct({ itemId: InfoItemId });
 export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
 
-export const InfoItemsListInput = Schema.Struct({
-  state: Schema.optional(Schema.Literals(["open", "all"])),
-});
-export type InfoItemsListInput = typeof InfoItemsListInput.Type;
-
-export const InfoItemsHistoryResult = Schema.Struct({ items: Schema.Array(InfoItem) });
-export type InfoItemsHistoryResult = typeof InfoItemsHistoryResult.Type;
-
 export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
 export type InfoItemsAck = typeof InfoItemsAck.Type;
 
@@ -374,9 +351,6 @@ export const InfoMissRate = Schema.Struct({
   showingSince: Schema.optional(IsoDateTime),
 });
 export type InfoMissRate = typeof InfoMissRate.Type;
-
-export const InfoMissRatesResult = Schema.Struct({ models: Schema.Array(InfoMissRate) });
-export type InfoMissRatesResult = typeof InfoMissRatesResult.Type;
 
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
