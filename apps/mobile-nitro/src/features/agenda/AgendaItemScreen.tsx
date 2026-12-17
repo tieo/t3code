@@ -758,9 +758,13 @@ export function AgendaItemScreen() {
         />
       )}
       {row?.kind === "request" && (
-        <RequestBody key={row.key} view={row} rawEta={rawRow?.etaState}
+        <RequestBody
+          key={row.key}
+          view={row}
+          rawEta={rawRow?.etaState}
           asks={(rawRow?.asks ?? []).map((ask) => ({ at: ask.at, threadId: ask.quote.threadId }))}
-          swipe={bodySwipe} />
+          swipe={bodySwipe}
+        />
       )}
       {row?.kind === "answer" && (
         <>

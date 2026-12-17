@@ -293,7 +293,8 @@ export function AgendaScreen() {
               title: m(msg("Answered")),
               disabled: callHost === null,
               onPress: () => {
-                if (callHost !== null) navigation.push("AgendaAnswered", { environmentId: callHost });
+                if (callHost !== null)
+                  navigation.push("AgendaAnswered", { environmentId: callHost });
               },
             },
             {

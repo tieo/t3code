@@ -216,10 +216,7 @@ export function AgendaRow({
             />
           ) : null}
           {thread ? (
-            <ThreadChip
-              chip={thread}
-              onOpen={() => actions.openThread(row, thread.threadId)}
-            />
+            <ThreadChip chip={thread} onOpen={() => actions.openThread(row, thread.threadId)} />
           ) : null}
         </div>
       ) : null}

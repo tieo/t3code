@@ -376,7 +376,11 @@ function Request({
         </ul>
       ) : null}
       {row.thread.state === "none" ? (
-        <StartThreadButton pending={starting} failure={startFailure} onStart={actions.startThread} />
+        <StartThreadButton
+          pending={starting}
+          failure={startFailure}
+          onStart={actions.startThread}
+        />
       ) : null}
     </div>
   );
