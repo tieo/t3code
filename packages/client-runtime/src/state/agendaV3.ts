@@ -236,6 +236,34 @@ function mockOf(row: AgendaRowV3, option: { id: string; mock?: unknown }): Agend
 
 export type AgendaThreadStates = ReadonlyMap<string, AgendaThreadState>;
 
+type ThreadStateShell = {
+  readonly environmentId: EnvironmentId;
+  readonly id: string;
+  readonly runtime: { readonly status: string } | null;
+  readonly remoteWorking?: boolean | undefined;
+  readonly hasPendingApprovals: boolean;
+  readonly hasPendingUserInput: boolean;
+  readonly archivedAt: string | null;
+  readonly settledOverride: "settled" | "active" | null;
+};
+const RUNNING = new Set(["running", "waiting", "preparing", "starting", "queued"]);
+/** The thread chip's state per thread, read from each thread's own shell and never guessed. */
+export function agendaThreadStates(shells: readonly ThreadStateShell[]): AgendaThreadStates {
+  const states = new Map<string, AgendaThreadState>();
+  for (const shell of shells) {
+    const state: AgendaThreadState =
+      shell.hasPendingApprovals || shell.hasPendingUserInput
+        ? "waiting_on_you"
+        : shell.remoteWorking || (shell.runtime !== null && RUNNING.has(shell.runtime.status))
+          ? "running"
+          : shell.archivedAt !== null || shell.settledOverride === "settled"
+            ? "done"
+            : "idle";
+    states.set(threadKey(shell.environmentId, shell.id), state);
+  }
+  return states;
+}
+
 function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): AgendaRowViewV3 {
   const common: Common = {
     key: row.key,

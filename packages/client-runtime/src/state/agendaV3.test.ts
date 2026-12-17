@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
 import { createAgendaAtom } from "./agenda.ts";
 import {
+  agendaThreadStates,
   agendaEffectiveScope,
   agendaInitialScope,
   agendaListV3,
@@ -517,5 +518,34 @@ describe("subscription", () => {
     expect(inputs.length).toBe(2);
     for (const input of inputs) expect(input).toMatchObject({ includeAnswers: true });
     registry.dispose();
+  });
+});
+
+describe("agendaThreadStates", () => {
+  const shell = (over: Record<string, unknown>) => ({
+    environmentId: env,
+    id: "t",
+    runtime: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    archivedAt: null,
+    settledOverride: null,
+    ...over,
+  });
+  it("reads waiting before running, then done, else idle", () => {
+    const states = agendaThreadStates([
+      shell({ id: "a", hasPendingUserInput: true, runtime: { status: "running" } }),
+      shell({ id: "b", runtime: { status: "running" } }),
+      shell({ id: "c", settledOverride: "settled" }),
+      shell({ id: "d" }),
+    ] as never);
+    const at = (id: string) => states.get(JSON.stringify([env, id]));
+    expect([at("a"), at("b"), at("c"), at("d"), at("x")]).toEqual([
+      "waiting_on_you",
+      "running",
+      "done",
+      "idle",
+      undefined,
+    ]);
   });
 });
