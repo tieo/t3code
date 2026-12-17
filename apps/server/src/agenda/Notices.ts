@@ -917,45 +917,6 @@ const make = Effect.gen(function* () {
   const decodeRemoteBlocker = Schema.decodeUnknownEffect(
     Schema.fromJsonString(AgendaRemoteBlocker),
   );
-  // SQLite writes a column a row lacks as null; a mock states only what it has.
-  const decodeMockRows = Schema.decodeUnknownEffect(
-    Schema.fromJsonString(
-      Schema.Array(
-        Schema.Struct({
-          optionId: Schema.String,
-          attachmentId: Schema.NullOr(Schema.String),
-          title: Schema.NullOr(Schema.String),
-          bytes: Schema.NullOr(Schema.Number),
-          height: Schema.NullOr(Schema.Number),
-          thumbnailAttachmentId: Schema.NullOr(Schema.String),
-          missing: Schema.NullOr(Schema.String),
-          reason: Schema.NullOr(Schema.String),
-        }),
-      ),
-    ),
-  );
-  const decodeMocks = Effect.fn("Notices.decodeMocks")(function* (json: string) {
-    const rows = yield* decodeMockRows(json);
-    return Object.fromEntries(
-      rows.map(({ optionId, missing, reason, ...ready }) => [
-        optionId,
-        missing !== null && reason !== null
-          ? { missing, reason }
-          : {
-              attachmentId: ready.attachmentId ?? "",
-              title: ready.title ?? "",
-              bytes: ready.bytes ?? 0,
-              ...(ready.height === null ? {} : { height: ready.height }),
-              ...(ready.thumbnailAttachmentId === null
-                ? {}
-                : { thumbnailAttachmentId: ready.thumbnailAttachmentId }),
-            },
-      ]),
-    );
-  });
-  const decodeVisuals = Schema.decodeUnknownEffect(
-    Schema.fromJsonString(AgendaItem.fields.visuals),
-  );
   const agendaRows = Effect.fn("Notices.agendaRows")(
     function* (after: number | null) {
       const [watermark] = yield* sql<{
@@ -975,8 +936,6 @@ const make = Effect.gen(function* () {
             cardId: string | null;
             optionsJson: string | null;
             remoteBlockerJson: string | null;
-            visualsJson: string | null;
-            mocksJson: string | null;
           }
       >`
       WITH evidence AS (
@@ -998,16 +957,6 @@ const make = Effect.gen(function* () {
       )
       SELECT e.id,e.kind,substr(e.text,1,4001) AS text,e.at,e.owner AS "threadId",
         t.project_id AS "projectId",t.title,e.request AS "requestId",e.context,e.optionsJson,e.url,e.step,
-        CASE WHEN e.kind='decide' AND t.thread_id IS NOT NULL THEN (
-         SELECT json_group_array(json_object('attachmentId',attachment_id,'title',title,'height',height))
-          FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner ORDER BY ordinal LIMIT 24)
-        ) END AS "visualsJson",
-        CASE WHEN e.kind='decide' THEN (
-         SELECT json_group_array(json_object('optionId',option_id,'attachmentId',attachment_id,'title',title,
-           'bytes',bytes,'height',height,'thumbnailAttachmentId',thumbnail_attachment_id,
-           'missing',missing,'reason',reason))
-          FROM agenda_decision_mocks WHERE entry_id=e.id
-        ) END AS "mocksJson",
         NULL AS "jobState",NULL AS "exitCode",
         card.item_id AS "cardId",card.eta,card.eta_kind AS "etaKind",
         card.seen_at AS "seenAt",card.delivered_at AS "deliveredAt",card.done_at AS "doneAt",
@@ -1027,8 +976,6 @@ const make = Effect.gen(function* () {
       const items: AgendaItem[] = [];
       for (const {
         optionsJson,
-        visualsJson,
-        mocksJson,
         remoteBlockerJson,
         cardId,
         eta,
@@ -1046,10 +993,7 @@ const make = Effect.gen(function* () {
             : { remoteBlocker: yield* decodeRemoteBlocker(remoteBlockerJson) }),
           ...(cardId === null ? {} : { cardState: stateOf({ seenAt, deliveredAt, doneAt }) }),
           ...(eta === null || etaKind === null ? {} : { eta, etaKind }),
-          ...(mocksJson === null || mocksJson === "[]"
-            ? {}
-            : { decisionMocks: yield* decodeMocks(mocksJson) }),
-          visuals: visualsJson === null ? [] : yield* decodeVisuals(visualsJson),
+          visuals: [],
           options: options?._tag === "Some" ? options.value : null,
         });
       }
