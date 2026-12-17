@@ -14,7 +14,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
@@ -379,7 +379,6 @@ export function ZenFollowUp({
 }
 
 export function ZenDecisionContext({
-  action,
   row,
   item,
   phone,
@@ -390,7 +389,6 @@ export function ZenDecisionContext({
   onOpen,
 }: {
   row: ZenOverviewRow;
-  action: ReactNode;
   item: ClientInfoItem;
   phone: boolean;
   index: number;
@@ -413,15 +411,20 @@ export function ZenDecisionContext({
     .map((line) => line.trim())
     .filter(Boolean);
   const comparison = examples && examples.length === item.options?.length && examples.length > 1;
+  if (
+    !request &&
+    !source &&
+    !comparison &&
+    !turn.messageItemIds.length &&
+    !turn.pages.length &&
+    !item.url
+  ) {
+    return null;
+  }
   return (
     <aside
       data-zen-context=""
-      className={cn(
-        "min-w-0 rounded-2xl sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5",
-        source || request || turn.messageItemIds.length || turn.pages.length || item.url
-          ? "space-y-3 bg-muted/40 p-4"
-          : "sm:space-y-2 sm:bg-muted/40",
-      )}
+      className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
@@ -474,7 +477,6 @@ export function ZenDecisionContext({
           </div>
         ) : null}
       </div>
-      {action}
       {turn.pages.length ? (
         <div className="flex h-[48dvh] flex-col">
           <ZenMockPane

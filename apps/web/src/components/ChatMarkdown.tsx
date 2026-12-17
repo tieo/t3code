@@ -256,6 +256,7 @@ interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
   preferHtmlLinkLabels?: boolean;
+  onOpenHtmlFile?: ((path: string, title: string) => void) | undefined;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -602,6 +603,7 @@ function useChatMarkdownState(
     isStreaming = false,
     previewMarkdownFences = false,
     preferHtmlLinkLabels = false,
+    onOpenHtmlFile,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1106,7 +1108,16 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path) => {
+          if (onOpenHtmlFile && /\.html?$/i.test(fileLinkMeta.basename)) {
+            onOpenHtmlFile(
+              cwd ? resolveWorkspaceFilePath(path, cwd) : path,
+              linkLabel ?? fileLinkMeta.basename,
+            );
+          } else {
+            openFileInPanel(fileLinkMeta, path);
+          }
+        }}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
