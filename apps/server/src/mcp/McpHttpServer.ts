@@ -1027,7 +1027,7 @@ const imageToolFailure =
         },
       ],
     });
-    return Effect.logWarning(`${toolName} failed`, {
+    return Effect.logWarning(`${toolName} failed: ${errorTag}`, {
       operation,
       errorTag,
       failureCount: failures.length,
