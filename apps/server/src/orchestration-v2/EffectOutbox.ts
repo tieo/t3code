@@ -385,6 +385,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                -- A queue retry rechecks the hold when it runs. A pending timer must not
+                -- delay a provider wake or an explicit start that can supersede that hold.
+                AND active.effect_type != 'queue.failure-retry'
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
