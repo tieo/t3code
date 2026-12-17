@@ -1,5 +1,10 @@
 import { agendaStageOrder } from "@t3tools/client-runtime/state/agenda-stage-v3";
-import type { AgendaDecideView } from "@t3tools/client-runtime/state/agenda-v3";
+import {
+  agendaFirstOpenQuestion,
+  agendaStageOf,
+  type AgendaDecideView,
+  type AgendaStageView,
+} from "@t3tools/client-runtime/state/agenda-v3";
 import type { AgendaRow } from "@t3tools/client-runtime/state/agenda";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -21,12 +26,71 @@ import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { useAgendaAnswerDock } from "./useAgendaAnswerDock";
 import { useAgendaSource } from "./useAgendaSource";
 
-/**
- * A decision: the question, then either B's stage with every option's mock over Dock A, or,
- * where no option has a mock, the context and the option rows in Dock A.
- */
+/** A decision: its questions in order, the first open one on the stage. */
 export function AgendaDecisionView(props: {
   readonly row: AgendaDecideView;
+  readonly raw: AgendaRow;
+  readonly thread: ThreadLineProps;
+  readonly swipe: AgendaSwipe;
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const focus =
+    props.row.questions.find((question) => question.id === chosen) ??
+    agendaFirstOpenQuestion(props.row);
+  const stage = agendaStageOf(props.row, focus);
+  return (
+    <View className="flex-1">
+      {props.row.questions.length > 1 ? (
+        <ScrollView
+          horizontal
+          className="max-h-14 grow-0"
+          contentContainerClassName="gap-2 px-4 py-2"
+          showsHorizontalScrollIndicator={false}
+          accessibilityLabel={gt`Questions`}
+        >
+          {props.row.questions.map((question) => {
+            const selected = question.id === focus.id;
+            const done = question.state !== "open";
+            return (
+              <Pressable
+                key={question.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={gt`Question ${{ number: question.number }}`}
+                className="h-10 min-w-10 flex-row items-center justify-center gap-1 rounded-full px-3"
+                style={{ backgroundColor: selected ? colors.panel : "transparent" }}
+                onPress={() => setChosen(question.id)}
+              >
+                <Text style={{ color: selected ? colors.ink : colors.muted }}>
+                  {question.number}
+                </Text>
+                {done ? (
+                  <SymbolView name="checkmark" size={14} tintColor={colors.muted} />
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+      <AgendaQuestionStage
+        key={stage.flowKey}
+        row={stage}
+        raw={props.raw}
+        thread={props.thread}
+        swipe={props.swipe}
+      />
+    </View>
+  );
+}
+
+/**
+ * One question: the question, then either B's stage with every option's mock over Dock A, or,
+ * where no option has a mock, the context and the option rows in Dock A.
+ */
+function AgendaQuestionStage(props: {
+  readonly row: AgendaStageView;
   readonly raw: AgendaRow;
   readonly thread: ThreadLineProps;
   readonly swipe: AgendaSwipe;
@@ -56,7 +120,7 @@ export function AgendaDecisionView(props: {
     shownOption: shownId,
     onShow: setShown,
   });
-  const retry = useAgendaAction(mockRetryKey(row, option?.id ?? ""));
+  const retry = useAgendaAction(mockRetryKey(row, row.questionId, option?.id ?? ""));
   const source = useAgendaSource(raw);
   const dockNode = <AgendaDock {...dock} />;
   // Esc: the chat gives the stage back, then an unfocused pick is dropped.
@@ -150,7 +214,7 @@ export function AgendaDecisionView(props: {
             if (next) setShown(next.id);
           }}
           retry={retry}
-          onRetry={() => option && agendaRetryMock(row, option.id)}
+          onRetry={() => option && agendaRetryMock(row, row.questionId, option.id)}
           onFullScreen={setFullScreen}
         />
       </View>

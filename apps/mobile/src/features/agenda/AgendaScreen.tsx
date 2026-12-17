@@ -20,6 +20,10 @@ import { agendaCall, useAgendaCall } from "./agendaCall";
 import { agendaCallHost, agendaCallView, agendaSpokenRow } from "./agendaModel";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
 import { AgendaListView } from "./AgendaListView";
+import { AgendaAnswered } from "./AgendaAnswered";
+import { AgendaScan } from "./AgendaScan";
+import { serverEnvironment } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { AgendaTrack } from "./AgendaTrack";
@@ -54,6 +58,8 @@ export function AgendaScreen() {
   const openThread = useOpenAgendaThread();
   const projects = useProjects();
   const [query, setQuery] = useState("");
+  const [answeredOpen, setAnsweredOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const { data, list, rows, now, select, selectHost, host, loadMore } = useAgendaV3({
     current,
     query,
@@ -77,6 +83,8 @@ export function AgendaScreen() {
     connected: [...data.hosts.keys()],
   });
   const view = agendaCallView(call);
+  const callEnvironment = callHost === null ? null : EnvironmentId.make(callHost);
+  const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callEnvironment));
   const inline = width >= INLINE_SCOPE_MIN_WIDTH;
   const scopeControl = (
     <AgendaScopeSegments
@@ -125,6 +133,20 @@ export function AgendaScreen() {
                     }),
                   ),
               },
+              {
+                id: "answered",
+                icon: "checkmark.circle",
+                title: gt`Answered`,
+                disabled: callEnvironment === null,
+                onPress: () => setAnsweredOpen(true),
+              },
+              {
+                id: "scan",
+                icon: "arrow.clockwise",
+                title: gt`Scan sessions`,
+                disabled: callEnvironment === null || !canScan || scanning,
+                onPress: () => setScanning(true),
+              },
               ...(hosts.length > 1
                 ? [
                     {
@@ -154,6 +176,9 @@ export function AgendaScreen() {
         onBack={() => navigation.goBack()}
       />
       {inline ? null : <View className="px-4 py-1">{scopeControl}</View>}
+      {scanning && callEnvironment ? (
+        <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
+      ) : null}
       {unavailable.map(({ environmentId, host: label }) => (
         <Text key={environmentId} className="px-4 py-2" style={{ color: colors.gold }}>
           {gt`Unavailable: ${{ host: label }}`}
@@ -255,6 +280,16 @@ export function AgendaScreen() {
           />
         ) : null}
       </View>
+      {answeredOpen && callEnvironment ? (
+        <AgendaAnswered
+          environmentId={callEnvironment}
+          back={() => setAnsweredOpen(false)}
+          openThread={(threadId) => {
+            setAnsweredOpen(false);
+            openThread(callEnvironment, threadId);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

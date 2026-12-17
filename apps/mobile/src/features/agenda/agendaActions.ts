@@ -63,6 +63,7 @@ export type AgendaServerActions = {
   readonly retryDecisionMock: (input: {
     readonly environmentId: string;
     readonly itemId: string;
+    readonly questionId: string;
     readonly optionId: string;
   }) => Promise<void>;
 };

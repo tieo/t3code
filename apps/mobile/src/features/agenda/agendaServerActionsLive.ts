@@ -26,13 +26,13 @@ installAgendaServerActions({
     if (result._tag !== "Success") throw new Error(agendaFailureWords(result.cause));
     return result.value.threadId;
   },
-  async retryDecisionMock({ environmentId, itemId, optionId }) {
+  async retryDecisionMock({ environmentId, itemId, questionId, optionId }) {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.agendaRetryDecisionMock,
       {
         environmentId: EnvironmentId.make(environmentId),
-        input: { itemId, optionId },
+        input: { itemId, questionId, optionId },
       },
     );
     if (result._tag !== "Success") throw new Error(agendaFailureWords(result.cause));

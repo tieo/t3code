@@ -12,6 +12,8 @@ export type AgendaAnswerTarget = {
   readonly environmentId: string;
   readonly threadId: string;
   readonly labels: ReadonlyMap<string, string>;
+  /** Starts the message when the decision asks several questions, naming the one answered. */
+  readonly prefix?: string;
 };
 export type AgendaAnswerPost = (input: {
   readonly target: AgendaAnswerTarget;
@@ -54,7 +56,8 @@ export function createAgendaDrafts(deps: {
   }
 
   function post(key: string, entry: Entry, effect: AnswerFlowEffect) {
-    const text = answerComposeMessage(entry.target.labels, effect.pick, effect.note);
+    const composed = answerComposeMessage(entry.target.labels, effect.pick, effect.note);
+    const text = composed === null ? null : `${entry.target.prefix ?? ""}${composed}`;
     if (text === null) {
       dispatch(key, { type: "failed", reason: "Nothing to send" });
       return;

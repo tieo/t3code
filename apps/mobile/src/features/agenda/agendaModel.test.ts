@@ -172,24 +172,33 @@ describe("decision mocks", () => {
         kind: "decide",
         section: "needs_you",
         state: "needs_user",
-        decisionOptions: [
+        decisionQuestions: [
           {
-            id: "o1",
-            label: "Ship it",
-            mock: { href: "x", quote: { threadId: "t", messageId: "m", start: 0, end: 1 } },
+            id: "q1",
+            text: "Ship it?",
+            quote: { threadId: "t", messageId: "m", start: 0, end: 1 },
+            state: "open",
+            answer: null,
+            options: [
+              {
+                id: "o1",
+                label: "Ship it",
+                mock: { href: "x", quote: { threadId: "t", messageId: "m", start: 0, end: 1 } },
+              },
+              { id: "o2", label: "Wait" },
+            ],
           },
-          { id: "o2", label: "Wait" },
         ],
         decisionMocks: { o1: { missing: true, reason: "net::ERR_CONNECTION_TIMED_OUT" } },
       }),
     ]);
     if (decision.kind !== "decide") throw new Error("not a decision");
     expect(decision.answerable).toBe(true);
-    expect(agendaMockFrame(decision.options[0]!.mock)).toEqual({
+    expect(agendaMockFrame(decision.questions[0]!.options[0]!.mock)).toEqual({
       kind: "missing",
       reason: "net::ERR_CONNECTION_TIMED_OUT",
     });
-    expect(agendaMockFrame(decision.options[1]!.mock)).toEqual({ kind: "none" });
+    expect(agendaMockFrame(decision.questions[0]!.options[1]!.mock)).toEqual({ kind: "none" });
   });
 
   it("a mock still loading keeps its frame, a ready one draws", () => {
