@@ -306,12 +306,6 @@ const make = Effect.gen(function* () {
   const refreshStatuses = Effect.gen(function* () {
     statusesPending = false;
     yield* infos.notifyAgenda();
-    yield* infos.syncJobStatuses().pipe(
-      Effect.catch((error) => {
-        statusesPending = true;
-        return Effect.logWarning("Could not sync T3 job statuses", { error: error.message });
-      }),
-    );
   });
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {

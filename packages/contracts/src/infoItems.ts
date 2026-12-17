@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 import { AgendaRemoteBlocker, OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
 
 /**
@@ -196,21 +197,6 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   return null;
 }
 
-export const TellUserResult = Schema.Struct({
-  itemId: InfoItemId,
-  state: InfoItemState,
-  /** The open item it landed on. */
-  answers: Schema.optional(OpenItemId),
-  /** The item with the same key it replaced, and how far that one got. */
-  replaced: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
-  /** The card an `ended` call withdrew, and how far it had got. */
-  withdrawn: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
-  /** Set when T3 filled the eta from its own data. */
-  eta: Schema.optional(IsoDateTime),
-  etaKind: Schema.optional(InfoItemEtaKind),
-});
-export type TellUserResult = typeof TellUserResult.Type;
-
 export const InfoItemEtaChange = Schema.Struct({
   eta: IsoDateTime,
   etaKind: InfoItemEtaKind,
@@ -358,14 +344,6 @@ export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
 export const InfoItemsItemInput = Schema.Struct({ itemId: InfoItemId });
 export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
 
-export const InfoItemsListInput = Schema.Struct({
-  state: Schema.optional(Schema.Literals(["open", "all"])),
-});
-export type InfoItemsListInput = typeof InfoItemsListInput.Type;
-
-export const InfoItemsHistoryResult = Schema.Struct({ items: Schema.Array(InfoItem) });
-export type InfoItemsHistoryResult = typeof InfoItemsHistoryResult.Type;
-
 export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
 export type InfoItemsAck = typeof InfoItemsAck.Type;
 
@@ -388,9 +366,6 @@ export const InfoMissRate = Schema.Struct({
   showingSince: Schema.optional(IsoDateTime),
 });
 export type InfoMissRate = typeof InfoMissRate.Type;
-
-export const InfoMissRatesResult = Schema.Struct({ models: Schema.Array(InfoMissRate) });
-export type InfoMissRatesResult = typeof InfoMissRatesResult.Type;
 
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
@@ -551,6 +526,60 @@ export const AgendaSourceInput = Schema.Struct({
   messageId: MessageId,
 });
 export type AgendaSourceInput = typeof AgendaSourceInput.Type;
+
+/**
+ * Starts the one thread of a request. Its first message quotes the request's asks and the request
+ * is bound to it: the item's `ownerThreadId` is the new thread. A second call returns that thread.
+ */
+export const AgendaStartRequestThreadInput = Schema.Struct({
+  itemId: OpenItemId,
+  /** Default: the project of the thread where the request was asked. */
+  projectId: Schema.optional(ProjectId),
+  /** Default: the project's default provider instance. */
+  provider: Schema.optional(ProviderInstanceId),
+  /** Default: the project's default model. */
+  model: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * The asks of the row (`AgendaItem.asks` quotes). The first message quotes each one as the
+   * message wrote it; with none the request text is quoted.
+   */
+  asks: Schema.optional(Schema.Array(AgendaQuote).check(Schema.isMaxLength(20))),
+});
+export type AgendaStartRequestThreadInput = typeof AgendaStartRequestThreadInput.Type;
+
+export const AgendaStartRequestThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  /** False when the request already had its thread. */
+  created: Schema.Boolean,
+});
+export type AgendaStartRequestThreadResult = typeof AgendaStartRequestThreadResult.Type;
+
+/** Reruns the mock ingest of one option of a decide entry, whose recorded link is read again. */
+export const AgendaRetryDecisionMockInput = Schema.Struct({
+  /** The decide entry's `id`. */
+  itemId: Schema.String,
+  optionId: Schema.String,
+});
+export type AgendaRetryDecisionMockInput = typeof AgendaRetryDecisionMockInput.Type;
+
+export const AgendaRetryDecisionMockResult = Schema.Struct({
+  itemId: Schema.String,
+  optionId: Schema.String,
+  /** Ready, or missing with the reason in the source's words. */
+  mock: DecisionMock,
+});
+export type AgendaRetryDecisionMockResult = typeof AgendaRetryDecisionMockResult.Type;
+
+/** The full text of the message that answers an `answer` row, which the page carries only as a quote. */
+export const AgendaAnswerTextInput = Schema.Struct({ threadId: ThreadId, messageId: MessageId });
+export type AgendaAnswerTextInput = typeof AgendaAnswerTextInput.Type;
+
+export const AgendaAnswerTextResult = Schema.Struct({
+  text: Schema.String,
+  /** True when the message was longer than the 20,000 characters returned. */
+  truncated: Schema.Boolean,
+});
+export type AgendaAnswerTextResult = typeof AgendaAnswerTextResult.Type;
 
 export const AgendaCandidateScope = Schema.Struct({
   environmentId: EnvironmentId,

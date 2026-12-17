@@ -116,6 +116,23 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
     SELECT item_id FROM info_items WHERE thread_id=NEW.thread_id AND kind IN ('result','failure') AND seen_at IS NULL
     ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
    END`;
+  // A thread that handed itself to another environment: what waited on it follows there, and what
+  // was read from its messages here no longer describes anything this environment holds.
+  yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_thread_departed
+    AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
+    WHEN json_extract(NEW.payload_json,'$.handoff.state')='departed'
+      AND json_extract(OLD.payload_json,'$.handoff.state') IS NOT 'departed'
+    BEGIN
+      UPDATE open_items SET blocked_on_thread_id=NULL,
+        remote_blocker=json_object('environmentId',json_extract(NEW.payload_json,'$.handoff.environmentId'),
+          'threadId',json_extract(NEW.payload_json,'$.handoff.threadId'))
+      WHERE closed_at IS NULL AND blocked_on_thread_id=NEW.thread_id
+        AND json_extract(NEW.payload_json,'$.handoff.environmentId') IS NOT NULL
+        AND json_extract(NEW.payload_json,'$.handoff.threadId') IS NOT NULL;
+      DELETE FROM agenda_intake WHERE thread_id=NEW.thread_id;
+      DELETE FROM agenda_visual_events WHERE thread_id=NEW.thread_id;
+      DELETE FROM agenda_extraction_progress WHERE thread_id=NEW.thread_id;
+    END`);
 });
 
 // The Zen status slot is shared by a thread. Agenda follows each attempt independently.

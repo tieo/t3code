@@ -25,14 +25,6 @@ import {
   OrchestratorMcpJobStartResult,
   OrchestratorMcpJobStopInput,
   OrchestratorMcpJobStopResult,
-  OrchestratorMcpOpenItem,
-  OrchestratorMcpOpenItemCloseInput,
-  OrchestratorMcpOpenItemCreateInput,
-  OrchestratorMcpOpenItemCreateResult,
-  OrchestratorMcpOpenItemListInput,
-  OrchestratorMcpOpenItemListResult,
-  OrchestratorMcpOpenItemProgressInput,
-  OrchestratorMcpOpenItemProgressResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
   OrchestratorMcpTaskCancelInput,
@@ -55,20 +47,13 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
-  InfoItemsHistoryResult,
-  InfoItemsListInput,
-  InfoMissRatesResult,
-  TellUserInput,
-  TellUserResult,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import * as Notices from "../../../agenda/Notices.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
-import * as Requests from "../../../agenda/Requests.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -92,18 +77,8 @@ const linkingDependencies = [
   PeerLinkRequests.PeerLinkRequests,
   PeerLinks.PeerLinks,
 ];
-/** A send there may record a follow-up to a remote task; a send here may record open items. */
-const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation, Requests.Requests];
-const openItemDependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  Requests.Requests,
-];
-const infoItemDependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  Notices.Notices,
-];
+/** A send there may record a follow-up to a remote task. */
+const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -270,101 +245,6 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 })
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
-
-const OpenItemCreateTool = Tool.make("open_item_create", {
-  description:
-    "Track a user's request or question that is still owed an answer, so no compaction or hand-off loses it. `text`: the user's words, verbatim. `blockedOnThreadId`: the thread it waits on. Keep `itemId`; close it when answered.",
-  parameters: OrchestratorMcpOpenItemCreateInput,
-  success: OrchestratorMcpOpenItemCreateResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: openItemDependencies,
-})
-  .annotate(Tool.Title, "Track an open item")
-  .annotate(Tool.Destructive, false);
-
-const OpenItemProgressTool = Tool.make("open_item_progress", {
-  description:
-    "Record progress on an open item by `itemId`: what was done or is next, in `note`. Set `waitUntil` or `waitingFor` while it waits; a progress without them clears the wait.",
-  parameters: OrchestratorMcpOpenItemProgressInput,
-  success: OrchestratorMcpOpenItemProgressResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: openItemDependencies,
-})
-  .annotate(Tool.Title, "Record open item progress")
-  .annotate(Tool.Destructive, false);
-
-const OpenItemCloseTool = Tool.make("open_item_close", {
-  description:
-    "Close an open item by `itemId`: `done` once the user has the answer, `dropped` when the user no longer wants it, `superseded` when another item replaces it. Closing a closed item changes nothing.",
-  parameters: OrchestratorMcpOpenItemCloseInput,
-  success: OrchestratorMcpOpenItem,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: openItemDependencies,
-})
-  .annotate(Tool.Title, "Close an open item")
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
-
-const OpenItemListTool = Tool.make("open_item_list", {
-  description:
-    "Open requests by default, oldest first. Closed newest first. Exact IDs. summary:true skips earlierNotes and waitHistory. told tracks answer delivery.",
-  parameters: OrchestratorMcpOpenItemListInput,
-  success: OrchestratorMcpOpenItemListResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: [...openItemDependencies, Notices.Notices],
-})
-  .annotate(Tool.Title, "List open items")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
-
-const TellUserTool = Tool.make("tell_user", {
-  description:
-    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs outside T3 jobs, with `eta`. `about`: the open item it answers. For result or failure, read the conversation. Set `zenContext` only for an answer the user sought or something that matters to them now (a receipt, requested artifact, changed deadline or real blocker). Name the question or affected goal. Skip routine checks, agent coordination and progress unless explicitly requested. A card of any kind may carry a `key`; a newer card with it replaces the older. `ended:true` with a `key` or `itemId` withdraws a card you made; `info_item_list` finds it. No call for acks or progress steps.",
-  parameters: TellUserInput,
-  success: TellUserResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: infoItemDependencies,
-})
-  .annotate(Tool.Title, "Tell the user")
-  // Claude Code defers MCP tools behind ToolSearch; deferred, agents end turns without calling it.
-  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
-  // It changes nothing in the workspace, so Plan mode lets it through without asking, like send_to_user.
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
-
-const InfoItemListTool = Tool.make("info_item_list", {
-  description:
-    "Cards put in front of the user, with `itemId` and `key`. `state:'all'`: the last month's, withdrawn ones marked.",
-  parameters: InfoItemsListInput,
-  success: InfoItemsHistoryResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: infoItemDependencies,
-})
-  .annotate(Tool.Title, "List what you told the user")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
-
-const InfoMissRatesTool = Tool.make("info_miss_rates", {
-  description:
-    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, result checks used today of the daily cap with their estimated cost, and whether inferred items show.",
-  success: InfoMissRatesResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: infoItemDependencies,
-})
-  .annotate(Tool.Title, "Read tell_user miss rates")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -577,13 +457,6 @@ export const OrchestratorToolkit = Toolkit.make(
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
-  OpenItemCreateTool,
-  OpenItemProgressTool,
-  OpenItemCloseTool,
-  OpenItemListTool,
-  TellUserTool,
-  InfoItemListTool,
-  InfoMissRatesTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

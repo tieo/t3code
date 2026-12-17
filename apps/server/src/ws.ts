@@ -181,6 +181,9 @@ import { deliverAnswer, explainDecision } from "./agenda/Delivery.ts";
 import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as AgendaAssistant from "./agenda/Assistant.ts";
 import * as Notices from "./agenda/Notices.ts";
+import * as DecisionMocks from "./agenda/DecisionMocks.ts";
+import { readAnswerText } from "./agenda/AnswerText.ts";
+import { startRequestThread } from "./agenda/RequestThreads.ts";
 import * as Requests from "./agenda/Requests.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2107,6 +2110,15 @@ export const layerWsRpc = (
       >();
       const toInfoItemsError = (error: { readonly message: string }) =>
         new InfoItemsError({ message: error.message });
+      const decisionMocks = yield* DecisionMocks.DecisionMocks;
+      const requestThreadContext = yield* Effect.context<
+        | Requests.Requests
+        | ThreadLaunchService.ThreadLaunchService
+        | ThreadManagementService.ThreadManagementService
+        | ProjectService.ProjectService
+        | ServerSettings.ServerSettingsService
+      >();
+      const requestAnswerContext = yield* Effect.context<SqlClient.SqlClient>();
 
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3433,6 +3445,18 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.agendaSource]: (input) =>
           infoItems.agendaSource(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaStartRequestThread]: (input) =>
+          startRequestThread(input).pipe(
+            Effect.provide(requestThreadContext),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.agendaRetryDecisionMock]: (input) =>
+          decisionMocks.retry({ entryId: input.itemId, optionId: input.optionId }).pipe(
+            Effect.map((mock) => ({ itemId: input.itemId, optionId: input.optionId, mock })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.agendaAnswerText]: (input) =>
+          readAnswerText(input).pipe(Effect.provide(requestAnswerContext)),
         [WS_METHODS.agendaAssistantReplay]: (input) =>
           agendaAssistant
             .replay(input)

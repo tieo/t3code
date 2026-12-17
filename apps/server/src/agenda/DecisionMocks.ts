@@ -33,6 +33,15 @@ export class DecisionMocksStorageError extends Schema.TaggedError<DecisionMocksS
   }
 }
 
+export class DecisionMocksNotFoundError extends Schema.TaggedError<DecisionMocksNotFoundError>()(
+  "DecisionMocksNotFoundError",
+  { entryId: Schema.String, optionId: Schema.String },
+) {
+  override get message(): string {
+    return `No mock was recorded for option ${this.optionId} of ${this.entryId}.`;
+  }
+}
+
 /** One option of a decide entry as the assistant derived it: its id, label and the link its message gave it. */
 export interface MockOption {
   readonly id: string;
@@ -258,7 +267,71 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("store the mocks of a decision")),
   );
 
-  return { ingest };
+  /**
+   * Runs the ingest again for an option whose mock is missing, from the link recorded for it, and
+   * returns its new state. A stored mock is returned as it is, so a retry never replaces a page
+   * that works.
+   */
+  const retry = Effect.fn("DecisionMocks.retry")(
+    function* (input: { readonly entryId: string; readonly optionId: string }) {
+      const read = sql<{
+        readonly href: string;
+        readonly attachmentId: string | null;
+        readonly title: string | null;
+        readonly bytes: number | null;
+        readonly height: number | null;
+        readonly thumbnailAttachmentId: string | null;
+        readonly missing: string | null;
+        readonly reason: string | null;
+      }>`SELECT href, attachment_id AS "attachmentId", title, bytes, height,
+          thumbnail_attachment_id AS "thumbnailAttachmentId", missing, reason
+        FROM agenda_decision_mocks WHERE entry_id = ${input.entryId} AND option_id = ${input.optionId}`;
+      const toMock = (row: {
+        readonly href: string;
+        readonly attachmentId: string | null;
+        readonly title: string | null;
+        readonly bytes: number | null;
+        readonly height: number | null;
+        readonly thumbnailAttachmentId: string | null;
+        readonly missing: string | null;
+        readonly reason: string | null;
+      }): DecisionMock =>
+        row.attachmentId !== null
+          ? {
+              attachmentId: row.attachmentId,
+              title: row.title ?? "",
+              bytes: row.bytes ?? 0,
+              ...(row.height === null ? {} : { height: row.height }),
+              ...(row.thumbnailAttachmentId === null
+                ? {}
+                : { thumbnailAttachmentId: row.thumbnailAttachmentId }),
+            }
+          : {
+              missing: row.missing ?? row.href,
+              reason: row.reason ?? "The page could not be read.",
+            };
+      const [current] = yield* read;
+      if (current === undefined) return yield* new DecisionMocksNotFoundError(input);
+      if (current.attachmentId !== null) return toMock(current);
+      const [entry] = yield* sql<{ readonly threadId: ThreadId }>`
+        SELECT thread_id AS "threadId" FROM info_items WHERE item_id = ${input.entryId}`;
+      if (entry === undefined) return yield* new DecisionMocksNotFoundError(input);
+      yield* sql`DELETE FROM agenda_decision_mocks
+        WHERE entry_id = ${input.entryId} AND option_id = ${input.optionId}`;
+      yield* ingest({
+        entryId: input.entryId,
+        threadId: entry.threadId,
+        options: [{ id: input.optionId, label: input.optionId, href: current.href }],
+      });
+      const [after] = yield* read;
+      return after === undefined ? toMock(current) : toMock(after);
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("retry the mock of a decision")(cause)),
+    }),
+  );
+
+  return { ingest, retry };
 });
 
 export class DecisionMocks extends Context.Service<DecisionMocks, Effect.Success<typeof make>>()(
