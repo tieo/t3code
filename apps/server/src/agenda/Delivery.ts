@@ -167,11 +167,7 @@ const make = Effect.gen(function* () {
         answer: generated.answer.slice(0, 200),
       });
     }
-    yield* infos.recordLabel({
-      runId,
-      label: verdict.label,
-      ...(verdict.label === "miss" ? { inferred: verdict.inferred } : {}),
-    });
+    yield* infos.recordLabel({ runId, label: verdict.label });
   }, Effect.scoped);
 
   // A signed-out or spent text generation provider fails every check; it is left alone with a

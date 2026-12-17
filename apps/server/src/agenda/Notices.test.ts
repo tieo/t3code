@@ -399,56 +399,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("inferred items show only for a model whose misses crossed the line", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const thread = ThreadId.make("thread-model-c");
-      const turn = (index: number, told: boolean) =>
-        infos.recordTurnEnd({
-          runId: `run-c-${index}`,
-          threadId: thread,
-          model: "model-c",
-          told,
-          lastMessage: "Done.",
-        });
-      for (let index = 0; index < 9; index += 1) yield* turn(index, true);
-      yield* turn(9, false);
-      const inferred = yield* infos.recordLabel({
-        runId: "run-c-9",
-        label: "miss",
-        inferred: { kind: "result", text: "Done." },
-      });
-      // One miss in ten is not over 10 %: shadow only.
-      const hidden = (yield* infos.listLive()).items.find((item) => item.source === "inferred");
-      assert.isUndefined(hidden);
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-c")?.showing,
-        false,
-      );
-
-      yield* turn(10, false);
-      yield* infos.recordLabel({
-        runId: "run-c-10",
-        label: "miss",
-        inferred: { kind: "result", text: "Shipped." },
-      });
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-c");
-      assert.strictEqual(rate?.showing, true);
-      assert.strictEqual(rate?.misses, 2);
-      const shown = (yield* infos.listLive()).items.filter((item) => item.source === "inferred");
-      assert.strictEqual(shown.length, 2);
-
-      // "Not a result" hides it and counts against the check.
-      yield* infos.notAResult(inferred!.itemId);
-      const after = yield* infos.missRates();
-      assert.strictEqual(after.find((row) => row.model === "model-c")?.falsePositives, 1);
-      assert.strictEqual(after.find((row) => row.model === "model-c")?.misses, 1);
-      assert.isUndefined(
-        (yield* infos.listLive()).items.find((item) => item.itemId === inferred!.itemId),
-      );
-    }),
-  );
-
   it.effect("a decision is done once answered, with the option kept", () =>
     Effect.gen(function* () {
       const infos = yield* Notices.Notices;
@@ -611,7 +561,8 @@ it.layer(layer)("Notices", (it) => {
           threadId,
           input: { kind: "failure", text: "Preview failed", zenContext: "Preview requested" },
         });
-        yield* infos.recordLapsedSecret({ threadId, label: "Resume sign-in" });
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+          VALUES ('info:secret:old', 'secret', 'Resume sign-in', 't3', ${threadId}, ${yield* nowIso})`;
         yield* infos.markDelivered([action.itemId, receipt.itemId]);
         yield* infos.markSeen([decision.itemId]);
         const cards = (yield* infos.listLive()).items.filter((item) => item.threadId === threadId);
@@ -642,7 +593,8 @@ it.layer(layer)("Notices", (it) => {
         assert.isFalse(remaining.some((row) => row.id === receipt.itemId));
         assert.strictEqual(remaining.find((row) => row.id === about)?.requestState, "open");
         assert.isTrue(remaining.some((row) => row.id === failure.itemId));
-        yield* infos.endLapsedSecrets(threadId);
+        yield* sql`UPDATE info_items SET done_at = ${yield* nowIso}, ended_at = ${yield* nowIso}
+          WHERE item_id = 'info:secret:old'`;
         yield* infos.markSeen([failure.itemId]);
         yield* infos.markDone([action.itemId]);
         yield* infos.answer(decision.itemId, { option: "PDF" });
@@ -986,58 +938,6 @@ it.layer(layer)("Notices", (it) => {
         yield* infos.endThread(session, "archived");
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
-      }),
-  );
-
-  it.effect(
-    "a sign-in card that lapsed stays as a secret item until the next one is answered",
-    () =>
-      Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        const session = ThreadId.make("thread-secret");
-        const secretsOf = (threadId: ThreadId) =>
-          infos
-            .listLive()
-            .pipe(
-              Effect.map((live) =>
-                live.items.filter((item) => item.kind === "secret" && item.threadId === threadId),
-              ),
-            );
-        yield* infos.recordLapsedSecret({
-          threadId: session,
-          label: "Google password",
-          url: "https://accounts.example.com/",
-        });
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Google password" });
-        const lapsed = yield* secretsOf(session);
-        // Asking again lapses into the same card, not a second one.
-        assert.deepStrictEqual(
-          lapsed.map((item) => [item.text, item.source, item.url]),
-          [["Google password", "t3", undefined]],
-        );
-
-        yield* infos.endLapsedSecrets(session);
-        assert.deepStrictEqual(yield* secretsOf(session), []);
-
-        // Dismissed by the user: done, and gone.
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
-        const [again] = yield* secretsOf(session);
-        yield* infos.markDone([again!.itemId]);
-        assert.deepStrictEqual(yield* secretsOf(session), []);
-
-        // Retry names the session and what it asks for; a finished item retries nothing.
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
-        const [retried] = yield* secretsOf(session);
-        assert.deepStrictEqual(yield* infos.secretToRetry(retried!.itemId), {
-          threadId: session,
-          label: "Router key",
-        });
-        const refused = yield* infos.secretToRetry(again!.itemId).pipe(Effect.flip);
-        assert.strictEqual(refused._tag, "InfoItemRefusedError");
-
-        // Archiving or deleting the session ends it.
-        yield* infos.endThread(session, "archived");
-        assert.deepStrictEqual(yield* secretsOf(session), []);
       }),
   );
 

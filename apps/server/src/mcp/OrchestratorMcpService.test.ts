@@ -70,7 +70,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -1624,17 +1623,26 @@ describe("OrchestratorMcpService provider resolution", () => {
         const pending = yield* Deferred.make<void>();
         const returned = yield* Deferred.make<void>();
         const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
-        const lapsed = yield* Ref.make<ReadonlyArray<string>>([]);
+        const posts = yield* Ref.make<
+          ReadonlyArray<{ threadId: string; commandId: string; text: string; messageId: string }>
+        >([]);
         const dependencies = Layer.mergeAll(
-          Layer.mock(Notices.Notices)({
-            recordLapsedSecret: (input) =>
-              Ref.update(lapsed, (labels) => [...labels, `${input.threadId}:${input.label}`]),
-          }),
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadRecords: () => Effect.succeed({ ...parentProjection([]), turnItems: [] }),
             dispatch: (command) => {
+              if (command.type === "message.dispatch") {
+                return Ref.update(posts, (values) => [
+                  ...values,
+                  {
+                    threadId: command.threadId,
+                    commandId: command.commandId,
+                    messageId: command.messageId,
+                    text: command.text,
+                  },
+                ]).pipe(Effect.as({} as never));
+              }
               if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
               return Ref.update(statuses, (values) => [...values, command.secretStatus]).pipe(
                 Effect.andThen(Deferred.succeed(pending, undefined)),
@@ -1669,8 +1677,13 @@ describe("OrchestratorMcpService provider resolution", () => {
           yield* TestClock.adjust(Duration.millis(1));
           assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
           assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
-          // The unanswered card stays for the user as a sign-in item of its thread.
-          assert.deepEqual(yield* Ref.get(lapsed), [`${parentThreadId}:Token`]);
+          // The unanswered request is posted into its thread's chat, once per request.
+          const [post, ...more] = yield* Ref.get(posts);
+          assert.lengthOf(more, 0);
+          assert.strictEqual(post?.threadId, parentThreadId);
+          assert.match(post?.commandId ?? "", /^secret-lapsed:/);
+          assert.strictEqual(post?.messageId, post?.commandId);
+          assert.include(post?.text ?? "", "Token");
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
   );
@@ -1699,6 +1712,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               }),
             ),
           dispatch: (command) => {
+            if (command.type === "message.dispatch") return Effect.succeed({} as never);
             if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
             return (
               command.secretStatus === "pending"

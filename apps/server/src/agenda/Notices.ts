@@ -357,12 +357,11 @@ export class Notices extends Context.Service<
       readonly told: boolean;
       readonly lastMessage: string;
     }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** The shadow check's verdict on a turn that did not tell; a miss may carry what it inferred. */
+    /** The shadow check's verdict on a turn that did not tell. */
     readonly recordLabel: (input: {
       readonly runId: string;
       readonly label: "miss" | "no_miss";
-      readonly inferred?: { readonly kind: "result" | "failure"; readonly text: string };
-    }) => Effect.Effect<{ readonly itemId: InfoItemId } | null, InfoItemsStorageError>;
+    }) => Effect.Effect<void, InfoItemsStorageError>;
     /** A miss the user felt: a status question, or a slot past its eta. */
     readonly recordFeltMiss: (
       model: string,
@@ -373,14 +372,6 @@ export class Notices extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
-    /** A sign-in card that closed unanswered: kept as the thread's one secret item. */
-    readonly recordLapsedSecret: (input: {
-      readonly threadId: ThreadId;
-      readonly label: string;
-      readonly url?: string | undefined;
-    }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** The thread's next sign-in was answered: its lapsed one is done. */
-    readonly endLapsedSecrets: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
     /** The session and sign-in a lapsed sign-in asks again for; refused once it is finished. */
     readonly secretToRetry: (
       itemId: InfoItemId,
@@ -1356,33 +1347,9 @@ const make = Effect.gen(function* () {
         UPDATE info_turns SET label = ${input.label} WHERE run_id = ${input.runId} AND told = 0
         RETURNING thread_id AS "threadId", model
       `;
-      if (turn === undefined) return null;
-      let created: { readonly itemId: InfoItemId } | null = null;
-      if (input.label === "miss" && input.inferred !== undefined) {
-        const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
-        // Lands on the request when the thread owns exactly one, as the agent would have named it.
-        const owned = yield* openItems
-          .list({ state: "open", threadId: turn.threadId, earlierNotes: false })
-          .pipe(Effect.mapError(storageError("read open items for")));
-        const mine = owned.filter(
-          (item) => (item.blockedOnThreadId ?? item.askerThreadId) === turn.threadId,
-        );
-        yield* sql`INSERT INTO info_items ${sql.insert({
-          item_id: itemId,
-          kind: input.inferred.kind,
-          text: Array.from(input.inferred.text).slice(0, 500).join(""),
-          source: "inferred",
-          thread_id: turn.threadId,
-          about_item_id: mine.length === 1 ? mine[0]!.itemId : null,
-          model: turn.model,
-          run_id: input.runId,
-          created_at: yield* now,
-        })}`;
-        created = { itemId };
-      }
+      if (turn === undefined) return;
       yield* reconsider(turn.model);
       yield* changed;
-      return created;
     },
     Effect.mapError((error) =>
       error._tag === "InfoItemsStorageError" ? error : storageError("label a turn in")(error),
@@ -1406,50 +1373,6 @@ const make = Effect.gen(function* () {
       return row === undefined || row.told === 1 ? null : { model: row.model };
     },
     Effect.mapError(storageError("read turns in")),
-  );
-
-  const recordLapsedSecret = Effect.fn("Notices.recordLapsedSecret")(
-    function* (input: {
-      readonly threadId: ThreadId;
-      readonly label: string;
-      readonly url?: string | undefined;
-    }) {
-      const at = yield* now;
-      const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
-      // One lapsed sign-in per thread: asking again and lapsing again replaces the card.
-      yield* sql.withTransaction(
-        Effect.all([
-          sql`UPDATE info_items SET done_at = ${at}
-            WHERE thread_id = ${input.threadId} AND kind = 'secret' AND done_at IS NULL`,
-          keepEnded(sql.and([sql`thread_id = ${input.threadId}`, sql`kind = 'secret'`])),
-          sql`INSERT INTO info_items ${sql.insert({
-            item_id: itemId,
-            kind: "secret",
-            text: Array.from(input.label).slice(0, 500).join(""),
-            source: "t3",
-            thread_id: input.threadId,
-            url: input.url !== undefined && isWebUrl(input.url) ? input.url : null,
-            created_at: at,
-          })}`,
-        ]),
-      );
-      yield* changed;
-    },
-    Effect.mapError(storageError("record a lapsed sign-in in")),
-  );
-
-  const endLapsedSecrets = Effect.fn("Notices.endLapsedSecrets")(
-    function* (threadId: ThreadId) {
-      const at = yield* now;
-      const rows = yield* sql`
-        UPDATE info_items SET done_at = ${at}, seen_at = COALESCE(seen_at, ${at}),
-          delivered_at = COALESCE(delivered_at, ${at})
-        WHERE thread_id = ${threadId} AND kind = 'secret' AND done_at IS NULL RETURNING item_id
-      `;
-      yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`kind = 'secret'`]));
-      if (rows.length > 0) yield* changed;
-    },
-    Effect.mapError(storageError("end lapsed sign-ins in")),
   );
 
   const secretToRetry = Effect.fn("Notices.secretToRetry")(
@@ -1893,8 +1816,6 @@ const make = Effect.gen(function* () {
     recordCheckModel,
     recordFeltMiss,
     previousTurnUntold,
-    recordLapsedSecret,
-    endLapsedSecrets,
     secretToRetry,
     endPastPhoneSteps,
     endThread,
