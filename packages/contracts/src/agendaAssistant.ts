@@ -267,6 +267,27 @@ export const AgendaAssistantReplayResult = Schema.Struct({
 });
 export type AgendaAssistantReplayResult = typeof AgendaAssistantReplayResult.Type;
 
+/**
+ * A scan reads every thread again for passes the assistant has not run, retries the failed
+ * ones, and reports until none of them waits.
+ */
+export const AgendaAssistantScan = Schema.Struct({
+  state: Schema.Literals(["running", "done", "failed"]),
+  startedAt: Schema.String,
+  endedAt: Schema.NullOr(Schema.String),
+  /** Passes this scan queued or retried. */
+  passes: NonNegativeInt,
+  /** Of those, the ones read. */
+  read: NonNegativeInt,
+  /** Of those, the ones that failed for good. */
+  failed: NonNegativeInt,
+  /** Agenda rows that changed since the scan started. */
+  changed: NonNegativeInt,
+  /** Why the scan stopped short: the assistant is off, paused, or its model is down. */
+  reason: Schema.NullOr(Schema.String),
+});
+export type AgendaAssistantScan = typeof AgendaAssistantScan.Type;
+
 export class AgendaAssistantError extends Schema.TaggedError<AgendaAssistantError>()(
   "AgendaAssistantError",
   { message: Schema.String },
