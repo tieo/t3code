@@ -1,6 +1,5 @@
 // Agenda adopts the original request IDs and history in place. Legacy readers and new
 // commands must observe the same wait, progress and resolution after each commit.
-import * as Hex from "effect/encoding/Hex";
 import {
   AgendaRemoteBlocker,
   type EnvironmentId,
@@ -11,7 +10,6 @@ import {
   type OpenItemsListResult,
   type OpenItemState,
   type OrchestratorMcpOpenItem,
-  openItemWaitUntilInstant,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -24,14 +22,8 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-/** How much of a message a send between threads records as progress. */
-const SEND_NOTE_LENGTH = 200;
 /** How many notes before the last one an item keeps, so one wrong note cannot lose the state. */
 const EARLIER_NOTES = 3;
-/** How many replaced waits an item keeps, so clients can show which etas held. */
-const WAIT_HISTORY = 4;
-/** How much of the note that stated a wait its history keeps. */
-const WAIT_NOTE_LENGTH = 200;
 /** How many closed items a list returns when the caller names no limit. */
 const DEFAULT_CLOSED_LIMIT = 50;
 /**
@@ -47,34 +39,6 @@ export class OpenItemNotFoundError extends Schema.TaggedError<OpenItemNotFoundEr
 ) {
   override get message(): string {
     return `No open item has the id ${this.itemId}.`;
-  }
-}
-
-export class OpenItemClosedError extends Schema.TaggedError<OpenItemClosedError>()(
-  "OpenItemClosedError",
-  { itemId: Schema.String },
-) {
-  override get message(): string {
-    return `The open item ${this.itemId} is closed. Reopen it before recording progress.`;
-  }
-}
-
-export class OpenItemWaitInPastError extends Schema.TaggedError<OpenItemWaitInPastError>()(
-  "OpenItemWaitInPastError",
-  { waitUntil: Schema.String },
-) {
-  override get message(): string {
-    return `waitUntil ${this.waitUntil} is not a real time in the future.`;
-  }
-}
-
-export class HandoffConflict extends Schema.TaggedError<HandoffConflict>()("HandoffConflict", {
-  reason: Schema.Literals(["changed", "unscoped"]),
-}) {
-  override get message(): string {
-    return this.reason === "changed"
-      ? "This delivery already records a different request or update."
-      : "An earlier request has this message ID without a verified destination.";
   }
 }
 
@@ -122,9 +86,6 @@ const WaitRow = Schema.Struct({
 });
 const decodeWaitRows = Schema.decodeUnknownEffect(Schema.Array(WaitRow));
 
-// Counted in code points, so a cut never splits a surrogate pair.
-const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
-
 const toItem = ({
   remoteBlocker,
   sourceMessageId,
@@ -159,20 +120,6 @@ export class Requests extends Context.Service<
     }) => Effect.Effect<
       { readonly itemId: OpenItemId; readonly createdAt: string },
       OpenItemsStorageError
-    >;
-    /** Records the latest progress on an open item; a closed one must be reopened first. */
-    readonly progress: (input: {
-      readonly itemId: OpenItemId;
-      readonly note: string;
-      readonly byThreadId: ThreadId;
-      /** The thread the item now waits on; the owner stays when none is named. */
-      readonly blockedOnThreadId?: ThreadId | undefined;
-      /** Each progress states the wait anew: one that names none clears it. */
-      readonly waitUntil?: string | undefined;
-      readonly waitingFor?: string | undefined;
-    }) => Effect.Effect<
-      { readonly updatedAt: string },
-      OpenItemNotFoundError | OpenItemClosedError | OpenItemWaitInPastError | OpenItemsStorageError
     >;
     /**
      * Closing ends the item's wait. Closing a closed item changes nothing and returns it as it
@@ -212,28 +159,6 @@ export class Requests extends Context.Service<
       /** Default true; clients get the last note only. */
       readonly earlierNotes?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<OrchestratorMcpOpenItem>, OpenItemsStorageError>;
-    /**
-     * Records the open item a message one thread sent another names: a new item it carries, or
-     * progress on the item whose id it gives. A send that names none touches no item, since a
-     * message between two threads is no evidence about any one of their items.
-     */
-    readonly recordSend: (input: {
-      readonly senderThreadId: ThreadId;
-      readonly targetThreadId: ThreadId;
-      readonly targetEnvironmentId?: EnvironmentId | undefined;
-      readonly messageId: MessageId;
-      readonly message: string;
-      readonly openItem?:
-        | {
-            readonly text: string;
-            readonly kind?: OpenItemKind | undefined;
-            readonly sourceMessageId?: MessageId | undefined;
-          }
-        | { readonly itemId: OpenItemId };
-    }) => Effect.Effect<
-      { readonly openItemId?: OpenItemId },
-      OpenItemNotFoundError | OpenItemClosedError | OpenItemsStorageError | HandoffConflict
-    >;
   }
 >()("t3/agenda/Requests") {}
 
@@ -433,71 +358,6 @@ const make = Effect.gen(function* () {
   const select = (where: ReturnType<typeof sql.and>, order?: typeof byCreation) =>
     selectLast(where, order).pipe(Effect.flatMap(withEarlierNotes));
 
-  /**
-   * Records one progress note on an open item, in one transaction with its history. `set` adds
-   * the columns a caller states anew, such as the owner. `wait` is the wait it states anew, or
-   * undefined to leave the wait as it is; a different one moves the old wait to its history.
-   */
-  const noColumns = sql``;
-  const recordProgress = (
-    itemId: OpenItemId,
-    at: string,
-    byThreadId: ThreadId,
-    note: string,
-    set: typeof noColumns,
-    wait?: { readonly waitUntil: string | null; readonly waitingFor: string | null },
-  ) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        const [found] = yield* sql<{
-          readonly closedAt: string | null;
-          readonly waitUntil: string | null;
-          readonly waitSetAt: string | null;
-          readonly waitNote: string | null;
-          readonly lastProgressAt: string | null;
-          readonly createdAt: string;
-        }>`
-          SELECT closed_at AS "closedAt", wait_until AS "waitUntil", wait_set_at AS "waitSetAt",
-            wait_note AS "waitNote", last_progress_at AS "lastProgressAt", created_at AS "createdAt"
-          FROM open_items WHERE item_id = ${itemId}
-        `;
-        if (found === undefined) return yield* new OpenItemNotFoundError({ itemId });
-        if (found.closedAt !== null) return yield* new OpenItemClosedError({ itemId });
-        const waitChanged = wait !== undefined && wait.waitUntil !== found.waitUntil;
-        const waitColumns =
-          wait === undefined
-            ? noColumns
-            : waitChanged
-              ? sql`, wait_until = ${wait.waitUntil}, waiting_for = ${wait.waitingFor},
-                  wait_set_at = ${wait.waitUntil === null ? null : at},
-                  wait_note = ${wait.waitUntil === null ? null : cut(note, WAIT_NOTE_LENGTH)}`
-              : sql`, waiting_for = ${wait.waitingFor}`;
-        yield* sql`
-          UPDATE open_items
-          SET last_progress_at = ${at}, last_note = ${note},
-            last_progress_by_thread_id = ${byThreadId}${set}${waitColumns}
-          WHERE item_id = ${itemId}
-        `;
-        if (waitChanged && found.waitUntil !== null) {
-          yield* sql`INSERT INTO open_item_waits ${sql.insert({
-            item_id: itemId,
-            eta: found.waitUntil,
-            // Waits stated before the history existed date from the item's last progress.
-            stated_at: found.waitSetAt ?? found.lastProgressAt ?? found.createdAt,
-            replaced_at: at,
-            note: found.waitNote ?? "",
-          })}`;
-          yield* sql`
-            DELETE FROM open_item_waits WHERE item_id = ${itemId} AND rowid NOT IN (
-              SELECT rowid FROM open_item_waits WHERE item_id = ${itemId}
-              ORDER BY rowid DESC LIMIT ${WAIT_HISTORY}
-            )
-          `;
-        }
-        yield* recordNote(itemId, at, byThreadId, note);
-      }),
-    );
-
   const insertRequest = Effect.fn("Agenda.insertRequest")(
     function* (
       input: Parameters<Requests["Service"]["create"]>[0] & {
@@ -529,37 +389,6 @@ const make = Effect.gen(function* () {
     const created = yield* insertRequest(input);
     yield* changed;
     return created;
-  });
-
-  const progress = Effect.fn("Requests.progress")(function* ({
-    itemId,
-    note,
-    byThreadId,
-    blockedOnThreadId,
-    waitUntil,
-    waitingFor,
-  }: Parameters<Requests["Service"]["progress"]>[0]) {
-    const updatedAt = yield* now;
-    const waitUntilAt = waitUntil === undefined ? null : openItemWaitUntilInstant(waitUntil);
-    if (waitUntil !== undefined && (waitUntilAt === null || waitUntilAt <= updatedAt)) {
-      return yield* new OpenItemWaitInPastError({ waitUntil });
-    }
-    yield* recordProgress(
-      itemId,
-      updatedAt,
-      byThreadId,
-      note,
-      blockedOnThreadId === undefined
-        ? noColumns
-        : sql`, blocked_on_thread_id = ${blockedOnThreadId}, remote_blocker = NULL`,
-      { waitUntil: waitUntilAt, waitingFor: waitingFor ?? null },
-    ).pipe(
-      Effect.catchTags({
-        SqlError: (cause) => Effect.fail(storageError("record progress on")(cause)),
-      }),
-    );
-    yield* changed;
-    return { updatedAt };
   });
 
   const close = Effect.fn("Requests.close")(function* ({
@@ -637,83 +466,6 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("list")),
   );
 
-  const recordSend = Effect.fn("Agenda.recordHandoff")(
-    function* (input: Parameters<Requests["Service"]["recordSend"]>[0]) {
-      const work = input.openItem;
-      if (!work) return {};
-      const { senderThreadId, targetThreadId, messageId, message } = input;
-      const destination = encodeJson(input.targetEnvironmentId ?? null);
-      const payload = encodeJson([
-        senderThreadId,
-        message,
-        "itemId" in work
-          ? [work.itemId]
-          : [work.text, work.kind ?? "request", work.sourceMessageId ?? null],
-      ]);
-      const digest = yield* Effect.tryPromise({
-        try: () => crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload)),
-        catch: storageError("fingerprint handoffs for"),
-      }).pipe(Effect.map((bytes) => Hex.encode(new Uint8Array(bytes))));
-      const result = yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const [receipt] = yield* sql<{ item_id: OpenItemId; digest: string }>`
-          SELECT item_id,digest FROM agenda_handoffs WHERE destination=${destination}
-          AND thread_id=${targetThreadId} AND message_id=${messageId}`;
-          if (receipt) {
-            if (receipt.digest !== digest) return yield* new HandoffConflict({ reason: "changed" });
-            return { id: receipt.item_id, replay: true };
-          }
-          // Older sends lack a host and an immutable destination. A moved owner cannot establish either.
-          const [legacy] =
-            yield* sql`SELECT 1 FROM open_items o WHERE delivery_message_id=${messageId}
-          AND NOT EXISTS (SELECT 1 FROM agenda_handoffs h WHERE h.item_id=o.item_id AND h.message_id=o.delivery_message_id)
-          LIMIT 1`;
-          if (legacy) return yield* new HandoffConflict({ reason: "unscoped" });
-          let id: OpenItemId;
-          if ("itemId" in work) {
-            id = work.itemId;
-            yield* recordProgress(
-              id,
-              yield* now,
-              senderThreadId,
-              cut(message, SEND_NOTE_LENGTH),
-              noColumns,
-            );
-          } else {
-            id = (yield* insertRequest({
-              text: work.text,
-              kind: work.kind ?? "request",
-              askerThreadId: senderThreadId,
-              ...(input.targetEnvironmentId === undefined
-                ? { blockedOnThreadId: targetThreadId }
-                : {
-                    remoteBlocker: {
-                      environmentId: input.targetEnvironmentId,
-                      threadId: targetThreadId,
-                    },
-                  }),
-              sourceMessageId: work.sourceMessageId,
-              deliveryMessageId: messageId,
-            })).itemId;
-          }
-          yield* sql`INSERT INTO agenda_handoffs (destination,thread_id,message_id,item_id,digest)
-          VALUES (${destination},${targetThreadId},${messageId},${id},${digest})`;
-          return { id, replay: false };
-        }),
-      );
-      if (!result.replay) yield* changed;
-      return { openItemId: result.id };
-    },
-    Effect.mapError((error) =>
-      error._tag === "HandoffConflict" ||
-      error._tag === "OpenItemsStorageError" ||
-      error._tag === "OpenItemNotFoundError" ||
-      error._tag === "OpenItemClosedError"
-        ? error
-        : storageError("record a send in")(error),
-    ),
-  );
-
   const moveThread = Effect.fn("Requests.moveThread")(
     function* ({ from, to }: Parameters<Requests["Service"]["moveThread"]>[0]) {
       const moved = yield* sql.withTransaction(
@@ -759,14 +511,12 @@ const make = Effect.gen(function* () {
 
   return Requests.of({
     create,
-    progress,
     close,
     reopen,
     list,
     moveThread,
     subscribeChanges: Effect.fn("Requests.subscribeChanges")(() => PubSub.subscribe(changes)),
     subscribeOpen,
-    recordSend,
   });
 });
 

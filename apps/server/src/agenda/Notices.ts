@@ -251,22 +251,6 @@ interface Eta {
   readonly source: "agent" | "t3";
 }
 
-const reminderHeader = "[T3 Code, not the user] Past their time:\n";
-export function reminderText(lines: readonly string[], hasRequests: boolean) {
-  if (!lines.length) return "";
-  const header = hasRequests
-    ? "[T3 Code, not the user] Overdue. For requests, open_item_progress with a new waitUntil or open_item_close when done.\n"
-    : reminderHeader;
-  return header + lines.join("\n");
-}
-
-export interface OwedOverdue {
-  readonly itemId: OpenItemId;
-  readonly text: string;
-  readonly ownerThreadId: ThreadId;
-  readonly waitUntil: string;
-}
-
 export interface TellInput {
   readonly threadId: ThreadId | null;
   readonly input: TellUserInput;
@@ -294,6 +278,8 @@ export class Notices extends Context.Service<
       },
       InfoItemRefusedError | InfoItemsStorageError
     >;
+    /** Every card of the last month, withdrawn ones included, newest first. */
+    readonly listHistory: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
     /** Ends a keyed state, as the user dismissing its slot or T3 seeing it over. */
     readonly endKey: (key: string, by?: string) => Effect.Effect<void, InfoItemsStorageError>;
     /**
@@ -311,8 +297,6 @@ export class Notices extends Context.Service<
     readonly restore: (
       itemId: InfoItemId,
     ) => Effect.Effect<void, InfoItemRefusedError | InfoItemsStorageError>;
-    /** Every card of the last month, withdrawn ones included, newest first. */
-    readonly listHistory: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
     /**
      * Withdraws statuses whose eta passed long ago, and tells subscribers when a decision turned
      * old, since nothing else changes then.
@@ -373,16 +357,6 @@ export class Notices extends Context.Service<
       options?: AgendaSubscribeInput,
     ) => Stream.Stream<AgendaPage, InfoItemsStorageError>;
     readonly subscribeLive: () => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
-    /** What became of each item answering these open items, newest first. */
-    readonly statesAbout: (
-      itemIds: ReadonlyArray<OpenItemId>,
-    ) => Effect.Effect<
-      ReadonlyMap<
-        OpenItemId,
-        ReadonlyArray<{ itemId: InfoItemId; kind: AboutKind; state: InfoItemState }>
-      >,
-      InfoItemsStorageError
-    >;
     /** Records a finished turn: whether it called `tell_user`, and the start of its last message. */
     readonly recordTurnEnd: (input: {
       readonly runId: string;
@@ -407,40 +381,6 @@ export class Notices extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
-    readonly retireCompletedDelegateStatus: (
-      itemId: InfoItemId,
-    ) => Effect.Effect<void, InfoItemsStorageError>;
-    readonly rememberReminder: (
-      thread: ThreadId,
-      id: string,
-      parts: ReadonlyArray<{ itemId: string; wait: string | null; line: string }>,
-    ) => Effect.Effect<void, InfoItemsStorageError>;
-    readonly currentReminder: (
-      thread: ThreadId,
-      id: string,
-      text: string,
-    ) => Effect.Effect<string, InfoItemsStorageError>;
-    readonly statusStillDue: (itemId: InfoItemId) => Effect.Effect<boolean, InfoItemsStorageError>;
-    /**
-     * Slots past their own eta and open items past their waitUntil that were not alerted yet.
-     * Listing claims nothing; `claimOverdue` does once the alert went out. A wait that had already
-     * passed when this store first ran is never listed.
-     */
-    readonly overdue: () => Effect.Effect<
-      {
-        readonly slots: ReadonlyArray<InfoItem>;
-        readonly owed: ReadonlyArray<OwedOverdue>;
-      },
-      InfoItemsStorageError
-    >;
-    /**
-     * Records these as alerted, so they are not listed again: a slot once, an open item once per
-     * waitUntil value. A claimed slot counts as a felt miss against its model.
-     */
-    readonly claimOverdue: (input: {
-      readonly slots: ReadonlyArray<InfoItemId>;
-      readonly owed: ReadonlyArray<Pick<OwedOverdue, "itemId" | "waitUntil">>;
-    }) => Effect.Effect<void, InfoItemsStorageError>;
     /** A sign-in card that closed unanswered: kept as the thread's one secret item. */
     readonly recordLapsedSecret: (input: {
       readonly threadId: ThreadId;
@@ -734,7 +674,7 @@ const make = Effect.gen(function* () {
       const isStatus = input.kind === "status";
       if (isStatus && threadId === null) {
         return yield* new InfoItemRefusedError({
-          reason: "status is a session's state: call tell_user from that session's thread.",
+          reason: "status is a session's state, so it needs a thread.",
         });
       }
       const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
@@ -751,7 +691,7 @@ const make = Effect.gen(function* () {
               FROM open_items WHERE item_id=${input.about} AND closed_at IS NULL`;
             if (!item)
               return yield* new InfoItemRefusedError({
-                reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
+                reason: `about ${input.about} is no open item. Leave about out.`,
               });
             if (
               threadId !== null &&
@@ -1478,110 +1418,6 @@ const make = Effect.gen(function* () {
 
   const openStatus = sql`(about_item_id IS NULL OR EXISTS
     (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
-  // Keep the membership across restarts. A reminder can queue longer than the wait it quotes.
-  const rememberReminder = Effect.fn("Notices.rememberReminder")(
-    function* (...[thread, id, parts]: Parameters<Notices["Service"]["rememberReminder"]>) {
-      const at = yield* now;
-      yield* sql`INSERT OR IGNORE INTO info_reminder_parts
-        SELECT ${id}, j.key, ${thread}, json_extract(j.value,'$.itemId'),
-          json_extract(j.value,'$.wait'), json_extract(j.value,'$.line'), ${at}
-        FROM json_each(${encodeJson(parts)}) j`;
-    },
-    Effect.mapError(storageError("record queued reminder")),
-  );
-  const currentReminder = Effect.fn("Notices.currentReminder")(
-    function* (...[thread, id, text]: Parameters<Notices["Service"]["currentReminder"]>) {
-      const rows = yield* sql<{ line: string; live: number; owed: number }>`
-        SELECT p.line, p.wait_until IS NOT NULL AS owed, CASE WHEN p.wait_until IS NULL THEN EXISTS (
-          SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
-            AND replaced_by IS NULL AND ended_at IS NULL AND (kind != 'status' OR ${openStatus})
-        ) ELSE EXISTS (
-          SELECT 1 FROM open_items o WHERE o.item_id = p.item_id AND o.closed_at IS NULL
-            AND COALESCE(o.blocked_on_thread_id,o.asker_thread_id) = p.thread_id
-            AND o.wait_until = p.wait_until
-        ) END AS live FROM info_reminder_parts p
-        WHERE p.message_id = ${id} AND p.thread_id = ${thread} ORDER BY p.position`;
-      if (!rows.length) return text;
-      // Reminders queued by earlier versions carry instructions in each stored line.
-      const legacy = text === reminderHeader + rows.map((row) => row.line).join("\n");
-      const render = (parts: typeof rows) =>
-        reminderText(
-          parts.map((part) => part.line),
-          !legacy && parts.some((part) => part.owed),
-        );
-      if (text !== render(rows)) return text;
-      return render(rows.filter((row) => row.live));
-    },
-    Effect.mapError(storageError("refresh queued reminder")),
-  );
-
-  const statusStillDue = (itemId: InfoItemId) =>
-    sql`SELECT 1 FROM info_items WHERE item_id = ${itemId} AND kind = 'status'
-        AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL AND ${openStatus}`.pipe(
-      Effect.map((rows) => rows.length > 0),
-      Effect.mapError(storageError("check overdue status")),
-    );
-
-  const overdue = Effect.fn("Notices.overdue")(
-    function* () {
-      const at = yield* now;
-      const slots = yield* selectRows(
-        sql.and([
-          sql`key IS NOT NULL`,
-          sql`replaced_by IS NULL`,
-          sql`ended_at IS NULL`,
-          sql`overdue_at IS NULL`,
-          sql`eta IS NOT NULL`,
-          sql`eta < ${at}`,
-          sql`eta >= ${overdueBaseline}`,
-          sql`eta_source = 'agent'`,
-          sql`(kind != 'status' OR ${openStatus})`,
-        ]),
-        sql`ORDER BY created_at, rowid`,
-      );
-      const owed = yield* sql<OwedOverdue>`
-        SELECT o.item_id AS "itemId", o.text AS "text",
-          COALESCE(o.blocked_on_thread_id, o.asker_thread_id) AS "ownerThreadId",
-          o.wait_until AS "waitUntil"
-        FROM open_items o
-        WHERE o.closed_at IS NULL AND o.wait_until IS NOT NULL AND o.wait_until < ${at}
-          AND o.wait_until >= ${overdueBaseline}
-          AND NOT EXISTS (SELECT 1 FROM info_owed_alerts a
-            WHERE a.item_id = o.item_id AND a.wait_until = o.wait_until)
-        ORDER BY o.wait_until, o.item_id
-      `;
-      return { slots: slots.map(toItem), owed };
-    },
-    Effect.mapError(storageError("read overdue")),
-  );
-
-  const claimOverdue = Effect.fn("Notices.claimOverdue")(
-    function* (input: Parameters<Notices["Service"]["claimOverdue"]>[0]) {
-      const at = yield* now;
-      // Claimed in one statement each, so two sweeps never count the same wait twice.
-      const claimed =
-        input.slots.length === 0
-          ? []
-          : yield* sql<{ readonly model: string | null }>`
-              UPDATE info_items SET overdue_at = ${at}
-              WHERE item_id IN ${sql.in(input.slots)} AND overdue_at IS NULL
-              RETURNING model
-            `;
-      for (const { model } of claimed) {
-        if (model === null) continue;
-        yield* sql`INSERT INTO info_felt_misses ${sql.insert({ model, at, reason: "overdue" })}`;
-        yield* reconsider(model);
-      }
-      for (const item of input.owed) {
-        yield* sql`
-          INSERT INTO info_owed_alerts (item_id, wait_until) VALUES (${item.itemId}, ${item.waitUntil})
-          ON CONFLICT(item_id) DO UPDATE SET wait_until = excluded.wait_until
-        `;
-      }
-    },
-    Effect.mapError(storageError("claim overdue in")),
-  );
-
   const recordLapsedSecret = Effect.fn("Notices.recordLapsedSecret")(
     function* (input: {
       readonly threadId: ThreadId;
@@ -1661,48 +1497,6 @@ const make = Effect.gen(function* () {
     if (rows.length > 0) yield* changed;
   });
 
-  const retireCompletedDelegateStatus = Effect.fn("Notices.retireCompletedDelegateStatus")(
-    function* (itemId: InfoItemId) {
-      // The jobs service owns this optional table. Without it there is no proof of idle work.
-      if (!(yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='t3_jobs'`).length)
-        return;
-      // Agent statuses can lack a run id. Require a completed task covering the time of the
-      // status, with delivery confirmed by the parent, before retiring just that status.
-      yield* endWhere(
-        sql.and([
-          sql`item_id = ${itemId} AND overdue_at IS NULL`,
-          sql`kind = 'status' AND about_item_id IS NULL AND key = 'status:' || thread_id
-          AND EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs r
-            JOIN orchestration_v2_projection_subagents s
-              ON s.subagent_id = json_extract(r.payload_json, '$.delegatedTaskId')
-              AND s.child_thread_id = r.thread_id
-            WHERE r.thread_id = info_items.thread_id
-              AND r.requested_at <= info_items.created_at AND r.completed_at >= info_items.created_at
-              AND r.status = 'completed' AND s.origin = 'app_owned' AND s.status = 'completed'
-              AND s.completed_at IS NOT NULL AND s.completion_delivery_state IN ('delivered', 'acknowledged')
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs active
-            WHERE active.thread_id = info_items.thread_id AND active.completed_at IS NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_subagents child
-            WHERE (child.thread_id = info_items.thread_id OR child.child_thread_id = info_items.thread_id)
-              AND child.completed_at IS NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM t3_jobs j WHERE j.thread_id = info_items.thread_id
-              AND (j.ended_at IS NULL OR j.wake = 'pending')
-          )`,
-        ]),
-        false,
-        "t3:delegate-completed",
-      );
-    },
-    Effect.mapError(storageError("retire completed delegate status in")),
-  );
-
   const endPastPhoneSteps = Effect.fn("Notices.endPastPhoneSteps")(
     function* () {
       const at = yield* now;
@@ -1756,28 +1550,6 @@ const make = Effect.gen(function* () {
       if (rows.length > 0) yield* changed;
     },
     Effect.mapError(storageError("restore the items of a session in")),
-  );
-
-  const statesAbout = Effect.fn("Notices.statesAbout")(
-    function* (itemIds: ReadonlyArray<OpenItemId>) {
-      const byItem = new Map<
-        OpenItemId,
-        Array<{ itemId: InfoItemId; kind: AboutKind; state: InfoItemState }>
-      >();
-      if (itemIds.length === 0) return byItem;
-      const rows = yield* selectRows(
-        sql.and([sql`about_item_id IN ${sql.in(itemIds)}`, sql`source != 'inferred'`]),
-        sql`ORDER BY created_at DESC, rowid DESC`,
-      );
-      for (const row of rows) {
-        if (row.about === null || row.kind === "status" || row.kind === "secret") continue;
-        const list = byItem.get(row.about) ?? [];
-        list.push({ itemId: row.itemId, kind: row.kind, state: stateOf(row) });
-        byItem.set(row.about, list);
-      }
-      return byItem;
-    },
-    Effect.mapError(storageError("read states in")),
   );
 
   const listLive = Effect.fn("Notices.listLive")(
@@ -2151,7 +1923,6 @@ const make = Effect.gen(function* () {
     endKey,
     withdraw,
     restore,
-    listHistory,
     syncJobStatuses,
     sweepStale,
     markDelivered,
@@ -2167,26 +1938,20 @@ const make = Effect.gen(function* () {
     agendaSource,
     subscribeAgenda,
     subscribeLive,
-    statesAbout,
     recordTurnEnd,
     recordLabel,
     claimCheck,
+    missRates,
+    listHistory,
     recordCheckModel,
     recordFeltMiss,
     previousTurnUntold,
-    overdue,
-    retireCompletedDelegateStatus,
-    rememberReminder,
-    currentReminder,
-    statusStillDue,
-    claimOverdue,
     recordLapsedSecret,
     endLapsedSecrets,
     secretToRetry,
     endPastPhoneSteps,
     endThread,
     restoreThread,
-    missRates,
     limitSlotNeeded,
     prune,
   });

@@ -12,7 +12,6 @@ import {
   IsoDateTime,
   MessageId,
   NodeId,
-  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
