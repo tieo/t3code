@@ -220,7 +220,7 @@ export type AgendaDecideView = Common & {
 };
 
 /** One question of a decision as the stage shows it: the row's fields with the question's own. */
-export type AgendaStageView = Omit<AgendaDecideView, "questions"> &
+export type AgendaStageView = Omit<AgendaDecideView, "questions" | "state"> &
   Omit<AgendaQuestionView, "id"> & {
     readonly questionId: string;
     /** How many questions the row holds. */
