@@ -136,23 +136,30 @@ function upstreamability(commit, upstreamFiles) {
   return { ok: false, reason: `internal change (${type || "no type"})` };
 }
 
-function decide(commit) {
+// Upstream's CONTRIBUTING.md: a small fix for an obvious bug is a PR with no issue, a larger fix
+// links an issue that shows the bug, a behaviour change is a feature and goes to Ideas discussions,
+// and an open PR that covers ours gets a +1 or a test comment instead of a second PR.
+function decide(commit, verdicts = {}) {
   const m = commit.match;
   if (commit.samePatch) return { action: "drop ours", why: "upstream has the same patch" };
   if (m && (m.kind === "commit" || (m.kind === "pr" && m.state === "MERGED")))
     return { action: "drop ours", why: "upstream merged a match: verify, then drop" };
   if (m && m.kind === "pr" && m.state === "OPEN")
-    return { action: "keep", why: "upstream PR open: keep until it merges" };
+    return { action: "keep", why: "upstream PR open: +1 or a test comment there, drop ours once it merges" };
   if (!commit.upstreamable.ok) return { action: "keep", why: commit.upstreamable.reason };
   if (m && m.kind === "pr" && m.state === "CLOSED")
     return { action: "keep", why: "upstream closed a matching PR unmerged" };
+  // A person's reading of the change, by title, since "fix" in a title does not make a bug.
+  const verdict = verdicts[commit.subject];
+  if (verdict) return { action: verdict.action, why: verdict.why };
   const { type } = conventional(commit.subject);
   if (type === "feat")
-    return { action: "discussion", why: "features start as an Ideas discussion upstream" };
+    return { action: "discussion", why: "a feature goes to Ideas discussions" };
+  const issue = m && m.kind === "issue" && m.state === "OPEN" ? `, linking #${m.number}` : "";
   const small = commit.files.length <= SMALL_FIX.files && commit.lines <= SMALL_FIX.lines;
   return small
-    ? { action: "upstream as PR", why: "small bug fix" }
-    : { action: "upstream as issue", why: "bug fix too large for an unasked PR" };
+    ? { action: "upstream as PR", why: `small bug fix${issue}; unchecked: a behaviour change is a feature` }
+    : { action: "upstream as issue", why: `larger fix: an issue that shows the bug, then a PR linking it${issue}` };
 }
 
 // Sections of the draft files: a heading with its text, the commits and paths it names.
@@ -445,6 +452,7 @@ function parseArgs(argv) {
     else if (a === "--out") opts.out = value();
     else if (a === "--drafts") opts.drafts = value();
     else if (a === "--private") opts.private = value();
+    else if (a === "--verdicts") opts.verdicts = value();
     else if (a === "--main") opts.main = value();
     else if (a === "--upstream") opts.upstream = value();
     else if (a === "--base") opts.base = value();
@@ -454,7 +462,7 @@ function parseArgs(argv) {
   }
   if (!opts.repo || !opts.out)
     throw new Error(
-      "usage: t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--commit]",
+      "usage: t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--verdicts <verdicts.json>] [--commit]",
     );
   return opts;
 }
@@ -541,6 +549,7 @@ function main(argv) {
   }
 
   const drafts = parseDrafts(opts.drafts);
+  const verdicts = opts.verdicts ? JSON.parse(fs.readFileSync(opts.verdicts, "utf8")) : {};
   const subjects = new Map();
   const subjectOf = (sha) => {
     if (!subjects.has(sha)) {
@@ -555,7 +564,7 @@ function main(argv) {
   };
   for (const c of commits) {
     c.draft = draftFor(c, drafts, subjectOf);
-    c.decision = decide(c);
+    c.decision = decide(c, verdicts);
   }
 
   const { text, counts } = renderReport({

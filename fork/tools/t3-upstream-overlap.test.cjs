@@ -108,6 +108,14 @@ test("each case gets its action: same patch, merged or open match, fix size, fea
   assert.equal(o.decide(feat).action, "discussion");
 });
 
+test("a recorded verdict by title outranks the type in the title", () => {
+  const fix = commit("fix(web): name the saved machine", ["apps/web/src/Sidebar.tsx"]);
+  fix.upstreamable = o.upstreamability(fix, upstreamFiles);
+  const verdicts = { [fix.subject]: { action: "discussion", why: "behaviour change" } };
+  assert.equal(o.decide(fix, verdicts).action, "discussion");
+  assert.equal(o.decide({ ...fix, match: { kind: "pr", state: "OPEN" } }, verdicts).action, "keep");
+});
+
 test("a draft section matches the commit it names, or one touching a path it names", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overlap-"));
   fs.writeFileSync(

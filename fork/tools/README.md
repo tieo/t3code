@@ -55,7 +55,7 @@ reported and left for the server.
 
 ## Upstream overlap report
 
-`t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--commit] [--no-fetch]` lists
+`t3-upstream-overlap --repo <clone> --out <report.md> [--drafts <dir>] [--private <words file>] [--verdicts <verdicts.json>] [--commit] [--no-fetch]` lists
 every fork commit on `main` above its upstream release tag, one row each, with what upstream has for
 it and what to do with it:
 
@@ -66,9 +66,12 @@ it and what to do with it:
   apply to upstream `main` on its own (`git apply --check` on upstream's tree), adds text naming a word of
   the `--private` file (one per line: the owner's hosts, accounts, private tools), or changes files upstream does not have; otherwise a `fix`/`perf` is a
   bug fix and a `feat` a general feature.
-- Action: drop ours (same patch or a merged match), keep (an open upstream pull request, or not
-  upstreamable), upstream as PR (a bug fix of at most 4 files and 150 lines), upstream as issue (a
-  larger fix), discussion (a feature, which upstream takes as an Ideas discussion first).
+- Action, following upstream's CONTRIBUTING.md: drop ours (same patch or a merged match), keep (an
+  open upstream pull request, which gets a +1 or a test comment instead, or not upstreamable),
+  upstream as PR (a small fix of at most 4 files and 150 lines), upstream as issue (a larger fix: an
+  issue that shows the bug, then a PR linking it), discussion (a feature, for Ideas discussions).
+  A `fix` title does not make a bug: a behaviour change is a feature. `--verdicts` maps a commit title
+  to the `{action, why}` a person decided, which outranks the type in the title.
 - Draft: the section of a draft file in `--drafts` that names the commit, its old SHA, or a path it touches.
 
 The report also gives the fork's lag behind upstream `main`. Searches that fail are marked in their
