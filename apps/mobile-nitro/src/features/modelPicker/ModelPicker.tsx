@@ -67,6 +67,7 @@ import {
 import { readIOSChromePosture } from "../../ui/chromePosture.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -665,6 +666,7 @@ function AccessNoticeView({
   const theme = useTheme();
   const m = useMessages();
   const showLinkError = () => alert(m(msg("Could not open link")), recovery.url);
+  const [appealPending, setAppealPending] = useState(false);
   const formatTime = (iso: string) =>
     new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
   return (
@@ -692,22 +694,31 @@ function AccessNoticeView({
         </Text>
       ) : null}
       <Pressable
-        layout={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
+        layout={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          alignSelf: "flex-start",
+        }}
         onPress={() => {
-          if (environmentId !== null) {
-            void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
-              environmentId,
-              input: { instanceId },
-            });
-          }
+          if (appealPending) return;
           void t3Platform()
             .openURL(recovery.url)
             .then((opened) => {
               if (!opened) showLinkError();
             }, showLinkError);
+          if (environmentId === null) return;
+          // The recheck joins any probe already running, so the press stays pending until it answers.
+          setAppealPending(true);
+          void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+            environmentId,
+            input: { instanceId },
+          }).finally(() => setAppealPending(false));
         }}
       >
-        <Text fontSize={14} color={theme.primary}>
+        {appealPending ? <ActivityIndicator layout={{ width: 16, height: 16 }} /> : null}
+        <Text fontSize={14} color={appealPending ? theme.secondary : theme.primary}>
           {recovery.label}
         </Text>
       </Pressable>
