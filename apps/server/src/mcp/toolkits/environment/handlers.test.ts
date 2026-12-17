@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   SecretRef,
+  type ProviderInstanceMutation,
   type ServerSettingsPatch,
   ThreadId,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ const layerEnvironment = (overrides: {
   readonly getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
   readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
+  readonly updateProviderInstance?: Settings.ServerSettingsService["Service"]["updateProviderInstance"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
 }) =>
@@ -81,6 +83,9 @@ const layerEnvironment = (overrides: {
       ...(overrides.updateProjectMcpServer === undefined
         ? {}
         : { updateProjectMcpServer: overrides.updateProjectMcpServer }),
+      ...(overrides.updateProviderInstance === undefined
+        ? {}
+        : { updateProviderInstance: overrides.updateProviderInstance }),
     }),
     Layer.mock(Projects.ProjectService)({
       getById: (id) =>
@@ -291,6 +296,64 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect(
+  "t3_environment_preferences_update switches one field of a provider instance and keeps the rest",
+  () => {
+    const instanceId = ProviderInstanceId.make("codex-work");
+    const instance = {
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Work",
+      seatGroup: "openai",
+      enabled: true,
+    };
+    const settings = { ...DEFAULT_SERVER_SETTINGS, providerInstances: { [instanceId]: instance } };
+    let saved: ProviderInstanceMutation | undefined;
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const run = (key: string, value: boolean) =>
+        toolkit
+          .handle("t3_environment_preferences_update", { setting: { key, value } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+
+      const result = yield* run(`providerInstances.${instanceId}.enabled`, false);
+      expect(saved).toEqual({
+        operation: "upsert",
+        instanceId,
+        instance: { ...instance, enabled: false },
+      });
+      expect(result.at(-1)?.result).toMatchObject({ modelChain: [] });
+
+      const missing = yield* run("providerInstances.missing.enabled", false);
+      expect(missing.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: "No provider instance missing.",
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings,
+              updateSettings: () => Effect.succeed(settings),
+              updateProviderInstance: (mutation) =>
+                Effect.sync(() => {
+                  saved = mutation;
+                  return mutation.operation === "upsert"
+                    ? {
+                        ...settings,
+                        providerInstances: { [mutation.instanceId]: mutation.instance },
+                      }
+                    : settings;
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("t3_environment_preferences_update sets the model order and reads it back", () => {
   const modelChain = [
