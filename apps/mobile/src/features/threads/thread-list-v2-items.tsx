@@ -293,6 +293,8 @@ export type ThreadRowStatusValue =
   | {
       readonly kind: "run";
       readonly label: StatusLabel;
+      /** The label already resolved with its values, such as a limited thread's time. */
+      readonly text?: string | null;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
     };
@@ -354,7 +356,7 @@ export function ThreadRowStatus(props: {
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
-        {label.label === null ? null : m(label.label)}
+        {value.text ?? (label.label === null ? null : m(label.label))}
         {value.timerStartedAt === null ? null : (
           <ThreadListV2Duration
             environmentId={props.environmentId}
@@ -2280,6 +2282,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       value={{
         kind: "run",
         label: statusEntry,
+        text: statusLabel?.label ?? null,
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
