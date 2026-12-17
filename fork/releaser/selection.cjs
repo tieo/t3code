@@ -53,7 +53,7 @@ function publishedCliCheckBase({ release, sums, refs, target, isAncestor }) {
   if (
     !digest ||
     !release.assets.some((asset) => asset?.name === "SHA256SUMS") ||
-    sums.trim() !== `${digest}  ${name}`
+    !sums.trim().split("\n").includes(`${digest}  ${name}`)
   ) {
     return fail("The latest CLI archive checksum could not be verified");
   }

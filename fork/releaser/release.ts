@@ -17,10 +17,15 @@ const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const GATE_PREFIX = "FORK_RELEASE_GATE ";
 const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
+const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
+// android.ts prints one such line per signed APK.
+const APK_PREFIX = "ANDROID_APK ";
 const WEB = "@t3tools/web";
 // Four Chromium workers peaked at 6.8 GiB in the release image.
 const BROWSER_MEM = "8";
-const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs"];
+// The Android build: capped Gradle and Metro heaps plus the native compilers beside them.
+const ANDROID_MEM = "12";
+const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -776,9 +781,10 @@ function build(values: Map<string, string | true>): void {
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
   const archiveOnly = values.has("archive-only");
   const browserOnly = values.has("browser-only");
+  const android = values.has("android");
   const repo = NodePath.join(
     root,
-    archiveOnly ? "repo-archive" : browserOnly ? "repo-browser" : "repo",
+    archiveOnly ? "repo-archive" : browserOnly ? "repo-browser" : android ? "repo-android" : "repo",
   );
   const cache = NodePath.join(root, "cache");
   const start = Date.now();
@@ -798,6 +804,13 @@ function build(values: Map<string, string | true>): void {
       NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
     }
   }
+  const outs = NodePath.join(root, "out");
+  for (const name of NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : []) {
+    const file = NodePath.join(outs, name);
+    if (Date.now() - NodeFS.statSync(file).mtimeMs > 24 * 60 * 60 * 1000) {
+      NodeFS.rmSync(file, { recursive: true, force: true });
+    }
+  }
   run("git", ["-C", repo, "worktree", "prune"]);
   const worktree = NodePath.join(builds, `${sha.slice(0, 12)}-${Date.now()}`);
   run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
@@ -805,6 +818,21 @@ function build(values: Map<string, string | true>): void {
   run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
 
   const git = (...args: ReadonlyArray<string>) => read("git", ["-C", worktree, ...args]);
+  if (android) {
+    // The Android apps build on the host, where the SDK and the signing key are.
+    const outDir = NodePath.join(
+      root,
+      "out",
+      `android-${sha.slice(0, 12)}-${NodeCrypto.randomUUID()}`,
+    );
+    // A later commit gets a higher versionCode, so each release installs over the one before.
+    const versionCode = String(Math.floor(Number(git("log", "-1", "--format=%ct", "HEAD")) / 60));
+    run(process.execPath, [NodePath.join(HERE, "android.ts"), worktree, versionCode, outDir]);
+    run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+    log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
+    console.log(ANDROID_PREFIX + JSON.stringify({ sha, outDir }));
+    return;
+  }
   const base = git(
     "describe",
     "--tags",
@@ -1321,7 +1349,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   // run, the web browser project runs as a timing job on the cores heavy-queue keeps for one.
   const browserElsewhere = profile !== "fast" || values.has("validate-only");
   const worker = async (
-    kind: "checks" | "archive" | "browser",
+    kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
@@ -1346,9 +1374,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
               ? stringFlag(values, "mem", "5")
               : kind === "browser"
                 ? BROWSER_MEM
-                : (validationKey && validationKeyMem(validationKey)) || checkMem,
+                : kind === "android"
+                  ? ANDROID_MEM
+                  : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
-            String(archiveOnly || kind === "browser" || profile === "fast" ? 4 : BUILD_CPUS),
+            String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
             "--label",
             `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
             "--queue-minutes",
@@ -1374,6 +1404,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ...(checkBase ? ["--check-base", checkBase] : []),
             ...(archiveOnly ? ["--archive-only"] : []),
             ...(kind === "browser" ? ["--browser-only"] : []),
+            ...(kind === "android" ? ["--android"] : []),
             ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
             ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
@@ -1410,6 +1441,44 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     if (receipt.sha !== sha || receipt.imageId !== (await imageId())) {
       throw new Error("Web browser tests ran on another commit or release image");
     }
+  };
+  // The signed Android APKs of the commit, from the build host, as android.ts reported them.
+  const androidApps = async () => {
+    const output = await worker("android");
+    const line = output.split("\n").find((entry) => entry.startsWith(ANDROID_PREFIX));
+    if (!line) throw new Error(`The Android build on ${host} did not return a receipt`);
+    const receipt: { sha: string; outDir: string } = JSON.parse(line.slice(ANDROID_PREFIX.length));
+    const built: Array<{
+      name: string;
+      sha: string;
+      sha256: string;
+      packageId: string;
+      versionCode: number;
+      nativeCode: string;
+      certificateSha256: string;
+    }> = output
+      .split("\n")
+      .filter((entry) => entry.startsWith(APK_PREFIX))
+      .map((entry) => JSON.parse(entry.slice(APK_PREFIX.length)));
+    if (
+      receipt.sha !== sha ||
+      built.length !== 2 ||
+      built.some((apk) => apk.sha !== sha || !/^[a-f0-9]{64}$/.test(apk.sha256))
+    ) {
+      throw new Error("The Android build returned APKs of another commit or no checksums");
+    }
+    return {
+      outDir: receipt.outDir,
+      files: built.map(({ name, sha256 }) => ({ name, sha256 })),
+      // What a host pin reads without opening the APKs.
+      manifest: built.map((apk) => ({
+        file: apk.name,
+        package: apk.packageId,
+        versionCode: apk.versionCode,
+        abis: [...apk.nativeCode.matchAll(/'([^']+)'/g)].map((match) => match[1]),
+        certSha256: apk.certificateSha256,
+      })),
+    };
   };
   const gateImage = (output: string) => {
     const line = output.split("\n").find((entry) => entry.startsWith(GATE_PREFIX));
@@ -1467,14 +1536,17 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     return { archiveHost: host, output: await worker("archive") };
   };
   const checks = worker("checks");
-  const [checked, archived, browsed] = await Promise.allSettled([
+  const [checked, archived, browsed, androided] = await Promise.allSettled([
     checks,
     buildArchive(),
     browserTests(async () => gateImage(await checks).imageId),
+    androidApps(),
   ]);
   if (checked.status === "rejected") throw checked.reason;
   if (archived.status === "rejected") throw archived.reason;
   if (browsed.status === "rejected") throw browsed.reason;
+  if (androided.status === "rejected") throw androided.reason;
+  const apks = androided.value;
   const gate = gateImage(checked.value);
   const readArchiveReceipt = (output: string): BuildResult => {
     const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
@@ -1513,7 +1585,26 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     ) {
       throw new Error(`${archiveName} does not match SHA256SUMS`);
     }
-    log(`Verified ${sums.map(([, n]) => n).join(", ")}`);
+    run("scp", [
+      "-q",
+      ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
+      `${local}/`,
+    ]);
+    for (const { name, sha256: expected } of apks.files) {
+      if (sha256(NodePath.join(local, name)) !== expected) {
+        throw new Error(`${name} does not match the checksum its build reported`);
+      }
+      NodeFS.appendFileSync(NodePath.join(local, "SHA256SUMS"), `${expected}  ${name}\n`);
+    }
+    const apkManifest = NodePath.join(local, "apks.json");
+    NodeFS.writeFileSync(apkManifest, `${JSON.stringify(apks.manifest, null, 2)}\n`);
+    NodeFS.appendFileSync(
+      NodePath.join(local, "SHA256SUMS"),
+      `${sha256(apkManifest)}  apks.json\n`,
+    );
+    log(
+      `Verified ${[...sums.map(([, n]) => n), ...apks.files.map(({ name }) => name)].join(", ")}`,
+    );
     if (dryRun) {
       log(`Dry run: ${result.tag} built in ${elapsed(start)}, not published`);
       return;
@@ -1523,6 +1614,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       "create",
       result.tag,
       ...result.files.map((f) => NodePath.join(local, f)),
+      ...apks.files.map(({ name }) => NodePath.join(local, name)),
+      apkManifest,
       "--repo",
       REPO,
       "--target",

@@ -96,7 +96,15 @@ image changes. Pass `--keep-archive-on-host` to override a configured archive ho
 Whenever workspace suites run, the web suite's browser tests run in a third checkout
 as a `remote-run --quiet` job on the cores `heavy-queue` keeps for timing, since on a
 busy host's batch cores their clicks run past the test timeouts. The checks run the
-web unit tests and never record the web suite as passed. The publisher
+web unit tests and never record the web suite as passed. A fourth job builds
+both Android apps (`apps/mobile` and `apps/mobile-nitro`) for arm64-v8a and
+x86_64 on the build host itself with `fork/releaser/android.ts`, since the
+Android SDK and the signing key live there. It signs them with the fork key
+from `~/.config/t3-android-signing/` and stops when an APK carries any other
+certificate. Both apps' versionCode is the commit time in minutes,
+so each release installs over the one before. The APKs ship with the archive
+and are listed in its `SHA256SUMS`, together with `apks.json`, which names each
+APK's file, package, versionCode, ABIs and certificate for host pins. The publisher
 requires every receipt, matches the commit and image, and verifies the archive
 checksum. The archive includes the resource monitor and fork tools and runs in
 an isolated smoke test before it is eligible for publication.

@@ -50,6 +50,11 @@ test("derives the check base from a matching published CLI tag and checksum", ()
     });
 
   NodeAssert.equal(select(), sha);
+  // The Android APKs of a release are listed beside the archive.
+  NodeAssert.equal(
+    select({ sums: `${sums}\n${"f".repeat(64)}  t3code-mobile-android-1.apk\n` }),
+    sha,
+  );
   NodeAssert.equal(select({ refs: `${"d".repeat(40)}\trefs/tags/${tagName}\n${refs}^{}` }), sha);
   for (const invalid of [
     { release: { ...release, isDraft: true } },
