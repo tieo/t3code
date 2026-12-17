@@ -368,6 +368,7 @@ export function pendingEditIds(thread: OrchestrationV2ProviderThread, plan: Tran
 }
 
 interface RecordInput {
+  readonly commandId?: CommandId;
   readonly threadId: ThreadId;
   readonly plan: TranscriptRecordPlan;
   readonly copies: ReadonlyArray<{ readonly id: string; readonly sizeBytes: number }>;
@@ -425,7 +426,8 @@ const make = Effect.gen(function* () {
       const nowDate = yield* DateTime.now;
       const now = DateTime.formatIso(nowDate);
       const plan = input.plan;
-      const commandId = CommandId.make(`server:session-editor-record:${input.threadId}:${now}`);
+      const commandId =
+        input.commandId ?? CommandId.make(`server:session-editor-record:${input.threadId}:${now}`);
       const base = { threadId: input.threadId, occurredAt: nowDate } as const;
       const events: Array<OrchestrationV2DomainEvent> = [];
       const newEvent = () => ids.allocate.event({ threadId: input.threadId, commandId });

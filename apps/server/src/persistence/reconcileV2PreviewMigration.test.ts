@@ -120,6 +120,7 @@ describe("V2 preview upgrade", () => {
         [139, "SeatFailureIndex"],
         [140, "RefreshLinkLabelSearchText"],
         [141, "ScheduledTaskGateScript"],
+        [142, "SessionEditorPendingFiles"],
         [143, "DropUnusedNodeAndTurnItemIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);

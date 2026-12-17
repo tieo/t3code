@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Shares the transcript transaction's exclusive temporary files and fsync.
 import {
   SessionEditorError,
+  type CommandId,
   type OrchestrationV2TurnItem,
   type SessionFileReview,
   type SessionEditorApplyInput,
@@ -9,10 +10,11 @@ import { parsePatch, reversePatch, formatPatch } from "diff";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { replaceFile, revisionOf } from "./atomicReplace.ts";
+import { stageFile, revisionOf } from "./atomicReplace.ts";
 import { memoryFileId, withEffectPathLock } from "./MemoryFiles.ts";
 import type { SessionEditorTabs } from "./SessionEditorTabs.ts";
 
@@ -22,7 +24,25 @@ type FileItem = Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
 type Choice = NonNullable<SessionEditorApplyInput["restoreFiles"]>[number];
 type Change = { path: string; current: string; previous: string; proof: string; version: string };
 const isEditorError = Schema.is(SessionEditorError);
-const encodeBackup = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const backupSchema = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      current: Schema.String,
+      previous: Schema.String,
+      proof: Schema.String,
+      version: Schema.String,
+    }),
+  ),
+);
+const stagedSchema = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      temporary: Schema.String,
+      identity: Schema.String,
+    }),
+  ),
+);
 const limit = 512 * 1024;
 const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 const inside = (parent: string, target: string) => {
@@ -60,7 +80,7 @@ async function read(file: string) {
       bytes.subarray(0, bytesRead),
     );
     const version = [info.dev, info.ino, info.ctimeNs, info.mtimeNs, hash(text)].join(":");
-    return { text, version, mtime: Number(info.mtimeMs) };
+    return { text, version, identity: identityOf(info), mtime: Number(info.mtimeMs) };
   } finally {
     await handle.close();
   }
@@ -190,77 +210,221 @@ export const planRecovery = Effect.fn("SessionEditor.planRecovery")(function* (
   return [...changes.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 });
 
-async function replace(change: Change, undo = false) {
+// Rename changes ctime. The staged inode and its modification time survive it,
+// distinguishing our replacement from a later writer that reused the same bytes.
+function identityOf(stat: { dev: bigint; ino: bigint; mtimeNs: bigint }) {
+  return [stat.dev, stat.ino, stat.mtimeNs].join(":");
+}
+
+async function stage(change: Change, rollbackIdentity?: string) {
   const file = change.path;
-  const expected = undo ? change.previous : change.current;
-  const next = undo ? change.current : change.previous;
   const check = async () => {
-    const version = await read(file);
-    if (!version || version.text !== expected || (!undo && version.version !== change.version))
+    const current = await read(file);
+    if (
+      !current ||
+      (rollbackIdentity === undefined
+        ? current.version !== change.version || current.text !== change.current
+        : current.identity !== rollbackIdentity || current.text !== change.previous)
+    )
       throw conflict();
   };
   const expectedRevision = revisionOf(await NodeFSP.stat(file));
   await check();
-  await replaceFile({
+  const staged = await stageFile({
     path: file,
     expectedRevision,
-    write: async (temp) => {
-      await NodeFSP.writeFile(temp, next, { flag: "wx", mode: 0o600 });
-      await check();
-    },
+    write: (temp) =>
+      NodeFSP.writeFile(temp, rollbackIdentity === undefined ? change.previous : change.current, {
+        flag: "wx",
+        mode: 0o600,
+      }),
   });
+  try {
+    const identity = identityOf(await NodeFSP.lstat(staged.temporary, { bigint: true }));
+    return {
+      ...staged,
+      identity,
+      publish: async () => {
+        await check();
+        if (identityOf(await NodeFSP.lstat(staged.temporary, { bigint: true })) !== identity)
+          throw conflict();
+        await staged.commit();
+      },
+    };
+  } catch (cause) {
+    await staged.discard();
+    throw cause;
+  }
 }
 
-export function withRecoveredFiles<A>(
-  changes: readonly Change[],
-  backup: string,
-  record: Effect.Effect<A, SessionEditorError>,
-) {
-  if (!changes.length) return record;
-  const commit = Effect.gen(function* () {
-    const written: Change[] = [];
-    const write = Effect.tryPromise({
-      try: async () => {
-        await NodeFSP.writeFile(backup, encodeBackup(changes), {
-          flag: "wx",
-          mode: 0o600,
-          flush: true,
-        });
-        for (const change of changes) {
-          await replace(change);
-          written.push(change);
-        }
-      },
-      catch: (cause) =>
-        isEditorError(cause)
-          ? cause
-          : new SessionEditorError({
-              reason: "failed",
-              detail: "The file changes could not be saved.",
-            }),
-    });
-    return yield* Effect.andThen(write, record).pipe(
-      Effect.catchCause((cause) =>
-        Effect.gen(function* () {
-          const results = yield* Effect.forEach(written.toReversed(), (change) =>
-            Effect.tryPromise({
-              try: () => replace(change, true),
-              catch: () =>
-                new SessionEditorError({
-                  reason: "failed",
-                  detail:
-                    "File recovery was interrupted. Original files are saved alongside the conversation backup.",
-                }),
-            }).pipe(Effect.result),
-          );
-          for (const result of results) if (result._tag === "Failure") return yield* result.failure;
-          return yield* Effect.failCause(cause);
-        }),
-      ),
-    );
+type Pending = {
+  command_id: string;
+  owner_pid: number;
+  backup_path: string;
+  backup_hash: string;
+  staged_json: string;
+};
+
+const interrupted = () =>
+  new SessionEditorError({
+    reason: "failed",
+    detail:
+      "File recovery was interrupted. Original files are saved alongside the conversation backup.",
   });
-  return changes.reduceRight(
-    (body, change) => withEffectPathLock(change.path, body),
-    Effect.uninterruptible(commit),
-  );
+
+function missing(cause: unknown) {
+  if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return null;
+  throw cause;
 }
+
+function ownerAlive(pid: number) {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return !(cause instanceof Error && "code" in cause && cause.code === "ESRCH");
+  }
+}
+
+const encodeBackup = Schema.encodeSync(backupSchema);
+const encodeStaged = Schema.encodeSync(stagedSchema);
+
+async function compensate(row: Pending, stateDir: string) {
+  if (
+    !inside(stateDir, row.backup_path) ||
+    (await NodeFSP.realpath(row.backup_path)) !== row.backup_path
+  )
+    throw interrupted();
+  const bytes = await NodeFSP.readFile(row.backup_path, "utf8");
+  if (hash(bytes) !== row.backup_hash) throw interrupted();
+  const changes = Schema.decodeSync(backupSchema)(bytes);
+  const staged = Schema.decodeSync(stagedSchema)(row.staged_json);
+  if (changes.length !== staged.length) throw interrupted();
+  let failed = false;
+  let superseded = false;
+  for (let index = changes.length - 1; index >= 0; index--) {
+    const change = changes[index]!;
+    const entry = staged[index]!;
+    try {
+      const current = await read(change.path).catch(missing);
+      const temp = await NodeFSP.lstat(entry.temporary, { bigint: true }).catch(missing);
+      if (current?.identity === entry.identity && current.text === change.previous) {
+        const undo = await stage(change, entry.identity);
+        try {
+          await undo.publish();
+        } finally {
+          await undo.discard();
+        }
+      } else if (!temp && current?.text !== change.current) {
+        superseded = true;
+      }
+      if (
+        temp &&
+        entry.temporary.startsWith(change.path + ".editor-tmp.") &&
+        identityOf(temp) === entry.identity
+      )
+        await NodeFSP.unlink(entry.temporary);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw interrupted();
+  return superseded;
+}
+
+export const makeFileRecovery = Effect.fn("SessionEditor.makeFileRecovery")(function* (
+  stateDir: string,
+  report: () => void,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const forget = (id: string) =>
+    sql`DELETE FROM session_editor_pending_files WHERE command_id = ${id}`;
+  // The event and projection commit in one SQLite transaction. Neither the
+  // existence of a History copy nor a failed RPC tells us which side won.
+  const reconcile = Effect.fn("SessionEditor.reconcile")(function* (row: Pending) {
+    const [event] = yield* sql`
+      SELECT 1 FROM orchestration_events INDEXED BY idx_orch_events_command_id
+      WHERE command_id = ${row.command_id} AND event_type = 'transcript.edited' LIMIT 1
+    `;
+    const superseded =
+      !event &&
+      (yield* Effect.tryPromise({ try: () => compensate(row, stateDir), catch: interrupted }));
+    yield* forget(row.command_id);
+    if (superseded) return yield* interrupted();
+  });
+  const pending = yield* sql<Pending>`SELECT * FROM session_editor_pending_files`.pipe(
+    Effect.orDie,
+  );
+  for (const row of pending) {
+    if (ownerAlive(row.owner_pid)) continue;
+    yield* reconcile(row).pipe(Effect.catch(() => Effect.sync(report)));
+  }
+
+  return function withRecoveredFiles<A>(
+    changes: readonly Change[],
+    backup: string,
+    commandId: CommandId,
+    record: Effect.Effect<A, SessionEditorError>,
+  ) {
+    const commit = Effect.gen(function* () {
+      const staged: Array<Awaited<ReturnType<typeof stage>>> = [];
+      const prepare = Effect.tryPromise({
+        try: async () => {
+          const bytes = encodeBackup(changes);
+          await NodeFSP.writeFile(backup, bytes, { flag: "wx", mode: 0o600, flush: true });
+          const files = [];
+          for (const change of changes) {
+            const file = await stage(change);
+            staged.push(file);
+            files.push({
+              temporary: file.temporary,
+              identity: file.identity,
+            });
+          }
+          return {
+            command_id: commandId,
+            owner_pid: process.pid,
+            backup_path: backup,
+            backup_hash: hash(bytes),
+            staged_json: encodeStaged(files),
+          };
+        },
+        catch: (cause) => (isEditorError(cause) ? cause : interrupted()),
+      });
+      const write = Effect.gen(function* () {
+        const row = yield* prepare;
+        yield* sql`INSERT INTO session_editor_pending_files ${sql.insert(row)}`.pipe(
+          Effect.mapError(interrupted),
+        );
+        const publish = Effect.tryPromise({
+          try: async () => {
+            for (const file of staged) await file.publish();
+          },
+          catch: (cause) => (isEditorError(cause) ? cause : interrupted()),
+        });
+        const result = yield* Effect.andThen(publish, record).pipe(
+          Effect.catchCause((cause) =>
+            Effect.andThen(
+              reconcile(row).pipe(Effect.mapError(interrupted)),
+              Effect.failCause(cause),
+            ),
+          ),
+        );
+        yield* forget(commandId).pipe(Effect.catch(() => Effect.sync(report)));
+        return result;
+      });
+      return yield* write.pipe(
+        Effect.ensuring(
+          Effect.promise(async () => {
+            for (const file of staged) await file.discard().catch(report);
+          }),
+        ),
+      );
+    });
+    return changes.reduceRight(
+      (body, change) => withEffectPathLock(change.path, body),
+      Effect.uninterruptible(commit),
+    );
+  };
+});
