@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -8,9 +8,14 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
 const script = path.join(__dirname, "t3-restart-when-idle.py");
+const roots = [];
+after(() => {
+  for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+});
 
 function makeEnv(statuses) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-restart-"));
+  roots.push(root);
   const db = path.join(root, "statev2.sqlite");
   const con = new DatabaseSync(db);
   con.exec("CREATE TABLE orchestration_v2_projection_runs (status TEXT, payload_json TEXT)");

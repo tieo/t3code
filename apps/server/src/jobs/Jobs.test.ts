@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as InfoItems from "../infoItems/InfoItems.ts";
@@ -31,7 +32,15 @@ import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts
 const threadId = ThreadId.make("thread:jobs");
 const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
 
-const tempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-jobs-"));
+const tempDirs: string[] = [];
+const tempDir = () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-jobs-"));
+  tempDirs.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of tempDirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+});
 
 type Dispatched = Parameters<
   ThreadManagementService.ThreadManagementService["Service"]["dispatch"]

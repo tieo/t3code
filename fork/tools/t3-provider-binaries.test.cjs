@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-const { test } = require("node:test");
+const { after, test } = require("node:test");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -8,7 +8,15 @@ const path = require("node:path");
 
 const script = path.join(__dirname, "t3-provider-binaries.cjs");
 const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "t3-provider-binaries-"));
+const scratches = [];
+const scratch = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-provider-binaries-"));
+  scratches.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of scratches) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 test("a server that never ran gets the instances with their binaries", () => {
   const file = path.join(scratch(), "userdata", "settings.json");
