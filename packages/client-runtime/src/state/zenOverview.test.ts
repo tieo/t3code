@@ -20,7 +20,9 @@ import {
   suggestionControls,
   agendaDetail,
   agendaSecret,
+  agendaChoiceMock,
   agendaVisualIndex,
+  agendaVisuals,
   agendaAnswer,
   agendaSubmission,
   reviewQueue,
@@ -1190,6 +1192,23 @@ it("Agenda keeps an unlinked choice and filters by environment plus source, even
   expect(agendaVisualIndex(visual, "B")).toBe(0);
   expect(agendaVisualIndex(visual, "unrelated")).toBe(-1);
   expect(agendaVisualIndex({ ...visual, available: false })).toBe(-1);
+  const mocked = {
+    ...visual,
+    decisionOptions: [
+      { id: "m:1", label: "A" },
+      { id: "m:2", label: "B" },
+    ],
+    decisionMocks: {
+      "m:1": { attachmentId: "mock-a", title: "A", bytes: 9, height: 420 },
+      "m:2": { missing: "/b.html", reason: "No such file." },
+    },
+  };
+  expect(agendaVisuals(mocked)).toEqual([
+    { attachmentId: "mock-a", title: "A", height: 420 },
+    { attachmentId: "B", title: "B", height: 300 },
+  ]);
+  expect(agendaChoiceMock(mocked, "m:2")).toMatchObject({ missing: "/b.html" });
+  expect(agendaVisualIndex({ ...mocked, visuals: agendaVisuals(mocked) }, "A")).toBe(0);
   expect(agendaAnswer(decision, "A", "  first ")).toEqual({
     itemId: decision.id,
     option: "A",

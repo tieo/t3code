@@ -142,297 +142,85 @@ it.effect("a committed answer survives a failed dispatch and is delivered once o
     }).pipe(Effect.provide(reactor));
   }),
 );
-it.effect("a sweep sends each session one alert for all its overdue waits, claimed once sent", () =>
+it.effect("archiving a session ends its phone step, unarchiving brings back what still holds", () =>
   Effect.gen(function* () {
-    const { sent, reactor } = yield* setup(1);
+    const { reactor } = yield* setup(0);
     yield* Effect.gen(function* () {
       const infos = yield* Notices.Notices;
-      const openItems = yield* Requests.Requests;
       const reactions = yield* Delivery.Delivery;
-      for (const key of ["deploy:a", "deploy:b"]) {
-        yield* infos.tell({
+      const on = (type: "thread.archived" | "thread.unarchived" | "thread.deleted") =>
+        reactions.handle({ type, threadId: live } as unknown as OrchestrationV2DomainEvent);
+      const shown = infos
+        .listLive()
+        .pipe(
+          Effect.map((list) =>
+            list.items.map((item) => [item.kind, item.text, item.state]).toSorted(),
+          ),
+        );
+      const askPhone = (text: string, eta?: string) =>
+        infos.tell({
           threadId: live,
-          input: { kind: "result", key, text: `Deploying ${key}`, eta: yield* inMinutes(5) },
-          model: "model-live",
+          input: {
+            kind: "act",
+            text,
+            url: "https://forms.example/p/1",
+            step: "phone",
+            ...(eta === undefined ? {} : { eta }),
+          },
         });
-      }
-      yield* infos.tell({
-        threadId: archived,
-        input: { kind: "status", text: "Paused", eta: yield* inMinutes(5) },
-      });
-      const request = yield* openItems.create({
-        text: "show the eta",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: live,
-      });
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Mock ready",
-        byThreadId: live,
-        waitUntil: yield* inMinutes(5),
-      });
-      yield* TestClock.adjust("6 minutes");
+      yield* askPhone("Type the code.", yield* inMinutes(30));
+      const before = yield* shown;
+      assert.strictEqual(before.length, 1);
+      yield* on("thread.archived");
+      assert.deepStrictEqual(yield* shown, []);
+      yield* on("thread.unarchived");
+      assert.deepStrictEqual(yield* shown, before);
 
-      // The dispatch fails: nothing of the live session is claimed, the archived one is quiet.
-      yield* reactions.sweep();
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
-      const left = yield* infos.overdue();
-      assert.deepStrictEqual(
-        left.slots.map((slot) => [slot.threadId, slot.key]),
-        [
-          [live, "deploy:a"],
-          [live, "deploy:b"],
-        ],
-      );
-      assert.strictEqual(left.owed.length, 1);
+      // Answered elsewhere or past its eta while archived: it stays ended.
+      yield* on("thread.archived");
+      yield* TestClock.adjust("31 minutes");
+      yield* on("thread.unarchived");
+      assert.deepStrictEqual(yield* shown, []);
 
-      // The sweep after the wait sends one message naming all three, then nothing more.
-      yield* reactions.sweep();
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
-      yield* TestClock.adjust("5 minutes");
-      yield* reactions.sweep();
-      const alerts = yield* Ref.get(sent);
-      assert.deepStrictEqual(
-        alerts.map((alert) => alert.threadId),
-        [live],
-      );
-      const alert = alerts[0]!;
-      assert.include(alert.text, "open_item_progress");
-      assert.include(alert.text, "show the eta");
-      const refresh = () => infos.currentReminder(live, alert.messageId, alert.text);
-      assert.strictEqual(yield* refresh(), alert.text);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Rechecked",
-        byThreadId: live,
-        waitUntil: yield* inMinutes(30),
-      });
-      const remaining = yield* refresh();
-      assert.include(remaining, "deploy:a");
-      assert.notInclude(remaining, request.itemId);
-      assert.notInclude(remaining, "open_item_progress");
-      for (const key of ["deploy:a", "deploy:b"]) yield* infos.endKey(key);
-      assert.strictEqual(yield* refresh(), "");
-      assert.strictEqual(yield* infos.currentReminder(live, alert.messageId, "Edited"), "Edited");
-      assert.strictEqual(alerts[0]!.text.split("\n").length, 4);
-      yield* reactions.sweep();
-      assert.strictEqual((yield* Ref.get(sent)).length, 1);
-      assert.deepStrictEqual(yield* infos.overdue(), { slots: [], owed: [] });
+      // A newer step of the session replaces the one archiving ended.
+      yield* askPhone("Approve in the bank app.");
+      yield* on("thread.archived");
+      yield* askPhone("Scan the QR code.");
+      yield* on("thread.unarchived");
+      assert.deepStrictEqual(yield* shown, [["act", "Scan the QR code.", "stored"]]);
+
+      // Deleting is final.
+      yield* on("thread.archived");
+      yield* on("thread.deleted");
+      yield* on("thread.unarchived");
+      assert.deepStrictEqual(yield* shown, []);
     }).pipe(Effect.provide(reactor));
   }),
 );
 
-it.effect(
-  "an alert that cannot be sent waits longer each time, then marks the waits undeliverable on the session",
-  () =>
-    Effect.gen(function* () {
-      const { sent, attempts, reactor } = yield* setup(99);
-      yield* Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        const reactions = yield* Delivery.Delivery;
-        yield* infos.tell({
-          threadId: live,
-          input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
-          model: "model-live",
-        });
-        yield* TestClock.adjust("6 minutes");
-
-        // Sweeps run every minute; a failing alert is tried again after 5, 10, 20, 40 minutes.
-        const triedAt: Array<number> = [];
-        for (let minute = 0; minute <= 80; minute += 1) {
-          const before = yield* Ref.get(attempts);
-          yield* reactions.sweep();
-          if ((yield* Ref.get(attempts)) > before) triedAt.push(minute);
-          yield* TestClock.adjust("1 minute");
-        }
-        assert.deepStrictEqual(triedAt, [0, 5, 15, 35, 75]);
-        assert.deepStrictEqual(yield* Ref.get(sent), []);
-
-        // After the fifth try the wait is claimed and the session's row says the alert failed.
-        assert.deepStrictEqual(yield* infos.overdue(), { slots: [], owed: [] });
-        const failed = (yield* infos.listLive()).items.filter(
-          (item) => item.source === "t3" && item.threadId === live && item.kind === "failure",
-        );
-        assert.deepStrictEqual(
-          failed.map((item) => item.key),
-          [`alert:${live}`],
-        );
-      }).pipe(Effect.provide(reactor));
-    }),
-);
-
-it.effect(
-  "archiving a session ends its lapsed sign-in and phone step, unarchiving brings back what still holds",
-  () =>
-    Effect.gen(function* () {
-      const { reactor } = yield* setup(0);
-      yield* Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        const reactions = yield* Delivery.Delivery;
-        const on = (type: "thread.archived" | "thread.unarchived" | "thread.deleted") =>
-          reactions.handle({ type, threadId: live } as unknown as OrchestrationV2DomainEvent);
-        const shown = infos
-          .listLive()
-          .pipe(
-            Effect.map((list) =>
-              list.items.map((item) => [item.kind, item.text, item.state]).toSorted(),
-            ),
-          );
-        const askPhone = (text: string, eta?: string) =>
-          infos.tell({
-            threadId: live,
-            input: {
-              kind: "act",
-              text,
-              url: "https://forms.example/p/1",
-              step: "phone",
-              ...(eta === undefined ? {} : { eta }),
-            },
-          });
-        yield* infos.recordLapsedSecret({ threadId: live, label: "Bank password" });
-        yield* askPhone("Type the code.", yield* inMinutes(30));
-        const before = yield* shown;
-        assert.strictEqual(before.length, 2);
-        yield* on("thread.archived");
-        assert.deepStrictEqual(yield* shown, []);
-        yield* on("thread.unarchived");
-        assert.deepStrictEqual(yield* shown, before);
-
-        // Answered elsewhere or past its eta while archived: it stays ended.
-        yield* on("thread.archived");
-        yield* infos.endLapsedSecrets(live);
-        yield* TestClock.adjust("31 minutes");
-        yield* on("thread.unarchived");
-        assert.deepStrictEqual(yield* shown, []);
-
-        // A newer step of the session replaces the one archiving ended.
-        yield* askPhone("Approve in the bank app.");
-        yield* on("thread.archived");
-        yield* askPhone("Scan the QR code.");
-        yield* on("thread.unarchived");
-        assert.deepStrictEqual(yield* shown, [["act", "Scan the QR code.", "stored"]]);
-
-        // Deleting is final.
-        yield* infos.recordLapsedSecret({ threadId: live, label: "Router key" });
-        yield* on("thread.archived");
-        yield* on("thread.deleted");
-        yield* on("thread.unarchived");
-        assert.deepStrictEqual(yield* shown, []);
-      }).pipe(Effect.provide(reactor));
-    }),
-);
-
-it.effect("a busy session defers status reminders without delaying its open requests", () =>
-  Effect.gen(function* () {
-    const { sent, reactor, busy } = yield* setup(0);
-    yield* Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const requests = yield* Requests.Requests;
-      const reactions = yield* Delivery.Delivery;
-      const request = yield* requests.create({
-        text: "Check delivery",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: live,
-      });
-      const eta = yield* inMinutes(5);
-      yield* requests.progress({
-        itemId: request.itemId,
-        note: "Waiting",
-        byThreadId: live,
-        waitUntil: eta,
-      });
-      yield* infos.tell({ threadId: live, input: { kind: "status", text: "First build", eta } });
-      yield* Ref.set(busy, true);
-      yield* TestClock.adjust("6 minutes");
-      yield* reactions.sweep();
-      const alerts = yield* Ref.get(sent);
-      assert.lengthOf(alerts, 1);
-      assert.include(alerts[0]!.text, request.itemId);
-      assert.notInclude(alerts[0]!.text, "First build");
-      const pending = (yield* infos.overdue()).slots;
-      assert.lengthOf(pending, 1);
-      yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 1);
-      yield* infos.tell({
-        threadId: live,
-        input: { kind: "status", text: "Next build", eta: yield* inMinutes(5) },
-      });
-      assert.isFalse(yield* infos.statusStillDue(pending[0]!.itemId));
-      yield* Ref.set(busy, false);
-      yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 1);
-      yield* TestClock.adjust("6 minutes");
-      yield* reactions.sweep();
-      assert.include((yield* Ref.get(sent))[1]!.text, "Next build");
-      yield* infos.tell({
-        threadId: live,
-        input: {
-          kind: "status",
-          text: "Delivery",
-          about: request.itemId,
-          eta: yield* inMinutes(5),
-        },
-      });
-      yield* requests.close({ itemId: request.itemId, resolution: "done" });
-      yield* TestClock.adjust("6 minutes");
-      yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 2);
-    }).pipe(Effect.provide(reactor));
-  }),
-);
-
-it.effect("only the completed delegate's stale status retires before a reminder", () =>
+it.effect("an open request past its waitUntil and a status past its eta wake no session", () =>
   Effect.gen(function* () {
     const { sent, reactor } = yield* setup(0);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const infos = yield* Notices.Notices;
       const reactions = yield* Delivery.Delivery;
-      yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (thread_id TEXT, ended_at TEXT, wake TEXT)`;
-      const eta = yield* inMinutes(5);
-      const start = yield* inMinutes(-1);
-      const finish = yield* inMinutes(1);
-      for (const name of ["acknowledged", "pending", "job", "request", "queued"]) {
-        const child = ThreadId.make("thread:delegated-task:" + name);
-        const request =
-          name === "request"
-            ? yield* (yield* Requests.Requests).create({
-                text: "Check delivery",
-                kind: "request",
-                askerThreadId: asker,
-                blockedOnThreadId: child,
-              })
-            : undefined;
-        yield* infos.tell({
-          threadId: child,
-          input: { kind: "status", text: name, eta, ...(request ? { about: request.itemId } : {}) },
-        });
-        yield* sql`INSERT INTO orchestration_v2_projection_runs
-          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
-          VALUES (${name},${child},1,'test','completed',${start},${finish},${JSON.stringify({ delegatedTaskId: name })})`;
-        yield* sql`INSERT INTO orchestration_v2_projection_subagents
-          (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,completed_at,updated_at,payload_json,completion_delivery_state)
-          VALUES (${name},${asker},'root','test',${child},'app_owned','completed',${finish},${finish},'{}',${name === "pending" ? "pending" : "acknowledged"})`;
-        if (name === "job") yield* sql`INSERT INTO t3_jobs VALUES (${child},NULL,'pending')`;
-        if (name === "queued")
-          yield* sql`INSERT INTO orchestration_v2_projection_runs
-          (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
-          VALUES ('next',${child},2,'test','queued',${finish},'{}')`;
-      }
-      yield* TestClock.adjust("6 minutes");
+      const request = yield* (yield* Requests.Requests).create({
+        text: "show the eta",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: live,
+      });
+      yield* sql`UPDATE open_items SET wait_until = ${yield* inMinutes(5)} WHERE item_id = ${request.itemId}`;
+      yield* infos.tell({
+        threadId: live,
+        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
+        model: "model-live",
+      });
+      yield* TestClock.adjust("10 minutes");
       yield* reactions.sweep();
-      assert.sameMembers(
-        (yield* Ref.get(sent)).map((row) => row.threadId),
-        ["pending", "job", "request", "queued"].map((name) =>
-          ThreadId.make("thread:delegated-task:" + name),
-        ),
-      );
-      assert.lengthOf(
-        yield* sql`SELECT 1 FROM info_items WHERE ended_at IS NOT NULL AND text='acknowledged'`,
-        1,
-      );
+      yield* reactions.sweep();
+      assert.deepStrictEqual(yield* Ref.get(sent), []);
     }).pipe(Effect.provide(reactor));
   }),
 );

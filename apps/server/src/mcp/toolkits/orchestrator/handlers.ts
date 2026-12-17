@@ -1,24 +1,8 @@
-import {
-  OrchestratorMcpFailure,
-  type OrchestratorMcpThreadSendInput,
-  type OrchestratorMcpThreadSendResult,
-  type ThreadId,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import {
-  assertNewItemOwner,
-  createItem,
-  openItemFailure,
-  openItemFailureCode,
-  progressItem,
-} from "./openItemCalls.ts";
-import { infoItemList, infoMissRates, tellUser } from "./infoItemCalls.ts";
+import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
-import * as Notices from "../../../agenda/Notices.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
-import * as Requests from "../../../agenda/Requests.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -42,40 +26,6 @@ const UNMATCHED_WAIT_CODES = {
   finished: "task_not_found_finished",
   never_listed: "task_not_found_never_listed",
 } as const;
-
-const isLinkedSender = (scope: McpInvocationContext.McpInvocationScope) =>
-  scope.client?.senderThread !== undefined;
-
-/** Records a send's open items after it was accepted; a failure says the message still went. */
-const recordSend = Effect.fnUntraced(function* (
-  senderThreadId: ThreadId,
-  input: { readonly threadId: ThreadId; readonly message: string },
-  sent: OrchestratorMcpThreadSendResult,
-  openItem: OrchestratorMcpThreadSendInput["openItem"],
-  targetEnvironmentId?: EnvironmentId,
-) {
-  const openItems = yield* Requests.Requests;
-  const recorded = yield* openItems
-    .recordSend({
-      senderThreadId,
-      targetThreadId: input.threadId,
-      targetEnvironmentId,
-      messageId: sent.messageId,
-      message: input.message,
-      ...(openItem === undefined ? {} : { openItem }),
-    })
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new OrchestratorMcpFailure({
-            code: openItemFailureCode[error._tag],
-            message: `The message was sent as ${sent.messageId}, but its open item was not recorded: ${error.message} Do not send it again.${error._tag !== "HandoffConflict" && openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
-            messageId: sent.messageId,
-          }),
-      ),
-    );
-  return recorded.openItemId === undefined ? sent : { ...sent, openItemId: recorded.openItemId };
-});
 
 const jobFailure = (error: Jobs.JobsError) =>
   new OrchestratorMcpFailure({
@@ -264,44 +214,6 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
-  // Open items belong to no thread, and a linked environment's agent may track what it asked here.
-  open_item_create: McpToolAccess.writes(createItem, { linkedCallers: "allowed" }),
-  open_item_progress: McpToolAccess.writes(progressItem, { linkedCallers: "allowed" }),
-  open_item_close: McpToolAccess.writes(
-    (input) =>
-      Effect.gen(function* () {
-        const openItems = yield* Requests.Requests;
-        return yield* openItems.close(input).pipe(Effect.mapError(openItemFailure));
-      }),
-    { linkedCallers: "allowed" },
-  ),
-  open_item_list: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const openItems = yield* Requests.Requests;
-      const items = yield* openItems
-        .list({ ...input, state: input.state ?? "open" })
-        .pipe(Effect.mapError(openItemFailure));
-      // Whether the user saw an answer reads here, so a read never has to wake the agent.
-      const infos = yield* Notices.Notices;
-      const told = yield* infos
-        .statesAbout(items.map((item) => item.itemId))
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-          ),
-        );
-      return {
-        items: items.map((item) => {
-          const states = told.get(item.itemId);
-          return states === undefined ? item : { ...item, told: states };
-        }),
-      };
-    }),
-  ),
-  tell_user: McpToolAccess.writes(tellUser, { linkedCallers: "allowed" }),
-  info_item_list: McpToolAccess.reads(infoItemList),
-  info_miss_rates: McpToolAccess.reads(infoMissRates),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -361,22 +273,11 @@ const handlers = {
   t3_thread_send: McpToolAccess.afterForwarding(
     McpToolAccess.writesThreads(
       (input) => [input.threadId],
-      ({ openItem, ...input }) =>
+      (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const sender = scope.thread?.threadId;
-          // A linked environment's agent asks from its own environment, which records the item.
-          if (openItem !== undefined && sender === undefined && !isLinkedSender(scope)) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "`openItem` needs a calling thread to ask it. Use `open_item_create`.",
-            });
-          }
-          yield* assertNewItemOwner(openItem, input.threadId);
-          const sent = yield* service.sendToThread(scope, input);
-          if (sender === undefined) return sent;
-          return yield* recordSend(sender, input, sent, openItem);
+          return yield* service.sendToThread(scope, input);
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
@@ -386,11 +287,7 @@ const handlers = {
         const remote = yield* RemoteDelegation.RemoteDelegation;
         // Queued for the environment that linked this one: nothing reached a thread to follow up.
         if ("state" in sent) return sent;
-        const followed = yield* remote.followUp(scope, environmentId, input, sent);
-        const sender = scope.thread?.threadId;
-        // Only the item the send names is recorded, here where this thread asks.
-        if (sender === undefined || input.openItem === undefined) return followed;
-        return yield* recordSend(sender, input, followed, input.openItem, environmentId);
+        return yield* remote.followUp(scope, environmentId, input, sent);
       }),
   ),
   t3_thread_wait: McpToolAccess.reads((input) =>

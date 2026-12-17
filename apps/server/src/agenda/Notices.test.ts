@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { extractAgenda } from "./Extraction.ts";
-import { EnvironmentId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, OpenItemId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,20 +26,6 @@ const layer = Notices.layer.pipe(
   Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
-
-/** What a sweep alerts: listed, then claimed as its alert went out. */
-const takeOverdue = Effect.gen(function* () {
-  const infos = yield* Notices.Notices;
-  const { slots } = yield* infos.overdue();
-  yield* infos.claimOverdue({ slots: slots.map((item) => item.itemId), owed: [] });
-  return slots;
-});
-const takeOwedOverdue = Effect.gen(function* () {
-  const infos = yield* Notices.Notices;
-  const { owed } = yield* infos.overdue();
-  yield* infos.claimOverdue({ slots: [], owed });
-  return owed;
-});
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const inMinutes = (minutes: number) =>
@@ -262,11 +248,8 @@ it.layer(layer)("Notices", (it) => {
       assert.strictEqual(seen?.state, "seen");
       // A later delivery never moves it back.
       yield* infos.markDelivered([told.itemId]);
-      const states = yield* infos.statesAbout([request.itemId]);
-      assert.deepStrictEqual(
-        states.get(request.itemId)?.map((state) => state.state),
-        ["seen"],
-      );
+      const later = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.strictEqual(later?.state, "seen");
     }),
   );
 
@@ -384,78 +367,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("a slot past its eta is overdue once, and that is a felt miss", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      yield* infos.tell({
-        threadId: worker,
-        input: { kind: "result", key: "seat:work", text: "Resets", eta: yield* inMinutes(5) },
-        model: "model-a",
-      });
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      yield* TestClock.adjust("6 minutes");
-      // Listing claims nothing: an alert that could not go out is listed again next sweep.
-      const listed = (yield* infos.overdue()).slots.filter((item) => item.key === "seat:work");
-      assert.strictEqual(listed.length, 1);
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-a")?.feltMissesToday ?? 0,
-        0,
-      );
-      const overdue = yield* takeOverdue;
-      assert.deepStrictEqual(
-        overdue.map((item) => [item.key, item.threadId]),
-        [["seat:work", worker]],
-      );
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-a");
-      assert.strictEqual(rate?.feltMissesToday, 1);
-    }),
-  );
-
-  it.effect("a wait already overdue when overdue alerts began never alerts or counts", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const openItems = yield* Requests.Requests;
-      const infos = yield* Notices.Notices;
-      const owner = ThreadId.make("thread-before-baseline");
-      const slot = yield* infos.tell({
-        threadId: owner,
-        input: { kind: "result", key: "old:slot", text: "Old", eta: yield* inMinutes(5) },
-        model: "model-old",
-      });
-      const request = yield* openItems.create({
-        text: "an old request",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: owner,
-      });
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "On it",
-        byThreadId: owner,
-        waitUntil: yield* inMinutes(5),
-      });
-      // Both waits passed before the baseline the store recorded when it first ran.
-      const before = "1969-12-31T00:00:00.000Z";
-      yield* sql`UPDATE info_items SET eta = ${before} WHERE item_id = ${slot.itemId}`;
-      yield* sql`UPDATE open_items SET wait_until = ${before} WHERE item_id = ${request.itemId}`;
-      yield* TestClock.adjust("10 minutes");
-      const { slots, owed } = yield* infos.overdue();
-      assert.deepStrictEqual(
-        slots.filter((item) => item.threadId === owner),
-        [],
-      );
-      assert.deepStrictEqual(
-        owed.filter((item) => item.ownerThreadId === owner),
-        [],
-      );
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-old")?.feltMissesToday ?? 0,
-        0,
-      );
-    }),
-  );
-
   it.effect("a turn that ends without telling shows on the requests its thread owns", () =>
     Effect.gen(function* () {
       const openItems = yield* Requests.Requests;
@@ -488,56 +399,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("inferred items show only for a model whose misses crossed the line", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const thread = ThreadId.make("thread-model-c");
-      const turn = (index: number, told: boolean) =>
-        infos.recordTurnEnd({
-          runId: `run-c-${index}`,
-          threadId: thread,
-          model: "model-c",
-          told,
-          lastMessage: "Done.",
-        });
-      for (let index = 0; index < 9; index += 1) yield* turn(index, true);
-      yield* turn(9, false);
-      const inferred = yield* infos.recordLabel({
-        runId: "run-c-9",
-        label: "miss",
-        inferred: { kind: "result", text: "Done." },
-      });
-      // One miss in ten is not over 10 %: shadow only.
-      const hidden = (yield* infos.listLive()).items.find((item) => item.source === "inferred");
-      assert.isUndefined(hidden);
-      assert.strictEqual(
-        (yield* infos.missRates()).find((row) => row.model === "model-c")?.showing,
-        false,
-      );
-
-      yield* turn(10, false);
-      yield* infos.recordLabel({
-        runId: "run-c-10",
-        label: "miss",
-        inferred: { kind: "result", text: "Shipped." },
-      });
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-c");
-      assert.strictEqual(rate?.showing, true);
-      assert.strictEqual(rate?.misses, 2);
-      const shown = (yield* infos.listLive()).items.filter((item) => item.source === "inferred");
-      assert.strictEqual(shown.length, 2);
-
-      // "Not a result" hides it and counts against the check.
-      yield* infos.notAResult(inferred!.itemId);
-      const after = yield* infos.missRates();
-      assert.strictEqual(after.find((row) => row.model === "model-c")?.falsePositives, 1);
-      assert.strictEqual(after.find((row) => row.model === "model-c")?.misses, 1);
-      assert.isUndefined(
-        (yield* infos.listLive()).items.find((item) => item.itemId === inferred!.itemId),
-      );
-    }),
-  );
-
   it.effect("a decision is done once answered, with the option kept", () =>
     Effect.gen(function* () {
       const infos = yield* Notices.Notices;
@@ -561,59 +422,6 @@ it.layer(layer)("Notices", (it) => {
       assert.isUndefined(live);
       const refused = yield* infos.answer(told.itemId, { option: "Maybe" }).pipe(Effect.flip);
       assert.strictEqual(refused._tag, "InfoItemRefusedError");
-    }),
-  );
-
-  it.effect(
-    "an overdue slot alerts once: a later step without an eta never carries the past one",
-    () =>
-      Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "crawl:once", text: "Crawling", eta: yield* inMinutes(5) },
-          model: "model-d",
-        });
-        yield* TestClock.adjust("6 minutes");
-        assert.strictEqual((yield* takeOverdue).length, 1);
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "crawl:once", text: "Still crawling" },
-          model: "model-d",
-        });
-        yield* TestClock.adjust("2 minutes");
-        assert.deepStrictEqual(yield* takeOverdue, []);
-        const rate = (yield* infos.missRates()).find((row) => row.model === "model-d");
-        assert.strictEqual(rate?.feltMissesToday, 1);
-      }),
-  );
-
-  it.effect("an end T3 estimated itself never alerts or counts against the model", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      for (const minutes of [10, 20]) {
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "build:est", text: "Go" },
-          model: "model-e",
-        });
-        yield* TestClock.adjust(`${minutes} minutes`);
-        yield* infos.tell({
-          threadId: worker,
-          input: { kind: "result", key: "build:est", text: "Built", ended: true },
-          model: "model-e",
-        });
-      }
-      const told = yield* infos.tell({
-        threadId: worker,
-        input: { kind: "result", key: "build:est", text: "Go" },
-        model: "model-e",
-      });
-      assert.strictEqual(told.etaKind, "estimate");
-      yield* TestClock.adjust("30 minutes");
-      assert.deepStrictEqual(yield* takeOverdue, []);
-      const rate = (yield* infos.missRates()).find((row) => row.model === "model-e");
-      assert.strictEqual(rate?.feltMissesToday ?? 0, 0);
     }),
   );
 
@@ -672,24 +480,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("a dismissed limit slot stays dismissed until its reset changes", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const resetAt = yield* inMinutes(120);
-      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      yield* infos.tell({
-        threadId: null,
-        source: "t3",
-        input: { kind: "failure", key: "limit:seat-x", text: "Seat X" },
-        knownEta: resetAt,
-      });
-      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      yield* infos.endKey("limit:seat-x");
-      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", yield* inMinutes(300)));
-    }),
-  );
-
   it.effect("old ended items and turns are pruned, the latest per key and thread kept", () =>
     Effect.gen(function* () {
       const infos = yield* Notices.Notices;
@@ -729,6 +519,7 @@ it.layer(layer)("Notices", (it) => {
       Effect.gen(function* () {
         const infos = yield* Notices.Notices;
         const open = yield* Requests.Requests;
+        const sql = yield* SqlClient.SqlClient;
         const threadId = ThreadId.make("parity-owner");
         const snapshot = (includeLapsedSecrets = true, owner = threadId) =>
           infos.subscribeAgenda({ includeLapsedSecrets }).pipe(
@@ -747,12 +538,8 @@ it.layer(layer)("Notices", (it) => {
           blockedOnThreadId: threadId,
         });
         const waitUntil = yield* inMinutes(45);
-        yield* open.progress({
-          itemId: about,
-          byThreadId: threadId,
-          note: "Paused pending approval",
-          waitUntil,
-        });
+        yield* sql`UPDATE open_items SET wait_until = ${waitUntil}, last_progress_at = ${yield* nowIso},
+          last_note = 'Paused pending approval' WHERE item_id = ${about}`;
         const eta = yield* inMinutes(15);
         const status = yield* infos.tell({
           threadId,
@@ -774,7 +561,8 @@ it.layer(layer)("Notices", (it) => {
           threadId,
           input: { kind: "failure", text: "Preview failed", zenContext: "Preview requested" },
         });
-        yield* infos.recordLapsedSecret({ threadId, label: "Resume sign-in" });
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+          VALUES ('info:secret:old', 'secret', 'Resume sign-in', 't3', ${threadId}, ${yield* nowIso})`;
         yield* infos.markDelivered([action.itemId, receipt.itemId]);
         yield* infos.markSeen([decision.itemId]);
         const cards = (yield* infos.listLive()).items.filter((item) => item.threadId === threadId);
@@ -805,7 +593,8 @@ it.layer(layer)("Notices", (it) => {
         assert.isFalse(remaining.some((row) => row.id === receipt.itemId));
         assert.strictEqual(remaining.find((row) => row.id === about)?.requestState, "open");
         assert.isTrue(remaining.some((row) => row.id === failure.itemId));
-        yield* infos.endLapsedSecrets(threadId);
+        yield* sql`UPDATE info_items SET done_at = ${yield* nowIso}, ended_at = ${yield* nowIso}
+          WHERE item_id = 'info:secret:old'`;
         yield* infos.markSeen([failure.itemId]);
         yield* infos.markDone([action.itemId]);
         yield* infos.answer(decision.itemId, { option: "PDF" });
@@ -826,14 +615,8 @@ it.layer(layer)("Notices", (it) => {
           [about],
         );
         const successor = ThreadId.make("parity-successor");
-        yield* open.progress({
-          itemId: about,
-          byThreadId: threadId,
-          blockedOnThreadId: successor,
-          note: "Review approved PDF before publishing",
-          waitUntil,
-          waitingFor: "User release",
-        });
+        yield* sql`UPDATE open_items SET blocked_on_thread_id = ${successor}, remote_blocker = NULL,
+          waiting_for = 'User release', wait_until = ${waitUntil} WHERE item_id = ${about}`;
         assert.deepStrictEqual(yield* snapshot(), []);
         const transferred = yield* snapshot(true, successor);
         assert.lengthOf(transferred, 1);
@@ -845,20 +628,15 @@ it.layer(layer)("Notices", (it) => {
         yield* open.close({ itemId: about, resolution: "done" });
         assert.deepStrictEqual(yield* snapshot(true, successor), []);
         const peer = { environmentId: EnvironmentId.make("east"), threadId: successor };
-        const sent = yield* open.recordSend({
-          senderThreadId: threadId,
-          targetThreadId: peer.threadId,
-          targetEnvironmentId: peer.environmentId,
-          messageId: MessageId.make("cross-host"),
-          message: "Check the separate export",
-          openItem: { text: "Verify the separate export" },
-        });
+        const remoteId = OpenItemId.make("open-item:remote");
+        yield* sql`INSERT INTO open_items (item_id, text, kind, asker_thread_id, created_at, remote_blocker)
+          VALUES (${remoteId}, 'Verify the separate export', 'request', ${threadId}, ${yield* nowIso},
+            ${JSON.stringify(peer)})`;
         assert.deepStrictEqual(yield* snapshot(true, successor), []);
         const [remoteRequest] = yield* snapshot();
-        assert.strictEqual(remoteRequest?.id, sent.openItemId);
+        assert.strictEqual(remoteRequest?.id, remoteId);
         assert.deepStrictEqual(remoteRequest?.remoteBlocker, peer);
-        if (!sent.openItemId) return assert.fail("remote request missing");
-        const response = { kind: "result" as const, text: "Export ready", about: sent.openItemId };
+        const response = { kind: "result" as const, text: "Export ready", about: remoteId };
         const attach = (id: ThreadId) =>
           infos.tell({
             threadId: id,
@@ -868,7 +646,7 @@ it.layer(layer)("Notices", (it) => {
         const rejected = yield* Effect.flip(attach(successor));
         assert.strictEqual(rejected._tag, "InfoItemRefusedError");
         const accepted = yield* attach(threadId);
-        assert.strictEqual(accepted.answers, sent.openItemId);
+        assert.strictEqual(accepted.answers, remoteId);
         assert.strictEqual(status.eta, eta);
       }),
   );
@@ -1137,7 +915,7 @@ it.layer(layer)("Notices", (it) => {
           assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         }
 
-        // A step with an eta ends once it passes, and alerts nobody.
+        // A step with an eta ends once it passes.
         yield* infos.tell({
           threadId: session,
           input: {
@@ -1154,10 +932,6 @@ it.layer(layer)("Notices", (it) => {
         yield* TestClock.adjust("6 minutes");
         yield* infos.endPastPhoneSteps();
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
-        assert.deepStrictEqual(
-          (yield* infos.overdue()).slots.filter((item) => item.threadId === session),
-          [],
-        );
 
         // Archiving or deleting the session ends it.
         yield* askPhone(session);
@@ -1165,125 +939,6 @@ it.layer(layer)("Notices", (it) => {
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
       }),
-  );
-
-  it.effect("a status past its own eta alerts its session once", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const session = ThreadId.make("thread-status-overdue");
-      yield* infos.tell({
-        threadId: session,
-        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
-        model: "model-status",
-      });
-      yield* TestClock.adjust("6 minutes");
-      const overdue = (yield* takeOverdue).filter((item) => item.threadId === session);
-      assert.deepStrictEqual(
-        overdue.map((item) => item.kind),
-        ["status"],
-      );
-      assert.deepStrictEqual(
-        (yield* takeOverdue).filter((item) => item.threadId === session),
-        [],
-      );
-    }),
-  );
-
-  it.effect(
-    "a sign-in card that lapsed stays as a secret item until the next one is answered",
-    () =>
-      Effect.gen(function* () {
-        const infos = yield* Notices.Notices;
-        const session = ThreadId.make("thread-secret");
-        const secretsOf = (threadId: ThreadId) =>
-          infos
-            .listLive()
-            .pipe(
-              Effect.map((live) =>
-                live.items.filter((item) => item.kind === "secret" && item.threadId === threadId),
-              ),
-            );
-        yield* infos.recordLapsedSecret({
-          threadId: session,
-          label: "Google password",
-          url: "https://accounts.example.com/",
-        });
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Google password" });
-        const lapsed = yield* secretsOf(session);
-        // Asking again lapses into the same card, not a second one.
-        assert.deepStrictEqual(
-          lapsed.map((item) => [item.text, item.source, item.url]),
-          [["Google password", "t3", undefined]],
-        );
-
-        yield* infos.endLapsedSecrets(session);
-        assert.deepStrictEqual(yield* secretsOf(session), []);
-
-        // Dismissed by the user: done, and gone.
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
-        const [again] = yield* secretsOf(session);
-        yield* infos.markDone([again!.itemId]);
-        assert.deepStrictEqual(yield* secretsOf(session), []);
-
-        // Retry names the session and what it asks for; a finished item retries nothing.
-        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
-        const [retried] = yield* secretsOf(session);
-        assert.deepStrictEqual(yield* infos.secretToRetry(retried!.itemId), {
-          threadId: session,
-          label: "Router key",
-        });
-        const refused = yield* infos.secretToRetry(again!.itemId).pipe(Effect.flip);
-        assert.strictEqual(refused._tag, "InfoItemRefusedError");
-
-        // Archiving or deleting the session ends it.
-        yield* infos.endThread(session, "archived");
-        assert.deepStrictEqual(yield* secretsOf(session), []);
-      }),
-  );
-
-  it.effect("an open item past its waitUntil alerts its owner once per waitUntil", () =>
-    Effect.gen(function* () {
-      const openItems = yield* Requests.Requests;
-      const owner = ThreadId.make("thread-owed");
-      const request = yield* openItems.create({
-        text: "display how long it will take",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: owner,
-      });
-      const mine = Effect.map(takeOwedOverdue, (items) =>
-        items.filter((item) => item.itemId === request.itemId),
-      );
-      const waitUntil = yield* inMinutes(10);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Mock ready",
-        byThreadId: owner,
-        waitUntil,
-      });
-      assert.deepStrictEqual(yield* mine, []);
-      yield* TestClock.adjust("11 minutes");
-      const overdue = yield* mine;
-      assert.deepStrictEqual(
-        overdue.map((item) => [item.ownerThreadId, item.waitUntil]),
-        [[owner, waitUntil]],
-      );
-      assert.deepStrictEqual(yield* mine, []);
-
-      const later = yield* inMinutes(10);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Bar waits on catch-up",
-        byThreadId: owner,
-        waitUntil: later,
-      });
-      yield* TestClock.adjust("11 minutes");
-      assert.deepStrictEqual(
-        (yield* mine).map((item) => item.waitUntil),
-        [later],
-      );
-      assert.deepStrictEqual(yield* mine, []);
-    }),
   );
 
   it.effect(
@@ -1612,6 +1267,119 @@ it.layer(layer)("Notices", (it) => {
       const notUsers = yield* infos.restore(other.itemId).pipe(Effect.flip);
       assert.strictEqual(notUsers._tag, "InfoItemRefusedError");
     }),
+  );
+  it.effect(
+    "a thread that departs to another environment hands its requests on and drops its intake",
+    () =>
+      Effect.gen(function* () {
+        const open = yield* Requests.Requests;
+        const sql = yield* SqlClient.SqlClient;
+        const at = yield* nowIso;
+        const departing = ThreadId.make("thread-departing");
+        const staying = ThreadId.make("thread-staying");
+        for (const id of [departing, staying]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},'project','Move','codex','default','default',${at},${at},'{}')`;
+          yield* sql`INSERT INTO agenda_intake (thread_id,message_id,role,sequence,created_at,revision)
+          VALUES (${id},'m1','user',1,${at},${at})`;
+          yield* sql`INSERT INTO agenda_visual_events (turn_item_id,thread_id,run_id,ordinal,sequence)
+          VALUES (${"v:" + id},${id},'r1',1,1)`;
+          yield* sql`INSERT INTO agenda_extraction_progress (thread_id,last_sequence,processed,scanned_units)
+          VALUES (${id},1,1,1)`;
+        }
+        const owed = yield* open.create({
+          text: "Verify the export",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: departing,
+        });
+        const kept = yield* open.create({
+          text: "Unrelated",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: staying,
+        });
+        const count = (table: string, id: ThreadId) =>
+          sql
+            .unsafe<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE thread_id = '${id}'`)
+            .pipe(Effect.map((rows) => rows[0]?.n ?? 0));
+        const departed = JSON.stringify({
+          handoff: { state: "departed", environmentId: "env-east", threadId: "thread-remote" },
+        });
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${departed}
+        WHERE thread_id = ${departing}`;
+        const [moved] = yield* open.list({ state: "open", itemId: owed.itemId });
+        assert.isNull(moved?.blockedOnThreadId);
+        assert.deepStrictEqual(moved?.remoteBlocker, {
+          environmentId: EnvironmentId.make("env-east"),
+          threadId: ThreadId.make("thread-remote"),
+        });
+        for (const table of [
+          "agenda_intake",
+          "agenda_visual_events",
+          "agenda_extraction_progress",
+        ]) {
+          assert.strictEqual(yield* count(table, departing), 0, table);
+          assert.strictEqual(yield* count(table, staying), 1, table);
+        }
+        const [other] = yield* open.list({ state: "open", itemId: kept.itemId });
+        assert.strictEqual(other?.blockedOnThreadId, staying);
+        assert.isUndefined(other?.remoteBlocker);
+        // Another write to the departed thread changes nothing.
+        yield* sql`UPDATE orchestration_v2_projection_threads SET title = 'Moved' WHERE thread_id = ${departing}`;
+        assert.deepStrictEqual(
+          (yield* open.list({ state: "open", itemId: owed.itemId }))[0],
+          moved,
+        );
+      }),
+  );
+
+  it.effect(
+    "every open card ends once with a recorded resolution and a second start changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const at = yield* nowIso;
+        const thread = ThreadId.make("thread-cards");
+        const kinds = ["result", "failure", "status", "decide", "act"] as const;
+        for (const kind of kinds) {
+          yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+          VALUES (${"info:old:" + kind}, ${kind}, ${kind}, 'agent', ${thread}, ${at})`;
+        }
+        // A replaced card and an ended one are not open and keep their own marks.
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at, replaced_by)
+        VALUES ('info:old:replaced', 'result', 'r', 'agent', ${thread}, ${at}, 'info:old:result')`;
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at, ended_at)
+        VALUES ('info:old:ended', 'result', 'e', 'agent', ${thread}, ${at}, ${at})`;
+        const openCards = () =>
+          sql<{ n: number }>`SELECT COUNT(*) AS n FROM info_items
+          WHERE ended_at IS NULL AND replaced_by IS NULL AND thread_id = ${thread}`.pipe(
+            Effect.map((rows) => rows[0]?.n),
+          );
+        const snapshot = () =>
+          sql`SELECT item_id, ended_at, withdrawn_at, withdrawn_by FROM info_items
+          WHERE thread_id = ${thread} ORDER BY item_id`;
+        // A store from before cards were retired has no retirement mark.
+        yield* sql`DELETE FROM info_meta WHERE key = 'cards_retired'`;
+        assert.strictEqual(yield* openCards(), 5);
+        const start = Effect.scoped(Layer.build(Layer.fresh(Notices.layerProvided)));
+        yield* start;
+        assert.strictEqual(yield* openCards(), 0);
+        const ended = yield* snapshot();
+        for (const kind of kinds) {
+          const row = ended.find((entry) => entry.item_id === "info:old:" + kind);
+          assert.isString(row?.ended_at);
+          assert.strictEqual(row?.withdrawn_by, "t3:cards-retired");
+        }
+        const earlier = ended.find((entry) => entry.item_id === "info:old:ended");
+        assert.isNull(earlier?.withdrawn_by);
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+        VALUES ('info:later', 'secret', 'sign in', 't3', ${thread}, ${at})`;
+        const before = yield* snapshot();
+        yield* start;
+        assert.deepStrictEqual(yield* snapshot(), before);
+      }),
   );
 });
 
