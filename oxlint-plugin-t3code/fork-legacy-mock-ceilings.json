@@ -1,0 +1,19 @@
+{
+  "apps/mobile/src/features/zen-overview/ZenRowControls.test.tsx": 14,
+  "apps/server/src/infoItems/InfoReactor.test.ts": 5,
+  "apps/server/src/jobs/Jobs.test.ts": 2,
+  "apps/server/src/mcp/toolkits/orchestrator/openItemCalls.test.ts": 1,
+  "apps/server/src/orchestration-v2/NetworkRecoveryWorker.test.ts": 5,
+  "apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts": 4,
+  "apps/server/src/orchestration-v2/SeatUsageReadings.test.ts": 2,
+  "apps/server/src/peer/LinkerSend.test.ts": 2,
+  "apps/server/src/provider/ProviderReadout.test.ts": 6,
+  "apps/server/src/provider/ProviderSignIn.test.ts": 3,
+  "apps/server/src/sessionEditor/TranscriptRecord.test.ts": 2,
+  "apps/server/src/webPush/WebPush.test.ts": 5,
+  "apps/web/src/components/ChatView.turnModel.browser.test.tsx": 2,
+  "apps/web/src/components/sessionEditor/SessionEditorView.browser.test.tsx": 2,
+  "apps/web/src/components/zen/LocalZenPanel.browser.test.tsx": 3,
+  "apps/web/src/components/zen/ZenConversation.browser.test.tsx": 1,
+  "packages/client-runtime/src/state/sessionEditor.test.ts": 1
+}

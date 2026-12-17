@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type OrchestrationV2ConversationMessage,
@@ -116,7 +117,7 @@ it.effect("keeps the active provider selected when an edit marks returning provi
       layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             Layer.mock(ProjectionStoreV2)({
               getThreadRecords: () => Effect.succeed(state as never),
             }),

@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Mutates a disposable copy of the test sources and launches the workspace runner.
 // Checks that Zen's model test catches each listed break of Zen's decisions: every mutation runs
 // in its own copy of the Zen files with random seeds, and one the model passes is reported missed.
 // Usage, from apps/web: node scripts/zen-mutations.ts [runs] [name prefix...]; ZEN_MUTATION_JOBS

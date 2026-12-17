@@ -25,6 +25,8 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
+import type { InfoItemsStorageError } from "../../infoItems/InfoItems.ts";
+import type { OpenItemsStorageError } from "../../openItems/OpenItems.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -232,6 +234,8 @@ export function runOrchestratorV2ProviderReplayScenario<
   OrchestratorV2ScenarioResult,
   | Orchestrator.OrchestratorV2Error
   | OrchestratorV2ScenarioStepError
+  | InfoItemsStorageError
+  | OpenItemsStorageError
   | Error
   | MigrationError
   | PlatformError.PlatformError
@@ -267,7 +271,12 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ProviderSessionManager.ProviderSessionManagerV2,
-  Error | MigrationError | PlatformError.PlatformError | SqlError
+  | Error
+  | InfoItemsStorageError
+  | OpenItemsStorageError
+  | MigrationError
+  | PlatformError.PlatformError
+  | SqlError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,

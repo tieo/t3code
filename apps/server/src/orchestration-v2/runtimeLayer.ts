@@ -238,12 +238,11 @@ const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
 const layerSessionEditor = SessionEditor.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      ProjectionStore.layer,
       layerSessionEditorRecord,
       layerEventSink,
       ThreadCommandExecutor.layer,
       layerProviderSessionManagerProvided,
-    ),
+    ).pipe(Layer.provideMerge(ProjectionStore.layer)),
   ),
 );
 
@@ -284,8 +283,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       ProviderSessionRuntime.layer,
       ThreadCommandExecutor.layer,
       layerProjectionMaintenanceProvided,
-      ProjectionStore.layer,
-    ),
+    ).pipe(Layer.provideMerge(ProjectionStore.layer)),
   ),
 );
 
@@ -296,8 +294,7 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
-      ProjectionStore.layer,
-    ),
+    ).pipe(Layer.provideMerge(ProjectionStore.layer)),
   ),
 );
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
@@ -468,23 +465,21 @@ export const layerProduction = Layer.mergeAll(
   NetworkRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         InfoItems.layerProvided,
         NetworkRecoveryStore.layer,
         NetworkProbe.layer,
-      ),
+      ).pipe(Layer.provideMerge(ProjectionStore.layer)),
     ),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         InfoItems.layerProvided,
-      ),
+      ).pipe(Layer.provideMerge(ProjectionStore.layer)),
     ),
   ),
   layerAgentSessionScannerProvided,
@@ -495,7 +490,9 @@ export const layerProduction = Layer.mergeAll(
   ),
   AgentSessionImporter.layerSessionThreadRepair.pipe(
     Layer.provide(
-      Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
+      Layer.mergeAll(layerOrchestratorProvided, OpenItems.layer).pipe(
+        Layer.provideMerge(ProjectionStore.layer),
+      ),
     ),
   ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

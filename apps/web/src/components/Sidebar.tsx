@@ -1530,6 +1530,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadKeys: allOrderedThreadKeys,
       settledThreads,
     });
+  const mixedModelOutlines = new Set<string>();
+  for (const { id, members } of groupOutlines.values()) {
+    const first = members[0]!.modelSelection;
+    if (
+      members.some(
+        ({ modelSelection }) =>
+          modelSelection.model !== first.model || modelSelection.instanceId !== first.instanceId,
+      )
+    ) {
+      mixedModelOutlines.add(id);
+    }
+  }
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
@@ -3992,7 +4004,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         thread={thread}
                         variant={rowVariant}
-                        showsModelName={outline?.differences.model}
+                        showsModelName={outline && mixedModelOutlines.has(outline.id)}
                         lastInGroup={
                           outline?.collapsed === true || outline?.members.at(-1) === thread
                         }
@@ -4005,7 +4017,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : null
                         }
                         activeGroup={outline?.active}
-                        layout={outline?.differences.layout ?? rowLayout}
+                        layout={rowLayout}
                         navigationParent={
                           outline?.id ??
                           folderRow ??

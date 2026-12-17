@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds transcript files in a temp directory and reads them back to compare bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds transcript files in a temp directory and reads them back to compare bytes.
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";

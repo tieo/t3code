@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- The standalone release entry point runs before workspace dependencies are installed.
 // Builds and publishes a fork release like .github/workflows/fork-release.yml
 // (same gates, archive, checksums and tag) without GitHub Actions, in an Ubuntu
 // 24.04 container on a heavy host; fork/README.md has usage. Modes: none (publish,
@@ -55,7 +56,7 @@ interface BuildResult {
 function shippedTools(repo: string): ReadonlyArray<string> {
   return NodeFS.readdirSync(NodePath.join(repo, "fork/tools"))
     .filter((name) => /\.(cjs|py)$/.test(name) && !name.endsWith(".test.cjs"))
-    .toSorted();
+    .sort();
 }
 
 function extractedRoot(scratch: string): string {
@@ -875,7 +876,7 @@ function heavyHostNode(host: string): string {
     .filter((n) => n.version !== null)
     .map((n) => ({ path: n.path, v: n.version!.slice(1).map(Number) }))
     .filter((n) => n.v[0]! >= 24)
-    .toSorted((a, b) => b.v[0]! - a.v[0]! || b.v[1]! - a.v[1]! || b.v[2]! - a.v[2]!);
+    .sort((a, b) => b.v[0]! - a.v[0]! || b.v[1]! - a.v[1]! || b.v[2]! - a.v[2]!);
   if (nodes.length === 0) throw new Error(`No Node.js 24 or newer in ${host}'s Nix store`);
   return nodes[0]!.path;
 }

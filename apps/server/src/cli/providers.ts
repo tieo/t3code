@@ -365,7 +365,11 @@ const readCode = Effect.fn("cli.providers.readCode")(function* (codeFile: Option
     ? yield* FileSystem.FileSystem.pipe(
         Effect.flatMap((fileSystem) => fileSystem.readFileString(codeFile.value)),
         Effect.mapError(
-          () => new ThreadUsageError({ detail: `Could not read --code-file ${codeFile.value}.` }),
+          (cause) =>
+            new ThreadUsageError({
+              detail: `Could not read --code-file ${codeFile.value}.`,
+              cause,
+            }),
         ),
       )
     : yield* Stdio.Stdio.pipe(

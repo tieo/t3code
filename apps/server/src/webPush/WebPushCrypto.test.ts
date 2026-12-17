@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Web Push needs raw ECDH, HKDF and AES-GCM.
+// oxlint-disable effecttsgo/node-builtin-import -- Web Push needs raw ECDH, HKDF and AES-GCM.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";

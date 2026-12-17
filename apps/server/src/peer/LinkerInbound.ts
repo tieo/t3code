@@ -421,7 +421,7 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-    const outcome: LinkerOutboxOutcome = yield* Effect.gen(function* () {
+    const dispatchInbound = Effect.fnUntraced(function* () {
       if (!inbound.enabled) return { state: "rejected" as const, reason: REFUSED.switchOff };
       // A switch left on with no threads (an older row) takes nothing either.
       if (inbound.threadIds.length === 0) {
@@ -533,6 +533,7 @@ const make = Effect.gen(function* () {
         );
       return sent;
     });
+    const outcome: LinkerOutboxOutcome = yield* dispatchInbound();
 
     if (outcome.state === "rejected") {
       // A refusal is answered again for the same message by looking at it again; what is kept is

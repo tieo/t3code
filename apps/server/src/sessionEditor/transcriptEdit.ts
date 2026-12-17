@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Rewrites transcripts of 700 MB and more as byte streams through file descriptors, which has no Effect equivalent that keeps the line-level pipe.
+// oxlint-disable effecttsgo/node-builtin-import -- Rewrites transcripts of 700 MB and more as byte streams through file descriptors, which has no Effect equivalent that keeps the line-level pipe.
 // Line-level reading and rewriting of a Claude session transcript (JSONL).
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.

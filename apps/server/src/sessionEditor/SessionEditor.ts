@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Copies, locks and the atomic replace are Promise-based file work shared with the stream rewrite.
+// oxlint-disable effecttsgo/node-builtin-import -- Copies, locks and the atomic replace are Promise-based file work shared with the stream rewrite.
 import {
   SessionEditorError,
   TurnItemId,

@@ -337,6 +337,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- This RPC exposes a fixed message instead of the storage defect.
             new SessionEditorError({
               reason: "failed",
               detail: "Could not allocate a message ID.",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the job runner is launched detached and unreferenced, so it outlives this server.
+// oxlint-disable effecttsgo/node-builtin-import -- the job runner is launched detached and unreferenced, so it outlives this server.
 // Commands an agent runs for this server rather than in its provider's own shell, so a T3
 // restart neither kills them nor loses their result: each runs in a detached runner process
 // (on systemd, in the agents slice that survives restarts), and the thread is woken once

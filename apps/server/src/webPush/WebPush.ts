@@ -22,7 +22,7 @@ import {
 import type { SubagentRequestAwareness } from "@t3tools/shared/agentAwareness";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { threadAlertGroup, threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest names the push topic.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest names the push topic.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";

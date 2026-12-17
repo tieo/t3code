@@ -1,4 +1,5 @@
 import { zenReading } from "./zenReading";
+import { useAtomValue } from "@effect/atom-react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ZenPauseContext, ZenReviewContext, ZenRowControls } from "./ZenRowControls";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
@@ -32,10 +33,15 @@ import { m } from "../../i18n/messages";
 import { useAppActive } from "../../lib/appState";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useProjects } from "../../state/entities";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { buildHomeListFilterMenuItems } from "../home/home-list-filter-menu";
+import { useWorkspaceEnvironments } from "../../state/workspace";
+import {
+  buildHomeListFilterMenuItems,
+  homeListFilterEnvironments,
+} from "../home/home-list-filter-menu";
 import { createItemReporter, SEEN_BATCH_MS, type ItemReport } from "./zenSeen";
 import { ZenOverviewRow } from "./ZenOverviewRow";
 import { useZenOverview } from "./useZenOverview";
@@ -109,6 +115,11 @@ function ZenScreen() {
     return previous?.name === "Thread" ? previous.params : undefined;
   });
   const { overview, hosts, unknownMachines, now } = useZenOverview();
+  const workspaceEnvironments = useWorkspaceEnvironments();
+  const machines = useAtomValue(
+    threadListEnvironmentsAtom,
+    (state) => state.machineByEnvironmentId,
+  );
   const shownNames = hosts.options
     .filter((option) => hosts.shown.includes(option.environmentId))
     .map((option) => option.label)
@@ -417,7 +428,7 @@ function ZenScreen() {
                   icon: "line.3.horizontal.decrease",
                   items: buildHomeListFilterMenuItems(
                     {
-                      environments: hosts.options,
+                      environments: homeListFilterEnvironments(workspaceEnvironments, machines),
                       projects: [],
                       shownEnvironmentIds: hosts.shown,
                       selectedProjectKey: null,

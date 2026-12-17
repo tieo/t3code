@@ -129,14 +129,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
-    const modelCatalog = catalogService.current(DRIVER_KIND).pipe(
-      Effect.map(resolveClaudeModelCatalog),
-      Effect.flatMap((catalog) =>
-        readDefaultReasoningLevel(host).pipe(
-          Effect.map((level) => withClaudeCatalogReasoningLevel(catalog, level)),
-        ),
-      ),
-    );
+    const modelCatalog = catalogService
+      .current(DRIVER_KIND)
+      .pipe(
+        Effect.map(resolveClaudeModelCatalog),
+        Effect.zipWith(readDefaultReasoningLevel(host), withClaudeCatalogReasoningLevel),
+      );
     const processEnv = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
       environment,

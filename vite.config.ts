@@ -1,10 +1,11 @@
 import "vite-plus/test/config";
-import { defineConfig } from "vite-plus";
+import { defineConfig, type ViteUserConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import forkLegacyMockCeilings from "./oxlint-plugin-t3code/fork-legacy-mock-ceilings.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -274,7 +275,7 @@ const EFFECT_RULES = {
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
-export default defineConfig({
+export const repoConfig = {
   run: {
     cache: taskCacheConfig,
     tasks: {
@@ -577,6 +578,16 @@ export default defineConfig({
         excludeFiles: legacyMockSoupAllowlist,
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
+      // Existing fork tests keep their proven coverage and cannot add further module mocks.
+      ...Object.entries(forkLegacyMockCeilings).map(([file, maxOccurrences]) => ({
+        files: [file],
+        rules: {
+          "t3code/no-mock-soup-in-tests": ["error", { maxOccurrences }] satisfies [
+            "error",
+            { maxOccurrences: number },
+          ],
+        },
+      })),
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
         // Users still pick their own project icon from the full Lucide set.
@@ -946,4 +957,6 @@ export default defineConfig({
       typeCheck: true,
     },
   },
-});
+} satisfies ViteUserConfig;
+
+export default defineConfig(repoConfig);

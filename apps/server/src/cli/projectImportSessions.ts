@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the temporary directory is the host's.
 import * as NodeOS from "node:os";
 
 import { AgentSessionImportResult, AgentSessionScanResult, ProjectId } from "@t3tools/contracts";

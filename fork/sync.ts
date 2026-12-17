@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- The standalone sync entry point must run before installing either checkout.
 // Daily upstream sync; fork/README.md has the policy, usage and environment.
 // Exits 1 when the rebase stops or any step fails, so the timer's failure alert fires.
 import * as NodeChildProcess from "node:child_process";
@@ -50,7 +51,7 @@ export function pickBase(input: {
       const seen = input.seen[t.tag];
       return seen !== undefined && seen.sha === t.sha && Date.parse(seen.firstSeen) <= due;
     })
-    .toSorted((a, b) => b.commitTime - a.commitTime);
+    .sort((a, b) => b.commitTime - a.commitTime);
   return candidates.find((t) => input.descendsFromBase(t.sha)) ?? null;
 }
 

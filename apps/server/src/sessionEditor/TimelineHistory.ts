@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Snapshot writes share the provider file transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- Snapshot writes share the provider file transaction.
 import {
   messageFromHistoryTurnItem,
   OrchestrationV2ConversationMessageJson,

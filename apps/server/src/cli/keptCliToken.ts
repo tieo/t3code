@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The credential-store key needs a synchronous digest.
 import * as NodeCrypto from "node:crypto";
 
 import * as DateTime from "effect/DateTime";
