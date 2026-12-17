@@ -831,6 +831,62 @@ it.layer(layer)("InfoItems", (it) => {
       }),
   );
 
+  it.effect("keeps decision choices and their authorized visual ids together", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("structured-agenda-decision");
+      const at = yield* nowIso;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${threadId},'project','Agenda','codex','default','default',${at},${at},'{}')`;
+      const decision = {
+        question: "Choose the resource tree layout.",
+        rationale: "Compare overlapping counters and missing coverage.",
+        choices: [
+          { id: "tree", value: "Tree (Recommended, 85%)", visualAttachmentId: "tree-preview" },
+          { id: "table", value: "Table", visualAttachmentId: "other-thread-preview" },
+        ],
+      };
+      const input = {
+        kind: "decide",
+        key: "resource-tree",
+        text: decision.question,
+        decision,
+      } as const;
+      const { itemId } = yield* infos.tell({ threadId, input });
+      const refused = yield* infos
+        .tell({
+          threadId,
+          input: { ...input, options: ["Table", "Tree (Recommended, 85%)"] },
+        })
+        .pipe(Effect.result);
+      assert.strictEqual(refused._tag, "Failure");
+      const card = (yield* infos.listLive()).items.find((row) => row.itemId === itemId);
+      assert.deepStrictEqual(card?.decision, decision);
+      assert.deepStrictEqual(
+        card?.options,
+        decision.choices.map((choice) => choice.value),
+      );
+
+      yield* sql`INSERT INTO agenda_visual_events
+        (turn_item_id,thread_id,run_id,ordinal,sequence,decision,attachment_id,title,height)
+        VALUES ('same',${threadId},'test-run',1,1,NULL,'tree-preview','Same title',200),
+          ('decoy',${threadId},'test-run',2,2,NULL,'unmapped-preview','Same title',200),
+          ('other',${worker},'test-run',1,1,NULL,'other-thread-preview','Same title',200),
+          ('decision',${threadId},'test-run',3,3,${itemId},NULL,NULL,NULL)`;
+      const page = yield* infos.subscribeAgenda().pipe(Stream.runHead);
+      const row = Option.getOrThrow(page).items.find((row) => row.id === itemId);
+      assert.deepStrictEqual(row?.decision, decision);
+      assert.deepStrictEqual(row?.options, card?.options);
+      assert.deepStrictEqual(
+        row?.visuals.map((visual) => visual.attachmentId),
+        ["tree-preview"],
+      );
+      yield* infos.withdraw(itemId, { by: `thread:${threadId}`, mayChangeAny: false });
+    }),
+  );
+
   it.effect("Agenda separates explicit queue holds from unmarked and released runs", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -10,6 +10,7 @@ import {
   type InfoItemsAnswerInput,
   type AgendaSourceInput,
   type AgendaSubscribeInput,
+  AgendaDecision,
   AgendaItem,
   type AgendaPage,
   type InfoItem,
@@ -115,6 +116,7 @@ const Row = Schema.Struct({
   zenContext: Schema.NullOr(Schema.String),
   key: Schema.NullOr(Schema.String),
   optionsJson: Schema.NullOr(Schema.String),
+  decisionJson: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   step: Schema.NullOr(InfoItemStep),
   eta: Schema.NullOr(Schema.String),
@@ -135,6 +137,7 @@ const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 const decodeOptions = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
+const decodeDecision = Schema.decodeUnknownOption(Schema.fromJsonString(AgendaDecision));
 const decodeEtaHistory = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(InfoItemEtaChange)),
 );
@@ -151,6 +154,7 @@ const stateOf = (row: Pick<Row, "doneAt" | "seenAt" | "deliveredAt">): InfoItemS
 
 const toItem = (row: Row): InfoItem => {
   const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+  const decision = row.decisionJson === null ? undefined : decodeDecision(row.decisionJson);
   const history = row.etaHistoryJson === null ? undefined : decodeEtaHistory(row.etaHistoryJson);
   return {
     itemId: row.itemId,
@@ -162,6 +166,7 @@ const toItem = (row: Row): InfoItem => {
     ...(row.about === null ? {} : { about: row.about }),
     ...(row.key === null ? {} : { key: row.key }),
     ...(options?._tag === "Some" ? { options: options.value } : {}),
+    ...(decision?._tag === "Some" ? { decision: decision.value } : {}),
     ...(row.url === null ? {} : { url: row.url }),
     ...(row.step === null ? {} : { step: row.step }),
     ...(row.eta === null || row.etaKind === null ? {} : { eta: row.eta, etaKind: row.etaKind }),
@@ -567,6 +572,9 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "eta_source")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN eta_source TEXT`,
+    itemColumns.some(({ name }) => name === "decision_json")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN decision_json TEXT`,
     itemColumns.some(({ name }) => name === "step")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN step TEXT`,
@@ -631,7 +639,8 @@ const make = Effect.gen(function* () {
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
-    about_item_id AS "about", zen_context AS "zenContext", key, options_json AS "optionsJson", url, step, eta,
+    about_item_id AS "about", zen_context AS "zenContext", key, options_json AS "optionsJson",
+    decision_json AS "decisionJson", url, step, eta,
     eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
     delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
     ended_at AS "endedAt", withdrawn_at AS "withdrawnAt", withdrawn_by AS "withdrawnBy",
@@ -747,6 +756,7 @@ const make = Effect.gen(function* () {
           });
         }
       }
+      const options = input.decision?.choices.map((choice) => choice.value) ?? input.options;
       const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
       const given =
         input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
@@ -822,7 +832,8 @@ const make = Effect.gen(function* () {
             zen_context: input.zenContext ?? null,
             key: key ?? null,
             status_correlation: isStatus ? (input.key ?? null) : null,
-            options_json: input.options === undefined ? null : encodeJson(input.options),
+            options_json: options === undefined ? null : encodeJson(options),
+            decision_json: input.decision === undefined ? null : encodeJson(input.decision),
             url: input.url ?? null,
             step: input.step ?? null,
             eta: eta?.eta ?? null,
@@ -986,6 +997,7 @@ const make = Effect.gen(function* () {
         Omit<AgendaItem, "options" | "visuals" | "eta" | "etaKind"> &
           Pick<Row, "eta" | "etaKind" | "seenAt" | "deliveredAt" | "doneAt"> & {
             cardId: string | null;
+            decisionJson: string | null;
             optionsJson: string | null;
             visualsJson: string | null;
           }
@@ -1021,10 +1033,13 @@ const make = Effect.gen(function* () {
         t.project_id AS "projectId",t.title,e.request AS "requestId",e.context,e.optionsJson,e.url,e.step,
         CASE WHEN e.kind='decide' AND t.thread_id IS NOT NULL THEN (
          SELECT json_group_array(json_object('attachmentId',attachment_id,'title',title,'height',height))
-          FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner ORDER BY ordinal LIMIT 24)
+          FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner
+            AND (card.decision_json IS NULL OR attachment_id IN (
+              SELECT json_extract(value,'$.visualAttachmentId') FROM json_each(card.decision_json,'$.choices')
+            )) ORDER BY ordinal LIMIT 24)
         ) END AS "visualsJson",
         NULL AS "jobState",NULL AS "exitCode",
-        card.item_id AS "cardId",card.eta,card.eta_kind AS "etaKind",
+        card.item_id AS "cardId",card.decision_json AS "decisionJson",card.eta,card.eta_kind AS "etaKind",
         card.seen_at AS "seenAt",card.delivered_at AS "deliveredAt",card.done_at AS "doneAt",
         (SELECT failures FROM info_answer_outbox WHERE item_id=e.id) AS "deliveryFailures",
         CASE WHEN e.request IS NULL THEN NULL WHEN o.item_id IS NULL THEN 'missing'
@@ -1042,6 +1057,7 @@ const make = Effect.gen(function* () {
       const items: AgendaItem[] = [];
       for (const {
         optionsJson,
+        decisionJson,
         visualsJson,
         cardId,
         eta,
@@ -1052,10 +1068,12 @@ const make = Effect.gen(function* () {
         ...item
       } of rows) {
         const options = optionsJson === null ? null : decodeOptions(optionsJson);
+        const decision = decisionJson === null ? null : decodeDecision(decisionJson);
         items.push({
           ...item,
           ...(cardId === null ? {} : { cardState: stateOf({ seenAt, deliveredAt, doneAt }) }),
           ...(eta === null || etaKind === null ? {} : { eta, etaKind }),
+          ...(decision?._tag === "Some" ? { decision: decision.value } : {}),
           visuals: visualsJson === null ? [] : yield* decodeVisuals(visualsJson),
           options: options?._tag === "Some" ? options.value : null,
         });

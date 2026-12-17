@@ -53,6 +53,23 @@ const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
 
 const ZenContext = NonBlankString.check(Schema.isMaxLength(300));
 
+export const AgendaDecision = Schema.Struct({
+  question: NonBlankString.check(Schema.isMaxLength(INFO_ITEM_TEXT_LIMIT)),
+  rationale: Schema.optional(NonBlankString.check(Schema.isMaxLength(2_000))),
+  choices: Schema.Array(
+    Schema.Struct({
+      id: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+      value: NonBlankString.check(Schema.isMaxLength(INFO_ITEM_OPTION_LIMIT)),
+      visualAttachmentId: Schema.optional(
+        TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+          description: "The attachmentId returned by html_render for this choice in this turn.",
+        }),
+      ),
+    }),
+  ).check(Schema.isMinLength(2), Schema.isMaxLength(INFO_ITEM_MAX_OPTIONS)),
+});
+export type AgendaDecision = typeof AgendaDecision.Type;
+
 export const TellUserInput = Schema.Struct({
   kind: TellUserKind.annotate({
     description:
@@ -91,6 +108,12 @@ export const TellUserInput = Schema.Struct({
   etaKind: Schema.optional(
     InfoItemEtaKind.annotate({
       description: "known: a system reported it. estimate (default): your guess.",
+    }),
+  ),
+  decision: Schema.optional(
+    AgendaDecision.annotate({
+      description:
+        "For decide, give the question, rationale, and choices separately. Set text to the question; choices replace options.",
     }),
   ),
   options: Schema.optional(
@@ -149,7 +172,23 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
     return null;
   }
   if (input.kind === "decide") {
-    const options = input.options ?? [];
+    const decision = input.decision;
+    const options = decision?.choices.map((choice) => choice.value) ?? input.options ?? [];
+    if (decision !== undefined) {
+      if (input.text.trim() !== decision.question.trim()) {
+        return "text must match decision.question.";
+      }
+      if (new Set(decision.choices.map((choice) => choice.id)).size !== options.length) {
+        return "decision choice ids must be unique.";
+      }
+      if (
+        input.options !== undefined &&
+        (input.options.length !== options.length ||
+          options.some((option, index) => option !== input.options?.[index]))
+      ) {
+        return "options must match the decision choice values in order.";
+      }
+    }
     if (options.length < 2) return 'decide needs options: ["first = recommended", …], 2 to 6.';
     if (options.length > INFO_ITEM_MAX_OPTIONS) {
       return `decide takes at most ${INFO_ITEM_MAX_OPTIONS} options.`;
@@ -161,6 +200,8 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
     if (new Set(options.map((option) => option.trim())).size !== options.length) {
       return "two options are the same.";
     }
+  } else if (input.decision !== undefined) {
+    return "only decide takes a structured decision.";
   } else if (input.options !== undefined) {
     return "only decide takes options.";
   }
@@ -235,6 +276,7 @@ export const InfoItem = Schema.Struct({
   ),
   key: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
+  decision: Schema.optional(AgendaDecision),
   url: Schema.optional(Schema.String),
   step: Schema.optional(InfoItemStep),
   eta: Schema.optional(IsoDateTime),
@@ -409,6 +451,7 @@ export const AgendaItem = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   title: Schema.NullOr(Schema.String),
   options: Schema.NullOr(Schema.Array(Schema.String)),
+  decision: Schema.optional(AgendaDecision),
   url: Schema.NullOr(Schema.String),
   step: Schema.NullOr(InfoItemStep),
   visuals: Schema.Array(

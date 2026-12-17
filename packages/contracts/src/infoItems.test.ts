@@ -142,6 +142,25 @@ describe("tellUserRefusal", () => {
 const decodeTellUserInput = Schema.decodeUnknownOption(TellUserInput);
 
 describe("TellUserInput", () => {
+  it("preserves an imperative question and explicit preview identity without duplicating options", () => {
+    const decision = {
+      question: "Choose the resource tree layout.",
+      rationale: "Compare overlapping counters and missing coverage.",
+      choices: [
+        { id: "tree", value: "Tree (Recommended, 85%)", visualAttachmentId: "tree-preview" },
+        { id: "table", value: "Table", visualAttachmentId: "table-preview" },
+      ],
+    };
+    const input = {
+      kind: "decide",
+      text: decision.question,
+      decision,
+    };
+    const parsed = decodeTellUserInput(input);
+    expect(parsed).toMatchObject({ _tag: "Some", value: input });
+    if (parsed._tag === "Some") expect(tellUserRefusal(parsed.value, now)).toBeNull();
+  });
+
   it("leaves sign-ins to request_secret: an agent cannot send a secret item", () => {
     const sent: ReadonlyArray<unknown> = [
       { kind: "secret", text: "Sign in." },
