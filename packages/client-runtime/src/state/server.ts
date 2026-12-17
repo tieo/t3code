@@ -1183,7 +1183,7 @@ export function resolveServerConfigValue(
  * reads as unknown since that session ended, or since the reading itself when none ran here.
  * `disconnectedAt` is null while connected.
  */
-export function withReadingsUnknownWhileDisconnected(
+function withReadingsUnknownWhileDisconnected(
   config: ServerConfig,
   disconnectedAt: number | null | undefined,
 ): ServerConfig {
