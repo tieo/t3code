@@ -16031,16 +16031,7 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "segundo",
-        "other": "segundos"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23776,25 +23767,13 @@
   "ad4f257083dbe757": ["Push para este dispositivo de ", ["label"]],
   "68e52f9bd0565c5b": "Alertas de threads neste dispositivo enquanto o T3 Code está fechado.",
   "8c3407d306fdf4f0": "Alertas a enviar",
-  "e955755ca81779ed": [
-    "O último push falhou: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "e955755ca81779ed": ["O último push falhou: ", { "i": 1, "v": "v" }],
   "73cfee9ec713f76d": "Resposta necessária",
   "cfc3e0a08d83fb25": "Thread concluída",
   "207e779a50f7f7fd": "notificação push celular móvel web push segundo plano fechado",
   "cc457355cf6b28e8": "Outros dispositivos",
   "6009cf0928c3a321": ["Parar push para ", ["label"]],
-  "7888632a130a083d": [
-    "Último push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
+  "7888632a130a083d": ["Último push ", { "i": 1, "v": "rt" }],
   "9f9747252f83ad90": "Encaminhada",
   "f02186ac429d0a25": ["Por meio de ", ["environment"]],
   "d00ca0d727c9190c": ["Vínculos não compartilhados por meio de ", ["via"]],
@@ -24024,6 +24003,8 @@
   "c78dc35616307f9a": [["label"], ": ", ["usage"], "."],
   "8a1f9bbe21d7c3c8": "Anterior",
   "0f5b427987aa98b9": "Rascunho",
+  "e6a26e148e451b3e": "Decisão",
+  "b743666ce6077caa": "Falha",
   "44b7c08477214aeb": "Solicitação",
   "43703c21ff64705f": "Projeto atual",
   "f5351bf692afdbf7": "Sua vez",
@@ -24038,6 +24019,8 @@
   "d324b09482ed9f0c": "Solicitação original",
   "1003ae3cb4256f38": "Fonte indisponível",
   "c5cef962664c63f1": "Mensagem original",
+  "acd09d6d9fc1a4fe": "Marcar como visto",
+  "80eea8bf570080ab": "Revisar",
   "7b0aa21dde485b57": "Abrir",
   "b506ac441d03826c": "Adicionar nota",
   "d783c50f8d5f6df0": ["Revisar ", ["count"]],
@@ -24057,6 +24040,5 @@
   "b134cdbafad69479": "Vincular solicitação",
   "6ff7b6a1f0fc27ba": "Desfazer e descartar solicitação",
   "2221ccd92ca41111": "Mostrar ou ocultar Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage",
-  "8ee720af9d54a762": "Pré-visualização indisponível"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage"
 }

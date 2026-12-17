@@ -203,7 +203,6 @@ export function HtmlRenderWebView(props: {
 }
 
 export function ThreadHtmlRender(props: {
-  readonly agenda?: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -275,9 +274,7 @@ export function ThreadHtmlRender(props: {
           </Pressable>
         ) : null}
       </View>
-      <View
-        style={{ height, backgroundColor: props.agenda && uri && !failed ? "#ffffff" : undefined }}
-      >
+      <View style={{ height }}>
         {uri !== null && !failed ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}

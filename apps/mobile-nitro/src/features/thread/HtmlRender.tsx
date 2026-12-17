@@ -157,7 +157,6 @@ function HtmlRenderFrame(props: {
 
 /** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
 export function TimelineHtmlRender(props: {
-  readonly agenda?: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -247,10 +246,7 @@ export function TimelineHtmlRender(props: {
           )
         ) : null}
       </View>
-      <View
-        layout={{ height }}
-        style={props.agenda && showing ? { background: "#ffffff" } : undefined}
-      >
+      <View layout={{ height }}>
         {showing ? (
           <HtmlRenderFrame
             key={`${uri}:${attempt}`}

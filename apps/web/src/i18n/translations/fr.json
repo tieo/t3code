@@ -16092,16 +16092,7 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "seconde",
-        "other": "secondes"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23880,25 +23871,13 @@
   "ad4f257083dbe757": ["Notifications push sur cet appareil depuis ", ["label"]],
   "68e52f9bd0565c5b": "Alertes de fils sur cet appareil quand T3 Code est fermé.",
   "8c3407d306fdf4f0": "Alertes à envoyer",
-  "e955755ca81779ed": [
-    "Échec du dernier push : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "e955755ca81779ed": ["Échec du dernier push : ", { "i": 1, "v": "v" }],
   "73cfee9ec713f76d": "Réponse requise",
   "cfc3e0a08d83fb25": "Fil terminé",
   "207e779a50f7f7fd": "notification push téléphone mobile web push arrière-plan fermé",
   "cc457355cf6b28e8": "Autres appareils",
   "6009cf0928c3a321": ["Arrêter le push vers ", ["label"]],
-  "7888632a130a083d": [
-    "Dernier push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
+  "7888632a130a083d": ["Dernier push ", { "i": 1, "v": "rt" }],
   "9f9747252f83ad90": "Transférée",
   "f02186ac429d0a25": ["Via ", ["environment"]],
   "d00ca0d727c9190c": ["Liens non partagés via ", ["via"]],
@@ -24128,6 +24107,8 @@
   "c78dc35616307f9a": [["label"], ": ", ["usage"], "."],
   "8a1f9bbe21d7c3c8": "Précédente",
   "0f5b427987aa98b9": "Brouillon",
+  "e6a26e148e451b3e": "Décision",
+  "b743666ce6077caa": "Échec",
   "44b7c08477214aeb": "Demande",
   "43703c21ff64705f": "Projet actuel",
   "f5351bf692afdbf7": "À vous de jouer",
@@ -24142,6 +24123,8 @@
   "d324b09482ed9f0c": "Demande initiale",
   "1003ae3cb4256f38": "Source indisponible",
   "c5cef962664c63f1": "Message initial",
+  "acd09d6d9fc1a4fe": "Marquer comme vu",
+  "80eea8bf570080ab": "Examiner",
   "7b0aa21dde485b57": "Ouvrir",
   "b506ac441d03826c": "Ajouter une note",
   "d783c50f8d5f6df0": ["Examiner ", ["count"]],
@@ -24161,6 +24144,5 @@
   "b134cdbafad69479": "Lier la demande",
   "6ff7b6a1f0fc27ba": "Annuler et abandonner la demande",
   "2221ccd92ca41111": "Afficher ou masquer Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage",
-  "8ee720af9d54a762": "Aperçu indisponible"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage"
 }
