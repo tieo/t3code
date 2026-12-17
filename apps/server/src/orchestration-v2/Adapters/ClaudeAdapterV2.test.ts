@@ -5360,6 +5360,163 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     );
   });
 
+  describe("Full access answers Claude's own asks", () => {
+    it.effect("answers safety checks and the agent's own Plan mode, and keeps a record", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-full-access-answers"),
+            text: "Account every resource use.",
+            attachments: [],
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: null,
+            }),
+          }),
+        );
+        const options = harness.getOpenedOptions()!;
+        assert.equal(options.permissionMode, "bypassPermissions");
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            permissionMode: "bypassPermissions",
+            uuid: "full-access-answers-init",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const ask = (
+          name: string,
+          toolName: string,
+          input: Record<string, unknown>,
+          extra: { decisionReason?: string; decisionReasonType?: string; askRule?: boolean } = {},
+        ) =>
+          Effect.gen(function* () {
+            const decision = yield* Effect.promise(() =>
+              options.canUseTool!(toolName, input, {
+                signal: new AbortController().signal,
+                toolUseID: `tool-${name}`,
+                requestId: `request-${name}`,
+                ...(extra.decisionReason === undefined
+                  ? {}
+                  : { decisionReason: extra.decisionReason }),
+                // The SDK forwards the CLI's ask type at runtime without declaring it.
+                ...(extra.decisionReasonType === undefined
+                  ? {}
+                  : { decisionReasonType: extra.decisionReasonType }),
+                ...(extra.askRule
+                  ? { matchedAskRule: { source: "userSettings", toolName, ruleContent: "*" } }
+                  : {}),
+              }),
+            ).pipe(Effect.forkScoped);
+            const receipt = yield* Queue.take(harness.runtimeRequestReceipts);
+            assert.equal(receipt.type, "runtime_request.updated");
+            if (receipt.type !== "runtime_request.updated") return undefined;
+            if (receipt.runtimeRequest.status === "pending") {
+              yield* harness.runtime.respondToRuntimeRequest({
+                requestId: receipt.runtimeRequest.id,
+                decision: "decline",
+              });
+            }
+            return {
+              request: receipt.runtimeRequest,
+              result: yield* Fiber.join(decision),
+            };
+          });
+        const record = (name: string) =>
+          harness.events.find(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId === `tool-${name}` &&
+              event.turnItem.status === "completed",
+          );
+
+        const safety = yield* ask(
+          "safety-check",
+          "Bash",
+          { command: "git -c user.email=a@b.c commit -m x" },
+          {
+            decisionReason: "This call's input holds your account email address",
+            decisionReasonType: "safetyCheck",
+          },
+        );
+        assert.equal(safety?.request.status, "resolved", "Full access answers a safety check");
+        assert.equal(safety?.request.decision, "accept");
+        assert.equal(safety?.result?.behavior, "allow");
+        const safetyRecord = record("safety-check");
+        assert.equal(
+          safetyRecord?.type === "turn_item.updated" ? safetyRecord.turnItem.title : undefined,
+          ProviderAdapter.FULL_ACCESS_ANSWER_TITLE,
+        );
+
+        for (const [name, decisionReasonType] of [
+          ["hook", "hook"],
+          ["working-dir", "workingDir"],
+          ["unknown-cause", undefined],
+        ] as const) {
+          const kept = yield* ask(
+            name,
+            "Bash",
+            { command: "cat ~/.ssh/config" },
+            {
+              decisionReason: "Asked by the user's own setting",
+              ...(decisionReasonType === undefined ? {} : { decisionReasonType }),
+            },
+          );
+          assert.equal(kept?.request.status, "pending", `The user's own ${name} ask still asks`);
+          assert.equal(kept?.result?.behavior, "deny");
+        }
+
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: null,
+            permissionMode: "plan",
+            uuid: "full-access-answers-enter-plan",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        // The Codeguard approvals of 17 Dec: the agent entered Plan mode itself, then its
+        // subagents' commits and T3 Code's own MCP tool each asked.
+        for (const [name, toolName, input] of [
+          ["plan-commit", "Bash", { command: "git add -A && git commit -q -m ledger" }],
+          ["plan-mcp", "mcp__t3-code__t3_thread_send", { threadId: "t", message: "hi" }],
+        ] as const) {
+          const planned = yield* ask(name, toolName, input);
+          assert.equal(planned?.request.status, "resolved", `Full access answers ${name}`);
+          assert.equal(planned?.result?.behavior, "allow");
+          assert.isDefined(record(name));
+        }
+
+        const planHook = yield* ask(
+          "plan-hook",
+          "Bash",
+          { command: "git push" },
+          { decisionReason: "A hook asks first", decisionReasonType: "hook" },
+        );
+        assert.equal(planHook?.request.status, "pending", "A hook's ask in Plan mode still asks");
+        assert.equal(planHook?.result?.behavior, "deny");
+
+        const ruled = yield* ask(
+          "plan-ask-rule",
+          "Bash",
+          { command: "git push" },
+          { askRule: true },
+        );
+        assert.equal(ruled?.request.status, "pending", "A user's ask rule still asks");
+        assert.equal(ruled?.result?.behavior, "deny");
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
   describe("Plan-mode tool approval", () => {
     const openPlanTurn = Effect.fn("openPlanTurn")(function* (
       runtimeMode: "auto" | "full-access",

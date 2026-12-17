@@ -5541,6 +5541,40 @@ export function claudeApprovalPresentation(input: {
   };
 }
 
+/**
+ * Full access answers the asks that are Claude Code's own: a bypass `safetyCheck`, and Plan mode
+ * the agent entered from bypass. Ask rules, hooks, folder settings and org policy still ask.
+ */
+function claudeFullAccessAnswersAsk(input: {
+  readonly openedPermissionMode: PermissionMode;
+  readonly livePermissionMode: PermissionMode;
+  readonly permissionModeBeforePlan: PermissionMode | undefined;
+  readonly cliConfirmedMode: boolean;
+  readonly callbackOptions: Pick<Parameters<CanUseTool>[2], "matchedAskRule">;
+}): boolean {
+  // The SDK forwards these from the CLI's ask without declaring them in CanUseTool's options.
+  const field = (name: string): unknown => Reflect.get(input.callbackOptions, name);
+  if (
+    input.openedPermissionMode !== "bypassPermissions" ||
+    !input.cliConfirmedMode ||
+    input.callbackOptions.matchedAskRule !== undefined ||
+    field("requiresUserInteraction") === true ||
+    field("serverPolicyAskOnly") === true ||
+    field("decisionReasonCode") !== undefined
+  ) {
+    return false;
+  }
+  const type = field("decisionReasonType");
+  if (input.livePermissionMode === "plan") {
+    // Claude Code 2.1.351 sends Plan mode's own asks with no type; a typed ask has another cause.
+    return (
+      input.permissionModeBeforePlan === "bypassPermissions" &&
+      (type === undefined || type === "mode")
+    );
+  }
+  return input.livePermissionMode === "bypassPermissions" && type === "safetyCheck";
+}
+
 export function permissionResultFromDecision(input: {
   readonly toolName: string;
   readonly decision: ProviderApprovalDecision;
@@ -6401,6 +6435,8 @@ interface ClaudeLiveQueryContext {
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
   permissionMode: PermissionMode;
+  // The CLI's mode when it last entered Plan; a plan entered from a restricted mode stays restricted.
+  permissionModeBeforePlan: PermissionMode | undefined;
   stopping: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
@@ -15030,15 +15066,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
+          const liveQuery = yield* Ref.get(queryContext);
           const activePermissionMode =
-            (yield* Ref.get(queryContext))?.permissionMode ?? context.queryPolicy.permissionMode;
+            liveQuery?.permissionMode ?? context.queryPolicy.permissionMode;
           const safetyReason = NodeUtil.stripVTControlCharacters(
             callbackOptions.decisionReason ?? "",
           ).trim();
           // The SDK omits the CLI's dangerousRemoval discriminator, so match its removal warnings.
           if (
             toolName === "Bash" &&
-            activePermissionMode === "bypassPermissions" &&
+            (activePermissionMode === "bypassPermissions" ||
+              (activePermissionMode === "plan" &&
+                liveQuery?.permissionModeBeforePlan === "bypassPermissions")) &&
             callbackOptions.matchedAskRule === undefined &&
             (/^Dangerous rm(?:dir)?\b/i.test(safetyReason) ||
               /\bdangerous removal\b/i.test(safetyReason) ||
@@ -15061,17 +15100,84 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
+
+          if (
+            claudeFullAccessAnswersAsk({
+              openedPermissionMode: context.queryPolicy.permissionMode,
+              livePermissionMode: activePermissionMode,
+              permissionModeBeforePlan: liveQuery?.permissionModeBeforePlan,
+              cliConfirmedMode: liveQuery?.receivedInit === true,
+              callbackOptions,
+            })
+          ) {
+            const artifacts = yield* buildApprovalRequestArtifacts({
+              context,
+              nativeItemId: nativeRequestId,
+              nativeRequestId,
+              requestKind,
+              prompt,
+              presentation: claudeApprovalPresentation({
+                permissionMode: context.queryPolicy.permissionMode,
+                prompt,
+                callbackOptions,
+              }),
+            });
+            const now = yield* DateTime.now;
+            yield* Effect.all(
+              [
+                emitProviderEvent({
+                  type: "node.updated",
+                  driver: CLAUDE_PROVIDER,
+                  node: { ...artifacts.node, status: "completed", completedAt: now },
+                }),
+                emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CLAUDE_PROVIDER,
+                  runtimeRequest: {
+                    ...artifacts.request,
+                    status: "resolved",
+                    resolvedAt: now,
+                    decision: "accept",
+                  },
+                }),
+                emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CLAUDE_PROVIDER,
+                  turnItem: {
+                    ...artifacts.turnItem,
+                    status: "completed",
+                    title: ProviderAdapter.FULL_ACCESS_ANSWER_TITLE,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                }),
+              ],
+              { concurrency: 1 },
+            );
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
+          // Full access answered every ask it could trace to Claude Code's own check, so of the
+          // asks that remain only an ask rule is known to be the cause.
+          const { fullAccessOverride, ...presentation } = claudeApprovalPresentation({
+            permissionMode: context.queryPolicy.permissionMode,
+            prompt,
+            callbackOptions,
+          });
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind,
             prompt,
-            presentation: claudeApprovalPresentation({
-              permissionMode: context.queryPolicy.permissionMode,
-              prompt,
-              callbackOptions,
-            }),
+            presentation:
+              fullAccessOverride === "ask_rule"
+                ? { ...presentation, fullAccessOverride }
+                : presentation,
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -16065,6 +16171,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             capabilities: new Set(),
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
+            permissionModeBeforePlan: undefined,
             stopping: false,
             exitCause: undefined,
             handedOffSubagents: new Set(),
@@ -16190,6 +16297,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     (message.subtype === "init" || message.subtype === "status") &&
                     message.permissionMode !== undefined
                   ) {
+                    if (message.permissionMode === "plan" && context.permissionMode !== "plan") {
+                      context.permissionModeBeforePlan = context.permissionMode;
+                    }
                     context.permissionMode = message.permissionMode;
                   }
                   if (message.type === "result") {

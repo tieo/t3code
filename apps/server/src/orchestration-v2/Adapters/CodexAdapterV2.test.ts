@@ -2193,6 +2193,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const nativeTurnId = "command-approval-turn";
       const prompt = "Clean node_modules.";
       const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const resolved: Array<OrchestrationV2RuntimeRequest> = [];
+      const records: Array<OrchestrationV2TurnItem> = [];
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario: "full-access-command-approval",
@@ -2230,10 +2232,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ] as const)),
           ],
         }),
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+        (event) => {
+          if (
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "resolved"
+          ) {
+            resolved.push(event.runtimeRequest);
+          }
+          if (event.type === "turn_item.updated" && event.turnItem.type === "approval_request") {
+            records.push(event.turnItem);
+          }
+          return event.type === "runtime_request.updated" &&
+            event.runtimeRequest.status === "pending"
             ? Queue.offer(pending, event.runtimeRequest)
-            : Effect.void,
+            : Effect.void;
+        },
       );
       const turnInput = makeCodexTestTurnInput({
         threadId: harness.threadId,
@@ -2255,6 +2268,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(
           harness.terminalEvents().map((event) => event.status),
           ["completed"],
+        );
+        assert.deepEqual(
+          resolved.map((entry) => [entry.kind, entry.decision]),
+          [["command", "accept"]],
+        );
+        assert.deepEqual(
+          records.map((entry) => [entry.status, entry.title]),
+          [["completed", ProviderAdapter.FULL_ACCESS_ANSWER_TITLE]],
         );
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

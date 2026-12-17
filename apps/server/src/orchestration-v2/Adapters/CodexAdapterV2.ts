@@ -7202,6 +7202,47 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               payload.networkApprovalContext == null &&
               (payload.proposedNetworkPolicyAmendments ?? []).length === 0
             ) {
+              const artifacts = yield* buildApprovalRequestArtifacts({
+                context,
+                nativeItemId: payload.itemId,
+                nativeRequestId: payload.approvalId ?? payload.itemId,
+                requestKind: "command",
+                prompt: codexCommandApprovalPrompt(payload) ?? null,
+                reason: payload.reason,
+              });
+              const now = yield* DateTime.now;
+              yield* Effect.all(
+                [
+                  emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: { ...artifacts.node, status: "completed", completedAt: now },
+                  }),
+                  emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: {
+                      ...artifacts.turnItem,
+                      status: "completed",
+                      title: ProviderAdapter.FULL_ACCESS_ANSWER_TITLE,
+                      completedAt: now,
+                      updatedAt: now,
+                    },
+                  }),
+                  emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: {
+                      ...artifacts.request,
+                      status: "resolved",
+                      resolvedAt: now,
+                      decision: "accept",
+                    },
+                  }),
+                ],
+                { concurrency: 1 },
+              );
               return {
                 decision: "accept",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
