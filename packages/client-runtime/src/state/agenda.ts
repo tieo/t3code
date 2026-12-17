@@ -385,6 +385,7 @@ export const agendaLabels = {
   failure: msg("Failure"),
   request: msg("Request"),
   status: msg("Status"),
+  answer: msg("Answer"),
   held: msg("Paused"),
 };
 export const agendaScopes = {

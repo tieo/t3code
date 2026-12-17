@@ -18,7 +18,12 @@ import {
   type NamedAgendaProject,
   type AgendaRow,
 } from "@t3tools/client-runtime/state/agenda";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useNavigate } from "@tanstack/react-router";
 import { useLocale, useGT, useMessages } from "gt-react";
 import {
@@ -50,6 +55,7 @@ import { AgendaReview, AgendaAction, AgendaDelivery } from "./AgendaReview";
 import { Input } from "../ui/input";
 import { CandidateReview } from "./CandidateReview";
 import { Menu, MenuTrigger, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
+import { AgendaCallControl } from "./AgendaCallControl";
 import { Button } from "../ui/button";
 
 const agendaAtom = createAgendaAtom(
@@ -98,6 +104,8 @@ function AgendaPanel({ current, draft }: AgendaProps) {
   const query = useAgenda((s) => s.query);
   const host = useAgenda((s) => s.host);
   const hosts = agendaHosts(environments);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const callEnvironmentId = (host as EnvironmentId | null) ?? primaryEnvironmentId;
   const feeds = agendaCandidateScopes(hosts, filter, active, host);
   const activeKey =
     (scope === "all" || feeds.length > 0) &&
@@ -172,6 +180,7 @@ function AgendaPanel({ current, draft }: AgendaProps) {
       <div inert={!!reviewRow || !!suggestions} className="flex min-h-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center justify-between gap-1 border-b p-1.5 wco:pr-(--workspace-native-controls-inset) [-webkit-app-region:no-drag]">
           <h2 className="sr-only" ref={heading} tabIndex={-1}>{gt`Agenda`}</h2>
+          <AgendaCallControl environmentId={callEnvironmentId} />
           <div className="flex items-center gap-0.5">
             {activeKey && (
               <Button

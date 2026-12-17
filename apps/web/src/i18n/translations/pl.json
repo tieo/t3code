@@ -25829,5 +25829,17 @@
   "c3d277e832247945": "Połączone środowiska",
   "f164c9289b344ca4": ["na ", ["label"]],
   "9684f670d6cded03": "Host transkrypcji",
-  "926e6fe34e465a63": "głos mowa stt zaawansowane działa na gpu połączone środowisko zdalny host"
+  "926e6fe34e465a63": "głos mowa stt zaawansowane działa na gpu połączone środowisko zdalny host",
+  "24d9eed339b3d2ff": "Brak środowiska do rozmowy",
+  "cd9ab792aa36c2ca": "Nie można połączyć się z asystentem",
+  "89d274fd78cde002": "T3 Code nie mógł otworzyć asystenta",
+  "9e7efc7aa9e65225": "Asystent",
+  "7098214a8c91070e": "Asystent nie przyjął wiadomości",
+  "63ea24ce5d2720d6": "Połączenie przerwane",
+  "511ee3c284b29a42": "Omów to głosem",
+  "8061c2e4e7350182": "Wpisz",
+  "cc542f625db37f50": "Zakończ rozmowę",
+  "0c74d1bfbb308dbd": "Odpowiedź",
+  "3dd64add04890cd5": ["Pozycja ", ["index"], " z ", ["total"], ": ", ["title"]],
+  "5acca1ba87880a88": ["Pozycja ", ["index"], " z ", ["total"]]
 }

@@ -1,4 +1,9 @@
 import { OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import {
+  agendaConversationAnswer,
+  agendaConversationFocus,
+  agendaConversationRead,
+} from "./agendaConversationCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -214,6 +219,9 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
+  agenda_read: McpToolAccess.reads(agendaConversationRead),
+  agenda_answer: McpToolAccess.actsAsCaller(agendaConversationAnswer),
+  agenda_focus: McpToolAccess.reads(agendaConversationFocus),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
