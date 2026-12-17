@@ -479,6 +479,31 @@ export const AgendaItem = Schema.Struct({
       }),
     ),
   ),
+  /** The Agenda section the server puts the row in; the client renders it as given. */
+  section: Schema.optional(Schema.Literals(["needs_you", "in_the_works", "blocked", "answers"])),
+  /** Rank within the section, lower first; the page comes sorted by it. */
+  priority: Schema.optional(Schema.Number),
+  state: Schema.optional(Schema.Literals(["needs_user", "in_progress", "blocked", "done"])),
+  blockedOn: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(["user", "session", "external", "job"]),
+      /** A thread id or job id where there is one. */
+      ref: Schema.NullOr(Schema.String),
+      label: Schema.String,
+      quote: Schema.NullOr(AgendaQuote),
+    }),
+  ),
+  /** The thread doing the work, which can differ from the thread where he asked. */
+  ownerThreadId: Schema.optional(ThreadId),
+  /** The client shows `at`, or "no ETA" / "overdue since <since>", and never computes a time. */
+  eta: Schema.optional(
+    Schema.Struct({
+      at: Schema.NullOr(IsoDateTime),
+      status: Schema.Literals(["stated", "overdue", "asked", "none"]),
+      since: Schema.NullOr(IsoDateTime),
+      quote: Schema.NullOr(AgendaQuote),
+    }),
+  ),
   /** The user's answer to a decide entry: the option he picked, if it names one, and his words. */
   decisionAnswer: Schema.optional(
     Schema.Struct({ optionId: Schema.NullOr(Schema.String), quote: AgendaQuote }),
