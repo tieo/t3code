@@ -31,8 +31,8 @@ import {
   isWebUrl,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  EnvironmentId,
-  ThreadId,
+  type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Fragment, useSyncExternalStore, useState, useRef, useEffect } from "react";
@@ -70,18 +70,7 @@ export function AgendaScreen() {
     theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>(),
     role = useSplitRole();
-  const [current] = useState(() => {
-    const routes = navigation.getState().routes;
-    const previous = routes[routes.length - 2];
-    const p = previous?.name === "Thread" ? previous.params : null;
-    return p &&
-      "environmentId" in p &&
-      "threadId" in p &&
-      typeof p.environmentId === "string" &&
-      typeof p.threadId === "string"
-      ? { environmentId: EnvironmentId.make(p.environmentId), threadId: ThreadId.make(p.threadId) }
-      : null;
-  });
+  const current = (useRoute().params as DetailRoutes["ZenOverview"]) ?? null;
   const locale = useLocale();
   const data = useAtomValue(agendaAtom);
   const [selected, setSelected] = useState<"project" | "all">("project");
