@@ -72,6 +72,7 @@ export type Step =
       readonly jobId: string;
       readonly state: "running" | "exited" | "stopped";
       readonly wake: "pending" | "sent" | "none" | "failed";
+      readonly settles: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
@@ -170,14 +171,16 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 
 /**
  * A T3 job of `threadId` as the jobs service records it. A job that ended without waking its
- * thread settles the delegated task waiting on it, as the service does.
+ * thread settles the delegated task waiting on it, as the service does, unless `settles` is
+ * false, which models a server that stopped before it could.
  */
 export const job = (
   threadId: ThreadId,
   jobId: string,
   state: "running" | "exited" | "stopped",
   wake: "pending" | "sent" | "none" | "failed",
-): Step => ({ _tag: "Job", threadId, jobId, state, wake });
+  options: { readonly settles?: boolean } = {},
+): Step => ({ _tag: "Job", threadId, jobId, state, wake, settles: options.settles !== false });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
