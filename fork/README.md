@@ -121,8 +121,10 @@ Affected checks default to the latest published CLI archive's commit after
 validating its tag, checksum, and ancestry. If there is no suitable ancestor
 in the checkout, including directly after a rebase, pass `--check-base <ref>`
 with the intended ancestor.
-Use `--dry-run` to exercise a profile without publishing. Use `--check-mem <GiB>`
-when the prepublication checks need a larger reservation than the archive.
+Use `--dry-run` to exercise a profile without publishing. The prepublication checks
+reserve the most memory `check:changed` asked for in its last ten runs of the
+profile on the build host, 15 GiB before any run is recorded; `--check-mem <GiB>`
+sets the reservation by hand.
 
 The release logs are under `~/scratch/fork-release/logs/` on the worker.
 Post-publication validation checks the published revision and proof

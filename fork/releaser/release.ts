@@ -25,6 +25,13 @@ const WEB = "@t3tools/web";
 const BROWSER_MEM = "8";
 // The Android build: capped Gradle and Metro heaps plus the native compilers beside them.
 const ANDROID_MEM = "12";
+// check:changed's own measure of what a run needs, kept per profile on the build host. A
+// reservation below its peak lets heavy-queue admit it beside other jobs, and the OOM killer then
+// takes whichever is largest. The checks reserve the most any of the last runs asked for.
+const CHECK_MEM_FILE = "check-changed-gib.json";
+const CHECK_MEM_RUNS = 10;
+// What check:changed asked for with tests before any run was recorded (13.3 GiB peak, 4 slots).
+const CHECK_MEM_FALLBACK = 15;
 const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
@@ -586,6 +593,18 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       env,
       log: NodePath.join(logDir, "check-changed.log"),
     });
+    const asked = /give a run of this change at least (\d+) GiB/.exec(
+      NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8").replace(ANSI, ""),
+    )?.[1];
+    if (asked) {
+      const file = NodePath.join(NodePath.dirname(stringFlag(values, "evidence")), CHECK_MEM_FILE);
+      const kept: Record<string, number[]> = NodeFS.existsSync(file)
+        ? JSON.parse(NodeFS.readFileSync(file, "utf8"))
+        : {};
+      kept[profile] = [...(kept[profile] ?? []), Number(asked)].slice(-CHECK_MEM_RUNS);
+      NodeFS.writeFileSync(file, JSON.stringify(kept));
+      log(`check:changed asked for ${asked} GiB.`);
+    }
     if (check !== 0) {
       const checkLog = NodePath.join(logDir, "check-changed.log");
       const summary = NodeFS.readFileSync(checkLog, "utf8")
@@ -1018,6 +1037,26 @@ function build(values: Map<string, string | true>): void {
   console.log(RESULT_PREFIX + JSON.stringify(result));
 }
 
+/** The most check:changed asked for in the last runs of this profile on the build host. */
+function askedCheckMem(host: string | undefined, profile: string): string {
+  if (!host) return String(CHECK_MEM_FALLBACK);
+  const result = NodeChildProcess.spawnSync(
+    "ssh",
+    [host, `cat scratch/fork-release/cache/${CHECK_MEM_FILE}`],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  try {
+    const asked: number[] = JSON.parse(result.stdout)[profile] ?? [];
+    if (asked.length > 0) return String(Math.max(...asked));
+  } catch {
+    // No run has recorded a measure yet, or the host did not answer.
+  }
+  log(
+    `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
+  );
+  return String(CHECK_MEM_FALLBACK);
+}
+
 function heavyHostNode(host: string): string {
   const nodes = read("ssh", [host, "ls -d /nix/store/*-nodejs-*/bin/node"])
     .split("\n")
@@ -1324,7 +1363,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     "mem",
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
-  const checkMem = stringFlag(values, "check-mem", mem);
+  const checkMem = values.has("check-mem")
+    ? stringFlag(values, "check-mem")
+    : values.has("mem") || values.has("connector") || values.has("validate-only")
+      ? mem
+      : askedCheckMem(host, profile);
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && profile !== "safe") {
     throw new Error("Post-publication validation requires the safe profile");
