@@ -45,7 +45,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
-import { memoryGate } from "./lib/memory-gate.ts";
+import { availableMemory, memoryGate } from "./lib/memory-gate.ts";
 import {
   dependentFiles,
   tsconfigAliases,
@@ -59,6 +59,23 @@ const GiB = 1024 ** 3;
 // allow one step per two cores and per 6 GiB of available memory.
 export const defaultConcurrency = (cores: number, availableBytes: number) =>
   Math.max(1, Math.min(Math.floor(cores / 2), Math.floor(availableBytes / (6 * GiB))));
+
+// Headroom over the estimated need, for peaks the history has not seen yet.
+export const MEMORY_HEADROOM = 1.25;
+
+// The most parallel slots, one per two cores, whose estimated need with headroom fits the
+// memory available. Type-aware lint takes the same memory with one thread as with twelve, so
+// memory is spent by running fewer steps and test workers side by side, never by starving one.
+export const fitConcurrency = (
+  cores: number,
+  availableBytes: number,
+  needAt: (slots: number) => number,
+) => {
+  for (let slots = Math.max(1, Math.floor(cores / 2)); slots > 1; slots--) {
+    if (needAt(slots) * MEMORY_HEADROOM <= availableBytes) return slots;
+  }
+  return 1;
+};
 
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
@@ -808,13 +825,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
   const platform = yield* HostProcess.Platform;
-  const concurrency = Option.getOrElse(
-    yield* override("concurrency", input.concurrency, "CHECK_CHANGED_CONCURRENCY"),
-    () =>
-      defaultConcurrency(
-        NodeOS.availableParallelism(),
-        platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
-      ),
+  const concurrencyOverride = yield* override(
+    "concurrency",
+    input.concurrency,
+    "CHECK_CHANGED_CONCURRENCY",
   );
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
@@ -1203,7 +1217,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : checkPaths.length > 0;
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
-  const steps: Array<Step<never>> = [
+  const planSteps = (concurrency: number): Array<Step<never>> => [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
@@ -1243,7 +1257,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...((vitestTests.length > 0 || vitest.suites.size > 0) && !input.skipTests
       ? [
           {
-            ...command(vitestName, ["test", "run", "--passWithNoTests", ...vitest.filters]),
+            ...command(vitestName, [
+              "test",
+              "run",
+              "--passWithNoTests",
+              // Each worker holds a module graph, a browser worker a browser page too.
+              `--maxWorkers=${concurrency}`,
+              ...vitest.filters,
+            ]),
             // A whole suite starts as many workers as the machine has cores.
             ...(vitest.suites.size > 0
               ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
@@ -1316,10 +1337,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }),
   });
   const peaks = yield* readPeaks(root);
-  const need = memoryNeed(steps, peaks, concurrency);
+  const available = yield* availableMemory(platform);
+  const cores = NodeOS.availableParallelism();
+  const concurrency = Option.getOrElse(concurrencyOverride, () =>
+    available === undefined
+      ? defaultConcurrency(cores, NodeOS.totalmem())
+      : fitConcurrency(cores, available, (slots) => memoryNeed(planSteps(slots), peaks, slots)),
+  );
+  const steps = planSteps(concurrency);
   yield* memoryGate({
     command: "vp run check:changed",
-    needBytes: need,
+    // One slot is the least a run can take.
+    needBytes: memoryNeed(planSteps(1), peaks, 1),
     platform,
     ignoreReason: input.ignoreMemory,
   });
@@ -1367,10 +1396,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   const runPeak = memory.runPeak();
   if (runPeak !== undefined) {
-    // Rounded up with a spare GiB: the sample interval can miss a short spike.
+    // With headroom: the sample interval can miss a short spike.
     summary.push(
       `  peak memory ${formatGiB(runPeak)} with ${concurrency} parallel slots; ` +
-        `give a run of this change at least ${Math.ceil(runPeak / GiB) + 1} GiB`,
+        `give a run of this change at least ${Math.ceil((runPeak * MEMORY_HEADROOM) / GiB)} GiB`,
     );
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
@@ -1439,7 +1468,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps and test workers; also CHECK_CHANGED_CONCURRENCY. Defaults to the most, up to one per two cores, whose estimated memory with headroom fits what is available.",
       ),
       Flag.optional,
     ),

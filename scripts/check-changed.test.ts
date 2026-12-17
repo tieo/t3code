@@ -16,6 +16,8 @@ import {
   dependentTests,
   checkKinds,
   exportSpecifiers,
+  fitConcurrency,
+  MEMORY_HEADROOM,
   memoryNeed,
   parseProcStatus,
   runSteps,
@@ -354,7 +356,13 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   project.write("packages/web/src/env.ts", "export const env = () => 2;\n");
   let result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests", "packages/web/"]);
+  expect(testArgs()).toEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    expect.stringMatching(/^--maxWorkers=\d+$/),
+    "packages/web/",
+  ]);
   // Only the affected app's catalogs are checked, from that app.
   expect(project.calls().filter(({ args }) => args[1] === "gt")).toEqual([
     {
@@ -371,7 +379,12 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   project.write("packages/example/rootEnv.ts", "export const changed = 1;\n");
   result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests"]);
+  expect(testArgs()).toEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    expect.stringMatching(/^--maxWorkers=\d+$/),
+  ]);
   expect(result.stdout).toContain("every suite ran: every test loads packages/example/rootEnv.ts");
 });
 
@@ -515,6 +528,29 @@ it("sizes a run by its heaviest lone step or its largest side by side steps", ()
       ["apps/web/src/a.tsx", "apps/web", "packages/shared/src/b.ts", "vite.config.ts"],
     ),
   ).toEqual(["check (apps/web)", "check (packages/shared)", "check (.)"]);
+});
+
+it("runs fewer steps side by side where less memory is given, within headroom", () => {
+  // A web change: lint alone, then the rest side by side.
+  const steps = (slots: number) => [
+    { memoryKinds: ["check (apps/web)"], weight: slots },
+    { memoryKinds: ["knip"] },
+    { memoryKinds: ["test (browser)"] },
+    { memoryKinds: ["i18n"] },
+    { memoryKinds: ["react compiler"] },
+  ];
+  const needAt = (slots: number) => memoryNeed(steps(slots), {}, slots);
+  for (const availableGiB of [12, 16, 32, 64]) {
+    const slots = fitConcurrency(24, availableGiB * 1024 ** 3, needAt);
+    expect(needAt(slots) * MEMORY_HEADROOM).toBeLessThanOrEqual(availableGiB * 1024 ** 3);
+  }
+  // The build host's batch slice admits 14 GB, so a check asks 12 GiB at most and still fits in it.
+  expect(needAt(fitConcurrency(24, 12 * 1024 ** 3, needAt)) * MEMORY_HEADROOM).toBeLessThanOrEqual(
+    12 * 1024 ** 3,
+  );
+  expect(fitConcurrency(24, 64 * 1024 ** 3, needAt)).toBeGreaterThan(
+    fitConcurrency(24, 12 * 1024 ** 3, needAt),
+  );
 });
 
 it("sums a step's memory over its whole process tree and nothing outside it", () => {

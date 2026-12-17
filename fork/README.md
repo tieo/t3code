@@ -127,8 +127,9 @@ in the checkout, including directly after a rebase, pass `--check-base <ref>`
 with the intended ancestor.
 Use `--dry-run` to exercise a profile without publishing. The prepublication checks
 reserve the most memory `check:changed` asked for in its last ten runs of the
-profile on the build host, 15 GiB before any run is recorded; `--check-mem <GiB>`
-sets the reservation by hand.
+profile on the build host, 12 GiB before any run is recorded, never more than the
+build host's batch slice holds; `check:changed` runs fewer steps side by side in less
+memory. `--check-mem <GiB>` sets the reservation by hand.
 
 The release logs are under `~/scratch/fork-release/logs/` on the worker.
 Post-publication validation checks the published revision and proof
