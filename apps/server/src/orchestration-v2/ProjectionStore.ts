@@ -371,31 +371,24 @@ export function isSnoozed(
     ProjectionSettlementCandidate,
     | "snoozedUntil"
     | "snoozedAt"
-    | "latestRunCompletedAt"
-    | "status"
+    | "snoozeWakesOnRequest"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
+  childAsks = false,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (thread.snoozeWakesOnRequest === false) return true;
+  if (childAsks || (thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
-  if (
+  return !(
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
-  ) {
-    return false;
-  }
-  const completedAtMs = epochMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
-    thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  return !wokeOnError;
+  );
 }
 
 const ProjectionCheckpointContext = Schema.Struct({
@@ -12072,12 +12065,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ReadonlyArray<ShellPendingTurnItem>
         >;
       }) {
-        const {
-          row,
-          itemCount,
-          providerThreadsByThreadId,
-          pendingTurnItemsByThreadId,
-        } = input;
+        const { row, itemCount, providerThreadsByThreadId, pendingTurnItemsByThreadId } = input;
         const thread = yield* decodeThreadPayload(row.payload_json);
         const latestUserAuthoredMessageAt =
           row.latest_user_authored_message_at === null

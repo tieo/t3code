@@ -3277,7 +3277,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!thread) return;
         const threadProjectGroup = projectGroupsRef.current.find((group) =>
           group.memberProjectRefs.some(
-            (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+            (ref) =>
+              ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
           ),
         );
         const threadWorkspacePath =

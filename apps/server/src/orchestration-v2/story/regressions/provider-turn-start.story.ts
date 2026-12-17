@@ -47,7 +47,11 @@ describe("Regressions: Provider turn startup", () => {
       Story.fail(
         Provider.openSession,
         ({ driver, providerSessionId }) =>
-          new ProviderAdapter.ProviderAdapterOpenSessionError({ driver, providerSessionId, usageLimit }),
+          new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver,
+            providerSessionId,
+            usageLimit,
+          }),
       ),
       Story.advance("2 seconds"),
       Story.runs(thread, ["failed"]),

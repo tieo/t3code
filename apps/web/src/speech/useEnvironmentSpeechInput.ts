@@ -272,7 +272,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.readsActivity === false ? null : session,
     input.ownerKey,
   );
-  const install = useVoiceInputSessionInstall(owns && input.readsActivity === false ? session : null);
+  const install = useVoiceInputSessionInstall(
+    owns && input.readsActivity === false ? session : null,
+  );
   const state = owns ? snapshot.state : IDLE_VOICE_STATE;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);

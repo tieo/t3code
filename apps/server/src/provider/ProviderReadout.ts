@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure readout mapping.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure readout mapping.
 import * as NodeCrypto from "node:crypto";
 
 import {

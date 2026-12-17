@@ -342,6 +342,11 @@ export const FX_MODEL_SELECTION = {
 } satisfies ModelSelection;
 
 /** Kiro's cheapest listed model, so recordings stay cheap and do not depend on "auto" routing. */
+export const GROK_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("grok"),
+  model: "grok-build",
+} satisfies ModelSelection;
+
 export const KIRO_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("kiro"),
   model: "claude-haiku-4.5",

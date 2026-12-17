@@ -980,7 +980,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       cwd: string | null | undefined,
       defaultLevel: DefaultReasoningLevel,
     ) =>
-      modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model), defaultLevel);
+      modelRef(
+        selection,
+        modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model),
+        defaultLevel,
+      );
     const currentDefaultLevel =
       input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL);
     const now = yield* DateTime.now;

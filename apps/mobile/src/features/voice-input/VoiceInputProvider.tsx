@@ -224,7 +224,8 @@ export function useGlobalVoiceInput() {
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
     dictationEnabled: unavailable !== "disabled",
     isAvailable: unavailable === null,
-    unavailableReason: unavailable === "checking" || unavailable === "disabled" ? null : unavailable,
+    unavailableReason:
+      unavailable === "checking" || unavailable === "disabled" ? null : unavailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

@@ -17338,6 +17338,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (sourceTranscript === undefined) return null;
             const planned = planTail(sourceTranscript.text, () => "");
             if (planned === undefined) return null;
+            const random = yield* SecureRandom.SecureRandom;
             const uuids = yield* Effect.forEach(planned.lines, () => random.uuidV4());
             let nextUuid = 0;
             const tail = planTail(sourceTranscript.text, () => uuids[nextUuid++]!);

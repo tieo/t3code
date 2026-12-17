@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous hashing handles bounded text already held by the adapter.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous hashing handles bounded text already held by the adapter.
 import * as NodeCrypto from "node:crypto";
 
 import type {

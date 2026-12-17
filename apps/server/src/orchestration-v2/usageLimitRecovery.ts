@@ -4,8 +4,6 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 import { MAX_OVERDUE_ARM_MS } from "./DelegatedLimitWait.ts";
 
-export { MAX_OVERDUE_ARM_MS };
-
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
