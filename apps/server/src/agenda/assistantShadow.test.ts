@@ -36,6 +36,7 @@ const none: AgendaAssistantResult = {
   pending: [],
   done: [],
   evidence: [],
+  promises: [],
   outcome: null,
   ends: [],
   waits: [],
@@ -169,6 +170,23 @@ describe("Agenda assistant shadow", () => {
         { kind: "answer", quote: "The sidebar fix is on main.", state: "open" },
         { kind: "decide", quote: "Should I also ship the mobile part?", state: "open" },
       ]);
+      // A partial answer is kept, and the decision stays open for the rest.
+      yield* apply({
+        answers: [
+          {
+            decisionId: "shadow:msg-agent:28",
+            messageId: "msg-user",
+            start: 0,
+            end: 6,
+            verdict: "partial",
+          },
+        ],
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT decision_state AS state, answer_message_id AS "answerMessageId", ended_at AS "endedAt"
+          FROM agenda_assistant_shadow_entries WHERE kind='decide'`,
+        [{ state: "open", answerMessageId: "msg-user", endedAt: null }],
+      );
       yield* apply({
         ends: [{ entryId: "shadow:msg-agent:0", why: "overtaken" }],
         answers: [
@@ -275,6 +293,63 @@ describe("Agenda assistant shadow", () => {
             .length,
           0,
         );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "settles a promise by the agent's own done, never a request, and keeps unverified lines open",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,source_thread_id,
+            source_message_id,start_offset,end_offset,status,status_at,status_by)
+          VALUES('shadow:real',1,'fix the sidebar','thread-a','msg-user',7,22,'open','2026-12-15T00:00:00Z','x')`;
+        const ship = agentText.indexOf("ship the mobile part");
+        yield* apply({ promises: [{ messageId: "msg-agent", start: ship, end: ship + 20 }] });
+        // Restated in a retried call: still one promise.
+        yield* apply({ promises: [{ messageId: "msg-agent", start: ship, end: ship + 20 }] });
+        const promiseId = `shadow:msg-agent:${ship}`;
+        const said = (verdict?: "unverified" | "failing" | "deferred") => ({
+          lineId: 1,
+          messageId: "msg-later",
+          start: 0,
+          end: 11,
+          ...(verdict === undefined ? {} : { verdict }),
+        });
+        const lineOf = (itemId: string) =>
+          sql<{ readonly status: string }>`SELECT status FROM agenda_assistant_shadow_lines
+            WHERE item_id=${itemId}`;
+        const itemOf = (itemId: string) =>
+          sql<{ readonly state: string; readonly resolution: string | null }>`
+            SELECT state, resolution FROM agenda_assistant_shadow_items WHERE item_id=${itemId}`;
+        assert.deepStrictEqual(
+          yield* sql`SELECT origin, state, owner_thread_id AS owner FROM agenda_assistant_shadow_items
+            WHERE item_id=${promiseId}`,
+          [{ origin: "promise", state: "open", owner: "thread-a" }],
+        );
+        assert.deepStrictEqual(yield* lineOf(promiseId), [{ status: "open" }]);
+
+        yield* apply({ evidence: [{ itemId: promiseId, ...said("unverified") }] });
+        assert.deepStrictEqual(yield* lineOf(promiseId), [{ status: "unverified" }]);
+        assert.deepStrictEqual(yield* itemOf(promiseId), [{ state: "open", resolution: null }]);
+
+        yield* apply({
+          evidence: [
+            { itemId: promiseId, ...said() },
+            { itemId: "shadow:real", ...said() },
+          ],
+        });
+        assert.deepStrictEqual(yield* itemOf(promiseId), [{ state: "closed", resolution: "done" }]);
+        // What the user asked for stays until his own words settle it.
+        assert.deepStrictEqual(yield* lineOf("shadow:real"), [{ status: "claimed" }]);
+        assert.deepStrictEqual(yield* itemOf("shadow:real"), [{ state: "open", resolution: null }]);
+
+        // A claimed line found failing later moves back; a line the user settled never does.
+        yield* apply({ evidence: [{ itemId: "shadow:real", ...said("failing") }] });
+        assert.deepStrictEqual(yield* lineOf("shadow:real"), [{ status: "failing" }]);
+        yield* sql`UPDATE agenda_assistant_shadow_lines SET status='met' WHERE item_id='shadow:real'`;
+        yield* apply({ evidence: [{ itemId: "shadow:real", ...said("deferred") }] });
+        assert.deepStrictEqual(yield* lineOf("shadow:real"), [{ status: "met" }]);
       }).pipe(Effect.provide(layer)),
   );
 });

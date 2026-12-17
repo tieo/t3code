@@ -1,13 +1,15 @@
 // What the Agenda assistant's model reads and how its answer becomes a result. The layout is the
 // pack's contract with Codeguard (codeguard agenda-assistant/eval/prompt.mjs and resolve.mjs): the
 // pack's examples are rendered with it, so any change here changes what the pack was calibrated on.
-import type {
-  AgendaAssistantInput,
-  AgendaAssistantPack,
-  AgendaAssistantResult,
+import {
+  type AgendaAssistantInput,
+  AgendaAssistantLineVerdict,
+  type AgendaAssistantPack,
+  type AgendaAssistantResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 const MESSAGE_LIMIT = 4_000;
 const ASK_CONTEXT_LIMIT = 600;
@@ -83,8 +85,10 @@ const minute = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
  * An item's state as the model reads it: what the owning session last said of it and its
  * estimate; an item nobody reported on is `open` (or waiting until a time).
  */
+/** An item the agent promised unasked reads "promised, …", so its own "done" can settle it. */
 export function itemStateText(
   item: {
+    readonly origin?: string;
     readonly workState: string | null;
     readonly blockedOn: string | null;
     readonly waitUntil: string | null;
@@ -94,6 +98,11 @@ export function itemStateText(
   },
   at: string,
 ): string {
+  const text = workStateText(item, at);
+  return item.origin === "promise" ? `promised, ${text}` : text;
+}
+
+function workStateText(item: Parameters<typeof itemStateText>[0], at: string): string {
   if (item.workState === null) {
     return item.waitUntil !== null && item.waitUntil > at
       ? `waiting until ${minute(item.waitUntil)}`
@@ -532,7 +541,10 @@ const LISTS = [
   "waits",
   "states",
   "etas",
+  "promises",
 ] as const;
+
+const isLineVerdict = Schema.is(AgendaAssistantLineVerdict);
 
 type Loose = Record<string, unknown>;
 const entries = (value: unknown): ReadonlyArray<Loose> =>
@@ -617,6 +629,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     pending: [],
     done: [],
     evidence: [],
+    promises: [],
     outcome: null,
     ends: [],
     waits: [],
@@ -705,7 +718,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       errors.push(`${where}: ${String(entry.message)} is not the user's own words`);
     }
     const verdict = entry.verdict;
-    if (verdict !== "go" && verdict !== "no" && verdict !== "other") {
+    if (verdict !== "go" && verdict !== "no" && verdict !== "other" && verdict !== "partial") {
       errors.push(`${where}: verdict ${String(verdict)}`);
     }
     // A pick that matches no option of the decision keeps the answer with the option unknown.
@@ -732,7 +745,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       decisionId: id(ctx.decisions, entry.decision, where, "decision"),
       messageId: from?.id ?? "",
       ...cut(from, entry.quote, where),
-      verdict: verdict === "go" || verdict === "no" ? verdict : "other",
+      verdict: verdict === "go" || verdict === "no" || verdict === "partial" ? verdict : "other",
       ...picked,
     });
   });
@@ -797,8 +810,19 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     const where = `evidence[${index}]`;
     const itemId = id(ctx.items, entry.item, where, "item");
     const lineId = typeof entry.line === "number" ? entry.line : String(entry.line);
+    const said = entry.verdict ?? "done";
+    if (!isLineVerdict(said)) {
+      warnings.push(`${where}: verdict ${JSON.stringify(said)}, left out`);
+      return;
+    }
+    const verdict = said === "done" ? {} : { verdict: said };
     if (entry.fact !== undefined && entry.fact !== null) {
-      out.evidence.push({ itemId, lineId, factRef: id(ctx.facts, entry.fact, where, "fact") });
+      out.evidence.push({
+        itemId,
+        lineId,
+        factRef: id(ctx.facts, entry.fact, where, "fact"),
+        ...verdict,
+      });
     } else {
       const from = message(entry.message, where);
       out.evidence.push({
@@ -806,6 +830,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
         lineId,
         messageId: from?.id ?? "",
         ...cut(from, entry.quote, where),
+        ...verdict,
       });
     }
   });
@@ -922,6 +947,16 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       return;
     }
     out.etas.push({ itemId, at: DateTime.formatIso(at), messageId: from.id, ...hit });
+  });
+  entries(body.promises).forEach((entry, index) => {
+    const where = `promises[${index}]`;
+    if (ctx.pass === "ask") {
+      warnings.push(`${where}: the ask pass returns no promises, left out`);
+      return;
+    }
+    const from = agentMessage(entry.message, where);
+    if (from === undefined) return;
+    out.promises.push({ messageId: from.id, ...cut(from, entry.quote, where) });
   });
   const outcome = body.outcome;
   if (typeof outcome === "object" && outcome !== null) {
