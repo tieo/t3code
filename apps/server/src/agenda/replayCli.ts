@@ -1,7 +1,7 @@
 // `t3 agenda replay` without a server: the Agenda assistant's replay over a copy of a state
-// directory, opened read-only. The model is reached at an endpoint the caller names, over the
-// Anthropic Messages or the OpenAI chat completions protocol (a model bridge, OpenRouter), so no
-// provider starts.
+// directory, opened read-only. The model runs on the copy's own provider settings, or at an
+// endpoint the caller names, over the Anthropic Messages or the OpenAI chat completions protocol
+// (a model bridge, OpenRouter), in which case no provider starts.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -16,11 +16,9 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationLive from "../textGeneration/TextGenerationLive.ts";
 import { makeReplay } from "./Assistant.ts";
 
 export interface ReplayEndpoint {
@@ -140,19 +138,18 @@ export const runReplay = (
     ),
   ).pipe(
     Effect.provide(
-      Layer.effect(
-        TextGeneration.TextGeneration,
-        Effect.gen(function* () {
-          return messagesModel(endpoint, yield* HttpClient.HttpClient);
-        }),
+      (endpoint === null && !request.buildOnly
+        ? TextGenerationLive.layerStandalone
+        : Layer.effect(
+            TextGeneration.TextGeneration,
+            Effect.gen(function* () {
+              return messagesModel(endpoint, yield* HttpClient.HttpClient);
+            }),
+          ).pipe(
+            Layer.provideMerge(FetchHttpClient.layer),
+            Layer.provideMerge(TextGenerationLive.layerServerSettings),
+          )
       ).pipe(
-        Layer.provideMerge(FetchHttpClient.layer),
-        Layer.provideMerge(
-          ServerSettings.layer.pipe(
-            Layer.provide(ServerSecretStore.layer),
-            Layer.provideMerge(ManagedPolicy.layer),
-          ),
-        ),
         // Read-only: the replay reads the copy, and nothing is written to it.
         Layer.provideMerge(NodeSqliteClient.layer({ filename: config.dbPath, readonly: true })),
         Layer.provideMerge(ServerConfig.layer(config)),

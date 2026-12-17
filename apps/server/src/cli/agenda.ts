@@ -48,7 +48,7 @@ const replayCommand = Command.make("replay", {
   maxPasses: Flag.Int("max-passes").pipe(Flag.withDefault(20)),
   endpoint: Flag.String("endpoint").pipe(
     Flag.withDescription(
-      "Model endpoint ending in /v1 (a model bridge, OpenRouter); the key is read from MODEL_API_KEY.",
+      "Model endpoint ending in /v1 (a model bridge, OpenRouter); the key is read from MODEL_API_KEY. Without it the model is the copy's Agenda assistant or text generation selection.",
     ),
     Flag.optional,
   ),
@@ -56,14 +56,17 @@ const replayCommand = Command.make("replay", {
     Flag.withDescription("anthropic: Messages API; openai: chat completions."),
     Flag.withDefault("anthropic"),
   ),
-  model: Flag.String("model").pipe(Flag.withDefault("claude-haiku-5-5")),
+  model: Flag.String("model").pipe(
+    Flag.withDescription("The model at --endpoint."),
+    Flag.withDefault("claude-haiku-5-5"),
+  ),
   buildOnly: Flag.Boolean("build-only").pipe(
     Flag.withDescription("Build the prompts without a model call."),
     Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(
-    "Run an Agenda assistant pack over the stored messages of a copied state directory and print one JSON line per pass. Opens the database read-only, writes nothing, and refuses a directory a running server holds. Make the copy with VACUUM INTO on a read-only connection to the live statev2.sqlite.",
+    "Run an Agenda assistant pack over the stored messages of a copied state directory and print one JSON line per pass. Opens the database read-only, writes nothing to it, and refuses a directory a running server holds. Make the copy with VACUUM INTO on a read-only connection to the live statev2.sqlite.",
   ),
   Command.withHandler(
     Effect.fn("cli.agenda.replay")(
@@ -88,11 +91,8 @@ const replayCommand = Command.make("replay", {
             ? yield* fs.readFileString(flags.matchPack.value).pipe(Effect.flatMap(decodePack))
             : undefined;
           const apiKey = yield* Config.option(Config.Redacted("MODEL_API_KEY"));
-          if (!flags.buildOnly && (Option.isNone(flags.endpoint) || Option.isNone(apiKey))) {
-            return yield* new AgendaReplayError({
-              detail:
-                "A model call needs --endpoint and MODEL_API_KEY; --build-only needs neither.",
-            });
+          if (!flags.buildOnly && Option.isSome(flags.endpoint) && Option.isNone(apiKey)) {
+            return yield* new AgendaReplayError({ detail: "--endpoint needs MODEL_API_KEY." });
           }
           const { runReplay } = yield* Effect.promise(() => import("../agenda/replayCli.ts"));
           const endpoint =
