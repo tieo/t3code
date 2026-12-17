@@ -570,7 +570,8 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     const active = yield* insert("thread", "thread:active", 1);
     const missing = yield* insert("thread", "thread:missing", 0);
 
-    const shellReads: Array<string> = [];
+    const shellReads: Array<ReadonlyArray<string> | string> = [];
+    let batchFails = false;
     const collect = (afterSequence: number) =>
       subscribeOrchestrationV2Shell({ afterSequence, requestCompletionMarker: true }).pipe(
         Effect.flatMap((stream) =>
@@ -582,6 +583,18 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         Effect.provide(ShellThreadReads.layer),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
           listActiveSubagentThreadIds: () => Effect.succeed([]),
+          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+            Effect.suspend(() => {
+              shellReads.push(options?.threadIds ?? []);
+              return batchFails
+                ? Effect.fail("batch failed")
+                : Effect.succeed({
+                    schemaVersion: 1,
+                    snapshotSequence: Number.MAX_SAFE_INTEGER,
+                    threads: [shell("thread:active")],
+                    archivedThreads: [shell("thread:archived", now)],
+                  });
+            }),
           getThreadShell: (threadId: string) =>
             Effect.sync(() => {
               shellReads.push(threadId);
@@ -631,13 +644,24 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     ];
 
     assert.deepEqual(yield* collectSummary(after), expectedGroup);
-    assert.deepEqual(shellReads, ["thread:archived", "thread:active", "thread:missing"]);
+    assert.deepEqual(shellReads, [["thread:archived", "thread:active", "thread:missing"]]);
 
     shellReads.length = 0;
     assert.deepEqual(yield* collectSummary(active), [
       ["thread.removed", missing, "thread:missing"],
     ]);
     assert.deepEqual(shellReads, ["thread:missing"]);
+
+    shellReads.length = 0;
+    batchFails = true;
+    assert.deepEqual(yield* collectSummary(after), expectedGroup);
+    assert.deepEqual(shellReads, [
+      ["thread:archived", "thread:active", "thread:missing"],
+      "thread:archived",
+      "thread:active",
+      "thread:missing",
+    ]);
+    batchFails = false;
 
     // Past the event replay's cap, the published-event log replays one row per changed key.
     let longGapHead = 0;
@@ -670,28 +694,29 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
       ],
     );
     assert.deepEqual(longGapItems.at(-1), { kind: "synchronized", throughSequence: longGapHead });
-    assert.deepEqual(shellReads, ["thread:archived", "thread:missing", "thread:active"]);
+    assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("shell subscribers that receive one event share one read of its thread", () => {
-  const reads: Array<string> = [];
+it.effect("shell subscribers that receive one event group share one read of its threads", () => {
+  const reads: Array<ReadonlyArray<string> | string> = [];
   return Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-10-27T00:00:00.000Z";
-    const insert = (version: number) =>
+    const insert = (threadId: string, version: number) =>
       sql<{ sequence: number }>`
       INSERT INTO orchestration_events (
         event_id, aggregate_kind, stream_id, stream_version, event_type,
         occurred_at, actor_kind, payload_json, metadata_json, application_event_version
       ) VALUES (
-        ${`shell-shared:${version}`}, 'thread', 'thread:shared', ${version},
+        ${`${threadId}:${version}`}, 'thread', ${threadId}, ${version},
         'provider-session.detached', ${now}, 'server',
         ${JSON.stringify({ providerSessionId: "session:shell-shared", detachedAt: now })}, '{}', 2
       ) RETURNING sequence
     `.pipe(Effect.map(([row]) => row!.sequence));
-    const head = yield* insert(0);
-    const next = yield* insert(1);
+    const head = yield* insert("thread:shared", 0);
+    const shared = yield* insert("thread:shared", 1);
+    const other = yield* insert("thread:other", 0);
     const subscribers = 4;
     const collected = yield* Effect.forEach(
       Array.from({ length: subscribers }),
@@ -712,14 +737,34 @@ it.effect("shell subscribers that receive one event share one read of its thread
         Array.from(items).flatMap((item) =>
           item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
         ),
-        [[next, "thread:shared"]],
+        [
+          [shared, "thread:shared"],
+          [other, "thread:other"],
+        ],
       );
     }
-    assert.deepEqual(reads, ["thread:shared"]);
+    assert.deepEqual(reads, [["thread:shared", "thread:other"]]);
   }).pipe(
     Effect.provide(ShellThreadReads.layer),
     Effect.provideService(ThreadManagement.ThreadManagementService, {
       listActiveSubagentThreadIds: () => Effect.succeed([]),
+      getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+        Effect.sync(() => {
+          const threadIds = options?.threadIds ?? [];
+          reads.push(threadIds);
+          return {
+            schemaVersion: 1,
+            snapshotSequence: Number.MAX_SAFE_INTEGER,
+            threads: threadIds.map(
+              (id) =>
+                ({
+                  id: ThreadId.make(id),
+                  archivedAt: null,
+                }) as unknown as OrchestrationV2ThreadShell,
+            ),
+            archivedThreads: [],
+          };
+        }),
       getThreadShell: (threadId: string) =>
         Effect.sync(() => {
           reads.push(threadId);
