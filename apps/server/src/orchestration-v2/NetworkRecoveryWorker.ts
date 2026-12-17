@@ -11,7 +11,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -22,7 +21,6 @@ import {
   afterFailedAttempt,
   initialNetworkResumeState,
   NETWORK_RESUME_ANNOUNCE_ABOVE,
-  NETWORK_RESUME_MAX_ATTEMPTS,
   NETWORK_RESUME_WINDOW_MS,
   networkResumeBlock,
   networkResumeStartsAllowed,
@@ -38,13 +36,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { CHECK_BEFORE_REPEAT_PROMPT } from "./RestartBackgroundNote.ts";
 import { restartStopRequested } from "./RestartContinuation.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-
-/** Info item keys take at most 80 characters; a thread id ends in its unique part. */
-const itemKey = (threadId: string) =>
-  `network-resume:${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
-// No eta on the item: an overdue eta makes the info reactor wake the thread with a notice.
-const clock = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(11, 16);
-const BATCH_KEY = "network-resume:batch";
 
 const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number) => {
   const identity = `${threadId}:${runId}:${attempt}`;
@@ -63,6 +54,19 @@ const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number)
   };
 };
 
+/** The chat post that says T3 stopped resuming; one per failed run, so a replay is the same message. */
+const giveUpPost = (threadId: ThreadId, runId: RunId, attempts: number) => ({
+  type: "message.dispatch" as const,
+  commandId: CommandId.make(`network-resume-gave-up:${threadId}:${runId}`),
+  messageId: MessageId.make(`network-resume-gave-up:${threadId}:${runId}`),
+  threadId,
+  text: `[T3 Code, not the user] T3 tried ${attempts} times to resume this turn after a network failure and stopped. The thread stays failed; the user can send a message to continue.`,
+  attachments: [],
+  dispatchMode: { type: "queue_after_active" as const },
+  createdBy: "agent" as const,
+  creationSource: "server" as const,
+});
+
 // Events that can make a thread a candidate or change what blocks it.
 const affectsNetworkRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -78,7 +82,6 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const infos = yield* Notices.Notices;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -87,32 +90,6 @@ const makeSweep = Effect.gen(function* () {
   );
   let lastStartMs: number | null = null;
   let announced = new Set<string>();
-
-  const tellThread = (threadId: string, kind: "status" | "failure", text: string) =>
-    infos
-      .tell({
-        threadId: ThreadId.make(threadId),
-        source: "t3",
-        input: {
-          kind,
-          key: itemKey(threadId),
-          text,
-        },
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration-v2.network-resume.info-failed", { threadId, cause }),
-        ),
-      );
-  const endItem = (threadId: string) =>
-    // A status item lives under its session's status key, whatever key it was told with.
-    Effect.all([infos.endKey(itemKey(threadId)), infos.endKey(`status:${threadId}`)], {
-      discard: true,
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("orchestration-v2.network-resume.info-end-failed", { threadId, cause }),
-      ),
-    );
 
   /** Reported once; the thread stays failed and the user decides. */
   const giveUp = Effect.fn("NetworkRecoveryWorker.giveUp")(function* (
@@ -126,12 +103,16 @@ const makeSweep = Effect.gen(function* () {
       runId: thread.runId,
       attempts: row.attempts,
     });
-    yield* endItem(thread.threadId);
-    yield* tellThread(
-      thread.threadId,
-      "failure",
-      `T3 tried ${row.attempts} times to resume this turn after a network failure and stopped. Send a message to continue.`,
-    );
+    yield* threads
+      .dispatch(giveUpPost(ThreadId.make(thread.threadId), thread.runId as RunId, row.attempts))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.network-resume.gave-up-post-failed", {
+            threadId: thread.threadId,
+            cause,
+          }),
+        ),
+      );
   });
 
   /** What stops the resume that the projection holds: a newer run, a pending request, a stop. */
@@ -193,7 +174,6 @@ const makeSweep = Effect.gen(function* () {
     // resume stays for an hour so a failure that follows continues its attempt count.
     for (const row of rows.values()) {
       if (failedIds.has(row.threadId)) continue;
-      yield* endItem(row.threadId);
       if (row.resumedAtMs === null || nowMs - row.resumedAtMs > 60 * 60_000) {
         yield* store.remove(row.threadId);
         rows.delete(row.threadId);
@@ -260,14 +240,6 @@ const makeSweep = Effect.gen(function* () {
       if (early !== null) continue;
       if (row.nextAttemptAtMs > nowMs) {
         wake(row.nextAttemptAtMs);
-        if (stored?.runId !== thread.runId || !announced.has(`wait:${thread.runId}`)) {
-          announced.add(`wait:${thread.runId}`);
-          yield* tellThread(
-            thread.threadId,
-            "status",
-            `A network failure stopped this turn. T3 resumes it once the provider answers again (attempt ${row.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}, from ${clock(row.nextAttemptAtMs)} UTC).`,
-          );
-        }
         continue;
       }
       const deep = yield* projectionBlock(thread).pipe(
@@ -301,11 +273,6 @@ const makeSweep = Effect.gen(function* () {
         if (next.gaveUp) yield* giveUp(thread, saved, nowMs);
         else {
           wake(next.nextAttemptAtMs);
-          yield* tellThread(
-            thread.threadId,
-            "status",
-            `The provider does not answer yet. T3 tries again (attempt ${next.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}, from ${clock(next.nextAttemptAtMs)} UTC).`,
-          );
         }
         continue;
       }
@@ -316,21 +283,10 @@ const makeSweep = Effect.gen(function* () {
       const fresh = ready.filter(({ thread }) => !announced.has(`batch:${thread.runId}`));
       if (fresh.length > 0) {
         for (const { thread } of ready) announced.add(`batch:${thread.runId}`);
-        yield* infos
-          .tell({
-            threadId: null,
-            source: "t3",
-            input: {
-              kind: "result",
-              key: BATCH_KEY,
-              text: `Resuming ${ready.length} threads that a network drop stopped, two every ${NETWORK_RESUME_WINDOW_MS / 1000} seconds.`,
-            },
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("orchestration-v2.network-resume.batch-info-failed", { cause }),
-            ),
-          );
+        yield* Effect.logInfo("orchestration-v2.network-resume.batch", {
+          threads: ready.length,
+          windowSeconds: NETWORK_RESUME_WINDOW_MS / 1000,
+        });
       }
     }
 
@@ -374,9 +330,8 @@ const makeSweep = Effect.gen(function* () {
             }).pipe(Effect.as(false)),
           ),
         );
-      if (sent) yield* endItem(thread.threadId);
-      else if (claimed.gaveUp) yield* giveUp(thread, saved, nowMs);
-      else wake(claimed.nextAttemptAtMs);
+      if (!sent && claimed.gaveUp) yield* giveUp(thread, saved, nowMs);
+      else if (!sent) wake(claimed.nextAttemptAtMs);
     }
     yield* due.record(readVersion, wakeAt, nowMs);
   });

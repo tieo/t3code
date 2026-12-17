@@ -31,12 +31,10 @@ import {
   lastUserMessage,
   turnReply,
 } from "../orchestration-v2/TurnEndCheckReactor.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as Notices from "./Notices.ts";
-import { limitKey, spentLimits } from "./limitEta.ts";
 import {
   afterCheck,
   type CheckState,
@@ -129,7 +127,6 @@ const make = Effect.gen(function* () {
   const infos = yield* Notices.Notices;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const registry = yield* ProviderRegistry.ProviderRegistry;
   const fileSystem = yield* FileSystem.FileSystem;
   const firstCompletion = firstSighting(1000);
   // A group shutdown can kill the generator before the reactor scope is interrupted.
@@ -178,7 +175,7 @@ const make = Effect.gen(function* () {
   }, Effect.scoped);
 
   // A signed-out or spent text generation provider fails every check; it is left alone with a
-  // growing wait, and the user sees one slot for it until it works again.
+  // growing wait until it works again.
   const checkStates = new Map<string, CheckState>();
   const guardedCheck = Effect.fnUntraced(function* (runId: string, reply: string) {
     const { textGenerationModelSelection } = yield* settings.getSettings;
@@ -196,27 +193,10 @@ const make = Effect.gen(function* () {
     if (stopping) return;
     const next = afterCheck(state, { ok: outcome.ok, at });
     checkStates.set(instance, next.state);
-    const key = `check:${instance}`;
     if (next.report === "failing") {
       yield* Effect.logWarning("info shadow check paused", { instance, cause: outcome.cause });
-      yield* infos
-        .tell({
-          threadId: null,
-          source: "t3",
-          input: {
-            kind: "failure",
-            key,
-            text: `Result check paused: ${instance} failed. ${outcome.cause}`.slice(0, 480),
-          },
-          knownEta: next.state.retryAt ?? undefined,
-        })
-        .pipe(Effect.ignore);
-    } else if (outcome.ok && (next.report === "recovered" || previous === undefined)) {
-      // The card survives a restart, while the backoff map starts empty.
-      if (next.report === "recovered") {
-        yield* Effect.logInfo("info shadow check resumed", { instance });
-      }
-      yield* infos.endKey(key, "t3:recovered").pipe(Effect.ignore);
+    } else if (next.report === "recovered") {
+      yield* Effect.logInfo("info shadow check resumed", { instance });
     }
   });
 
@@ -278,32 +258,6 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Keeps one slot per spent provider, ended once its readings show it usable again. */
-  const syncLimits = Effect.fnUntraced(function* (
-    providers: ReadonlyArray<Parameters<typeof spentLimits>[0][number]>,
-  ) {
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const spent = spentLimits(providers, nowMs);
-    const live = (yield* infos.listLive()).items.filter(
-      (item) => item.source === "t3" && item.key?.startsWith("limit:") === true,
-    );
-    for (const limit of spent) {
-      const key = limitKey(limit.instanceId);
-      if (!(yield* infos.limitSlotNeeded(key, limit.resetAt))) continue;
-      yield* infos.tell({
-        threadId: null,
-        source: "t3",
-        input: { kind: "failure", key, text: limit.name },
-        knownEta: limit.resetAt,
-      });
-    }
-    const spentKeys = new Set(spent.map((limit) => limitKey(limit.instanceId)));
-    for (const item of live) {
-      if (item.key !== undefined && !spentKeys.has(item.key))
-        yield* infos.endKey(item.key, "t3:limit-reset");
-    }
-  });
-
   const sweep = Effect.fn("Delivery.sweep")(function* () {
     yield* Effect.forEach(
       yield* infos.pendingAnswers(),
@@ -317,7 +271,6 @@ const make = Effect.gen(function* () {
     );
     yield* infos.endPastPhoneSteps();
     yield* infos.sweepStale();
-    yield* syncLimits(yield* registry.getProviders);
   });
 
   const start: Delivery["Service"]["start"] = Effect.fn("Delivery.start")(function* () {
@@ -360,13 +313,6 @@ const make = Effect.gen(function* () {
         },
       ).pipe(
         Effect.catchCause((cause) => Effect.logWarning("info turn end stream failed", { cause })),
-      ),
-    );
-    yield* forkParked(
-      Stream.runForEach(registry.streamChanges, (providers) =>
-        syncLimits(providers).pipe(
-          Effect.catchCause((cause) => Effect.logWarning("info limit slots failed", { cause })),
-        ),
       ),
     );
     // A reset or an eta passes without any event, so a slow sweep notices both.

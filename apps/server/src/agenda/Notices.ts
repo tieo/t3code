@@ -294,11 +294,6 @@ export class Notices extends Context.Service<
     readonly restore: (
       itemId: InfoItemId,
     ) => Effect.Effect<void, InfoItemRefusedError | InfoItemsStorageError>;
-    /**
-     * Withdraws statuses whose eta passed long ago, and tells subscribers when a decision turned
-     * old, since nothing else changes then.
-     */
-    readonly syncJobStatuses: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly sweepStale: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly markDelivered: (
       itemIds: ReadonlyArray<InfoItemId>,
@@ -419,11 +414,6 @@ export class Notices extends Context.Service<
       readonly runId: string;
       readonly model: string;
     }) => Effect.Effect<void, InfoItemsStorageError>;
-    /** Whether a slot for this limit should be written: none yet, or its reset moved. */
-    readonly limitSlotNeeded: (
-      key: string,
-      eta: string,
-    ) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** Drops finished rows older than a month; each key and thread keeps what it still reads. */
     readonly prune: () => Effect.Effect<
       { readonly items: number; readonly turns: number },
@@ -557,6 +547,20 @@ const make = Effect.gen(function* () {
     );
   yield* installAgendaSchema(sql).pipe(Effect.mapError(storageError("initialize Agenda in")));
   yield* installAgendaChanges(sql).pipe(Effect.mapError(storageError("index Agenda changes in")));
+  // Agents no longer put cards in front of the user, and nothing ends a card that is still open
+  // from before. Once per store, every open card ends with its resolution recorded.
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const at = yield* now;
+        const first = yield* sql`INSERT INTO info_meta (key, value) VALUES ('cards_retired', ${at})
+          ON CONFLICT(key) DO NOTHING RETURNING key`;
+        if (first.length === 0) return;
+        yield* sql`UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at},
+          withdrawn_by = 't3:cards-retired' WHERE ended_at IS NULL AND replaced_by IS NULL`;
+      }),
+    )
+    .pipe(Effect.mapError(storageError("retire the open cards of")));
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
@@ -1697,37 +1701,6 @@ const make = Effect.gen(function* () {
   );
 
   let lastOldCount = 0;
-  const syncJobStatuses = Effect.fn("Notices.syncJobStatuses")(
-    function* () {
-      const at = yield* now;
-      const updated = yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const ended = yield* sql`
-          UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
-            withdrawn_at = COALESCE(withdrawn_at, ${at}), withdrawn_by = 't3:job-ended'
-          WHERE item_id GLOB 'info:job:*' AND kind = 'status' AND source = 't3'
-            AND replaced_by IS NULL AND (ended_at IS NULL OR withdrawn_by IN ('user','operator'))
-            AND NOT EXISTS (SELECT 1 FROM t3_jobs j
-              WHERE j.job_id = substr(info_items.item_id, 10) AND j.state = 'running')
-          RETURNING item_id`;
-          // The live key keeps manual updates ahead of jobs. The stable id prevents
-          // a dismissed or replaced job from reappearing on the next restart.
-          const added = yield* sql`
-          INSERT INTO info_items (item_id, kind, text, source, thread_id, key, created_at, created_by)
-          SELECT 'info:job:' || job_id, 'status', label, 't3', thread_id,
-            'status:' || thread_id, created_at, 'thread:' || thread_id
-          FROM t3_jobs WHERE state = 'running' AND receipt_only_on_success = 0
-            AND stop_reason IS NULL AND trim(label) != ''
-          ORDER BY created_at, rowid
-          ON CONFLICT DO NOTHING RETURNING item_id`;
-          return ended.length > 0 || added.length > 0;
-        }),
-      );
-      if (updated) yield* changed;
-    },
-    Effect.mapError(storageError("sync job statuses in")),
-  );
-
   const sweepStale = Effect.fn("Notices.sweepStale")(
     function* () {
       const at = yield* now;
@@ -1819,17 +1792,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const limitSlotNeeded = Effect.fn("Notices.limitSlotNeeded")(
-    function* (key: string, eta: string) {
-      // The newest row of the key, live or dismissed: a dismissal holds until the reset moves.
-      const [row] = yield* sql<{ readonly eta: string | null }>`
-        SELECT eta FROM info_items WHERE key = ${key} ORDER BY created_at DESC, rowid DESC LIMIT 1
-      `;
-      return row === undefined || row.eta !== eta;
-    },
-    Effect.mapError(storageError("read a slot in")),
-  );
-
   const prune = Effect.fn("Notices.prune")(
     function* () {
       const at = yield* now;
@@ -1909,7 +1871,6 @@ const make = Effect.gen(function* () {
     endKey,
     withdraw,
     restore,
-    syncJobStatuses,
     sweepStale,
     markDelivered,
     markSeen,
@@ -1938,7 +1899,6 @@ const make = Effect.gen(function* () {
     endPastPhoneSteps,
     endThread,
     restoreThread,
-    limitSlotNeeded,
     prune,
   });
 });

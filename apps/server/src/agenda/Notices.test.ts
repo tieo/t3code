@@ -530,24 +530,6 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("a dismissed limit slot stays dismissed until its reset changes", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const resetAt = yield* inMinutes(120);
-      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      yield* infos.tell({
-        threadId: null,
-        source: "t3",
-        input: { kind: "failure", key: "limit:seat-x", text: "Seat X" },
-        knownEta: resetAt,
-      });
-      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      yield* infos.endKey("limit:seat-x");
-      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
-      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", yield* inMinutes(300)));
-    }),
-  );
-
   it.effect("old ended items and turns are pruned, the latest per key and thread kept", () =>
     Effect.gen(function* () {
       const infos = yield* Notices.Notices;
@@ -1385,6 +1367,119 @@ it.layer(layer)("Notices", (it) => {
       const notUsers = yield* infos.restore(other.itemId).pipe(Effect.flip);
       assert.strictEqual(notUsers._tag, "InfoItemRefusedError");
     }),
+  );
+  it.effect(
+    "a thread that departs to another environment hands its requests on and drops its intake",
+    () =>
+      Effect.gen(function* () {
+        const open = yield* Requests.Requests;
+        const sql = yield* SqlClient.SqlClient;
+        const at = yield* nowIso;
+        const departing = ThreadId.make("thread-departing");
+        const staying = ThreadId.make("thread-staying");
+        for (const id of [departing, staying]) {
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},'project','Move','codex','default','default',${at},${at},'{}')`;
+          yield* sql`INSERT INTO agenda_intake (thread_id,message_id,role,sequence,created_at,revision)
+          VALUES (${id},'m1','user',1,${at},${at})`;
+          yield* sql`INSERT INTO agenda_visual_events (turn_item_id,thread_id,run_id,ordinal,sequence)
+          VALUES (${"v:" + id},${id},'r1',1,1)`;
+          yield* sql`INSERT INTO agenda_extraction_progress (thread_id,last_sequence,processed,scanned_units)
+          VALUES (${id},1,1,1)`;
+        }
+        const owed = yield* open.create({
+          text: "Verify the export",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: departing,
+        });
+        const kept = yield* open.create({
+          text: "Unrelated",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: staying,
+        });
+        const count = (table: string, id: ThreadId) =>
+          sql
+            .unsafe<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE thread_id = '${id}'`)
+            .pipe(Effect.map((rows) => rows[0]?.n ?? 0));
+        const departed = JSON.stringify({
+          handoff: { state: "departed", environmentId: "env-east", threadId: "thread-remote" },
+        });
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${departed}
+        WHERE thread_id = ${departing}`;
+        const [moved] = yield* open.list({ state: "open", itemId: owed.itemId });
+        assert.isNull(moved?.blockedOnThreadId);
+        assert.deepStrictEqual(moved?.remoteBlocker, {
+          environmentId: EnvironmentId.make("env-east"),
+          threadId: ThreadId.make("thread-remote"),
+        });
+        for (const table of [
+          "agenda_intake",
+          "agenda_visual_events",
+          "agenda_extraction_progress",
+        ]) {
+          assert.strictEqual(yield* count(table, departing), 0, table);
+          assert.strictEqual(yield* count(table, staying), 1, table);
+        }
+        const [other] = yield* open.list({ state: "open", itemId: kept.itemId });
+        assert.strictEqual(other?.blockedOnThreadId, staying);
+        assert.isUndefined(other?.remoteBlocker);
+        // Another write to the departed thread changes nothing.
+        yield* sql`UPDATE orchestration_v2_projection_threads SET title = 'Moved' WHERE thread_id = ${departing}`;
+        assert.deepStrictEqual(
+          (yield* open.list({ state: "open", itemId: owed.itemId }))[0],
+          moved,
+        );
+      }),
+  );
+
+  it.effect(
+    "every open card ends once with a recorded resolution and a second start changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const at = yield* nowIso;
+        const thread = ThreadId.make("thread-cards");
+        const kinds = ["result", "failure", "status", "decide", "act"] as const;
+        for (const kind of kinds) {
+          yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+          VALUES (${"info:old:" + kind}, ${kind}, ${kind}, 'agent', ${thread}, ${at})`;
+        }
+        // A replaced card and an ended one are not open and keep their own marks.
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at, replaced_by)
+        VALUES ('info:old:replaced', 'result', 'r', 'agent', ${thread}, ${at}, 'info:old:result')`;
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at, ended_at)
+        VALUES ('info:old:ended', 'result', 'e', 'agent', ${thread}, ${at}, ${at})`;
+        const openCards = () =>
+          sql<{ n: number }>`SELECT COUNT(*) AS n FROM info_items
+          WHERE ended_at IS NULL AND replaced_by IS NULL AND thread_id = ${thread}`.pipe(
+            Effect.map((rows) => rows[0]?.n),
+          );
+        const snapshot = () =>
+          sql`SELECT item_id, ended_at, withdrawn_at, withdrawn_by FROM info_items
+          WHERE thread_id = ${thread} ORDER BY item_id`;
+        // A store from before cards were retired has no retirement mark.
+        yield* sql`DELETE FROM info_meta WHERE key = 'cards_retired'`;
+        assert.strictEqual(yield* openCards(), 5);
+        const start = Effect.scoped(Layer.build(Layer.fresh(Notices.layerProvided)));
+        yield* start;
+        assert.strictEqual(yield* openCards(), 0);
+        const ended = yield* snapshot();
+        for (const kind of kinds) {
+          const row = ended.find((entry) => entry.item_id === "info:old:" + kind);
+          assert.isString(row?.ended_at);
+          assert.strictEqual(row?.withdrawn_by, "t3:cards-retired");
+        }
+        const earlier = ended.find((entry) => entry.item_id === "info:old:ended");
+        assert.isNull(earlier?.withdrawn_by);
+        yield* sql`INSERT INTO info_items (item_id, kind, text, source, thread_id, created_at)
+        VALUES ('info:later', 'secret', 'sign in', 't3', ${thread}, ${at})`;
+        const before = yield* snapshot();
+        yield* start;
+        assert.deepStrictEqual(yield* snapshot(), before);
+      }),
   );
 });
 
