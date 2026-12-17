@@ -8,7 +8,17 @@ import {
 import { expect, it } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { AgendaCallView } from "./AgendaCallControl";
+import { CallOrb, CallRow, isCallLive, useCallState } from "./AgendaChrome";
+
+/** The orb until a call runs, then the call row, as the Agenda binds them to one driver. */
+function AgendaCallView({ driver }: { driver: CallDriver }) {
+  const state = useCallState(driver);
+  return isCallLive(state) ? (
+    <CallRow driver={driver} />
+  ) : (
+    <CallOrb driver={driver} disabled={false} />
+  );
+}
 
 /** A call driver on fake ports: the test sets the microphone level and finishes playback itself. */
 function fakeCall(options: { capture?: () => Promise<CallCapture> } = {}) {
@@ -57,7 +67,7 @@ const phaseOf = (container: Element) =>
 it("walks the orb and call row through every phase of a call", async () => {
   const call = fakeCall();
   await using screen = await render(<AgendaCallView driver={call.driver} />);
-  const orb = screen.getByRole("button", { name: "Talk it through" });
+  const orb = screen.getByRole("button", { name: /^Talk it through/ });
   await expect.element(orb).toBeVisible();
 
   await act(async () => call.driver.start());
@@ -89,7 +99,7 @@ it("walks the orb and call row through every phase of a call", async () => {
   await expect.element(screen.getByRole("status")).toHaveTextContent("Thinking");
 
   await screen.getByRole("button", { name: "End call" }).click();
-  await expect.element(screen.getByRole("button", { name: "Talk it through" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Talk it through/ })).toBeVisible();
   expect(phaseOf(screen.container)).toBe("none");
 });
 

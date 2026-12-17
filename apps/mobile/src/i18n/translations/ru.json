@@ -15413,5 +15413,10 @@
   "4f70640b6c23e8d7": ["Access unknown since ", ["time"]],
   "f57a712006d129a6": "Access refused",
   "6054d622fe4dc95c": ["Access refused, last seen ", ["time"]],
-  "0c74d1bfbb308dbd": "Ответ"
+  "0c74d1bfbb308dbd": "Ответ",
+  "256c13ce072cd267": "This chat",
+  "4b4347a583a51a97": "Needs you",
+  "f22919a6c679eee4": "In the works",
+  "e2409a74e480d0c1": "Blocked",
+  "c9f6fab93f8e9c38": "Answers"
 }

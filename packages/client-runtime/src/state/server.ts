@@ -2291,12 +2291,23 @@ export function createServerEnvironmentAtoms<R, E>(
       transform: (events) =>
         events.pipe(
           Stream.mapAccum(
-            () => new Map<string, AgendaItem>(),
-            (items, page) => {
-              if (page.reset) items.clear();
-              for (const id of page.removed) items.delete(id);
-              for (const item of page.items) items.set(item.id, item);
-              return [items, page.complete ? [Array.from(items.values())] : []] as const;
+            () => ({ items: new Map<string, AgendaItem>(), assistantBacklog: 0 }),
+            (state, page) => {
+              if (page.reset) state.items.clear();
+              for (const id of page.removed) state.items.delete(id);
+              for (const item of page.items) state.items.set(item.id, item);
+              state.assistantBacklog = page.assistantBacklog ?? 0;
+              return [
+                state,
+                page.complete
+                  ? [
+                      {
+                        items: Array.from(state.items.values()),
+                        assistantBacklog: state.assistantBacklog,
+                      },
+                    ]
+                  : [],
+              ] as const;
             },
           ),
         ),
@@ -2729,6 +2740,18 @@ export function createServerEnvironmentAtoms<R, E>(
     agendaSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:source",
       tag: WS_METHODS.agendaSource,
+    }),
+    agendaStartRequestThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:start-request-thread",
+      tag: WS_METHODS.agendaStartRequestThread,
+    }),
+    agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:retry-decision-mock",
+      tag: WS_METHODS.agendaRetryDecisionMock,
+    }),
+    agendaAnswerText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-text",
+      tag: WS_METHODS.agendaAnswerText,
     }),
     explainInfoItem: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:explain",

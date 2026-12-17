@@ -82,7 +82,8 @@ export function createCallDriver(
 
   function dispatch(event: CallEvent) {
     const step = stepCall(state, event);
-    if (step.state !== state) {
+    const changed = step.state !== state;
+    if (changed) {
       const phaseChanged = step.state.phase !== state.phase;
       state = step.state;
       if (phaseChanged) {
@@ -90,7 +91,7 @@ export function createCallDriver(
       }
     }
     for (const effect of step.effects) run(effect);
-    if (step.state !== state || step.effects.length > 0) notify();
+    if (changed || step.effects.length > 0) notify();
   }
 
   function stopPolling() {
