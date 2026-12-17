@@ -72,6 +72,73 @@ describe("a call", () => {
     expect(barged.state.reply).toBeNull();
   });
 
+  it("speaks a streaming reply one complete sentence at a time", () => {
+    let state = run([
+      ...toListening,
+      { type: "speechStart" },
+      { type: "speechEnd" },
+      { type: "transcript", text: "hi" },
+    ]);
+    // Half a sentence is not spoken yet.
+    const early = stepCall(state, { type: "reply", turn: 1, text: "Hello the", done: false });
+    expect(early.state.phase).toBe("thinking");
+    expect(early.effects).toEqual([]);
+    const first = stepCall(early.state, {
+      type: "reply",
+      turn: 1,
+      text: "Hello there. Second one is",
+      done: false,
+    });
+    expect(first.state.phase).toBe("speaking");
+    expect(first.effects).toEqual([{ type: "play", text: "Hello there." }]);
+    // More text arrives while the first sentence plays: queued, not played over it.
+    const more = stepCall(first.state, {
+      type: "reply",
+      turn: 1,
+      text: "Hello there. Second one is here. Third.",
+      done: false,
+    });
+    expect(more.effects).toEqual([]);
+    expect(more.state.queue).toEqual(["Second one is here."]);
+    state = more.state;
+    const next = stepCall(state, { type: "playbackEnded" });
+    expect(next.effects).toEqual([{ type: "play", text: "Second one is here." }]);
+    // The last sentence ends the reply only once its text is final.
+    const waiting = stepCall(next.state, { type: "playbackEnded" });
+    expect(waiting.state.phase).toBe("thinking");
+    const tail = stepCall(waiting.state, {
+      type: "reply",
+      turn: 1,
+      text: "Hello there. Second one is here. Third.",
+      done: true,
+    });
+    expect(tail.effects).toEqual([{ type: "play", text: "Third." }]);
+    expect(reduceCall(tail.state, { type: "playbackEnded" }).phase).toBe("listening");
+  });
+
+  it("drops the queued sentences when the user talks over the assistant", () => {
+    const speaking = run([
+      ...toListening,
+      { type: "speechStart" },
+      { type: "speechEnd" },
+      { type: "transcript", text: "hi" },
+      { type: "reply", turn: 1, text: "One. Two. Three.", done: false },
+    ]);
+    expect(speaking.queue).toEqual(["Two."]);
+    const barged = stepCall(speaking, { type: "bargeIn" });
+    expect(barged.state.queue).toEqual([]);
+    expect(barged.effects).toEqual([{ type: "stopPlayback" }]);
+    // The rest of that reply arriving later is ignored.
+    expect(
+      reduceCall(barged.state, {
+        type: "reply",
+        turn: 1,
+        text: "One. Two. Three. Four.",
+        done: true,
+      }),
+    ).toBe(barged.state);
+  });
+
   it("drops a reply to an earlier turn", () => {
     const thinking = run([
       ...toListening,
@@ -136,7 +203,7 @@ describe("a call", () => {
 
   it("remembers the item the assistant is on, for the orb's subject line", () => {
     const state = run([...toListening, { type: "focus", itemId: "a1", index: 2, total: 7 }]);
-    expect(state.subject).toEqual({ itemId: "a1", index: 2, total: 7 });
+    expect(state.subject).toEqual({ itemId: "a1", index: 2, total: 7, title: null });
   });
 });
 
@@ -168,6 +235,14 @@ const anyEvent: fc.Arbitrary<CallEvent> = fc.oneof(
 );
 
 /** Events that make sense in a phase, so most of a random sequence moves the call along. */
+const FULL = "One. Two. Three.";
+/** Growing prefixes of one streamed reply, the last of them final. */
+const parts = (turn: number): CallEvent[] => [
+  { type: "reply", turn, text: "One. T", done: false },
+  { type: "reply", turn, text: "One. Two. Thr", done: false },
+  { type: "reply", turn, text: FULL, done: true },
+];
+
 const rare: CallEvent[] = [
   { type: "end" },
   { type: "focus", itemId: "x", index: 1, total: 2 },
@@ -186,7 +261,13 @@ function applicable(state: CallState): CallEvent[] {
     case "listening":
       return [{ type: "speechStart" }, { type: "pause" }, { type: "type" }, ...common];
     case "hearing":
-      return [{ type: "speechEnd" }, { type: "speechAbort" }, { type: "pause" }, ...common];
+      return [
+        ...parts(state.turn),
+        { type: "speechEnd" },
+        { type: "speechAbort" },
+        { type: "pause" },
+        ...common,
+      ];
     case "transcribing":
       return [
         { type: "transcript", text: "pick the second" },
@@ -197,6 +278,7 @@ function applicable(state: CallState): CallEvent[] {
     case "thinking":
       return [
         { type: "reply", turn: state.turn, text: "Done." },
+        ...parts(state.turn),
         { type: "reply", turn: state.turn - 1, text: "stale" },
         { type: "speechStart" },
         { type: "pause" },
@@ -205,6 +287,7 @@ function applicable(state: CallState): CallEvent[] {
       ];
     case "speaking":
       return [
+        ...parts(state.turn),
         { type: "bargeIn" },
         { type: "playbackEnded" },
         { type: "pause" },
@@ -216,6 +299,7 @@ function applicable(state: CallState): CallEvent[] {
         { type: "resume" },
         { type: "type" },
         { type: "reply", turn: state.turn, text: "Done." },
+        ...parts(state.turn),
         ...common,
       ];
     case "typing":
@@ -230,6 +314,9 @@ describe("call machine properties", () => {
         fc.array(fc.tuple(fc.nat(), fc.boolean(), anyEvent), { maxLength: 80 }),
         (choices) => {
           let state = initialCall;
+          let dropped = -1;
+          let droppedFor = -1;
+          let lastIndex = 0;
           for (const [pick, wild, any] of choices) {
             const options = applicable(state);
             // Mostly legal moves; sometimes anything, to prove the machine ignores the rest.
@@ -270,6 +357,27 @@ describe("call machine properties", () => {
               expect(step.effects).toContainEqual({ type: "closeMicrophone" });
             }
             if (before.phase === "ended" && event.type !== "start") expect(state).toBe(before);
+            // Queued sentences only exist while a reply is under way.
+            if (state.queue.length > 0) expect(state.awaiting).toBe(true);
+            // Barge-in drops the playing sentence and every queued one at once.
+            if (event.type === "bargeIn" && before.phase === "speaking") {
+              expect(state.queue).toEqual([]);
+              expect(state.reply).toBeNull();
+              dropped = state.turn;
+            }
+            if (state.turn !== droppedFor) droppedFor = state.turn;
+            for (const effect of step.effects) {
+              if (effect.type !== "play") continue;
+              // Nothing of a dropped reply plays again.
+              expect(dropped).not.toBe(state.turn);
+              // Sentences come in order; a pause or typing may repeat the one it cut off.
+              const index = FULL.split(" ").indexOf(effect.text);
+              if (index >= 0) {
+                expect([lastIndex, lastIndex + 1]).toContain(index);
+                lastIndex = index;
+              }
+            }
+            if (event.type === "transcript" || event.type === "typed") lastIndex = 0;
             if (before.phase !== "speaking" && state.phase === "speaking") {
               expect(step.effects).toContainEqual({ type: "play", text: state.reply });
             }

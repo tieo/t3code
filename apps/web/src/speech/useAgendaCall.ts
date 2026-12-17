@@ -4,6 +4,7 @@ import {
   createCallDriver,
   type CallDriver,
 } from "@t3tools/client-runtime/conversation/callDriver";
+import { awaitValue } from "@t3tools/client-runtime/conversation/awaitValue";
 import { latestFocus, replyOf, spokenForm } from "@t3tools/client-runtime/conversation/callText";
 import {
   CommandId,
@@ -42,6 +43,8 @@ const EMPTY_DRAFT = { text: "", selection: { start: 0, end: 0 } };
 /** How long a turn may wait for the assistant's reply before the call counts as dropped. */
 const REPLY_TIMEOUT_MS = 5 * 60_000;
 /** Marks a message as transcribed from a call, which the assistant's voice-call skill reads. */
+/** How long a sent turn waits for the assistant thread to load before the call shows it unreachable. */
+const SHELL_WAIT_MS = 15_000;
 const SPOKEN_PREFIX = "[spoken] ";
 
 /**
@@ -193,9 +196,25 @@ export function useAgendaCall(input: {
     };
   });
 
+  const readShell = useStableCallback(() => shell);
+
   const sendTurn = useStableCallback(async (turn: number, text: string) => {
     const id = await ensureThread();
     const thread = scopeThreadRef(environmentId!, id);
+    // The thread's own modes decide how it runs: wait for its shell, never assume them.
+    const loaded = await awaitValue(readShell, {
+      every: (ms, tick) => {
+        const handle = window.setInterval(tick, ms);
+        return () => window.clearInterval(handle);
+      },
+      now: () => performance.now(),
+      timeoutMs: SHELL_WAIT_MS,
+    }).catch(() => {
+      throw new CallPortError({
+        kind: "unreachable",
+        message: m(msg("Cannot reach the assistant")),
+      });
+    });
     const messageId = MessageId.make(randomUUID());
     sentMessages.current.set(turn, { id: messageId, at: performance.now() });
     const result = await startTurn({
@@ -209,8 +228,8 @@ export function useAgendaCall(input: {
           text: SPOKEN_PREFIX + text,
           attachments: [],
         },
-        runtimeMode: shell?.runtimeMode ?? "full-access",
-        interactionMode: shell?.interactionMode ?? "default",
+        runtimeMode: loaded.runtimeMode,
+        interactionMode: loaded.interactionMode,
         dispatchMode: "auto",
         createdAt: new Date().toISOString(),
         resendAfterSocketLoss: false,
@@ -265,9 +284,9 @@ export function useAgendaCall(input: {
     for (const [turn, sent] of sentMessages.current) {
       if (delivered.current.has(turn)) continue;
       const reply = replyOf(sent.id, runs, turnItems);
-      if (reply.status === "ready") {
-        delivered.current.add(turn);
-        driver.deliverReply(turn, reply.text);
+      if (reply.status === "text") {
+        if (reply.done) delivered.current.add(turn);
+        driver.deliverReply(turn, reply.text, reply.done);
       } else if (reply.status === "failed") {
         delivered.current.add(turn);
         driver.fail("call_dropped", m(msg("Call dropped")));
@@ -278,8 +297,13 @@ export function useAgendaCall(input: {
     }
     const focus = latestFocus(turnItems);
     const current = driver.getState().subject;
-    if (focus && (current?.itemId !== focus.itemId || current.index !== focus.index)) {
-      driver.focus(focus.itemId, focus.index, focus.total);
+    if (
+      focus &&
+      (current?.itemId !== focus.itemId ||
+        current.index !== focus.index ||
+        current.title !== focus.title)
+    ) {
+      driver.focus(focus.itemId, focus.index, focus.total, focus.title ?? undefined);
     }
   }, [driver, items, runs]);
 

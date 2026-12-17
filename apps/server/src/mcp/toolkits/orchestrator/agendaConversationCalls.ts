@@ -157,5 +157,6 @@ export const agendaConversationFocus = Effect.fn("Agenda.conversation.focus")(fu
     itemId: input.itemId,
     position: input.position ?? null,
     total: input.total ?? null,
+    title: input.title ?? null,
   };
 });

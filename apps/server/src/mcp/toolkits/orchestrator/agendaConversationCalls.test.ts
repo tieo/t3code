@@ -135,8 +135,14 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
         itemId: decision.itemId,
         position: 2,
         total: 5,
+        title: "Focus",
       });
-      assert.deepStrictEqual(shown, { itemId: decision.itemId, position: 2, total: 5 });
+      assert.deepStrictEqual(shown, {
+        itemId: decision.itemId,
+        position: 2,
+        total: 5,
+        title: "Focus",
+      });
     }),
   );
 });

@@ -65,6 +65,8 @@ export const AgendaConversationFocusInput = Schema.Struct({
   /** Place in the order it was read, 1-based, with the count of items. */
   position: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   total: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** The item's short title as the call row shows it. */
+  title: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
 });
 export type AgendaConversationFocusInput = typeof AgendaConversationFocusInput.Type;
 
@@ -72,5 +74,6 @@ export const AgendaConversationFocusResult = Schema.Struct({
   itemId: InfoItemId,
   position: Schema.NullOr(Schema.Number),
   total: Schema.NullOr(Schema.Number),
+  title: Schema.NullOr(Schema.String),
 });
 export type AgendaConversationFocusResult = typeof AgendaConversationFocusResult.Type;
