@@ -16,6 +16,10 @@ const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const GATE_PREFIX = "FORK_RELEASE_GATE ";
+const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
+const WEB = "@t3tools/web";
+// Four Chromium workers peaked at 6.8 GiB in the release image.
+const BROWSER_MEM = "8";
 const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
@@ -291,14 +295,22 @@ async function runSuites(
   cwd: string,
   env: NodeJS.ProcessEnv,
   logDir: string,
+  webProject?: "unit" | "browser",
 ): Promise<Array<string>> {
   const failures: Array<string> = [];
   for (const { name, path } of suites) {
     const start = Date.now();
     const file = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}.log`);
     // The full web suite launches Chromium in parallel, which dominates validation memory.
-    const testArgs = name === "@t3tools/web" ? ["run", "test", "--maxWorkers=4"] : ["run", "test"];
-    const [command, args, dir] = SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path];
+    const testArgs = name === WEB ? ["run", "test", "--maxWorkers=4"] : ["run", "test"];
+    const [command, args, dir] =
+      name === WEB && webProject
+        ? ([
+            "vp",
+            ["test", "run", "--passWithNoTests", "--project", webProject, "--maxWorkers=4"],
+            path,
+          ] as const)
+        : (SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path]);
     const code = await runLogged(command, args, { cwd: dir, env, log: file });
     log(`  ${name}: ${code === 0 ? "passed" : `failed (${code})`} in ${elapsed(start)}`);
     if (code === 0) continue;
@@ -334,6 +346,9 @@ function suitePlan(
     const clean = () => git("status", "--porcelain", "--untracked-files=normal") === "";
     if (!clean()) throw new Error("generated changes in release worktree");
     const names = suites.map(({ name }) => name).sort();
+    // The web browser project passes in a job of its own, so this run never vouches for the web suite.
+    const vouched = (passed: string[]) =>
+      values.has("browser-elsewhere") ? passed.filter((name) => name !== WEB) : passed;
     const fingerprint = NodeCrypto.createHash("sha256")
       .update(
         JSON.stringify([
@@ -356,14 +371,14 @@ function suitePlan(
         return;
       }
       const tmp = destination + "." + NodeCrypto.randomUUID();
-      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed }), {
+      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed: vouched(passed) }), {
         flag: "wx",
       });
       NodeFS.renameSync(tmp, destination);
       log(`Recorded ${passed.length} passing workspace suites at ${sha}.`);
       if (destination === partial) {
         const key = smallValidationKey(
-          names.filter((name) => !passed.includes(name)),
+          names.filter((name) => !vouched(passed).includes(name)),
           fingerprint,
         );
         if (key)
@@ -468,6 +483,15 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   NodeFS.rmSync(logDir, { recursive: true, force: true });
   NodeFS.mkdirSync(logDir, { recursive: true });
 
+  if (values.has("browser-only")) {
+    const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
+    const failed = await runSuites(web, cwd, env, logDir, "browser");
+    if (failed.length > 0) throw new Error(`Release gate failed:\n${failed.join("\n")}`);
+    log(`Web browser tests passed on CPUs ${stringFlag(values, "cpus", "unknown")}`);
+    return;
+  }
+  const webProject = values.has("browser-elsewhere") ? "unit" : undefined;
+
   if (!values.has("archive-only")) {
     // Keep suite diagnostics together when changed checks report other failures.
     const failures: Array<string> = [];
@@ -481,7 +505,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
         return;
       }
-      const failed = await runSuites(plan.selected, cwd, env, logDir);
+      const failed = await runSuites(plan.selected, cwd, env, logDir, webProject);
       if (failed.length > 0) {
         throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
       }
@@ -527,7 +551,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     log(`Check our changes against the base done in ${elapsed(checkStart)}`);
 
     const plan = suitePlan(suites, values, publicConfig);
-    failures.push(...(await runSuites(plan.selected, cwd, env, logDir)));
+    failures.push(...(await runSuites(plan.selected, cwd, env, logDir, webProject)));
     if (failures.length > 0) {
       throw new Error(`Release gate failed:\n${failures.join("\n")}`);
     }
@@ -697,7 +721,11 @@ function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
   const archiveOnly = values.has("archive-only");
-  const repo = NodePath.join(root, archiveOnly ? "repo-archive" : "repo");
+  const browserOnly = values.has("browser-only");
+  const repo = NodePath.join(
+    root,
+    archiveOnly ? "repo-archive" : browserOnly ? "repo-browser" : "repo",
+  );
   const cache = NodePath.join(root, "cache");
   const start = Date.now();
 
@@ -749,7 +777,7 @@ function build(values: Map<string, string | true>): void {
     ]);
   }
 
-  const runName = `${tag}-${NodeCrypto.randomUUID()}${archiveOnly ? "-archive" : "-checks"}`;
+  const runName = `${tag}-${NodeCrypto.randomUUID()}${archiveOnly ? "-archive" : browserOnly ? "-browser" : "-checks"}`;
   const outDir = NodePath.join(root, "out", runName);
   const logs = NodePath.join(root, "logs", runName);
   const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
@@ -770,7 +798,12 @@ function build(values: Map<string, string | true>): void {
     /^Cpus_allowed_list:\s*(.+)$/m,
   )?.[1];
   if (!allowed) throw new Error("Missing CPU affinity for the release worker.");
-  const batchCpus = allowed
+  // A timing job holds heavy-queue's kept cores, which it names; its affinity can be wider.
+  const cpuList = (browserOnly && process.env.HEAVY_QUEUE_TIMING_CPUS) || allowed;
+  if (browserOnly && !process.env.HEAVY_QUEUE_TIMING_CPUS) {
+    log("No kept cores named for the browser job; using its whole affinity.");
+  }
+  const batchCpus = cpuList
     .split(",")
     .flatMap((range) => {
       const [first, last = first] = range.split("-").map(Number);
@@ -779,7 +812,7 @@ function build(values: Map<string, string | true>): void {
     .slice(0, BUILD_CPUS)
     .join(",");
   log(
-    `Batch build on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
+    `${browserOnly ? "Browser tests" : "Batch build"} on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
   );
   const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
   try {
@@ -835,6 +868,8 @@ function build(values: Map<string, string | true>): void {
       "--profile",
       releaseProfile(values.get("profile"), values.has("full")),
       ...(archiveOnly ? ["--archive-only"] : []),
+      ...(browserOnly ? ["--browser-only", "--cpus", batchCpus] : []),
+      ...(values.has("browser-elsewhere") ? ["--browser-elsewhere"] : []),
       ...(values.has("validate-only") ? ["--validate-only"] : []),
       // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
       "--store",
@@ -844,7 +879,12 @@ function build(values: Map<string, string | true>): void {
     NodeFS.rmSync(home, { recursive: true, force: true });
   }
   run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+  if (browserOnly) {
+    console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
+    return;
+  }
   if (values.has("validate-only")) {
+    console.log(GATE_PREFIX + JSON.stringify({ sha, imageId }));
     if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
       console.log(REQUEUE);
       return;
@@ -1203,7 +1243,15 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
   const node = heavyHostNode(host);
-  const worker = async (archiveOnly: boolean, workerHost = host, requiredImage?: string) => {
+  // Browser tests miss their timeouts on a busy host's batch cores, so whenever workspace suites
+  // run, the web browser project runs as a timing job on the cores heavy-queue keeps for one.
+  const browserElsewhere = profile !== "fast" || values.has("validate-only");
+  const worker = async (
+    kind: "checks" | "archive" | "browser",
+    workerHost = host,
+    requiredImage?: string,
+  ) => {
+    const archiveOnly = kind === "archive";
     const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
     return await (async () => {
       NodeFS.mkdirSync(NodePath.join(stage, "tool"));
@@ -1222,13 +1270,16 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", "5")
-              : (validationKey && validationKeyMem(validationKey)) || checkMem,
+              : kind === "browser"
+                ? BROWSER_MEM
+                : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
-            String(archiveOnly || profile === "fast" ? 4 : BUILD_CPUS),
+            String(archiveOnly || kind === "browser" || profile === "fast" ? 4 : BUILD_CPUS),
             "--label",
-            `fork-${archiveOnly ? "archive" : values.has("validate-only") ? "validation" : "checks"}-${sha.slice(0, 7)}`,
+            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
+            ...(kind === "browser" ? ["--quiet"] : []),
             "--",
             ...(requiredImage !== undefined
               ? [
@@ -1248,6 +1299,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             profile,
             ...(checkBase ? ["--check-base", checkBase] : []),
             ...(archiveOnly ? ["--archive-only"] : []),
+            ...(kind === "browser" ? ["--browser-only"] : []),
+            ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
             ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
           ],
@@ -1273,8 +1326,34 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       });
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   };
+  const browserTests = async (imageId: () => Promise<string>) => {
+    if (!browserElsewhere) return;
+    const output = await worker("browser");
+    const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
+    if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
+    const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
+    if (receipt.sha !== sha || receipt.imageId !== (await imageId())) {
+      throw new Error("Web browser tests ran on another commit or release image");
+    }
+  };
+  const gateImage = (output: string) => {
+    const line = output.split("\n").find((entry) => entry.startsWith(GATE_PREFIX));
+    if (!line) throw new Error(`Release on ${host} did not return a gate receipt`);
+    return JSON.parse(line.slice(GATE_PREFIX.length)) as {
+      sha: string;
+      imageId: string;
+      validationKey?: string;
+    };
+  };
   if (values.has("validate-only")) {
-    const output = await worker(false);
+    const checks = worker("checks");
+    const [validated, browsed] = await Promise.allSettled([
+      checks,
+      browserTests(async () => gateImage(await checks).imageId),
+    ]);
+    if (validated.status === "rejected") throw validated.reason;
+    if (browsed.status === "rejected") throw browsed.reason;
+    const output = validated.value;
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
       await release(values);
@@ -1299,7 +1378,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         try {
           return {
             archiveHost: archiveCandidate,
-            output: await worker(true, archiveCandidate, image),
+            output: await worker("archive", archiveCandidate, image),
           };
         } catch (error) {
           log(
@@ -1310,16 +1389,18 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         log(`No matching cached image on ${archiveCandidate}. Building the archive on ${host}.`);
       }
     }
-    return { archiveHost: host, output: await worker(true) };
+    return { archiveHost: host, output: await worker("archive") };
   };
-  const [checked, archived] = await Promise.allSettled([worker(false), buildArchive()]);
+  const checks = worker("checks");
+  const [checked, archived, browsed] = await Promise.allSettled([
+    checks,
+    buildArchive(),
+    browserTests(async () => gateImage(await checks).imageId),
+  ]);
   if (checked.status === "rejected") throw checked.reason;
   if (archived.status === "rejected") throw archived.reason;
-  const gateLine = checked.value.split("\n").find((line) => line.startsWith(GATE_PREFIX));
-  if (!gateLine) throw new Error(`Release on ${host} did not return a gate receipt`);
-  const gate: { sha: string; imageId: string; validationKey?: string } = JSON.parse(
-    gateLine.slice(GATE_PREFIX.length),
-  );
+  if (browsed.status === "rejected") throw browsed.reason;
+  const gate = gateImage(checked.value);
   const readArchiveReceipt = (output: string): BuildResult => {
     const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
     if (!line) throw new Error("Release worker did not return an archive receipt");
@@ -1335,7 +1416,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   ) {
     log(`Release image changed on ${host}. Building the archive there.`);
     archiveHost = host;
-    result = readArchiveReceipt(await worker(true));
+    result = readArchiveReceipt(await worker("archive"));
   }
   const archiveName: string = archiveFromReceipts(sha, gate, result);
 

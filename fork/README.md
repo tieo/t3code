@@ -92,8 +92,12 @@ the requested commit in the same Ubuntu 24.04 release image. Fast releases can u
 `/etc/t3-build/bin`, the same cached build image as the check host, and room
 for the existing archive reservation. Checks stay on the selected release host.
 The archive falls back there if the alternate worker cannot complete it or the
-image changes. Pass `--keep-archive-on-host` to override a configured archive host. The publisher
-requires both receipts, matches the commit and image, and verifies the archive
+image changes. Pass `--keep-archive-on-host` to override a configured archive host.
+Whenever workspace suites run, the web suite's browser tests run in a third checkout
+as a `remote-run --quiet` job on the cores `heavy-queue` keeps for timing, since on a
+busy host's batch cores their clicks run past the test timeouts. The checks run the
+web unit tests and never record the web suite as passed. The publisher
+requires every receipt, matches the commit and image, and verifies the archive
 checksum. The archive includes the resource monitor and fork tools and runs in
 an isolated smoke test before it is eligible for publication.
 
