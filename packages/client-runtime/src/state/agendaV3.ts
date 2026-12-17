@@ -1,4 +1,4 @@
-import type { AgendaItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AgendaItem, AgendaQuote, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { AgendaRow } from "./agenda.ts";
 
@@ -24,9 +24,32 @@ export type AgendaDecisionMock =
       readonly thumbnailAttachmentId?: string;
     }
   | { readonly missing: boolean | string; readonly reason: string };
-/** A row as the server sends it, plus the per-option mocks once it sends them. */
+export type AgendaRequestState = "needs_user" | "in_progress" | "blocked" | "done";
+export type AgendaEta = {
+  /** The assistant's time; the client never computes one. */
+  readonly at: string | null;
+  readonly status: "stated" | "overdue" | "asked" | "none";
+  readonly since?: string | null;
+  readonly quote?: AgendaQuote | null;
+};
+export type AgendaBlockedOn = {
+  readonly label: string;
+  readonly kind: "user" | "session" | "external" | "job";
+  readonly ref?: { readonly threadId?: string; readonly jobId?: string } | null;
+  readonly quote?: AgendaQuote | null;
+};
+/**
+ * A row as the server sends it, plus the fields it has not sent yet (per-option
+ * mocks, request state, eta, blockedOn, priority, ownerThreadId), all read as optional.
+ */
 export type AgendaRowV3 = AgendaRow & {
   readonly decisionMocks?: Readonly<Record<string, AgendaDecisionMock>>;
+  readonly state?: AgendaRequestState;
+  readonly eta?: AgendaEta;
+  readonly blockedOn?: AgendaBlockedOn | null;
+  /** Server rank inside a section, higher first; repeats raise it. */
+  readonly priority?: number;
+  readonly ownerThreadId?: string | null;
 };
 
 type Kind = "request" | "decide" | "answer" | "act";
@@ -102,7 +125,7 @@ function shown<Row extends AgendaRow>(rows: readonly Row[]) {
   for (const row of rows) {
     if (!KINDS.has(row.kind)) continue;
     if (row.kind === "decide" && !isOpenDecision(row)) continue;
-    if (row.kind === "request" && row.requestState === "closed") continue;
+    if (row.kind === "request" && (row.requestState === "closed" || row.state === "done")) continue;
     byKey.set(row.key, row);
   }
   return [...byKey.values()];
@@ -169,12 +192,9 @@ export type AgendaRequestView = Common & {
   readonly subject: string;
   readonly owner: string | null;
   readonly lastProgressAt: string | null;
-  readonly asks: {
-    readonly count: number;
-    /** The "asked n times" chip shows from 2 asks. */
-    readonly shown: boolean;
-    readonly items: NonNullable<AgendaItem["asks"]>;
-  };
+  readonly state: Exclude<AgendaRequestState, "done">;
+  readonly eta: AgendaEta;
+  readonly blockedOn: AgendaBlockedOn | null;
   readonly lines: NonNullable<AgendaItem["lines"]>;
   readonly stall:
     | { readonly kind: "stalled"; readonly since: string; readonly ageHours: number }
@@ -289,14 +309,16 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
       };
     default: {
       const stalledSince = row.stalledSince ?? null;
-      const asks = row.asks ?? [];
+      const ownerThread = row.ownerThreadId ?? row.threadId;
       return {
         ...common,
         kind: "request",
         subject: row.text.trim(),
         owner: row.title,
         lastProgressAt: row.progressAt,
-        asks: { count: asks.length, shown: asks.length >= 2, items: asks },
+        state: row.state && row.state !== "done" ? row.state : "in_progress",
+        eta: row.eta ?? { at: null, status: "none" },
+        blockedOn: row.blockedOn ?? null,
         lines: row.lines ?? [],
         stall: stalledSince
           ? {
@@ -312,12 +334,12 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
             : null,
         reopened: row.reopened ?? 0,
         thread:
-          row.threadId === null
+          ownerThread === null
             ? { state: "none", threadId: null, name: null, startable: true }
             : {
-                state: states.get(threadKey(row.environmentId, row.threadId)) ?? "unknown",
-                threadId: row.threadId,
-                name: row.title ?? row.threadId,
+                state: states.get(threadKey(row.environmentId, ownerThread)) ?? "unknown",
+                threadId: ownerThread,
+                name: row.title ?? ownerThread,
                 startable: false,
               },
       };
@@ -328,28 +350,26 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
 const newest = (a: AgendaRow, b: AgendaRow) =>
   b.at.localeCompare(a.at) || a.key.localeCompare(b.key);
 
-function lastAskAt(row: AgendaRow) {
-  return row.asks?.at(-1)?.at ?? row.at;
+const priorityOf = (row: AgendaRowV3) => row.priority ?? 0;
+/**
+ * The server's rank decides inside a section (repeats raise it). Rows from a
+ * server that sends no rank fall back to stalled first, then the latest ask.
+ */
+function compareRequests(a: AgendaRowV3, b: AgendaRowV3) {
+  const stalled = Number(!!b.stalledSince) - Number(!!a.stalledSince);
+  const lastAsk = (row: AgendaRow) => row.asks?.at(-1)?.at ?? row.at;
+  return (
+    priorityOf(b) - priorityOf(a) ||
+    stalled ||
+    (a.stalledSince ?? "9").localeCompare(b.stalledSince ?? "9") ||
+    lastAsk(b).localeCompare(lastAsk(a)) ||
+    a.key.localeCompare(b.key)
+  );
 }
-function stalledOrRepeated(row: AgendaRow) {
-  return !!row.stalledSince || (row.asks?.length ?? 0) >= 2;
-}
-/** Stalled and repeated requests first (asks, then the longer stall), then the rest by last ask. */
-function compareRequests(a: AgendaRow, b: AgendaRow) {
-  const pa = stalledOrRepeated(a),
-    pb = stalledOrRepeated(b);
-  if (pa !== pb) return pa ? -1 : 1;
-  if (pa) {
-    return (
-      (b.asks?.length ?? 0) - (a.asks?.length ?? 0) ||
-      (a.stalledSince ?? "9").localeCompare(b.stalledSince ?? "9") ||
-      a.key.localeCompare(b.key)
-    );
-  }
-  return lastAskAt(b).localeCompare(lastAskAt(a)) || a.key.localeCompare(b.key);
-}
+const requestState = (row: AgendaRowV3) =>
+  row.state && row.state !== "done" ? row.state : "in_progress";
 
-export type AgendaSectionIdV3 = "needs" | "answers" | "requests";
+export type AgendaSectionIdV3 = "needs" | "works" | "blocked" | "answers";
 export type AgendaSectionV3 = {
   readonly id: AgendaSectionIdV3;
   /** Rows held in this section, however many are loaded. */
@@ -357,12 +377,13 @@ export type AgendaSectionV3 = {
   readonly rows: readonly AgendaRowViewV3[];
   /** Rows still to load, the "n more" button. */
   readonly more: number;
-  readonly counts: { readonly decide: number; readonly act: number };
+  readonly counts: { readonly decide: number; readonly request: number; readonly act: number };
 };
 export const agendaSectionLabelsV3 = {
   needs: msg("Needs you"),
+  works: msg("In the works"),
+  blocked: msg("Blocked"),
   answers: msg("Answers"),
-  requests: msg("Your requests"),
 };
 
 export type AgendaListParams = {
@@ -397,11 +418,19 @@ export function agendaListV3(params: AgendaListParams) {
   const mine = (row: AgendaRow) =>
     !!current && row.environmentId === current.environmentId && row.threadId === current.threadId;
 
-  const needs = rows
-    .filter((r) => r.kind === "decide" || r.kind === "act")
+  const decisions = rows
+    .filter((r) => r.kind === "decide")
     .sort((a, b) => Number(mine(b)) - Number(mine(a)) || newest(a, b));
+  const requestRows = rows.filter((r) => r.kind === "request").sort(compareRequests);
+  const steps = rows.filter((r) => r.kind === "act").sort(newest);
+  const needs = [
+    ...decisions,
+    ...requestRows.filter((r) => requestState(r) === "needs_user"),
+    ...steps,
+  ];
+  const works = requestRows.filter((r) => requestState(r) === "in_progress");
+  const blocked = requestRows.filter((r) => requestState(r) === "blocked");
   const answers = rows.filter((r) => r.kind === "answer").sort(newest);
-  const requests = rows.filter((r) => r.kind === "request").sort(compareRequests);
 
   const states = params.threadStates ?? new Map();
   const section = (id: AgendaSectionIdV3, ordered: readonly AgendaRowV3[]): AgendaSectionV3 => {
@@ -414,14 +443,16 @@ export function agendaListV3(params: AgendaListParams) {
       more: ordered.length - page.length,
       counts: {
         decide: ordered.filter((r) => r.kind === "decide").length,
+        request: ordered.filter((r) => r.kind === "request").length,
         act: ordered.filter((r) => r.kind === "act").length,
       },
     };
   };
   const sections = [
     section("needs", needs),
+    section("works", works),
+    section("blocked", blocked),
     section("answers", answers),
-    section("requests", requests),
   ];
   const reviewKeys = needs.filter((r) => r.available).map((r) => r.key);
   const backlog = params.assistantBacklog ?? 0;
