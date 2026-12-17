@@ -571,7 +571,7 @@ export function SessionEditorView(props: {
   const applyChanges = async (batch = operations) => {
     if (!loaded || !batch.length || locked || missingTarget || submitting.current) return;
     submitting.current = true;
-    try {
+    const submit = async () => {
       if (field && (props.running ?? turnRunning)) return await armChanges("after_turn", batch);
       if (waiting?.state === "refused") return await armChanges("now", batch);
       pendingRequest.current++;
@@ -583,10 +583,11 @@ export function SessionEditorView(props: {
       });
       if (result._tag !== "Success") return setError(describeFailure(result));
       await afterApply();
-    } finally {
+    };
+    await submit().finally(() => {
       submitting.current = false;
       setWorking(false);
-    }
+    });
   };
   const commitField = (role: "user" | "assistant", text: string) => {
     if (!field || field.loading || locked) return;
