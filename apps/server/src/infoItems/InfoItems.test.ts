@@ -836,6 +836,63 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
+  it.effect("Agenda retires a question answered in chat and an answer read in its thread", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* InfoItems.InfoItems;
+      const at = yield* nowIso;
+      const threadId = ThreadId.make("catch-up-owner");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${threadId},'project','Kitchen','codex','default','default',${at},${at},'{}')`;
+      const question = yield* infos.tell({
+        threadId,
+        input: { kind: "decide", text: "Adjustable white?", options: ["Yes", "No"] },
+      });
+      const answer = yield* infos.tell({ threadId, input: { kind: "result", text: "Built" } });
+      const ids = () =>
+        infos.subscribeAgenda().pipe(
+          Stream.takeUntil((p) => p.complete),
+          Stream.runCollect,
+          Effect.map((pages) =>
+            Array.from(pages)
+              .flatMap((page) => page.items)
+              .filter((item) => item.threadId === threadId)
+              .map((item) => item.id)
+              .sort(),
+          ),
+        );
+      assert.deepStrictEqual(yield* ids(), [answer.itemId, question.itemId].sort());
+      const ready = yield* Deferred.make<void>();
+      const changes = yield* Effect.forkChild(
+        infos.subscribeAgenda().pipe(
+          Stream.tap((page) => (page.complete ? Deferred.succeed(ready, undefined) : Effect.void)),
+          Stream.filter((page) => !page.reset && page.removed.length > 0),
+          Stream.take(2),
+          Stream.runCollect,
+        ),
+      );
+      yield* Deferred.await(ready);
+      const later = "2099-01-01T00:00:00.000Z";
+      const message = (id: string, createdBy: string) =>
+        sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${threadId},'user',0,${later},${later},${JSON.stringify({ createdBy, text: "Yes" })})`;
+      yield* message("from-agent", "agent");
+      yield* infos.notifyAgenda();
+      assert.deepStrictEqual(yield* ids(), [answer.itemId, question.itemId].sort());
+      yield* message("from-user", "user");
+      yield* infos.notifyAgenda();
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json=${JSON.stringify({ lastVisitedAt: later })} WHERE thread_id=${threadId}`;
+      yield* infos.notifyAgenda();
+      const removed = Array.from(yield* Fiber.join(changes)).flatMap((page) => page.removed);
+      assert.deepStrictEqual(removed, [question.itemId, answer.itemId]);
+      assert.deepStrictEqual(yield* ids(), []);
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id=${threadId}`;
+    }),
+  );
+
   it.effect("Agenda follows a request change and retires only that identity", () =>
     Effect.gen(function* () {
       const open = yield* OpenItems.OpenItems;

@@ -1,5 +1,5 @@
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { RuntimeRequestControls, LapsedSecretControls, Tick } from "./ZenOverviewRow.tsx";
+import { RuntimeRequestControls, LapsedSecretControls } from "./ZenOverviewRow.tsx";
 import type { ZenRowItem } from "@t3tools/client-runtime/state/zen-overview";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -249,7 +249,6 @@ export function AgendaScreen() {
                     {row.runtime ? typeLabel(row.runtime.type, m) : m(agendaLabels[row.kind])}{" "}
                     {detail.eta ?? ""}
                   </Text>
-                  {detail.tick && <Tick tick={detail.tick} />}
                   {link(owner)}
                   {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
                   {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
@@ -562,7 +561,6 @@ export function AgendaReviewScreen() {
               <Text color={theme.foreground} fontWeight="medium">
                 {row.text}
               </Text>
-              {detail.tick && <Tick tick={detail.tick} />}
               {owner && <Text color={theme.secondary}>{owner.title}</Text>}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
               <Pressable

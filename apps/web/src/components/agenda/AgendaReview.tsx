@@ -1,5 +1,4 @@
 import { useZenNow } from "../zen/useZenQueue";
-import { InfoTick } from "../infoItems/InfoItemParts";
 import {
   agendaSecret,
   agendaVisualIndex,
@@ -181,7 +180,6 @@ export function AgendaReview({
         {full && (
           <div className="space-y-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
             {decision?.summary && <p>{decision.summary}</p>}
-            {detail.tick && <InfoTick state={detail.tick} />}
             {detail.eta}
             {detail.context && <p>{detail.context}</p>}
             {detail.changes.length > 0 && (
@@ -481,12 +479,11 @@ export function AgendaAction({ row, next }: { row: AgendaRow; next: () => void }
   const gt = useGT();
   const canAct = useEnvironmentScope(row.environmentId, AuthOrchestrationOperateScope);
   const open = useOpenItemUrl(row.environmentId);
-  const seen = useAtomCommand(serverEnvironment.markInfoItemsSeen);
   const done = useAtomCommand(serverEnvironment.markInfoItemsDone);
   const [status, setStatus] = useState<"idle" | "pending" | "failed">("idle");
   async function mark() {
     setStatus("pending");
-    const result = await (row.kind === "act" ? done : seen)({
+    const result = await done({
       environmentId: row.environmentId,
       input: { itemIds: [InfoItemId.make(row.id)] },
     });
@@ -498,13 +495,13 @@ export function AgendaAction({ row, next }: { row: AgendaRow; next: () => void }
       {row.url && row.available && isWebUrl(row.url) && (
         <Button onClick={() => open(row.url!)}>{gt`Open`}</Button>
       )}
-      {row.step !== "phone" && (
+      {row.kind === "act" && row.step !== "phone" && (
         <Button
           variant="outline"
           disabled={!canAct || !row.available || status === "pending"}
           onClick={() => void mark()}
         >
-          {status === "failed" ? gt`Retry` : row.kind === "act" ? gt`Done` : gt`Mark as seen`}
+          {status === "failed" ? gt`Retry` : gt`Done`}
         </Button>
       )}
     </div>

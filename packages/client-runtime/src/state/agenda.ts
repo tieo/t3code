@@ -341,16 +341,9 @@ export function agendaSecret(row: AgendaRow) {
 export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
   const eta = row.eta ?? (row.kind === "request" ? row.waitUntil : null);
   const original = row.kind === "request" ? row.text : row.original;
-  const attempt =
-    row.jobState === null
-      ? null
-      : [row.id.slice("info:job:".length), row.jobState, row.exitCode]
-          .filter((value) => value !== null)
-          .join(" · ");
   const changes = [
     row.waitingFor,
     row.progress,
-    attempt,
     row.kind === "held" ? row.id.slice("held:".length) : null,
   ].filter(
     (line, index, lines): line is string =>
@@ -360,18 +353,37 @@ export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
       line !== row.text &&
       lines.indexOf(line) === index,
   );
-  const headline = row.text.trim();
-  const secondary = [row.waitingFor, row.progress, row.context].find(
-    (line) => line?.trim() && line.trim() !== headline && line.trim() !== original?.trim(),
-  );
+  const { title, rest } = agendaHeadline(row.text);
+  const secondary =
+    rest ??
+    [row.waitingFor, row.progress, row.context]
+      .map((line) => line && plainText(line))
+      .find((line) => line && line !== title && line !== original?.trim());
   return {
+    title,
     secondary,
     original,
     eta: eta ? formatEta({ eta, etaKind: row.etaKind ?? "estimate", locale, now }) : null,
-    tick: row.deliveryFailures === null ? row.cardState : undefined,
     changes,
     context: row.context === original || row.context === row.text ? null : row.context,
   };
+}
+
+function plainText(text: string) {
+  return text
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// A row reads like a catch up line: its first sentence, then the rest as context.
+export function agendaHeadline(text: string) {
+  const plain = plainText(text);
+  const end = plain.slice(0, 200).search(/[.?!:](\s|$)/);
+  if (end < 0 || end + 1 >= plain.length) return { title: plain, rest: undefined };
+  const rest = plain.slice(end + 1).trim();
+  return { title: plain.slice(0, end + 1), rest: rest || undefined };
 }
 
 export const agendaLabels = {

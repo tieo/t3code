@@ -34,7 +34,6 @@ import * as ServerConfig from "../config.ts";
 import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { installAgendaJobs } from "../agenda/Changes.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   JOB_FILES,
@@ -298,7 +297,6 @@ const make = Effect.gen(function* () {
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const infos = yield* InfoItems.InfoItems;
-  yield* installAgendaJobs(sql).pipe(Effect.mapError(storageError("index Agenda jobs for")));
   // Reconcile on activation and transitions only. A failed projection must
   // never turn a successful launch into a retry of the command.
   let statusesPending = true;

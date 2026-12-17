@@ -912,20 +912,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError(operation)),
     );
   const markDelivered = mark("markDelivered", "delivered_at");
-  const markCardSeen = mark("markSeen", "seen_at");
-  const markSeen = Effect.fn("InfoItems.markSeen")(function* (ids: ReadonlyArray<InfoItemId>) {
-    const jobIds = ids.filter((id) => id.startsWith("info:job:"));
-    if (!jobIds.length) return yield* markCardSeen(ids);
-    const receipts = yield* sql<{
-      item_id: InfoItemId;
-    }>`UPDATE agenda_jobs SET seen_at=${yield* now}
-      WHERE item_id IN ${sql.in(jobIds)} AND ended_at IS NOT NULL AND seen_at IS NULL RETURNING item_id`.pipe(
-      Effect.mapError(storageError("acknowledge a job in")),
-    );
-    if (receipts.length) yield* PubSub.publish(sources, undefined);
-    const seen = new Set(receipts.map((r) => r.item_id));
-    return receipts.length + (yield* markCardSeen(ids.filter((id) => !seen.has(id))));
-  });
+    const markSeen = mark("markSeen", "seen_at");
   const markDone = mark("markDone", "done_at");
 
   const availableCard = sql.and([
@@ -1005,12 +992,16 @@ const make = Effect.gen(function* () {
         UNION ALL
         SELECT item_id,kind,text,created_at,thread_id,about_item_id,zen_context,options_json,url,step
         FROM info_items WHERE ${availableCard} ${filter} AND is_end = 0 AND done_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM agenda_jobs job WHERE job.item_id=info_items.item_id)
+          AND item_id NOT GLOB 'info:job:*'
           AND source != 'inferred' AND withdrawn_at IS NULL AND answer IS NULL
-          AND (kind IN ('decide','act','status','secret') OR (kind IN ('result','failure') AND seen_at IS NULL))
-        UNION ALL
-        SELECT item_id,CASE state WHEN 'running' THEN 'status' WHEN 'exited' THEN 'result' ELSE 'failure' END,
-         label,COALESCE(ended_at,created_at),thread_id,NULL,NULL,NULL,NULL,NULL FROM agenda_jobs WHERE seen_at IS NULL ${filter}
+          AND (kind IN ('status','secret')
+            OR (kind IN ('decide','act') AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_messages m
+              WHERE m.thread_id=info_items.thread_id AND m.created_at>info_items.created_at
+                AND m.role='user' AND m.streaming=0 AND json_extract(m.payload_json,'$.createdBy')='user'))
+            OR (kind IN ('result','failure') AND seen_at IS NULL AND created_at > COALESCE((
+              SELECT json_extract(payload_json,'$.lastVisitedAt') FROM orchestration_v2_projection_threads
+              WHERE thread_id=info_items.thread_id),'')))
         UNION ALL
         SELECT item_id,CASE WHEN failures=0 THEN 'status' ELSE 'failure' END,text,done_at,
          thread_id,about_item_id,NULL,NULL,NULL,NULL
@@ -1023,7 +1014,7 @@ const make = Effect.gen(function* () {
          SELECT json_group_array(json_object('attachmentId',attachment_id,'title',title,'height',height))
           FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner ORDER BY ordinal LIMIT 24)
         ) END AS "visualsJson",
-        j.state AS "jobState",j.exit_code AS "exitCode",
+        NULL AS "jobState",NULL AS "exitCode",
         card.item_id AS "cardId",card.eta,card.eta_kind AS "etaKind",
         card.seen_at AS "seenAt",card.delivered_at AS "deliveredAt",card.done_at AS "doneAt",
         (SELECT failures FROM info_answer_outbox WHERE item_id=e.id) AS "deliveryFailures",
@@ -1033,8 +1024,8 @@ const make = Effect.gen(function* () {
         CASE WHEN e.kind != 'request' THEN substr(o.text,1,4001) END AS original,
         COALESCE(o.source_thread_id,o.asker_thread_id) AS "requestThreadId",o.source_message_id AS "messageId",
         substr(o.last_note,1,2001) AS progress,o.waiting_for AS "waitingFor"
-      FROM evidence e LEFT JOIN agenda_jobs j ON j.item_id=e.id LEFT JOIN open_items o ON o.item_id=e.request
-      LEFT JOIN info_items card ON card.item_id=e.id AND j.item_id IS NULL
+      FROM evidence e LEFT JOIN open_items o ON o.item_id=e.request
+      LEFT JOIN info_items card ON card.item_id=e.id
       LEFT JOIN agenda_intake a ON a.thread_id=COALESCE(o.source_thread_id,o.asker_thread_id) AND a.message_id=o.source_message_id
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=e.owner
         AND t.deleted_at IS NULL AND t.archived_at IS NULL
@@ -2050,9 +2041,6 @@ const make = Effect.gen(function* () {
         DateTime.subtract(DateTime.makeUnsafe(at), { days: 2 }),
       );
       yield* sql`DELETE FROM info_reminder_parts WHERE created_at < ${cutoff}`;
-      const receipts = yield* sql`
-        DELETE FROM agenda_jobs WHERE ended_at < ${cutoff} RETURNING item_id
-      `;
       // Finished items go; each key keeps its newest rows for its history and run lengths.
       const items = yield* sql`
         DELETE FROM info_items
@@ -2074,7 +2062,6 @@ const make = Effect.gen(function* () {
         DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
       `;
       yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
-      if (receipts.length > 0) yield* PubSub.publish(sources, undefined);
       if (items.length > 0 || turns.length > 0) yield* changed;
       return { items: items.length, turns: turns.length };
     },

@@ -61,7 +61,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, environmentSession } from "../../state/session";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { workspaceConnections } from "../../state/workspace";
-import { Tick, ZEN_TYPE_ICONS, useCompactAge, useTypeLabel } from "./ZenOverviewRow";
+import { ZEN_TYPE_ICONS, useCompactAge, useTypeLabel } from "./ZenOverviewRow";
 import { useZenColors } from "./ZenStyle";
 
 import { zenReading } from "./zenReading";
@@ -279,7 +279,6 @@ export function AgendaScreen() {
                     {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])}{" "}
                     {detail.eta}
                   </Text>
-                  {detail.tick && <Tick tick={detail.tick} />}
                   {link(owner)}
                   {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
                   {detail.context && <Text>{detail.context}</Text>}
@@ -556,7 +555,6 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
                 {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])} {detail.eta}
               </Text>
               <Text className="font-t3-medium">{row.text}</Text>
-              {detail.tick && <Tick tick={detail.tick} />}
               {owner && <Text style={{ color: colors.muted }}>{owner.title}</Text>}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
               <Pressable
