@@ -326,6 +326,25 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     WHERE e.decision_state='open'
       AND (e.kind!='answer' OR e.created_at > COALESCE(json_extract(t.payload_json,'$.lastVisitedAt'),''))
     ORDER BY e.created_at, e.entry_id`;
+  const decisionIds = entries.filter((entry) => entry.kind !== "answer").map((entry) => entry.id);
+  const mocks =
+    decisionIds.length === 0
+      ? []
+      : yield* sql<{
+          readonly entryId: string;
+          readonly optionId: string;
+          readonly attachmentId: string | null;
+          readonly title: string | null;
+          readonly bytes: number | null;
+          readonly height: number | null;
+          readonly thumbnailAttachmentId: string | null;
+          readonly missing: string | null;
+          readonly reason: string | null;
+        }>`
+          SELECT entry_id AS "entryId", option_id AS "optionId", attachment_id AS "attachmentId", title,
+            bytes, height, thumbnail_attachment_id AS "thumbnailAttachmentId", missing, reason
+          FROM agenda_decision_mocks WHERE entry_id IN ${sql.in(decisionIds)}
+          ORDER BY entry_id, option_id`;
   for (const entry of entries) {
     const base = {
       ...blank,
@@ -354,10 +373,31 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     }
     const decoded = entry.optionsJson === null ? null : decodeOptions(entry.optionsJson);
     const options = decoded !== null && Result.isSuccess(decoded) ? decoded.success : [];
+    const entryMocks = mocks.filter((mock) => mock.entryId === entry.id);
     rows.push({
       ...base,
       kind: entry.kind === "act" ? "act" : "decide",
       decisionState: "open",
+      ...(entryMocks.length === 0
+        ? {}
+        : {
+            decisionMocks: Object.fromEntries(
+              entryMocks.map((mock) => [
+                mock.optionId,
+                mock.missing !== null && mock.reason !== null
+                  ? { missing: mock.missing, reason: mock.reason }
+                  : {
+                      attachmentId: mock.attachmentId ?? "",
+                      title: mock.title ?? "",
+                      bytes: mock.bytes ?? 0,
+                      ...(mock.height === null ? {} : { height: mock.height }),
+                      ...(mock.thumbnailAttachmentId === null
+                        ? {}
+                        : { thumbnailAttachmentId: mock.thumbnailAttachmentId }),
+                    },
+              ]),
+            ),
+          }),
       decisionOptions: options.map((option) => ({
         id: option.id,
         label: option.label,

@@ -314,7 +314,8 @@ const make = Effect.gen(function* () {
       if (current === undefined) return yield* new DecisionMocksNotFoundError(input);
       if (current.attachmentId !== null) return toMock(current);
       const [entry] = yield* sql<{ readonly threadId: ThreadId }>`
-        SELECT thread_id AS "threadId" FROM info_items WHERE item_id = ${input.entryId}`;
+        SELECT thread_id AS "threadId" FROM agenda_assistant_shadow_entries
+        WHERE entry_id = ${input.entryId}`;
       if (entry === undefined) return yield* new DecisionMocksNotFoundError(input);
       yield* sql`DELETE FROM agenda_decision_mocks
         WHERE entry_id = ${input.entryId} AND option_id = ${input.optionId}`;

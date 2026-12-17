@@ -49,6 +49,7 @@ const OPTION_IDS = ["msg-tree:152", "msg-tree:207", "msg-tree:262"] as const;
 
 const page = (name: string) => `<!doctype html><title>${name}</title><p>${name}</p>`;
 
+let entries = 0;
 const setup = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -67,14 +68,19 @@ const setup = Effect.gen(function* () {
   yield* sql`INSERT OR IGNORE INTO orchestration_v2_projection_threads
     (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
     VALUES (${threadId},'project','Codeguard','codex','full-access','default',${at},${at},'{}')`;
-  const { itemId } = yield* infos.tell({
-    threadId,
-    input: {
-      kind: "decide",
-      text: ENTRY_TEXT(files),
-      options: ["Reconciliation (recommended, 85%)", "Device comparison", "Measured changes"],
-    },
-  });
+  // The decide entry of the assistant's store, under the id its Agenda row has.
+  const itemId = `shadow:msg-tree:${(entries += 1)}`;
+  yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,end_offset,
+      quote,options_json,decision_state,created_at)
+    VALUES (${itemId},'decide',${threadId},'msg-tree',0,10,${ENTRY_TEXT(files)},
+      ${JSON.stringify(
+        LABELS.map((label, index) => ({
+          id: OPTION_IDS[index],
+          start: index,
+          end: index + 1,
+          label,
+        })),
+      )},'open',${at})`;
   const options = (hrefs: ReadonlyArray<string | undefined>) =>
     LABELS.map((label, index) => ({
       id: OPTION_IDS[index]!,
