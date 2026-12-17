@@ -1,0 +1,142 @@
+import type { AgendaBlockedTarget } from "@t3tools/client-runtime/state/agenda-stage-v3";
+import type { AgendaEtaDisplay } from "@t3tools/client-runtime/state/agenda-stage-v3";
+import type { AgendaRequestView } from "@t3tools/client-runtime/state/agenda-v3";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { useZenColors } from "../zen-overview/ZenStyle";
+import { BlockedChip, EtaChip, ThreadChip } from "./AgendaRowView";
+import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
+import { TextButton } from "./AgendaOrb";
+import { AgendaSwipeNav, type AgendaSwipe } from "./AgendaSwipeNav";
+
+const LINE_ICON = {
+  met: "checkmark.circle.fill",
+  claimed: "checkmark.circle",
+  open: "circle",
+  rejected: "xmark.circle",
+  waived: "slash.circle",
+} as const;
+
+/**
+ * An opened request: the request in his words, the thread doing the work with its state and the
+ * Start thread control in the header row, ETA, what it is blocked on, its lines, and the asks.
+ */
+export function AgendaRequestDetail(props: {
+  readonly row: AgendaRequestView;
+  readonly eta: AgendaEtaDisplay | null;
+  readonly blockedTarget: AgendaBlockedTarget;
+  readonly now: number;
+  readonly thread: ThreadLineProps;
+  readonly asks: ReadonlyArray<{
+    readonly at: string;
+    readonly label: string;
+    readonly open: () => void;
+  }>;
+  readonly onEta: () => void;
+  readonly onBlocked: (target: AgendaBlockedTarget) => void;
+  readonly onOpenThread: (threadId: string) => void;
+  readonly swipe: AgendaSwipe;
+  readonly onOpenSource: (threadId: string, messageId: string) => void;
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const { row } = props;
+  const [open, setOpen] = useState(false);
+  return (
+    <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+      <AgendaSwipeNav swipe={props.swipe}>
+        <View className="gap-2 px-4 pb-2 pt-1">
+          <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
+            {row.subject}
+          </Text>
+          <ThreadLine {...props.thread} />
+          <View className="flex-row flex-wrap items-center gap-x-2">
+            <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
+            {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
+            {row.blockedOn ? (
+              <BlockedChip
+                kind={row.blockedOn.kind}
+                label={row.blockedOn.label}
+                onPress={() => props.onBlocked(props.blockedTarget)}
+              />
+            ) : null}
+          </View>
+          {row.owner ? (
+            <Text style={{ color: colors.muted, fontSize: 13 }}>{row.owner}</Text>
+          ) : null}
+          {row.reopened > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView name="arrow.uturn.backward" size={14} tintColor={colors.gold} />
+              <Text style={{ color: colors.gold, fontSize: 13 }}>{row.reopened}</Text>
+            </View>
+          ) : null}
+          {row.stall?.kind === "waiting" && row.stall.waitingFor ? (
+            <Text style={{ color: colors.muted }}>{row.stall.waitingFor}</Text>
+          ) : null}
+        </View>
+      </AgendaSwipeNav>
+      {row.lines.length > 0 ? (
+        <View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            className="min-h-[48px] flex-row items-center gap-2 px-4"
+            onPress={() => setOpen(!open)}
+          >
+            {row.lines.map((line) => (
+              <View
+                key={line.id}
+                className="h-1.5 flex-1 rounded-full"
+                style={{
+                  backgroundColor:
+                    line.status === "met" || line.status === "waived"
+                      ? colors.mint
+                      : line.status === "claimed"
+                        ? colors.zen
+                        : line.status === "rejected"
+                          ? colors.red
+                          : colors.line,
+                }}
+              />
+            ))}
+          </Pressable>
+          {open
+            ? row.lines.map((line) => (
+                <Pressable
+                  key={line.id}
+                  accessibilityRole="button"
+                  disabled={line.source === null}
+                  className="min-h-[48px] flex-row items-center gap-3 px-4 py-2"
+                  onPress={() =>
+                    line.source && props.onOpenSource(line.source.threadId, line.source.messageId)
+                  }
+                >
+                  <SymbolView
+                    name={LINE_ICON[line.status]}
+                    size={18}
+                    tintColor={line.status === "met" ? colors.mint : colors.muted}
+                  />
+                  <Text className="flex-1" style={{ color: colors.ink }}>
+                    {line.quote}
+                  </Text>
+                </Pressable>
+              ))
+            : null}
+        </View>
+      ) : null}
+      {props.asks.length > 1 ? (
+        <View className="pt-2">
+          <Text className="px-4" style={{ color: colors.muted, fontSize: 13 }}>
+            {gt`Asked`}
+          </Text>
+          {props.asks.map((ask) => (
+            <TextButton key={ask.at} label={ask.label} onPress={ask.open} />
+          ))}
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}

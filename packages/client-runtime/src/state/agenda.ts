@@ -503,6 +503,7 @@ export function agendaVisuals(
   return [...own, ...item.visuals.filter((page) => !named.has(page.title))];
 }
 
+// LEGACY(agenda-v3): serves the cards and open items of the old screens; delete with them. agendaV3.ts replaces it.
 export function agendaVisualIndex(row: AgendaRow, option?: string) {
   const pages = row.visuals;
   if (!row.available || !row.threadId || pages.length === 0) return -1;
