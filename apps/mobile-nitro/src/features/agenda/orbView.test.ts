@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { orbViewOf } from "./agendaCall.ts";
+import { orbViewOf } from "./orbView.ts";
 
 describe("orb view", () => {
   it("shows only what the call driver reports", () => {

@@ -1,59 +1,32 @@
-import { CallPortError, createCallDriver } from "@t3tools/client-runtime/conversation/callDriver";
-import type { CallFailureKind, CallState } from "@t3tools/client-runtime/conversation/callMachine";
-import { msg } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
-import { m } from "../../i18n/messages.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { createAgendaCallAdapter } from "./agendaCallAdapter.ts";
+import { agendaCallPorts } from "./agendaCallPorts.ts";
 
-/** What the orb shows, read from the call driver's phase and nothing else. */
-export type OrbView =
-  | { readonly kind: "idle" }
-  | { readonly kind: "live"; readonly paused: boolean; readonly typing: boolean; readonly pending: boolean }
-  | { readonly kind: "failed"; readonly reason: CallFailureKind; readonly message: string };
+let environmentId: string | null = null;
+const adapter = createAgendaCallAdapter(agendaCallPorts(() => environmentId));
 
-export function orbViewOf(state: Pick<CallState, "phase" | "failure">): OrbView {
-  switch (state.phase) {
-    case "idle":
-    case "ended":
-      return { kind: "idle" };
-    case "failed":
-      return {
-        kind: "failed",
-        reason: state.failure?.kind ?? "call_dropped",
-        message: state.failure?.message ?? "",
-      };
-    case "paused":
-      return { kind: "live", paused: true, typing: false, pending: false };
-    case "typing":
-      return { kind: "live", paused: false, typing: true, pending: false };
-    case "starting":
-      return { kind: "live", paused: false, typing: false, pending: true };
-    default:
-      return { kind: "live", paused: false, typing: false, pending: false };
-  }
-}
-
-/**
- * Ports for this app. Capture, the assistant thread and spoken replies are not available here
- * yet (no read-aloud voice or assistant thread plumbing), so opening the call fails up front with
- * that in words, and the driver reports it as voice_unavailable.
- */
-const unavailable = () =>
-  new CallPortError({
-    kind: "voice_unavailable",
-    message: m(msg("The Agenda conversation is not available in this app yet")),
-  });
-
-export const agendaCall = createCallDriver({
-  now: () => Date.now(),
-  every: (ms, tick) => {
-    const handle = setInterval(tick, ms);
-    return () => clearInterval(handle);
+/** The one spoken conversation, shared by the list's orb and every item's call row. */
+export const agendaCall = {
+  ...adapter.driver,
+  /** Starts a call with the assistant on `host`; a call that runs keeps running. */
+  begin(host: string | null) {
+    environmentId = host ?? environmentId;
+    void adapter.driver.start();
   },
-  openCapture: () => Promise.reject(unavailable()),
-  send: () => Promise.reject(unavailable()),
-  play: () => Promise.reject(unavailable()),
+};
+
+// A backgrounded app cannot keep the microphone; once the system setting grants it, a call that
+// failed on it starts again by itself.
+onAppStateChange((next) => {
+  const { phase, failure } = adapter.driver.getState();
+  if (next === "active" && phase === "failed" && failure?.kind === "mic_denied") {
+    void adapter.driver.start();
+  } else if (next !== "active" && next !== "inactive") {
+    adapter.driver.pause();
+  }
 });
 
 export const useAgendaCall = () =>
-  useSyncExternalStore(agendaCall.subscribe, agendaCall.getState, agendaCall.getState);
+  useSyncExternalStore(adapter.driver.subscribe, adapter.driver.getState, adapter.driver.getState);

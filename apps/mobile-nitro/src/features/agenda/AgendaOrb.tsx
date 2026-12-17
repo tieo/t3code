@@ -9,7 +9,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ComposerEditor } from "../../ui/ComposerEditor.tsx";
-import { agendaCall, orbViewOf, useAgendaCall } from "./agendaCall.ts";
+import { agendaCall, useAgendaCall } from "./agendaCall.ts";
+import { orbViewOf } from "./orbView.ts";
 
 /** Whether the call sits in the mini bar; the call itself lives in the driver. */
 let minimised = false;
@@ -59,7 +60,7 @@ export function Orb(props: { readonly size: number; readonly dimmed?: boolean; r
   );
 }
 
-export function HeaderOrb(props: { readonly onTip: (text: string) => void }) {
+export function HeaderOrb(props: { readonly host: string | null; readonly onTip: (text: string) => void }) {
   const m = useMessages();
   const view = useAgendaOrb();
   return (
@@ -67,7 +68,7 @@ export function HeaderOrb(props: { readonly onTip: (text: string) => void }) {
       size={40}
       dimmed={view.kind === "failed"}
       onPress={() => {
-        if (view.kind === "idle") void agendaCall.start();
+        if (view.kind === "idle") agendaCall.begin(props.host);
         else agendaOrb.setMinimised(false);
       }}
       onLongPress={() => props.onTip(m(msg("Talk it through: the assistant reads each open item and takes your spoken answers")))}
@@ -103,7 +104,7 @@ export function CallRow(props: { readonly subject: string | null; readonly onTip
         <Orb size={32} dimmed />
         <Icon name={FAILURE_ICON[view.reason]} size={18} color={theme.warningForeground} />
         <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>{view.message}</Text>
-        <Button label={view.reason === "mic_denied" ? m(msg("Allow")) : m(msg("Retry"))} compact onPress={() => void agendaCall.start()} />
+        <Button label={view.reason === "mic_denied" ? m(msg("Allow")) : m(msg("Retry"))} compact onPress={() => agendaCall.begin(null)} />
         {round("xmark", m(msg("End the call")), () => agendaCall.end())}
       </>,
     );

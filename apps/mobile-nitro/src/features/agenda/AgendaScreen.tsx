@@ -191,7 +191,7 @@ export function AgendaScreen() {
         }}
       />
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
-        <HeaderOrb onTip={show} />
+        <HeaderOrb host={current?.environmentId ?? [...data.hosts.keys()][0] ?? null} onTip={show} />
         <ScopeSegments current={current} selected={scope} iconOnly={false} onSelect={agendaUi.setScope} onTip={show} />
       </View>
       {list.backlog.shown && (
