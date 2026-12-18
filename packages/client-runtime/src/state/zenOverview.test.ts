@@ -1097,6 +1097,48 @@ it("Agenda identifies unavailable connections independently when their host labe
   registry.dispose();
 });
 
+it("Agenda excludes connected hosts while agendaLive is still in its initial loading state", () => {
+  const registry = AtomRegistry.make();
+  const loading = EnvironmentId.make("loading");
+  const failed = EnvironmentId.make("failed");
+  const offline = EnvironmentId.make("offline");
+  const atom = createAgendaAtom(
+    Atom.make([
+      {
+        environmentId: loading,
+        environmentLabel: "host-loading",
+        isEnabled: true,
+        connectionState: "connected" as const,
+      },
+      {
+        environmentId: failed,
+        environmentLabel: "host-failed",
+        isEnabled: true,
+        connectionState: "connected" as const,
+      },
+      {
+        environmentId: offline,
+        environmentLabel: "host-offline",
+        isEnabled: true,
+        connectionState: "offline" as const,
+      },
+    ]),
+    {
+      agendaLive: ({ environmentId }) =>
+        Atom.make(
+          environmentId === failed
+            ? AsyncResult.fail(new Error("boom") as never)
+            : AsyncResult.initial(),
+        ),
+    },
+    { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+  );
+  const state = registry.get(atom);
+  expect(state.unavailable.map((source) => source.environmentId)).toEqual([failed, offline]);
+  expect(state.hosts.has(loading)).toBe(false);
+  registry.dispose();
+});
+
 it("agendaUnavailableHost deduplicates host labels, filters by scope, and joins distinct hosts", () => {
   const one = EnvironmentId.make("one");
   const two = EnvironmentId.make("two");

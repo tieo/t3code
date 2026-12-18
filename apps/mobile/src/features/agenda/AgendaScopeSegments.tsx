@@ -35,7 +35,7 @@ export function AgendaScopeSegments(props: {
     <View
       accessibilityRole="radiogroup"
       accessibilityLabel={gt`Scope`}
-      className="flex-row rounded-full"
+      className="flex-row overflow-hidden rounded-full"
       style={{ backgroundColor: colors.panel }}
     >
       {props.segments.map(({ scope, disabled }) => {
@@ -60,7 +60,7 @@ export function AgendaScopeSegments(props: {
             className="min-h-[40px] flex-1 flex-row items-center justify-center gap-1 rounded-full px-3"
             style={{
               backgroundColor: selected ? colors.zen : undefined,
-              minWidth: props.iconOnly ? 48 : 0,
+              minWidth: props.iconOnly ? 36 : 0,
             }}
             onPress={() => {
               if (!selected) props.onSelect(scope);

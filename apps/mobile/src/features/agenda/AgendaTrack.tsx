@@ -31,7 +31,8 @@ export function AgendaTrack(props: {
         accessibilityRole="adjustable"
         accessibilityLabel={gt`Track`}
         accessibilityValue={{ text: shown?.subject ?? "" }}
-        className="h-12 flex-row items-center gap-1"
+        hitSlop={{ top: 8, bottom: 8 }}
+        className="h-8 flex-row items-center gap-1 overflow-hidden"
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         onTouchStart={(event) => setScrub(at(event.nativeEvent.locationX))}
         onTouchMove={(event) => setScrub(at(event.nativeEvent.locationX))}
