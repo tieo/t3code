@@ -15,14 +15,11 @@ import {
   HandshakeIcon,
   HourglassIcon,
   MessageCirclePlusIcon,
-  MessageSquareTextIcon,
   MessagesSquareIcon,
   PauseIcon,
   PlayIcon,
   MessageSquareOffIcon,
-  QuoteIcon,
   RotateCcwIcon,
-  SplitIcon,
   Undo2Icon,
   UserIcon,
   XIcon,
@@ -32,13 +29,6 @@ import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Tip } from "./Tip";
-
-export const KIND_ICON = {
-  decide: SplitIcon,
-  act: HandIcon,
-  answer: MessageSquareTextIcon,
-  request: QuoteIcon,
-} as const;
 
 /** Marks a row the agent promised on its own. */
 export function PromisedTag() {
@@ -102,13 +92,21 @@ export function EtaLabel({ eta, onOpen }: { eta: AgendaEta; onOpen?: (() => void
   );
 }
 
-export function BlockedChip({ blocked, onOpen }: { blocked: AgendaBlockedOn; onOpen: () => void }) {
+export function BlockedChip({
+  blocked,
+  onOpen,
+  plain,
+}: {
+  blocked: AgendaBlockedOn;
+  onOpen: () => void;
+  plain?: boolean;
+}) {
   const Icon = BLOCKED_ICON[blocked.kind];
   return (
     <Tip label={blocked.label}>
       <Button
-        size="sm-pill"
-        variant="outline"
+        size={plain ? "xs" : "sm-pill"}
+        variant={plain ? "ghost-muted" : "outline"}
         data-agenda-blocked={blocked.kind}
         className="max-w-full min-w-0"
         onClick={onOpen}
@@ -129,7 +127,15 @@ const THREAD_ICON = {
 } as const;
 
 /** The thread doing a request's work, with its state; a passive "No thread" while none exists. */
-export function ThreadChip({ chip, onOpen }: { chip: AgendaThreadChip; onOpen: () => void }) {
+export function ThreadChip({
+  chip,
+  onOpen,
+  plain,
+}: {
+  chip: AgendaThreadChip;
+  onOpen: () => void;
+  plain?: boolean;
+}) {
   const gt = useGT();
   if (chip.state === "none") {
     return (
@@ -158,8 +164,8 @@ export function ThreadChip({ chip, onOpen }: { chip: AgendaThreadChip; onOpen: (
   return (
     <Tip label={gt`${{ state }}: open ${{ name: chip.name }}`}>
       <Button
-        size="sm-pill"
-        variant="outline"
+        size={plain ? "xs" : "sm-pill"}
+        variant={plain ? "ghost-muted" : "outline"}
         data-agenda-thread={chip.state}
         aria-label={gt`${{ state }}: open ${{ name: chip.name }}`}
         className="max-w-full min-w-0"
@@ -202,17 +208,47 @@ export function AgendaRow({
   dismiss?: RowDismiss | undefined;
 }) {
   const gt = useGT();
-  const Icon = KIND_ICON[row.kind];
   const request = row.kind === "request" ? row : null;
   const thread = request && request.thread.state !== "none" ? request.thread : null;
   const sub = [project, row.title && row.title !== project ? row.title : null].filter(Boolean);
+  const status = request
+    ? [
+        request.state === "in_progress" ? (
+          <EtaLabel
+            key="eta"
+            eta={request.eta}
+            onOpen={request.eta.quote ? () => actions.openEta(row, request.eta) : undefined}
+          />
+        ) : null,
+        request.blockedOn ? (
+          <BlockedChip
+            key="blocked"
+            plain
+            blocked={request.blockedOn}
+            onOpen={() => actions.openBlocked(row, request.blockedOn!)}
+          />
+        ) : null,
+        thread ? (
+          <ThreadChip
+            key="thread"
+            plain
+            chip={thread}
+            onOpen={() => actions.openThread(row, thread.threadId)}
+          />
+        ) : null,
+      ].filter(Boolean)
+    : [];
+  const context = [
+    row.kind === "answer" ? row.questionText : null,
+    ...sub,
+  ].filter(Boolean);
   return (
     <li
       data-agenda-row={row.key}
       data-agenda-kind={row.kind}
       aria-current={current ? "true" : undefined}
       className={cn(
-        "border-b border-border/60 px-3 py-1",
+        "border-b border-border/60 px-3",
         !row.available && "opacity-60",
         current && "bg-accent/40",
       )}
@@ -222,7 +258,7 @@ export function AgendaRow({
           type="button"
           data-agenda-open=""
           disabled={!row.available}
-          className="flex min-h-12 min-w-0 flex-1 items-start gap-2.5 rounded py-2 text-left"
+          className="flex min-h-11 min-w-0 flex-1 flex-col gap-0.5 rounded py-1.5 text-left"
           onClick={() => (row.kind === "answer" ? actions.openAnswer(row) : actions.open(row.key))}
           onKeyDown={(event) => {
             if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
@@ -230,33 +266,20 @@ export function AgendaRow({
             dismiss.onDismiss();
           }}
         >
-          <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1">
-            {row.kind === "answer" ? (
-              <>
-                <q className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</q>
-                {row.questionText ? (
-                  <q
-                    data-agenda-question=""
-                    className="mt-0.5 line-clamp-1 border-l-2 border-border pl-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
-                  >
-                    {row.questionText}
-                  </q>
-                ) : null}
-              </>
-            ) : (
-              <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{row.subject}</span>
-            )}
-            {sub.length > 0 ? (
-              <span className="block truncate text-xs text-muted-foreground">
-                {sub.join(" · ")}
-              </span>
-            ) : null}
-            {row.promised ? <PromisedTag /> : null}
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.subject}</span>
+            <time dateTime={row.at} className="shrink-0 text-xs text-muted-foreground">
+              {formatRelativeTimeLabel(row.at)}
+            </time>
           </span>
-          <time dateTime={row.at} className="shrink-0 pt-0.5 text-xs text-muted-foreground">
-            {formatRelativeTimeLabel(row.at)}
-          </time>
+          {context.length > 0 ? (
+            <span
+              data-agenda-question={row.kind === "answer" && row.questionText ? "" : undefined}
+              className="block truncate text-xs text-muted-foreground"
+            >
+              {context.join(" · ")}
+            </span>
+          ) : null}
         </button>
         {dismiss ? (
           <Tip label={gt`Dismiss`}>
@@ -267,7 +290,7 @@ export function AgendaRow({
               aria-label={gt`Dismiss`}
               aria-busy={dismiss.pending}
               disabled={dismiss.pending}
-              className="mt-2 shrink-0"
+              className="mt-1 shrink-0"
               onClick={dismiss.onDismiss}
             >
               {dismiss.pending ? <Spinner tone="muted" className="size-4" /> : <XIcon />}
@@ -276,7 +299,7 @@ export function AgendaRow({
         ) : null}
       </div>
       {dismiss?.error ? (
-        <div role="alert" className="flex items-center gap-2 pb-2 pl-6.5 text-xs">
+        <div role="alert" className="flex items-center gap-2 pb-2 text-xs">
           <span className="min-w-0 flex-1 text-destructive-foreground [overflow-wrap:anywhere]">
             {dismiss.error}
           </span>
@@ -286,23 +309,10 @@ export function AgendaRow({
           </Button>
         </div>
       ) : null}
-      {request ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pb-2 pl-6.5">
-          {request.state === "in_progress" ? (
-            <EtaLabel
-              eta={request.eta}
-              onOpen={request.eta.quote ? () => actions.openEta(row, request.eta) : undefined}
-            />
-          ) : null}
-          {request.blockedOn ? (
-            <BlockedChip
-              blocked={request.blockedOn}
-              onOpen={() => actions.openBlocked(row, request.blockedOn!)}
-            />
-          ) : null}
-          {thread ? (
-            <ThreadChip chip={thread} onOpen={() => actions.openThread(row, thread.threadId)} />
-          ) : null}
+      {status.length > 0 || row.promised ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 pb-1.5">
+          {status}
+          {row.promised ? <PromisedTag /> : null}
         </div>
       ) : null}
     </li>

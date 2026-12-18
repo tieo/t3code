@@ -20,7 +20,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaFlatItems } from "./agendaFlatItems";
-import { KIND_ICON } from "./agendaModel";
 import { AgendaRowView, AnswerUndoRow, type AgendaRowActions } from "./AgendaRowView";
 
 function SectionHead(props: { readonly section: AgendaSectionV3 }) {
@@ -42,30 +41,10 @@ function SectionHead(props: { readonly section: AgendaSectionV3 }) {
       <Text className="flex-1" style={{ color: colors.muted, fontSize: 13 }}>
         {label}
       </Text>
-      {section.id === "needs" ? (
-        <>
-          <Count icon={KIND_ICON.decide} count={section.counts.decide} />
-          <Count icon={KIND_ICON.act} count={section.counts.act} />
-        </>
-      ) : null}
       <Text style={{ color: colors.muted, fontSize: 13 }}>{section.total}</Text>
     </View>
   );
 }
-function Count(props: {
-  readonly icon: Parameters<typeof SymbolView>[0]["name"];
-  readonly count: number;
-}) {
-  const colors = useZenColors();
-  if (props.count === 0) return null;
-  return (
-    <View className="flex-row items-center gap-1">
-      <SymbolView name={props.icon} size={14} tintColor={colors.muted} />
-      <Text style={{ color: colors.muted, fontSize: 13 }}>{props.count}</Text>
-    </View>
-  );
-}
-
 export type AgendaListViewProps = {
   readonly sections: readonly AgendaSectionV3[];
   readonly scope: AgendaScopeV3;

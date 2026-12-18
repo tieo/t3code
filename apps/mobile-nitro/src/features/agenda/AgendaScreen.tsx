@@ -36,7 +36,6 @@ import { zenReading } from "../zen/zenReading.ts";
 import {
   BlockedChipView,
   EtaText,
-  KIND_ICON,
   PromisedTag,
   ScopeSegments,
   ThreadChipView,
@@ -44,7 +43,7 @@ import {
   useTip,
 } from "./AgendaParts.tsx";
 import { CallRow, HeaderOrb, useAgendaOrb } from "./AgendaOrb.tsx";
-import { agendaEtaDisplay, agendaSectionCounts, agendaTrackMarks } from "./agendaPresentation.ts";
+import { agendaEtaDisplay, agendaTrackMarks } from "./agendaPresentation.ts";
 import { firstVisibleKey, scrubIndex, trackPitch } from "./agendaGestures.ts";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import { agendaUi } from "./agendaStore.ts";
@@ -119,36 +118,22 @@ function RowView(props: {
           }}
           onLongPress={() => props.onTip(row.subject)}
           layout={{
-            minHeight: 56,
+            minHeight: 48,
             flexDirection: "row",
             alignItems: "flex-start",
             gap: 12,
-            paddingVertical: 10,
+            paddingVertical: 8,
             flex: 1,
           }}
         >
-          <View layout={{ paddingTop: 2 }}>
-            <Icon
-              name={KIND_ICON[row.kind]}
-              size={18}
-              color={
-                row.kind === "decide" || row.kind === "act"
-                  ? theme.warningForeground
-                  : theme.secondary
-              }
-            />
-          </View>
           <View layout={{ flex: 1, gap: 2 }}>
-            <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
+            <Text fontSize={15} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
               {row.subject}
             </Text>
             {row.kind === "answer" && row.questionText && (
-              <View layout={{ flexDirection: "row", gap: 8 }}>
-                <View layout={{ width: 2 }} style={{ background: theme.separator }} />
-                <Text fontSize={12} color={theme.muted} numberOfLines={1}>
-                  {row.questionText}
-                </Text>
-              </View>
+              <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                {row.questionText}
+              </Text>
             )}
             <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
               {[props.project, row.title, age].filter(Boolean).join(" · ")}
@@ -179,7 +164,6 @@ function RowView(props: {
             flexWrap: "wrap",
             alignItems: "center",
             gap: 12,
-            paddingLeft: 30,
             paddingBottom: 8,
           }}
         >
@@ -196,7 +180,6 @@ function RowView(props: {
             flexWrap: "wrap",
             alignItems: "center",
             gap: 12,
-            paddingLeft: 30,
           }}
         >
           {request.state === "in_progress" && (
@@ -300,14 +283,6 @@ function AnswerUndoRow(props: { readonly state: AnswerDismissState; readonly onU
 function SectionHead({ section }: { section: AgendaSectionV3 }) {
   const m = useMessages();
   const theme = useTheme();
-  const { decisions, steps } = agendaSectionCounts(section);
-  const count = (icon: string, n: number) =>
-    n > 0 ? (
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-        <Icon name={icon} size={13} color={theme.secondary} />
-        <Text fontSize={12} color={theme.secondary}>{`${n}`}</Text>
-      </View>
-    ) : null;
   return (
     <View
       layout={{
@@ -321,14 +296,7 @@ function SectionHead({ section }: { section: AgendaSectionV3 }) {
       <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
         {m(agendaSectionLabelsV3[section.id])}
       </Text>
-      {section.id === "needs" ? (
-        <>
-          {count(KIND_ICON.decide, decisions)}
-          {count(KIND_ICON.request, steps)}
-        </>
-      ) : (
-        <Text fontSize={12} color={theme.secondary}>{`${section.total}`}</Text>
-      )}
+      <Text fontSize={12} color={theme.secondary}>{`${section.total}`}</Text>
     </View>
   );
 }

@@ -117,11 +117,6 @@ export function agendaThreadStateOf(shell: ShellStatus): AgendaThreadState {
   return settled ? "done" : "idle";
 }
 
-/** The head of a section: its decision count and its step count (requests and acts). */
-export function agendaSectionCounts(section: Pick<AgendaSectionV3, "counts">) {
-  return { decisions: section.counts.decide, steps: section.counts.request + section.counts.act };
-}
-
 export type AgendaTrackMark =
   | { readonly kind: "tick"; readonly key: string; readonly lit: boolean }
   | { readonly kind: "block"; readonly section: string };

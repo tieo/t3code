@@ -9,7 +9,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   agendaBlockedChip,
   agendaEtaDisplay,
-  agendaSectionCounts,
   agendaThreadChipView,
   agendaThreadStateOf,
   agendaTrackMarks,
@@ -76,7 +75,6 @@ describe("agenda list sections", () => {
     ];
     const result = list(rows);
     expect(result.sections.map((s) => s.id)).toEqual(["needs", "works", "blocked", "answers"]);
-    expect(agendaSectionCounts(result.sections[0]!)).toEqual({ decisions: 1, steps: 1 });
     expect(result.review.count).toBe(2);
   });
 

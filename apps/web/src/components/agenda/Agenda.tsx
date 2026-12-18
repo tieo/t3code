@@ -67,7 +67,7 @@ import {
   useCallState,
 } from "./AgendaChrome";
 import { useAgendaCall } from "~/speech/useAgendaCall";
-import { KIND_ICON, type RowActions } from "./AgendaRows";
+import type { RowActions } from "./AgendaRows";
 import { useAnswerDismiss } from "./useAnswerDismiss";
 import {
   answerFlowFor,
@@ -413,10 +413,6 @@ function AgendaPanel({ current }: AgendaProps) {
               <ListIcon />
             </Button>
             <Button size="sm" variant="ghost-muted" onClick={() => openAgendaItem(null)}>
-              {(() => {
-                const Icon = KIND_ICON[opened.kind];
-                return <Icon />;
-              })()}
               <span className="tabular-nums">{gt`${{ n: openedIndex + 1 }} / ${{ total: queue.length }}`}</span>
             </Button>
             <Button

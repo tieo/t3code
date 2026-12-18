@@ -24,13 +24,6 @@ import {
 } from "./agendaPresentation.ts";
 import { agendaScopeAvailability } from "./agendaScope.ts";
 
-export const KIND_ICON = {
-  decide: "signpost.right",
-  act: "cursorarrow.click",
-  answer: "bubble.left",
-  request: "quote.opening",
-} as const;
-
 /** Marks a row the agent promised on its own. */
 export function PromisedTag() {
   const m = useMessages();

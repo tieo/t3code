@@ -51,6 +51,8 @@ export function ThreadChip(props: {
   readonly thread: Extract<AgendaRowViewV3, { kind: "request" }>["thread"];
   readonly request: { readonly key: string; readonly environmentId: string; readonly id: string };
   readonly onOpenThread: (threadId: string) => void;
+  /** In a list row: a text link, no pill. */
+  readonly plain?: boolean;
 }) {
   const gt = useGT();
   const colors = useZenColors();
@@ -101,12 +103,16 @@ export function ThreadChip(props: {
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={hover}
-      className="min-h-[48px] justify-center self-start"
+      className={props.plain ? "min-h-8 justify-center self-start" : "min-h-[48px] justify-center self-start"}
       onPress={() => props.onOpenThread(thread.threadId)}
     >
       <View
-        className="h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
-        style={{ backgroundColor: colors.panel }}
+        className={
+          props.plain
+            ? "h-6 max-w-full flex-row items-center gap-1"
+            : "h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
+        }
+        style={props.plain ? undefined : { backgroundColor: colors.panel }}
       >
         <SymbolView name={THREAD_STATE_ICON[thread.state]} size={14} tintColor={tint} />
         <Text numberOfLines={1} style={{ color: colors.ink, fontSize: 13, flexShrink: 1 }}>
@@ -159,6 +165,7 @@ export function EtaChip(props: {
   readonly eta: AgendaEtaDisplay;
   readonly now: number;
   readonly onPress: () => void;
+  readonly plain?: boolean;
 }) {
   const colors = useZenColors();
   const words = useEtaWords();
@@ -168,13 +175,17 @@ export function EtaChip(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      className="min-h-[48px] justify-center"
+      className={props.plain ? "min-h-8 justify-center" : "min-h-[48px] justify-center"}
       onPress={props.onPress}
       accessibilityHint={text}
     >
       <View
-        className="h-7 flex-row items-center gap-1 rounded-full px-3"
-        style={{ backgroundColor: colors.panel }}
+        className={
+          props.plain
+            ? "h-6 flex-row items-center gap-1"
+            : "h-7 flex-row items-center gap-1 rounded-full px-3"
+        }
+        style={props.plain ? undefined : { backgroundColor: colors.panel }}
       >
         <SymbolView
           name={warn ? "clock.badge.exclamationmark" : "clock"}
@@ -207,18 +218,23 @@ export function BlockedChip(props: {
   readonly kind: keyof typeof BLOCKED_ICON;
   readonly label: string;
   readonly onPress: () => void;
+  readonly plain?: boolean;
 }) {
   const colors = useZenColors();
   return (
     <Pressable
       accessibilityRole="button"
-      className="min-h-[48px] justify-center"
+      className={props.plain ? "min-h-8 justify-center" : "min-h-[48px] justify-center"}
       onPress={props.onPress}
       accessibilityHint={props.label}
     >
       <View
-        className="h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
-        style={{ backgroundColor: colors.panel }}
+        className={
+          props.plain
+            ? "h-6 max-w-full flex-row items-center gap-1"
+            : "h-7 max-w-full flex-row items-center gap-1 rounded-full px-3"
+        }
+        style={props.plain ? undefined : { backgroundColor: colors.panel }}
       >
         <SymbolView name={BLOCKED_ICON[props.kind]} size={14} tintColor={colors.gold} />
         <Text numberOfLines={1} style={{ color: colors.ink, fontSize: 13, flexShrink: 1 }}>
@@ -368,33 +384,26 @@ export function AgendaRowView(
           ref={open}
           accessibilityRole="button"
           accessibilityLabel={row.subject}
-          className="min-h-[48px] flex-1 flex-row items-start gap-3 px-4 pt-2"
+          className="min-h-[48px] flex-1 px-4 pt-2"
           onPress={props.onOpen}
           accessibilityHint={hover}
         >
-          <View className="pt-0.5">
-            <SymbolView
-              name={chips.kindIcon}
-              size={16}
-              tintColor={row.available ? colors.zen : colors.muted}
-            />
-          </View>
           <View className="flex-1 pb-1">
-            <Text numberOfLines={2} style={{ color: colors.ink }}>
-              {row.subject}
-            </Text>
-            {row.kind === "answer" && row.questionText ? (
+            <View className="flex-row items-baseline gap-2">
               <Text
                 numberOfLines={1}
                 style={{
-                  color: colors.muted,
-                  fontSize: 12,
-                  borderLeftWidth: 2,
-                  borderLeftColor: colors.line,
-                  paddingLeft: 8,
-                  marginTop: 2,
+                  color: row.available ? colors.ink : colors.muted,
+                  fontWeight: "600",
+                  flex: 1,
                 }}
               >
+                {row.subject}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
+            </View>
+            {row.kind === "answer" && row.questionText ? (
+              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>
                 {row.questionText}
               </Text>
             ) : null}
@@ -415,7 +424,6 @@ export function AgendaRowView(
               {!row.available ? (
                 <Text style={{ color: colors.gold, fontSize: 12 }}>{gt`Unavailable`}</Text>
               ) : null}
-              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
             </View>
             {row.promised ? <PromisedTag /> : null}
           </View>
@@ -438,7 +446,7 @@ export function AgendaRowView(
         ) : null}
       </View>
       {dismiss?.error ? (
-        <View className="flex-row flex-wrap items-center gap-x-2 pl-11 pr-4">
+        <View className="flex-row flex-wrap items-center gap-x-3 px-4">
           <Text accessibilityRole="alert" style={{ color: colors.red, fontSize: 13 }}>
             {dismiss.error}
           </Text>
@@ -446,19 +454,25 @@ export function AgendaRowView(
         </View>
       ) : null}
       {row.kind === "request" ? (
-        <View className="flex-row flex-wrap items-center gap-x-2 pl-11 pr-4">
+        <View className="flex-row flex-wrap items-center gap-x-3 px-4">
           {chips.eta ? (
-            <EtaChip eta={chips.eta.display} now={props.now} onPress={props.onEta} />
+            <EtaChip plain eta={chips.eta.display} now={props.now} onPress={props.onEta} />
           ) : null}
           {chips.blocked ? (
             <BlockedChip
+              plain
               kind={chips.blocked.kind}
               label={chips.blocked.label}
               onPress={() => props.onBlocked(chips.blocked!.target)}
             />
           ) : null}
           {row.thread.state === "none" ? null : (
-            <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
+            <ThreadChip
+              plain
+              thread={row.thread}
+              request={row}
+              onOpenThread={props.onOpenThread}
+            />
           )}
         </View>
       ) : null}

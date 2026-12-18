@@ -47,7 +47,6 @@ import { CallRow } from "./AgendaOrb.tsx";
 import {
   BlockedChipView,
   EtaText,
-  KIND_ICON,
   ScopeSegments,
   StartThreadButton,
   ThreadChipView,
@@ -805,7 +804,6 @@ export function AgendaItemScreen() {
         gestureRecognizers={swipe}
         layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}
       >
-        {row && <Icon name={KIND_ICON[row.kind]} size={18} color={theme.secondary} />}
         <View layout={{ flex: 1 }} />
         <ScopeSegments
           current={(current as ScopedThreadRef | null) ?? null}

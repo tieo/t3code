@@ -28,7 +28,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { cn } from "~/lib/utils";
-import { KIND_ICON } from "./AgendaRows";
 import { Tip } from "./Tip";
 
 const SCOPE_ICON = { chat: MessageSquareIcon, project: FolderIcon, all: GlobeIcon } as const;
@@ -182,7 +181,6 @@ export function MiniBar({ driver, onReturn }: { driver: CallDriver; onReturn: ()
         </span>
         {subject && subject.total > 0 && !failed ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
-            <KIND_ICON.decide className="size-3.5" />
             {gt`${{ n: subject.index }} of ${{ of: subject.total }}`}
           </span>
         ) : null}

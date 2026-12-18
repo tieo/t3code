@@ -46,7 +46,6 @@ import { Tip } from "./Tip";
 import {
   BlockedChip,
   EtaLabel,
-  KIND_ICON,
   PromisedTag,
   StartThreadButton,
   ThreadChip,
@@ -549,15 +548,11 @@ function ItemBody({
       />
     );
   }
-  const Icon = KIND_ICON[row.kind];
   const quote = row.kind === "answer" ? (raw.original ?? raw.text) : raw.original;
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
-        <h2 className="flex items-start gap-2 text-base font-medium [overflow-wrap:anywhere]">
-          <Icon className="mt-1 size-4 shrink-0" />
-          {row.subject}
-        </h2>
+        <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.subject}</h2>
         <Line row={row} actions={actions} />
         {quote ? (
           <blockquote className="border-l-2 pl-2 text-sm text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">

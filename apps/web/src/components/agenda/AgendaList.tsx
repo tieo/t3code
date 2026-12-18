@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { useGT, useMessages } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { HandIcon, InboxIcon, SplitIcon } from "lucide-react";
+import { InboxIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { AgendaRow, AnswerUndoRow, type RowActions } from "./AgendaRows";
@@ -195,22 +195,6 @@ export function AgendaListView({
               <h3 className="sticky top-0 z-10 flex items-center gap-2 bg-muted/80 px-3 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur">
                 <span>{m(agendaSectionLabelsV3[section.id])}</span>
                 <span className="tabular-nums">{section.total}</span>
-                {section.id === "needs" ? (
-                  <span className="ml-auto flex items-center gap-2 tabular-nums">
-                    <Tip label={gt`Decisions`}>
-                      <span className="inline-flex items-center gap-1">
-                        <SplitIcon className="size-3.5" />
-                        {section.counts.decide}
-                      </span>
-                    </Tip>
-                    <Tip label={gt`Steps`}>
-                      <span className="inline-flex items-center gap-1">
-                        <HandIcon className="size-3.5" />
-                        {section.counts.request + section.counts.act}
-                      </span>
-                    </Tip>
-                  </span>
-                ) : null}
               </h3>
               <ul>
                 {section.id === "answers" && slot && slot.after === null ? (
