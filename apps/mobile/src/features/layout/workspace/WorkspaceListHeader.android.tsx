@@ -3,12 +3,18 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
+import { AndroidHeaderIconButton } from "../../../components/ui/AndroidScreenHeader.android";
 import { AppBar } from "../../../components/ui/AppBar";
+
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
-import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
+import {
+  useRememberThreadSearch,
+  useThreadSearchHistory,
+} from "../../home/useThreadSearchHistory";
+import { openAgenda } from "../../agenda/openAgenda";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -95,6 +101,16 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           search.onActiveChange?.(true);
         },
       }}
+      trailing={
+        connectionState.hasConnections ? (
+          <AndroidHeaderIconButton
+            accessibilityLabel={gt`Agenda`}
+            icon="water.waves"
+            iconScale={20 / 24}
+            onPress={openAgenda}
+          />
+        ) : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [

@@ -32,6 +32,8 @@ export type AppBarMenuItem =
       readonly disabled?: boolean;
       readonly selected?: boolean;
       readonly destructive?: boolean;
+      /** The menu stays open after a press, so several toggles in a row take one opening. */
+      readonly keepOpen?: boolean;
       readonly onPress: () => void;
     }
   | {

@@ -175,7 +175,7 @@ export function cachedTestTasks(
               output: [],
               // Vite+ withholds GITHUB_* from cached tasks; Vitest needs these for CI annotations
               // and the job summary.
-              untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+              untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "T3_TEST_RECEIPT_DIR"],
             }
           : false,
       };
@@ -186,4 +186,15 @@ export function cachedTestTasks(
     [runTask]: { command: runCommand(request.run), cache: false },
     "test-cache": { command: 'node -e ""', dependsOn: Object.keys(tasks), cache: false },
   };
+}
+
+/** The release gate sets T3_TEST_RECEIPT_DIR so every Vitest process writes its per-test report there. */
+export function receiptReporters(env = process.env) {
+  const dir = env.T3_TEST_RECEIPT_DIR;
+  if (!dir) return {};
+  const json: ["json", { outputFile: string }] = [
+    "json",
+    { outputFile: NodePath.join(dir, `${NodeCrypto.randomUUID()}.json`) },
+  ];
+  return { reporters: ["default" as const, json] };
 }

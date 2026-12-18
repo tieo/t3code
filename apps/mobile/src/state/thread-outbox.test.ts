@@ -83,6 +83,8 @@ import {
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
+  queuedTurnModelPick,
+  queuedMessagePickBasis,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
@@ -206,9 +208,83 @@ describe("thread outbox", () => {
       { id: "fastMode", value: false },
     ]);
     expect(
-      resolveQueuedThreadSettings({ ...message, modelSelection: fastOn }, thread, providers)
-        .modelSelection,
+      resolveQueuedThreadSettings(
+        { ...message, modelSelection: fastOn, modelPickBasis: cursor },
+        thread,
+        providers,
+      ).modelSelection,
     ).toEqual(fastOn);
+  });
+
+  it("delivers a held pick with the model it was picked over, for the server to check", () => {
+    const shown = { instanceId: ProviderInstanceId.make("antigravity"), model: "claude-opus-5-5" };
+    const first = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const second = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const plain = queuedMessage({ messageId: "plain", createdAt: "2026-12-08T22:43:00.000Z" });
+    const earlier = {
+      ...queuedMessage({ messageId: "first", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: first,
+      modelPickBasis: shown,
+    };
+    const later = {
+      ...queuedMessage({ messageId: "second", createdAt: "2026-12-08T22:45:00.000Z" }),
+      modelSelection: second,
+      modelPickBasis: queuedMessagePickBasis([earlier], shown),
+    };
+    const savedBeforeBasis = {
+      ...queuedMessage({ messageId: "saved", createdAt: "2026-12-08T22:46:00.000Z" }),
+      modelSelection: first,
+    };
+
+    expect(queuedTurnModelPick(plain)).toBeUndefined();
+    expect(queuedTurnModelPick(earlier)).toEqual({ modelSelection: first, modelPickBasis: shown });
+    expect(queuedTurnModelPick(later)).toEqual({ modelSelection: second, modelPickBasis: first });
+    expect(queuedTurnModelPick(savedBeforeBasis)).toEqual({
+      modelSelection: first,
+      modelPickBasis: first,
+    });
+  });
+
+  it("bases a held pick on the model the user saw, chained only through earlier picks that apply", () => {
+    const seen = (model: string) => ({ instanceId: ProviderInstanceId.make("codex"), model });
+    const earlier = {
+      ...queuedMessage({ messageId: "first", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: seen("b"),
+      modelPickBasis: seen("a"),
+    };
+
+    expect(queuedMessagePickBasis([earlier], seen("a"))).toEqual(seen("b"));
+    expect(queuedMessagePickBasis([earlier], seen("c"))).toEqual(seen("c"));
+  });
+
+  it("chains a held pick through the earlier pick as it is sent, Fast default included", () => {
+    const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
+    const shown = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const providers = [
+      {
+        instanceId: cursor.instanceId,
+        showInteractionModeToggle: true,
+        models: [
+          {
+            slug: cursor.model,
+            capabilities: {
+              optionDescriptors: [
+                { id: "fastMode", label: "Fast", type: "boolean", currentValue: true } as const,
+              ],
+            },
+          },
+        ],
+      },
+    ];
+    const earlier = {
+      ...queuedMessage({ messageId: "first", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: cursor,
+      modelPickBasis: shown,
+    };
+    const sent = queuedTurnModelPick(earlier, providers)?.modelSelection;
+
+    expect(sent?.options).toEqual([{ id: "fastMode", value: false }]);
+    expect(queuedMessagePickBasis([earlier], shown, providers)).toEqual(sent);
   });
 
   it("keeps atom state aligned with durable writes and removals", async () => {

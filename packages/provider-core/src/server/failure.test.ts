@@ -66,6 +66,7 @@ it("reports an oversized provider request as not retryable instead of the gatewa
     "413 <html>\n<head><title>413 Request Entity Too Large</title></head>\n<body>\n<center><h1>413 Request Entity Too Large</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>",
     "unexpected status 413 Payload Too Large: request body exceeds the limit",
     'API Error: 413 {"type":"error","error":{"type":"request_too_large"}}',
+    "Request too large (max 32MB). Accumulated images and attachments in the conversation pushed the request over the limit. Remove older images or compact the conversation.",
   ]) {
     const failure = makeProviderFailure({ message, class: "provider_error", retryable: true });
 
@@ -76,6 +77,14 @@ it("reports an oversized provider request as not retryable instead of the gatewa
       "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
     );
   }
+  const structured = makeProviderFailure({
+    code: "api_error_413",
+    message: "Claude stopped: an image in the conversation could not be processed.",
+    class: "provider_error",
+  });
+  assert.equal(structured.retryable, false);
+  assert.match(structured.message, /HTTP 413/);
+
   for (const message of [
     "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 41300.",
     "Rate limited after 413 requests.",
@@ -302,3 +311,62 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );
+
+it("classifies connectivity failures as network and keeps the adapter's other classes", () => {
+  const dns = "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)";
+  assert.equal(makeProviderFailure({ message: dns, class: "provider_error" }).class, "network");
+  assert.equal(makeProviderFailure({ message: dns }).class, "network");
+  assert.equal(makeProviderFailure({ message: dns, class: "usage_limit" }).class, "usage_limit");
+  assert.equal(
+    makeProviderFailure({ message: "API Error: 502 Bad Gateway", class: "provider_error" }).class,
+    "provider_error",
+  );
+  assert.equal(
+    makeProviderFailure({ message: "Provider turn failed.", code: "ECONNRESET" }).class,
+    "network",
+  );
+});
+
+it("classifies a seat's own failure, never overriding a limit or a bad request", () => {
+  // Google's account verification refusal stops the seat whichever driver relays it.
+  assert.equal(
+    makeProviderFailure({
+      message: "Verify your Google account, then retry this turn.",
+      code: "VALIDATION_REQUIRED",
+      class: "permission_error",
+      driver: "acpRegistry",
+    }).class,
+    "seat_unavailable",
+  );
+  const billing =
+    "Claude Code can't use your Claude subscription, usually because a payment is past due";
+  assert.equal(makeProviderFailure({ message: billing }).class, "seat_unavailable");
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "provider_error" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "permission_error" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "usage_limit" }).class,
+    "usage_limit",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "validation_error" }).class,
+    "validation_error",
+  );
+  assert.equal(
+    makeProviderFailure({
+      message: "No orchestration provider adapter is registered for seat-secondary.",
+      class: "provider_error",
+    }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: "Identity verification is required" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(makeProviderFailure({ message: "API Error: 502 Bad Gateway" }).class, "unknown");
+});

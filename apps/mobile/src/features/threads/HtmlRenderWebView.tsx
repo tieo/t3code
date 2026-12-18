@@ -26,7 +26,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = Platform.OS === "android" ? 48 : 32;
 const FULL_SCREEN_GUTTER = 16;
 
 export function htmlRenderRowHeight(frameHeight: number) {
@@ -34,10 +34,11 @@ export function htmlRenderRowHeight(frameHeight: number) {
 }
 
 export function useHtmlRenderTheme() {
-  const { themeId, themeAppearance, themeVariables, systemColorsActive } =
+  const { customThemes, themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
   return mobileHtmlRenderTheme({
     themeId,
+    customThemes,
     appearance: themeAppearance,
     variables: themeVariables,
     systemColors: systemColorsActive,
@@ -248,8 +249,8 @@ export function ThreadHtmlRender(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+            hitSlop={Platform.OS === "android" ? 0 : 8}
+            className="items-center justify-center android:size-[48px]"
             onPress={() =>
               navigation.navigate("ThreadAttachment", {
                 environmentId: String(props.environmentId),
@@ -262,12 +263,14 @@ export function ThreadHtmlRender(props: {
               })
             }
           >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
+            <View className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80">
+              <SymbolView
+                name="arrow.up.left.and.arrow.down.right"
+                size={12}
+                tintColor={props.iconColor}
+                type="monochrome"
+              />
+            </View>
           </Pressable>
         ) : null}
       </View>

@@ -26,6 +26,7 @@ import {
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
+  limitRecoveryTone,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -613,5 +614,12 @@ describe("deriveThreadPendingBackgroundTasks", () => {
         }),
       ),
     ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
+  });
+});
+
+describe("limitRecoveryTone", () => {
+  it("draws a limit that resumes by itself quiet and one that needs the user as a warning", () => {
+    expect(limitRecoveryTone(true)).toBe("quiet");
+    expect(limitRecoveryTone(false)).toBe("warning");
   });
 });

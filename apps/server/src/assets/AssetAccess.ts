@@ -647,6 +647,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
+        if (isNetworkPath(requestedPath)) {
+          return yield* new AssetWorkspaceAssetNotFoundError({
+            resource: input.resource,
+            checkedPath: requestedPath,
+          });
+        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }
@@ -717,6 +723,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         imageDimensions = finalized.imageDimensions;
         fileRevision = finalized.fileRevision;
         break;
+      }
+      if (isNetworkPath(hostPath)) {
+        return yield* new AssetWorkspaceAssetNotFoundError({
+          resource: input.resource,
+          checkedPath: hostPath,
+        });
       }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(draftWorkspaceRoot).pipe(
         Effect.mapError(
@@ -945,6 +957,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = "native-app-icon.png";
       break;
     }
+    case "linked-view":
+      // The asset route serves files; a linked view has its own route and URL (LinkedViews).
+      return yield* Effect.die(new Error("A linked view URL is issued by LinkedViews."));
     case SOURCE_CONTROL_MEDIA_ASSET: {
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
       const drivers = yield* BuiltInDrivers.SourceControlDrivers;
@@ -1005,6 +1020,27 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     ...(fileRevision !== undefined ? { fileRevision } : {}),
     ...(mcpAppDocumentProof !== undefined ? { mcpAppDocumentProof } : {}),
   };
+});
+
+/**
+ * Points a URL of this server's asset route at `origin`; any other URL is returned unchanged.
+ * Clients build asset URLs from the origin they reach this server at, which this host may not.
+ */
+export const rebaseOwnAssetUrl = Effect.fn("AssetAccess.rebaseOwnAssetUrl")(function* (
+  url: string,
+  origin: string,
+) {
+  const parsed = URL.parse(url);
+  if (parsed === null || !parsed.pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`)) return url;
+  const [encodedPayload, signature] =
+    parsed.pathname.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/", 1)[0]?.split(".") ?? [];
+  if (!encodedPayload || !signature) return url;
+  const signer = yield* AssetSigner.AssetSigner;
+  const own = yield* signer.verify(encodedPayload, signature).pipe(
+    Effect.tapError((cause) => Effect.logError("Failed to load the asset signing key.", { cause })),
+    Effect.orElseSucceed(() => false),
+  );
+  return own ? `${origin}${parsed.pathname}${parsed.search}${parsed.hash}` : url;
 });
 
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (

@@ -9,12 +9,14 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  driverSupportsCompactWindow,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
+import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -37,6 +39,14 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
+/** Whether the instance's driver applies a thread's compaction window; null for an unknown instance. */
+const compactWindowSupported = Effect.fn("mcp.compactWindowSupported")(function* (
+  instanceId: string,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  return driver === undefined ? null : driverSupportsCompactWindow(driver);
+});
 const MARK = /^\p{M}/u;
 
 // Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
@@ -60,11 +70,23 @@ export function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
+  position: number,
 ) {
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return {
+    queuedRunId: run.id,
+    position,
+    messageId: message.id,
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    queuedAt: DateTime.formatIso(run.requestedAt),
+    ...(run.queueHeld === undefined ? {} : { queueHeld: run.queueHeld }),
+    ...(run.queueHoldReason === undefined ? {} : { queueHoldReason: run.queueHoldReason }),
+    source: message.creationSource,
+    createdBy: message.createdBy,
+    ...cutQueuedText(message.text, limit),
+  };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -309,7 +331,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.compactWindowTokens === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -317,7 +339,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } = yield* readThread(input.threadId);
         return {
           threadId: thread.id,
+          compactWindowTokens: thread.compactWindowTokens ?? null,
+          compactWindowSupported: yield* compactWindowSupported(thread.modelSelection.instanceId),
           modelSelection: thread.modelSelection,
+          pendingModelSelection: thread.pendingModelSelection ?? null,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
         };
@@ -325,11 +350,42 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
+        const { modelSelection, compactWindowTokens } = input;
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        const targetInstanceId = modelSelection?.instanceId ?? thread.modelSelection.instanceId;
+        if (
+          typeof compactWindowTokens === "number" &&
+          (yield* compactWindowSupported(targetInstanceId)) === false
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${targetInstanceId} has no compaction window T3 can set; it compacts at its own point.`,
+          });
+        }
+        const updateWindow = Effect.fnUntraced(function* () {
+          return yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              compactWindowTokens,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+        });
+        if (modelSelection === undefined) {
+          const result = yield* updateWindow();
+          return {
+            sequence: result.sequence,
+            status: "applied" as const,
+            modelSelection: thread.modelSelection,
+            pendingModelSelection: thread.pendingModelSelection ?? null,
+            compactWindowTokens: compactWindowTokens ?? null,
+            message: "Compaction window saved.",
+          };
+        }
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
@@ -346,7 +402,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
           .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        const windowResult = compactWindowTokens === undefined ? undefined : yield* updateWindow();
+        const updatedEvent = (result.storedEvents ?? []).findLast(
+          (stored) =>
+            stored.event.type === "thread.model-selection-updated" ||
+            stored.event.type === "thread.provider-switched",
+        )?.event;
+        const updatedThread =
+          updatedEvent?.type === "thread.model-selection-updated" ||
+          updatedEvent?.type === "thread.provider-switched"
+            ? updatedEvent.payload
+            : undefined;
+        const pendingModelSelection = updatedThread?.pendingModelSelection ?? null;
+        const activeModelSelection = updatedThread?.modelSelection ?? modelSelection;
+        const pending = pendingModelSelection !== null;
+        const clearedPending =
+          !pending &&
+          thread.pendingModelSelection != null &&
+          modelSelectionsEqual(thread.modelSelection, activeModelSelection);
+        return {
+          sequence: windowResult?.sequence ?? result.sequence,
+          compactWindowTokens:
+            compactWindowTokens === undefined
+              ? (thread.compactWindowTokens ?? null)
+              : compactWindowTokens,
+          status: pending ? ("pending" as const) : ("applied" as const),
+          modelSelection: activeModelSelection,
+          pendingModelSelection,
+          message: pending
+            ? "Model selection is pending while the thread is busy and will apply before the next turn."
+            : clearedPending
+              ? "Pending model selection cleared; keeping current selection."
+              : "Model selection applied.",
+        };
       }),
     ),
   ),
@@ -433,16 +521,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
           return {
-            items: runs.slice(cursor, end).flatMap((run) => {
-              const entry = queueEntry(projection, run.id, 1000);
+            items: runs.slice(cursor, end).flatMap((run, index) => {
+              const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
               return entry === undefined ? [] : [entry];
             }),
             nextCursor: end < runs.length ? end : null,
           };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+        const rank = queuedRunsInDeliveryOrder(projection).findIndex(
+          (run) => run.id === queuedRunId,
+        );
         return (
-          queueEntry(projection, queuedRunId, 16000) ??
+          queueEntry(projection, queuedRunId, 16000, rank + 1) ??
           (yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The queued message was not found.",
@@ -452,6 +543,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
+        if (input.action === "stop_retrying") {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const result = yield* threads
+            .stopQueueRetry({ threadId: projection.thread.id, commandId: yield* newCommandId() })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {

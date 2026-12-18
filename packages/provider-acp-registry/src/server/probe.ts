@@ -12,6 +12,7 @@ import {
   type ProviderInstanceId,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -339,6 +340,10 @@ export function normalizeAcpRegistryCommands(
   return { slashCommands, skills };
 }
 
+/** ACP has no usage limits; an agent may report T3's own shape under this `_meta` key. */
+const USAGE_LIMITS_META = "t3code/usageLimits";
+const reportedUsageLimits = Schema.decodeUnknownOption(ServerProviderUsageLimits);
+
 export function acpRegistryProbeResult(
   instanceId: ProviderInstanceId,
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -361,6 +366,10 @@ export function acpRegistryProbeResult(
       ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
       : {}),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
+    ...Option.match(reportedUsageLimits(started.initializeResult._meta?.[USAGE_LIMITS_META]), {
+      onNone: () => ({}),
+      onSome: (usageLimits) => ({ usageLimits }),
+    }),
     sessionManagement: {
       canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
       canLoad: started.initializeResult.agentCapabilities?.loadSession === true,

@@ -2,25 +2,32 @@ import {
   type EnvironmentId,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
+  OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  type OrchestrationV2LinkedSender,
   type PeerLinkError,
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Claims from "../orchestration-v2/AttachmentClaims.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -32,8 +39,10 @@ import {
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as LinkerOutbox from "./LinkerOutbox.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import type { PeerCallLimits } from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -56,11 +65,12 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
-    /** `t3_thread_read` there. */
+    /** `t3_thread_read` there; `answerWithinMs` tells that machine how long this side waits. */
     readonly readThread: (
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadReadInput,
+      options?: { readonly answerWithinMs?: number },
     ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
     /** `t3_thread_interrupt` there. */
     readonly interruptThread: (
@@ -89,7 +99,23 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
 
+/** The fields of an attachment that a carried upload needs; any others travel on unchanged. */
+interface CarriedAttachment {
+  readonly type: "image" | "file";
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
 const isRuntimeMode = Schema.is(RuntimeMode);
+const PreparedUpload = Schema.Struct({ attachmentId: Schema.String, relativeUrl: Schema.String });
+const NoResult = Schema.Struct({});
+const decodeSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
+
+/** Marks an outbox row's id, so a send can read a queued message back by the id it was given. */
+const OUTBOX_ID_PREFIX = "lo-";
+const SENDER_TITLE_MAX_LENGTH = 200;
 
 const linkStorageFailure = (error: PeerLinkError) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
@@ -117,7 +143,12 @@ const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
+  const random = yield* SecureRandom.SecureRandom;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  // Optional so a build without the linked side's outbox keeps only links it holds itself.
+  const linkerOutbox = yield* Effect.serviceOption(LinkerOutbox.LinkerOutbox);
 
   /**
    * The caller's own limits and thread, which travel with every forwarded call: the peer sees only the
@@ -131,6 +162,11 @@ const make = Effect.gen(function* () {
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(ThreadManagement.ThreadManagementService, threads),
     );
+
+  const randomId = random.randomBytes(12).pipe(
+    Effect.map((bytes) => `${OUTBOX_ID_PREFIX}${Hex.encode(bytes)}`),
+    Effect.orDie,
+  );
 
   /**
    * Every caller here reaches the peer as the one link session, so a retry
@@ -165,6 +201,90 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /**
+   * A pending upload lives here, so its bytes go first to a signed URL the peer issues and the
+   * attachment takes the peer's id; an id with no file here is the peer's own and passes on.
+   * Nothing is sent unless every file arrived, and uploads already made are discarded on failure.
+   */
+  const carryAttachments = Effect.fn("PeerForwarding.carryAttachments")(function* (
+    environmentId: EnvironmentId,
+    attachments: ReadonlyArray<CarriedAttachment>,
+    limits: PeerCallLimits,
+    sender: OrchestrationV2LinkedSender | undefined,
+  ) {
+    const uploaded: string[] = [];
+    const callPeer = <S extends Schema.Decoder<unknown>>(
+      tool: string,
+      args: Record<string, unknown>,
+      success: S,
+    ) =>
+      peers.call({
+        environmentId,
+        tool,
+        arguments: args,
+        limits,
+        ...(sender === undefined ? {} : { sender }),
+        success,
+      });
+    return yield* Effect.forEach(attachments, (attachment) =>
+      Effect.gen(function* () {
+        const path = Claims.attachmentIsPendingUpload(attachment as never)
+          ? resolveAttachmentPathById({
+              attachmentsDir: config.attachmentsDir,
+              attachmentId: attachment.id,
+            })
+          : null;
+        if (path === null) return attachment;
+        const size = Number(
+          (yield* fileSystem.stat(path).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: `The upload "${attachment.name}" cannot be read here, so nothing was sent: ${cause.message}`,
+                }),
+            ),
+          )).size,
+        );
+        if (size !== attachment.sizeBytes) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The upload "${attachment.name}" holds ${size} bytes but the attachment says ${attachment.sizeBytes}, so nothing was sent.`,
+          });
+        }
+        const prepared = yield* callPeer(
+          "t3_attachment_prepare_upload",
+          {
+            upload: {
+              type: attachment.type,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              sizeBytes: attachment.sizeBytes,
+            },
+          },
+          PreparedUpload,
+        );
+        uploaded.push(prepared.attachmentId);
+        yield* peers.upload({
+          environmentId,
+          relativeUrl: prepared.relativeUrl,
+          bytes: fileSystem.stream(path),
+          sizeBytes: size,
+        });
+        return { ...attachment, id: prepared.attachmentId };
+      }),
+    ).pipe(
+      Effect.onError(() =>
+        Effect.forEach(
+          uploaded,
+          (attachmentId) =>
+            callPeer("t3_attachment_discard", { attachmentId }, NoResult).pipe(Effect.ignore),
+          { discard: true },
+        ),
+      ),
+    );
+  });
+
   /** Tool and contract schemas are plain data: they encode and decode without services. */
   const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
     scope: Scope,
@@ -174,6 +294,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
     questionCursor?: string,
+    answerWithinMs?: number,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -181,13 +302,6 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
-    // A pending upload lives here, so it cannot go with the call.
-    if (Array.isArray(args.attachments) && args.attachments.length > 0) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "A launch in a linked environment cannot carry attachments yet.",
-      });
-    }
     if (typeof args.clientRequestId === "string") {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }
@@ -200,6 +314,14 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    if (Array.isArray(args.attachments) && args.attachments.length > 0) {
+      args.attachments = yield* carryAttachments(
+        environmentId,
+        args.attachments as ReadonlyArray<CarriedAttachment>,
+        limits,
+        sender,
+      );
+    }
     return yield* peers.call({
       environmentId,
       tool: toolName,
@@ -207,11 +329,17 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(answerWithinMs === undefined ? {} : { answerWithinMs }),
       success: success as Schema.Decoder<A>,
     });
   });
 
-  const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
+  const readThread: PeerForwarding["Service"]["readThread"] = (
+    scope,
+    environmentId,
+    input,
+    options,
+  ) =>
     forward<OrchestratorMcpThreadReadResult>(
       scope,
       "t3_thread_read",
@@ -219,6 +347,8 @@ const make = Effect.gen(function* () {
       OrchestratorMcpThreadReadResult,
       environmentId,
       input,
+      undefined,
+      options?.answerWithinMs,
     );
 
   const interruptThread: PeerForwarding["Service"]["interruptThread"] = (
@@ -271,6 +401,88 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
+  /**
+   * `t3_thread_send` and `t3_thread_search` in the environment that linked this one, carried by
+   * its own pull: this environment holds no credential for it, and it takes nothing else from here.
+   */
+  const callLinker = Effect.fn("PeerForwarding.callLinker")(function* (
+    outbox: LinkerOutbox.LinkerOutbox["Service"],
+    scope: Scope,
+    toolName: string,
+    environmentId: EnvironmentId,
+    params: unknown,
+  ) {
+    const { caller } = yield* forwardingCaller(scope);
+    if (toolName !== "t3_thread_send" && toolName !== "t3_thread_search") {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: `The environment that linked this one takes only t3_thread_send and t3_thread_search from here, not ${toolName}.`,
+      });
+    }
+    if (caller === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "A message to the environment that linked this one is sent from a thread, so it can name who sent it.",
+      });
+    }
+    const sender = { threadId: caller.id, title: caller.title.slice(0, SENDER_TITLE_MAX_LENGTH) };
+    if (toolName === "t3_thread_search") {
+      const { query, limit } = params as { query: string; limit?: number };
+      const requestId = yield* randomId;
+      const answered = yield* outbox.submit({
+        environmentId,
+        operation: "search",
+        payload: { query, ...(limit === undefined ? {} : { limit }) },
+        sender,
+        requestId,
+      });
+      if (answered.state === "queued") {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            "The environment that linked this one did not answer the search in time. Try again later.",
+        });
+      }
+      return { currentThreadId: caller.id, matches: [], ...answered.result };
+    }
+    const input = params as {
+      threadId: string;
+      message: string;
+      mode?: string;
+      clientRequestId?: string;
+    };
+    const requestId =
+      input.clientRequestId === undefined
+        ? yield* randomId
+        : input.clientRequestId.startsWith(OUTBOX_ID_PREFIX)
+          ? input.clientRequestId
+          : yield* scopedRequestId(scope.requestNamespace, input.clientRequestId).pipe(
+              Effect.map((id) => `${OUTBOX_ID_PREFIX}${id}`),
+            );
+    const answered = yield* outbox.submit({
+      environmentId,
+      operation: "send",
+      payload: {
+        threadId: input.threadId,
+        message: input.message,
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
+      },
+      sender,
+      requestId,
+    });
+    if (answered.state === "queued") {
+      return {
+        state: "queued" as const,
+        environmentId,
+        messageId: answered.id,
+        queued: answered.queued,
+        message: `Queued: the environment that linked this one picks it up when it can, and nothing has reached the thread yet. To read its state later, call this tool again with clientRequestId "${answered.id}". Do not send the message again.`,
+      };
+    }
+    return yield* decodeSendResult(answered.result).pipe(Effect.mapError(unavailable));
+  });
+
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
@@ -292,7 +504,35 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
-    return Effect.andThen(requireEnabled, forwarded);
+    // A machine this environment holds a link to is reached through it; one that only linked this
+    // environment is reached through its outbox.
+    const viaLinker = Option.isNone(linkerOutbox)
+      ? undefined
+      : links.get(environmentId).pipe(
+          Effect.mapError(linkStorageFailure),
+          Effect.flatMap((link) =>
+            Option.isSome(link)
+              ? Effect.undefined
+              : linkerOutbox.value
+                  .isLinker(environmentId)
+                  .pipe(Effect.map((is) => (is ? linkerOutbox.value : undefined))),
+          ),
+        );
+    return Effect.andThen(
+      requireEnabled,
+      viaLinker === undefined
+        ? forwarded
+        : viaLinker.pipe(
+            Effect.flatMap((outbox) =>
+              outbox === undefined
+                ? forwarded
+                : (callLinker(outbox, scope, tool.name, environmentId, params) as Effect.Effect<
+                    Tool.Success<typeof tool>,
+                    OrchestratorMcpFailure
+                  >),
+            ),
+          ),
+    );
   };
 
   /**
@@ -307,16 +547,36 @@ const make = Effect.gen(function* () {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
       const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
+      const linkers = Option.isNone(linkerOutbox) ? [] : yield* linkerOutbox.value.linkers;
+      const held = new Set(listed.map((link) => link.environmentId));
       return {
         environmentId: scope.environmentId,
-        links: listed.map((link) => ({
-          environmentId: link.environmentId,
-          label: link.label,
-          status: link.status,
-          access: link.access,
-          expiresAt: DateTime.formatIso(link.expiresAt),
-          lastError: link.lastError,
-        })),
+        links: [
+          ...listed.map((link) => ({
+            environmentId: link.environmentId,
+            label: link.label,
+            status: link.status,
+            access: link.access,
+            expiresAt: DateTime.formatIso(link.expiresAt),
+            lastError: link.lastError,
+          })),
+          // The environment that linked this one: messages and thread search only, so no access level.
+          ...linkers
+            .filter((linker) => !held.has(linker.environmentId))
+            .map((linker) => ({
+              environmentId: linker.environmentId,
+              label: linker.label,
+              status: linker.answering ? ("reachable" as const) : ("unreachable" as const),
+              access: "read-only" as const,
+              expiresAt: DateTime.formatIso(linker.expiresAt ?? DateTime.makeUnsafe(0)),
+              lastError: linker.accepting
+                ? null
+                : "It does not take messages from this environment: its user turns that on for this link in Settings → Linked environments.",
+              via: "linker" as const,
+              queued: linker.queued,
+              accepting: linker.accepting,
+            })),
+        ],
         notListed: NOT_LISTED,
       };
     },

@@ -1,3 +1,4 @@
+import IconArrowsSplit from "@tabler/icons-react-native/IconArrowsSplit";
 import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
 import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
@@ -9,6 +10,7 @@ import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
 import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
 import IconRobot from "@tabler/icons-react-native/IconRobot";
 import IconUserExclamation from "@tabler/icons-react-native/IconUserExclamation";
+import IconChecks from "@tabler/icons-react-native/IconChecks";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
 import type { AppSymbolViewProps } from "./AppSymbol.android";
@@ -17,6 +19,7 @@ export type { SFSymbol } from "expo-symbols";
 export type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
 
 const CUSTOM_ICONS = {
+  "arrow.triangle.split": IconArrowsSplit,
   "file.diff": IconFileDiff,
   "arrow.triangle.pull": IconGitPullRequest,
   "arrow.triangle.merge": IconGitMerge,
@@ -28,6 +31,8 @@ const CUSTOM_ICONS = {
   "git.issue": IconCircleDot,
   robot: IconRobot,
   "user.exclamation": IconUserExclamation,
+  // SF Symbols has no double check mark.
+  "checkmark.double": IconChecks,
 };
 
 function AppSymbolView(props: AppSymbolViewProps) {

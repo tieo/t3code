@@ -34,7 +34,14 @@ const KIND = SourceControlProviderKind.make("github");
 
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-  return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
+  if (host === "github.com" || host.endsWith(".ghe.com")) return true;
+  const labels = host.split(".");
+  if (labels.includes("github")) return true;
+  // Recognize hyphenated GitHub Enterprise subdomains such as `corp-github.example.com`
+  // without matching unrelated registrable domains like `not-github.com`.
+  return (
+    labels.length >= 3 && labels.slice(0, -2).some((label) => /(?:^|-)github(?:-|$)/u.test(label))
+  );
 }
 
 function isRepositoryPath(repository: string): boolean {

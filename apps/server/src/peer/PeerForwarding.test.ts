@@ -20,8 +20,14 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -31,10 +37,15 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
+import * as ServerHttp from "../http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -46,7 +57,6 @@ import type { ProjectionTimelinePageOptions } from "../orchestration-v2/Projecti
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -283,6 +293,14 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
     }),
   );
 
+/** A server config on a directory that lives as long as the test. */
+const tempConfig = (prefix: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+    return yield* ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.build);
+  }).pipe(Effect.provide(NodeServices.layer));
+
 /** B launches whatever it is asked to, and records it. */
 const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
   Layer.effect(
@@ -297,7 +315,8 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
           })).pipe(
             Effect.as({
               threadId: input.threadId!,
-              projection: idleThreadProjection({
+              projection: {
+                ...idleThreadProjection({
                 ...liveThreadShell(input.threadId!, {
                   runtimeMode: input.runtimeMode,
                   interactionMode: input.interactionMode,
@@ -308,7 +327,9 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
                   instanceId: ProviderInstanceId.make("codex"),
                   model: "gpt-5.4",
                 },
-              }),
+                }),
+                messages: [{ attachments: input.initialMessage?.attachments ?? [] }] as never,
+              },
               resumed: false,
             }),
           ),
@@ -431,12 +452,19 @@ const layerNamedProjectsRoot = Layer.effect(
  */
 const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
   Effect.gen(function* () {
-    const layerConfig = ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-peer-forwarding-box-",
-    }).pipe(Layer.provide(NodeServices.layer));
+    // One config and one signer for the tool that signs an upload URL and the route that checks it.
+    const config = yield* tempConfig("t3-peer-forwarding-box-");
+    const layerConfig = Layer.succeedContext(config);
     const layerBoxSecrets = ServerSecretStore.layer.pipe(
       Layer.provideMerge(layerConfig),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const layerUploads = Layer.succeedContext(
+      yield* Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(
+        Layer.provide(layerBoxSecrets),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.build,
+      ),
     );
     const layerBoxCore = layerOrchestrationCore("peer-forwarding-box").pipe(
       Layer.provideMerge(layerBoxSecrets),
@@ -460,8 +488,9 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
+      McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(DocumentText.layer),
+      Layer.provide(Layer.merge(layerConfig, layerUploads)),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
       Layer.provide(wrapBoxLaunches(seen)),
       Layer.provide(wrapBoxProjects(seen)),
@@ -470,7 +499,15 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-    return yield* servePeer(box, tools);
+    const served = yield* servePeer(
+      box,
+      tools,
+      ServerHttp.layerAttachmentUploadRoute,
+    ).pipe(Effect.provide(Layer.merge(layerConfig, layerUploads)));
+    return {
+      ...served,
+      attachmentsDir: Context.get(config, ServerConfig.ServerConfig).attachmentsDir,
+    };
   });
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -538,6 +575,7 @@ const makeLaptop = Effect.gen(function* () {
   const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  const config = yield* tempConfig("t3-peer-forwarding-laptop-");
   const layerHere = Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerProjectRegistration,
@@ -551,11 +589,9 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(layerLaptopCore),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
+    Layer.provide(PeerForwarding.layer),
+    Layer.provide(Layer.succeedContext(config)),
+    Layer.provide(Layer.mock(AgentSessionImporter.AgentSessionImporter)({})),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.fresh,
   );
@@ -601,7 +637,12 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    attachmentsDir: Context.get(config, ServerConfig.ServerConfig).attachmentsDir,
+    call,
+    callAsClient,
+  };
 });
 
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
@@ -651,7 +692,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         message: "Carry on there.",
         clientRequestId: "send-1",
       });
-      expect(sent.isError).toBe(false);
+      expect(failureOf(sent)).toBeUndefined();
       expect(sent.structuredContent).toMatchObject({ threadId: boxThread, delivery: "started" });
       // The box records which thread here sent it.
       expect((yield* Ref.get(seen)).sends[0]?.linkedSender).toEqual({
@@ -725,6 +766,8 @@ it.effect(
                   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
                 ),
               ),
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-read-" })),
+              Layer.provide(NodeServices.layer),
             ),
           ),
         );
@@ -844,19 +887,143 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // An escalation past the caller's own modes is refused here.
       const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
       expect(failureOf(escalated)).toMatchObject({ code: "interaction_mode_escalation_denied" });
-      // A pending upload lives here, so it cannot go along.
-      yield* Ref.set(b.bearers, []);
-      const withUpload = yield* launch("thread:laptop-full", {
-        clientRequestId: "launch-2",
-        attachments: [
-          { type: "image", id: "upload-1", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
-        ],
-      });
-      expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+
+/** A pending upload as this machine holds it: staged in its attachments directory, not yet sent. */
+const stagePending = Effect.fn("stagePending")(function* (
+  dir: string,
+  bytes: Uint8Array = PNG,
+  declaredSize = bytes.byteLength,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const id = createPendingAttachmentId();
+  yield* fileSystem.makeDirectory(dir, { recursive: true });
+  yield* fileSystem.writeFile(path.join(dir, `${id}.png`), bytes);
+  return { type: "image", id, name: "p.png", mimeType: "image/png", sizeBytes: declaredSize };
+});
+
+const heldBy = Effect.fn("heldBy")(function* (dir: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const names = (yield* fileSystem.exists(dir)) ? yield* fileSystem.readDirectory(dir) : [];
+  return names.filter((name) => name.startsWith("pending-"));
+});
+
+it.effect("carries a pending upload to a linked environment before launching there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const b = yield* serveBox(seen, yield* Ref.make(""));
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const launch = (attachments: ReadonlyArray<unknown>, clientRequestId: string) =>
+        a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Look at this",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "See the image.",
+          clientRequestId,
+          attachments,
+        });
+
+      const upload = yield* stagePending(a.attachmentsDir);
+      const sent = yield* launch([upload], "carry-1");
+      expect(failureOf(sent)).toBeUndefined();
+      const [launched] = (yield* Ref.get(seen)).launches;
+      const [carried] = launched?.initialMessage?.attachments ?? [];
+      // The box claimed a file of that size under an id of its own.
+      expect(carried).toMatchObject({ type: "image", name: "p.png", sizeBytes: PNG.byteLength });
+      expect(carried?.id).not.toBe(upload.id);
+
+      // A retry and a concurrent send of the same file each get an upload of their own there.
+      const results = yield* Effect.all(
+        [launch([upload], "carry-3"), launch([upload], "carry-4"), launch([upload], "carry-3")],
+        { concurrency: "unbounded" },
+      );
+      expect(results.map((result) => result.isError)).toEqual([false, false, false]);
+      const ids = (yield* Ref.get(seen)).launches
+        .slice(1)
+        .map((l) => l.initialMessage?.attachments?.[0]?.id);
+      expect(ids.every((id) => id !== undefined && id !== upload.id)).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+    }),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect("sends nothing and leaves no upload there when one file cannot be carried", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const b = yield* serveBox(seen, yield* Ref.make(""));
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const launch = (attachments: ReadonlyArray<unknown>) =>
+        a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Look at this",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "See the images.",
+          clientRequestId: "partial-1",
+          attachments,
+        });
+
+      // The second file holds fewer bytes than it says, after the first already went over.
+      const whole = yield* stagePending(a.attachmentsDir);
+      const short = yield* stagePending(a.attachmentsDir, PNG, PNG.byteLength + 5);
+      const refused = yield* launch([whole, short]);
+      expect(failureOf(refused)).toMatchObject({ code: "invalid_request" });
+      expect(failureOf(refused)?.message).toContain("nothing was sent");
+      expect((yield* Ref.get(seen)).launches).toEqual([]);
+      expect(yield* heldBy(b.attachmentsDir)).toEqual([]);
+
+      // A file that is gone here is read as the box's own id, which the box refuses.
+      const gone = { ...whole, id: createPendingAttachmentId() };
+      yield* (yield* FileSystem.FileSystem).remove(
+        (yield* Path.Path).join(a.attachmentsDir, `${whole.id}.png`),
+      );
+      const unknown = yield* launch([gone]);
+      expect(failureOf(unknown)?.message).toContain("cannot be sent");
+      expect((yield* Ref.get(seen)).launches).toEqual([]);
+    }),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect("tells the agent a sleeping linked environment did not receive the files", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const b = yield* serveBox(seen, yield* Ref.make(""));
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const upload = yield* stagePending(a.attachmentsDir);
+      yield* Ref.set(b.asleep, true);
+      const sending = yield* a
+        .call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Look at this",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "See the image.",
+          clientRequestId: "asleep-1",
+          attachments: [upload],
+        })
+        .pipe(Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      yield* TestClock.adjust(Duration.seconds(30));
+      const refused = failureOf(yield* Fiber.join(sending));
+      expect(refused?.message).toContain("did not run there");
+      expect((yield* Ref.get(seen)).launches).toEqual([]);
+      expect(yield* heldBy(b.attachmentsDir)).toEqual([]);
+      // The file stays here, so the agent can send it again once the box is back.
+      expect(yield* heldBy(a.attachmentsDir)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
 );
 
 it.effect("brings a repository to a linked environment, only through full access", () =>

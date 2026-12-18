@@ -4,6 +4,7 @@ import {
   encodeSpeechPcm16,
 } from "@t3tools/shared/speech";
 import {
+  ensureEnvironmentSpeechModel,
   requireCloudSpeechKey,
   transcribeCloudPcm,
   getEnvironmentSpeechStatus,
@@ -11,6 +12,7 @@ import {
   openSpeechStream,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
+  type SpeechModelInstallProgress,
   type VoiceInputFailure,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
@@ -33,7 +35,8 @@ import { messageFromError, translatableMessage } from "@t3tools/client-runtime/e
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
-  readonly prepared: PreparedConnection;
+  /** The destination's connection now; null while it is offline. */
+  readonly getPrepared: () => PreparedConnection | null;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
@@ -44,10 +47,21 @@ export function createBrowserVoiceInputPlatform(input: {
   /** False when the recording's editor shows no live transcript. */
   readonly getPartialText?: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
+  readonly needsEchoCancellation?: () => boolean;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
+  /** The environment's progress installing its model on first use; null once that is over. */
+  readonly onInstallProgress: (progress: SpeechModelInstallProgress | null) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {
+  const prepared = () => {
+    const connection = input.getPrepared();
+    if (connection) return connection;
+    throw new VoiceTranscriptionError({
+      code: "unavailable",
+      ...translatableMessage(msg("Voice transcription is not available.")),
+    });
+  };
   return createBrowserPcmCapture(input, async (options, canStream, recording) => {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
@@ -66,19 +80,14 @@ export function createBrowserVoiceInputPlatform(input: {
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(
-                input.prepared,
+                prepared(),
                 input.cloudProvider,
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
                 input.cloudModel,
               )
-            : transcribeEnvironmentPcm(
-                input.prepared,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
+            : transcribeEnvironmentPcm(prepared(), pcm, recordingOptions, input.hasAudioConsent),
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
@@ -101,27 +110,31 @@ export function createBrowserVoiceInputPlatform(input: {
           code: "unavailable",
           ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
         });
-      await runEnvironmentSpeech(
-        requireCloudSpeechKey(input.prepared, input.cloudProvider),
-        options,
-      );
+      await runEnvironmentSpeech(requireCloudSpeechKey(prepared(), input.cloudProvider), options);
       throwIfVoiceTranscriptionAborted(options.signal);
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
         transcribe: transcribeRecording,
       };
     }
-    const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
+    let status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(prepared()), options);
     throwIfVoiceTranscriptionAborted(options.signal);
     onStatus?.(status);
     throwIfVoiceTranscriptionAborted(options.signal);
     if (!status.supported)
       throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
-    if (status.state === "missing-model")
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        ...translatableMessage(msg("Could not start voice input")),
-      });
+    if (status.state === "missing-model") {
+      // Recording is already running; the transcript waits for the environment's own install.
+      try {
+        status = await runEnvironmentSpeech(
+          ensureEnvironmentSpeechModel(prepared(), input.onInstallProgress),
+          options,
+        );
+      } finally {
+        input.onInstallProgress(null);
+      }
+      throwIfVoiceTranscriptionAborted(options.signal);
+    }
     const language = status.languages
       ? effectiveSpeechLanguage(
           {
@@ -145,7 +158,7 @@ export function createBrowserVoiceInputPlatform(input: {
     // browser's microphone prompt can stay open longer than that.
     await recording;
     if (!canStream()) return batch;
-    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
+    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(prepared()), options);
     if (!canStream()) return batch;
     return {
       locale: nativeStreaming ? language : batchLocale,
@@ -158,7 +171,10 @@ export function createBrowserVoiceInputPlatform(input: {
         partialText: input.getPartialText?.() ?? true,
         signal: options.signal,
         onText: input.onText,
-        onError: (error) => input.onError(messageFromError(error)),
+        // A lost stream keeps recording; its kept copy is uploaded at stop. Only revoked consent ends it.
+        onError: (error) => {
+          if (!input.hasAudioConsent()) input.onError(messageFromError(error));
+        },
       }),
     };
   });
@@ -181,6 +197,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
+  readonly needsEchoCancellation?: () => boolean;
   readonly onLevel: (level: number) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {

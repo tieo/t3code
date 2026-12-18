@@ -3,6 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -228,3 +230,35 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
     }
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+describe("KeepAwake.retryWithBackoff", () => {
+  it.effect("warns once for a failure that repeats unchanged and again when it changes", () =>
+    Effect.gen(function* () {
+      const levels: Array<string> = [];
+      const capture = Logger.make<unknown, void>(({ logLevel }) => {
+        levels.push(logLevel);
+      });
+      const failures = ["denied", "denied", "denied", "other", "other"];
+      let attempt = 0;
+      const flaky = Effect.suspend(() => {
+        const failure = failures[attempt++];
+        return failure === undefined ? Effect.void : Effect.fail(failure);
+      });
+      yield* flaky.pipe(
+        KeepAwake.retryWithBackoff("inhibitor stopped"),
+        Effect.provide(Logger.layer([capture])),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("20 minutes");
+      expect(levels).toEqual(["Warn", "Debug", "Debug", "Warn", "Debug"]);
+    }),
+  );
+});
+
+describe("KeepAwake.isInhibitorDenied", () => {
+  it("recognises the host denying the inhibitor and no other exit", () => {
+    expect(KeepAwake.isInhibitorDenied("Failed to inhibit: Access denied")).toBe(true);
+    expect(KeepAwake.isInhibitorDenied("Failed to connect to bus")).toBe(false);
+    expect(KeepAwake.isInhibitorDenied("")).toBe(false);
+  });
+});

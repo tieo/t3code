@@ -1,8 +1,11 @@
 import {
   AuthAccessWriteScope,
+  AuthAdministrativeClientScopes,
+  AuthMcpClientAccess,
   AuthRevokePairingLinkInput,
   AuthSessionId,
   AuthStandardClientScopes,
+  mcpClientScopes,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -22,7 +25,7 @@ import {
   formatSessionList,
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
-import { authScopesFlag } from "./authScopes.ts";
+import { authScopesFlag, narrowPairingNote } from "./authScopes.ts";
 import {
   authLocationFlags,
   type CliAuthLocationFlags,
@@ -30,6 +33,18 @@ import {
   resolveCliAuthConfig,
 } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
+
+/** The command changed nothing: what it names is not there, or is not one thing. */
+export class AuthCommandNoMatchError extends Schema.TaggedError<AuthCommandNoMatchError>()(
+  "AuthCommandNoMatchError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+const noMatch = (detail: string) => Effect.fail(new AuthCommandNoMatchError({ detail }));
 
 const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E, R>(
   flags: CliAuthLocationFlags,
@@ -51,6 +66,8 @@ const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
     ),
+    // Stdout carries the command's answer, which scripts read.
+    Effect.provideService(References.LogToStderr, true),
   );
 });
 
@@ -125,6 +142,9 @@ const pairingCreateCommand = Command.make("create", {
             ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
           });
           yield* Console.log(output);
+          const narrow = narrowPairingNote(flags.scopes);
+          // stderr, so scripts that read the token from stdout are unaffected.
+          if (narrow !== null && !flags.json) yield* Console.error(`Note: ${narrow}`);
         }),
       {
         quietLogs: flags.json,
@@ -174,11 +194,8 @@ const pairingRevokeCommand = Command.make("revoke", {
               .pipe(Effect.map((result) => result.revoked)),
           locally: environmentAuth.revokePairingLink(flags.id),
         });
-        yield* Console.log(
-          revoked
-            ? `Revoked pairing credential ${flags.id}.\n`
-            : `No active pairing credential found for ${flags.id}.\n`,
-        );
+        if (!revoked) return yield* noMatch(`No active pairing credential found for ${flags.id}.`);
+        yield* Console.log(`Revoked pairing credential ${flags.id}.\n`);
       }),
     ),
   ),
@@ -238,11 +255,14 @@ const connectDeviceApproveCommand = Command.make("approve", {
                 .pipe(Effect.map((result) => result.approved)),
             locally: environmentAuth.approveConnectDevice(pairingLinkId),
           }));
-        yield* Console.log(
-          approved
-            ? `Approved ${flags.code}. The device connects on its next try.\n`
-            : `No device waiting for approval shows ${flags.code}.\n`,
-        );
+        if (!approved) {
+          return yield* noMatch(
+            others.length > 0
+              ? `More than one waiting device shows ${flags.code}; approve it from a client.`
+              : `No device waiting for approval shows ${flags.code}.`,
+          );
+        }
+        yield* Console.log(`Approved ${flags.code}. The device connects on its next try.\n`);
       }),
     ),
   ),
@@ -257,12 +277,10 @@ const connectDeviceRevokeCommand = Command.make("revoke", {
     runWithEnvironmentAuth(flags, (environmentAuth) =>
       Effect.gen(function* () {
         const [device, ...others] = yield* environmentAuth.connectDevicesShowingCode(flags.code);
-        if (device === undefined) {
-          return yield* Console.log(`No trusted device shows ${flags.code}.\n`);
-        }
+        if (device === undefined) return yield* noMatch(`No trusted device shows ${flags.code}.`);
         if (others.length > 0) {
-          return yield* Console.log(
-            `More than one trusted device shows ${flags.code}; revoke it from a client.\n`,
+          return yield* noMatch(
+            `More than one trusted device shows ${flags.code}; revoke it from a client.`,
           );
         }
         const { proofKeyThumbprint } = device;
@@ -365,11 +383,48 @@ const sessionRevokeCommand = Command.make("revoke", {
               .pipe(Effect.map((result) => result.revoked)),
           locally: environmentAuth.revokeClient(flags.sessionId),
         });
-        yield* Console.log(
-          revoked
-            ? `Revoked session ${flags.sessionId}.\n`
-            : `No active session found for ${flags.sessionId}.\n`,
-        );
+        if (!revoked) return yield* noMatch(`No active session found for ${flags.sessionId}.`);
+        yield* Console.log(`Revoked session ${flags.sessionId}.\n`);
+      }),
+    ),
+  ),
+);
+
+const sessionAccessCommand = Command.make("access", {
+  ...authLocationFlags,
+  sessionId: Argument.String("session-id").pipe(
+    Argument.withDescription("Session id of an agent client or a linked environment's link."),
+    Argument.withSchema(AuthSessionId),
+  ),
+  access: Argument.Literals("access", AuthMcpClientAccess.literals).pipe(
+    Argument.withDescription("What the client's agents may do here from their next request on."),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Change what an agent client or a linked environment may do here, without pairing it again.",
+  ),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        // Raising a client hands it the level's scopes, so the CLI's session must hold them too.
+        const changed = yield* RunningServer.changeState({
+          scopes: [AuthAccessWriteScope, ...mcpClientScopes(flags.access)],
+          viaServer: (client) =>
+            client.auth
+              .setClientAccess({
+                headers: {},
+                payload: { sessionId: flags.sessionId, access: flags.access },
+              })
+              .pipe(Effect.map((result) => result.changed)),
+          // The CLI runs as the server's OS user, who holds every scope.
+          locally: environmentAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            flags.sessionId,
+            flags.access,
+          ),
+        });
+        if (!changed) return yield* noMatch(`No active agent client found for ${flags.sessionId}.`);
+        yield* Console.log(`Session ${flags.sessionId} now has ${flags.access} access.\n`);
       }),
     ),
   ),
@@ -377,7 +432,12 @@ const sessionRevokeCommand = Command.make("revoke", {
 
 const sessionCommand = Command.make("session").pipe(
   Command.withDescription("Manage bearer sessions."),
-  Command.withSubcommands([sessionIssueCommand, sessionListCommand, sessionRevokeCommand]),
+  Command.withSubcommands([
+    sessionIssueCommand,
+    sessionListCommand,
+    sessionRevokeCommand,
+    sessionAccessCommand,
+  ]),
 );
 
 export const authCommand = Command.make("auth").pipe(

@@ -24,7 +24,11 @@ against `~/.t3/userdata`. The Browser panel is not required for this workflow.
 
 Test with meaningful project and thread data. Read the shared
 [SQLite fixture reference](../test-t3-app/references/sqlite-fixtures.md) only
-when inspecting or seeding SQLite. Stop the test server before fixture writes.
+when inspecting or seeding SQLite, and the
+[provider access reference](../test-t3-app/references/provider-access-fixtures.md)
+when a check needs a provider whose access was refused. Stop the test server
+before fixture writes. Where `vp` is not on `PATH`, run `pnpm install` and call
+`node_modules/.bin/vp`.
 
 ## Launch T3 Code Dev
 
@@ -58,7 +62,8 @@ commands instead of building it with Xcode or Gradle. It installs
 `com.t3tools.nitrotrial.dev` (Android: `com.t3tools.nitrotrial`); run
 `vp run start` in `apps/mobile-nitro` and pass the dev server as launch
 arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
-on Android (`--metro <url>` does this for a session).
+on Android (`--metro <url>` does this for a session). Building it and
+`vp run start` both run `nitro-ui prepare`, which needs `bun` on `PATH`.
 
 Start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
 to this checkout. Open its printed development-client URL with AgentDevice

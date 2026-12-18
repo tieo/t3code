@@ -263,6 +263,8 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
+  onOpenHtmlFile?: ((path: string, title: string) => void) | undefined;
+  onOpenFilePanel?: (() => void) | undefined;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -759,6 +761,8 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    onOpenHtmlFile,
+    onOpenFilePanel,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1188,7 +1192,7 @@ function useChatMarkdownState(
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
     const panelRoot = threadPanelRoot(threadRef);
-    const openAt = (path: string) =>
+    const openAt = (path: string) => {
       useRightPanelStore
         .getState()
         .openFile(
@@ -1198,6 +1202,8 @@ function useChatMarkdownState(
             : path,
           fileLinkMeta.line,
         );
+      onOpenFilePanel?.();
+    };
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1335,7 +1341,16 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path) => {
+          if (onOpenHtmlFile && /\.html?$/i.test(fileLinkMeta.basename)) {
+            onOpenHtmlFile(
+              cwd ? resolveWorkspaceFilePath(path, cwd) : path,
+              typeof linkLabel === "string" ? linkLabel : fileLinkMeta.basename,
+            );
+          } else {
+            openFileInPanel(fileLinkMeta, path);
+          }
+        }}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia

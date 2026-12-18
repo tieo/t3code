@@ -1,4 +1,8 @@
 import {
+  modelPickerAccessNotices,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
+import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
@@ -9,9 +13,7 @@ import { createV5StackNavigator as createNativeStackNavigator } from "../../nati
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import {
-  modelFavoriteChanges,
   modelPreferencesMigrationPatch,
-  resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import type {
@@ -56,6 +58,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
@@ -63,6 +66,7 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
@@ -121,7 +125,6 @@ import {
   canCommitPendingModel,
   favoriteCatalogModels,
   isCatalogModelVisible,
-  modelFavoriteKey,
   pendingModelAfterPress,
   searchCatalogModels,
   providerSectionIsCollapsed,
@@ -320,6 +323,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly accessNotices: ReturnType<typeof modelPickerAccessNotices>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
@@ -413,9 +417,14 @@ function ThreadSettingsSessionProvider(
   ]);
   // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
   const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
+  const stars = pickerFavorites(settings, catalogProviders, modelFavorites);
   const favoriteKeys = new Set(
-    modelFavorites.map((favorite) =>
-      modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
+    providerGroups.flatMap((group) =>
+      group.models
+        .filter((option) =>
+          stars.has({ provider: option.selection.instanceId, model: option.slug }),
+        )
+        .map((option) => option.key),
     ),
   );
   const [railChoice, setRailChoice] = useState<string>();
@@ -441,15 +450,12 @@ function ThreadSettingsSessionProvider(
       favorites: legacyFavorites,
     }).favorites;
     const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
+    const currentStars = pickerFavorites(currentSettings, providers, favorites);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
-          );
+        : currentStars.has(row);
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
     setRailChoice(rail);
@@ -458,7 +464,7 @@ function ThreadSettingsSessionProvider(
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
+          setModelFavorites: currentStars.changes(row, pending.favorite),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -586,6 +592,11 @@ function ThreadSettingsSessionProvider(
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
+    accessNotices: modelPickerAccessNotices(
+      config,
+      props.projectId,
+      props.lockedProviderInstanceId,
+    ),
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
@@ -664,6 +675,11 @@ type ThreadSettingsCatalogItem =
       readonly kind: "notice";
       readonly key: string;
       readonly text: string;
+    }
+  | {
+      readonly kind: "accessNotice";
+      readonly key: string;
+      readonly notice: ThreadSettingsSessionValue["accessNotices"][number];
     }
   | {
       readonly kind: "empty";
@@ -773,9 +789,20 @@ function buildThreadSettingsCatalogItems(
   resolve: MessageResolver,
   locale: string,
 ): ThreadSettingsCatalogItem[] {
-  const searching = session.searchQuery.trim().length > 0;
+  const normalizedQuery = session.searchQuery.trim().toLocaleLowerCase(locale);
+  const searching = normalizedQuery.length > 0;
   const groups = session.providerGroups;
   const items: ThreadSettingsCatalogItem[] = [];
+  const railGroupKeys = new Set(groups.map((group) => group.providerKey));
+  for (const notice of session.accessNotices) {
+    const matches = searching
+      ? notice.name.toLocaleLowerCase(locale).includes(normalizedQuery)
+      : session.rail === notice.instanceId ||
+        (session.rail === FAVORITES_SECTION_KEY && !railGroupKeys.has(notice.instanceId));
+    if (matches) {
+      items.push({ kind: "accessNotice", key: `access:${notice.instanceId}`, notice });
+    }
+  }
   if (searching || session.rail === FAVORITES_SECTION_KEY) {
     const models = searching
       ? searchCatalogModels(groups, session.searchQuery, session.favoriteKeys)
@@ -1034,6 +1061,32 @@ const PickerFade = withUniwind(
   { color: { fromClassName: "colorClassName", styleProperty: "accentColor" } },
 );
 
+// The recheck joins any probe already running, so the press stays pending until that probe answers.
+function AccessAppealLink(props: {
+  readonly label: string;
+  readonly onPress: () => Promise<unknown>;
+}) {
+  const [pending, setPending] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="link"
+      // The spinner reports busy; on Android a busy state set here stays announced after it clears.
+      accessibilityState={{ disabled: pending }}
+      className="min-h-12 flex-row items-center gap-2 self-start"
+      disabled={pending}
+      onPress={() => {
+        setPending(true);
+        void props.onPress().finally(() => setPending(false));
+      }}
+    >
+      {pending ? <AppActivityIndicator size="small" colorClassName="accent-icon" /> : null}
+      <Text className={cn("font-t3-medium", pending ? "text-foreground-muted" : "text-primary")}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly topInset: number;
@@ -1159,6 +1212,45 @@ function ThreadSettingsMainContent(props: {
     }
     if (item.kind === "notice") {
       return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
+    }
+    if (item.kind === "accessNotice") {
+      const { instanceId, name, message, recovery, access } = item.notice;
+      const formatTime = (iso: string) =>
+        new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(
+          new Date(iso),
+        );
+      return (
+        <View className="mx-4 my-2 gap-1 rounded-xl bg-grouped-card px-4 pt-3">
+          <Text className="font-t3-medium text-foreground">{name}</Text>
+          <Text
+            className={
+              access.state === "unknown"
+                ? "text-sm text-foreground-muted"
+                : "text-sm font-t3-medium text-danger-foreground"
+            }
+          >
+            {access.state === "unknown"
+              ? gt`Access unknown since ${{ time: formatTime(access.since) }}`
+              : access.lastSeen === undefined
+                ? gt`Access refused`
+                : gt`Access refused, last seen ${{ time: formatTime(access.lastSeen) }}`}
+          </Text>
+          {message ? <Text className="text-sm text-foreground-muted">{message}</Text> : null}
+          <AccessAppealLink
+            label={recovery.label}
+            onPress={() => {
+              void tryOpenWebLink(recovery.url).then((opened) => {
+                if (!opened) Dialog.alert(gt`Could not open link`, recovery.url);
+              });
+              if (!session.environmentId) return Promise.resolve();
+              return refreshProvidersCommand({
+                environmentId: session.environmentId,
+                input: { instanceId },
+              });
+            }}
+          />
+        </View>
+      );
     }
     if (item.kind === "empty") {
       return (

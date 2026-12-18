@@ -11,6 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -34,6 +35,7 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -68,6 +70,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -846,6 +850,7 @@ it.effect(
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const evidence: unknown[] = [];
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       const issued = yield* registry.issue({
@@ -870,6 +875,19 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.succeedContext(registryContext)),
+        Layer.provide(
+          Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: {
+              filePath: "test",
+              write: (event) =>
+                Effect.sync(() => {
+                  evidence.push(event);
+                }),
+              close: () => Effect.void,
+            },
+          }),
+        ),
       );
       yield* HttpRouter.serve(layerServer, {
         disableListenLog: true,
@@ -929,6 +947,23 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       expect(tools.result.tools).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "probe" })]),
       );
+      expect(evidence).toEqual([
+        {
+          type: "context_prefix.advertised",
+          version: 1,
+          scope: "t3-mcp-advertisement",
+          receiptCorrelationId: scope.thread?.providerSessionId,
+          threadId: scope.thread?.threadId,
+          providerSessionId: scope.thread?.providerSessionId,
+          instanceId: scope.thread?.providerInstanceId,
+          components: {
+            advertisedToolSchemas: observeContextPrefixComponent(
+              [JSON.stringify(tools.result.tools)],
+              "advertised",
+            ),
+          },
+        },
+      ]);
 
       // The Go MCP SDK sends this without request metadata, though 2026-07-28 does not define it.
       const rootsChanged = (
@@ -1021,6 +1056,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           }),
         ),
       ).pipe(
+        Layer.provide(
+          Layer.mock(EventSink.EventSinkV2)({
+            takeQueuedMessageIntake: (threadId) =>
+              Effect.succeed(
+                threadId === providerScope.thread?.threadId
+                  ? [RunId.make("queued-correction")]
+                  : [],
+              ),
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.succeedContext(registryContext)),
         Layer.provide(
@@ -1071,7 +1116,11 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           });
         });
 
-      expect((yield* call(providerToken)).status).toBe(200);
+      const providerResult = yield* call(providerToken);
+      expect(providerResult.status).toBe(200);
+      expect(yield* providerResult.text).toContain(
+        "queuedRunIds with t3_queue read: queued-correction",
+      );
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
       const toolSpan = traced.spans.find((span) => span.name === "mcp.tool.probe");
       expect(Object.fromEntries(toolSpan?.attributes ?? [])).toEqual({
@@ -1087,7 +1136,9 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(traced.order.slice(0, traced.order.indexOf(`start ${toolSpan?.spanId}`))).toContain(
         `end ${authSpan?.spanId}`,
       );
-      expect((yield* call(clientToken)).status).toBe(200);
+      const clientResult = yield* call(clientToken);
+      expect(clientResult.status).toBe(200);
+      expect(yield* clientResult.text).not.toContain("queued-correction");
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
         providerIssued.config.providerSessionId,
         "client:session-1",

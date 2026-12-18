@@ -1,3 +1,4 @@
+import type { AgendaSuggestionsParams } from "@t3tools/client-runtime/state/agenda";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -9,6 +10,7 @@ import type {
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
+  ScopedThreadRef,
   SourceControlProviderKind,
   ThreadId,
   ThreadGroup,
@@ -151,6 +153,13 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   };
+  /** The Agenda, opened from the thread list; `current` is the chat it opened from. */
+  Agenda: ScopedThreadRef | undefined;
+  /** One Agenda item in the stream; `key` is its row key, `current` the chat the Agenda opened from. */
+  AgendaItem: { readonly key: string; readonly current: ScopedThreadRef | null };
+  AgendaSuggestions: AgendaSuggestionsParams;
+  /** The answered decisions of one host, newest first. */
+  AgendaAnswered: { readonly environmentId: EnvironmentId };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly environmentId: EnvironmentId;

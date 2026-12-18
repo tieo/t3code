@@ -9,7 +9,11 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import { PublishClientConfig, reconcileEnvFile } from "./clientConfig.ts";
+import {
+  PublishClientConfig,
+  reconcileEnvFile,
+  relayClientConfigEnv,
+} from "./clientConfig.ts";
 
 describe("reconcileEnvFile", () => {
   it("replaces stale values and keeps unrelated lines", () => {
@@ -17,6 +21,23 @@ describe("reconcileEnvFile", () => {
     expect(reconcileEnvFile(existing, { A: "new", B: "2" })).toBe(
       "KEEP=yes\nA=new\n# comment\nB=2\n",
     );
+  });
+});
+
+describe("relayClientConfigEnv", () => {
+  it("publishes only the relay URL when the relay runs without Axiom", () => {
+    expect(relayClientConfigEnv({ url: "https://relay.example.com" })).toEqual({
+      T3CODE_RELAY_URL: "https://relay.example.com",
+    });
+  });
+
+  it("adds the tracing values when Axiom is on", () => {
+    const env = relayClientConfigEnv({
+      ...clientConfig("v1"),
+      url: "https://relay.example.com",
+    });
+    expect(Object.keys(env)).toHaveLength(7);
+    expect(env.T3CODE_MOBILE_OTLP_TRACES_TOKEN).toBe("mobile-v1");
   });
 });
 

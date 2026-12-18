@@ -7,6 +7,7 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  type AgendaItem,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProjectId,
@@ -53,7 +54,9 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  environmentConnectionAtom,
 } from "./runtime.ts";
+import { createCommandPermissions } from "./commandPermissions.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -952,6 +955,40 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
 
 const identityAccept = <A, E, R>(accept: Effect.Effect<A, E, R>) => accept;
 
+/**
+ * A provider's readings are current only while the environment's session is live. Otherwise each
+ * reads as unknown since that session ended, or since the reading itself when none ran here.
+ * `disconnectedAt` is null while connected.
+ */
+export function withReadingsUnknownWhileDisconnected(
+  config: ServerConfig,
+  disconnectedAt: number | null | undefined,
+): ServerConfig {
+  if (disconnectedAt === null || config.providers.length === 0) return config;
+  const since =
+    disconnectedAt === undefined
+      ? undefined
+      : DateTime.formatIso(DateTime.makeUnsafe(disconnectedAt));
+  return {
+    ...config,
+    providers: config.providers.map((provider) => {
+      const unknownSince = provider.unknownSince ?? since ?? provider.checkedAt;
+      return {
+        ...provider,
+        unknownSince,
+        ...(provider.accessRecovery === undefined
+          ? {}
+          : {
+              accessRecovery: {
+                ...provider.accessRecovery,
+                unknownSince: provider.accessRecovery.unknownSince ?? unknownSince,
+              },
+            }),
+      };
+    }),
+  };
+}
+
 const USAGE_STALE_TIME_MS = 2 * 60_000;
 const USAGE_IDLE_TTL_MS = 30 * 60_000;
 const USAGE_MAX_STALE_MS = 60_000;
@@ -1118,18 +1155,31 @@ export function createServerEnvironmentAtoms<R, E>(
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
+  // A primitive, so connection attempts that keep the same answer do not rebuild the config.
+  const disconnectedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number | null | undefined => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      if (connection === null) return undefined;
+      return connection[0].phase === "connected" ? null : connection[0].disconnectedAt;
+    }).pipe(Atom.withLabel(`environment-data:server:disconnected-at:${environmentId}`)),
+  );
   const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       return emptyConfigAtom;
     }
     const resolve = makeServerConfigValueResolver();
-    return Atom.make((get): ServerConfig | null =>
-      resolve(
+    return Atom.make((get): ServerConfig | null => {
+      const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
         get(options.initialConfigValueAtom(environmentId)),
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
-      ),
-    ).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
+      );
+      if (config === null) return null;
+      return withReadingsUnknownWhileDisconnected(config, get(disconnectedAtAtom(environmentId)));
+    }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
@@ -1322,6 +1372,10 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  // Bumped after this device subscribes or unsubscribes, so the subscription list reads again.
+  const webPushRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
+  const bumpWebPush = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(webPushRevision(environmentId), (count) => count + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(
@@ -1499,6 +1553,17 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** The client-owned part of the person's synced settings, as this environment holds it. */
+    getPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:get-personal-settings",
+      tag: WS_METHODS.serverGetPersonalSettings,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    recordPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:record-personal-settings",
+      tag: WS_METHODS.serverRecordPersonalSettings,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
@@ -1734,6 +1799,51 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
     }),
+    agendaCandidateLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:candidate-activity",
+      tag: WS_METHODS.agendaCandidateWatch,
+      idleTtlMs: 0,
+    }),
+    // Mounting starts a scan and unmounting ends it; it completes with its last state.
+    agendaAssistantScanLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:assistant-scan",
+      tag: WS_METHODS.agendaAssistantScan,
+      idleTtlMs: 0,
+      completeWhen: (scan) => scan.state !== "running",
+    }),
+    agendaAssistantScanPermission: createCommandPermissions(runtime, WS_METHODS.agendaAssistantScan)
+      .permissionAtom,
+    agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:live",
+      tag: WS_METHODS.agendaSubscribe,
+      transform: (events) =>
+        events.pipe(
+          Stream.mapAccum(
+            () => ({ items: new Map<string, AgendaItem>(), assistantBacklog: 0 }),
+            (state, page) => {
+              if (page.reset) state.items.clear();
+              for (const id of page.removed) state.items.delete(id);
+              for (const item of page.items) state.items.set(item.id, item);
+              state.assistantBacklog = page.assistantBacklog ?? 0;
+              return [
+                state,
+                page.complete
+                  ? [
+                      {
+                        items: Array.from(state.items.values()),
+                        assistantBacklog: state.assistantBacklog,
+                      },
+                    ]
+                  : [],
+              ] as const;
+            },
+          ),
+        ),
+    }),
+    openItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:open-items:live",
+      tag: WS_METHODS.openItemsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -1803,6 +1913,12 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         );
       }),
+    }),
+    /** Per-model startup time and tokens per second over each model's latest completed turns. */
+    requestTiming: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:request-timing",
+      tag: WS_METHODS.serverGetRequestTiming,
+      staleTimeMs: 30_000,
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -2115,6 +2231,46 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-task:run-now",
       tag: WS_METHODS.scheduledTasksRunNow,
     }),
+    closeOpenItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:open-items:close",
+      tag: WS_METHODS.openItemsClose,
+    }),
+    reopenOpenItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:open-items:reopen",
+      tag: WS_METHODS.openItemsReopen,
+    }),
+    agendaCandidateRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:candidates",
+      tag: WS_METHODS.agendaCandidateRead,
+    }),
+    agendaCandidateDecide: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:confirm",
+      tag: WS_METHODS.agendaCandidateDecide,
+    }),
+    agendaAnswerDismiss: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-dismiss",
+      tag: WS_METHODS.agendaAnswerDismiss,
+    }),
+    agendaSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:source",
+      tag: WS_METHODS.agendaSource,
+    }),
+    agendaStartRequestThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:start-request-thread",
+      tag: WS_METHODS.agendaStartRequestThread,
+    }),
+    agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:retry-decision-mock",
+      tag: WS_METHODS.agendaRetryDecisionMock,
+    }),
+    agendaAnswered: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answered",
+      tag: WS_METHODS.agendaAnswered,
+    }),
+    agendaAnswerText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-text",
+      tag: WS_METHODS.agendaAnswerText,
+    }),
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
@@ -2226,6 +2382,26 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    webPushPublicKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-public-key",
+      tag: WS_METHODS.webPushGetPublicKey,
+    }),
+    /** The devices this environment pushes thread alerts to. */
+    webPushSubscriptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:web-push-subscriptions",
+      tag: WS_METHODS.webPushList,
+      refreshTrigger: ({ environmentId }) => webPushRevision(environmentId),
+    }),
+    webPushSubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-subscribe",
+      tag: WS_METHODS.webPushSubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
+    }),
+    webPushUnsubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-unsubscribe",
+      tag: WS_METHODS.webPushUnsubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

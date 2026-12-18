@@ -1,0 +1,1803 @@
+/// <reference types="node" />
+
+// Builds and publishes a fork release like .github/workflows/fork-release.yml
+// (same gates, archive, checksums and tag) without GitHub Actions, in an Ubuntu
+// 24.04 container on a heavy host; fork/README.md has usage. Modes: none (publish,
+// where gh is signed in), build (heavy host), steps (inside the container).
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const REPO = "tieo/t3code";
+const REPO_URL = `https://github.com/${REPO}.git`;
+const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
+const GATE_PREFIX = "FORK_RELEASE_GATE ";
+const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
+const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
+// android.ts prints one such line per signed APK.
+const APK_PREFIX = "ANDROID_APK ";
+const ANDROID_RECEIPT = "receipt.txt";
+const WEB = "@t3tools/web";
+// Asks before heavy-queue has two peaks of a step: four Chromium workers peaked at 6.8 GiB in the
+// release image, the archive at 7.3 GiB, the Android build at 10.4 GiB (both apps, two ABIs each).
+const FIRST_MEM = { browser: 8, archive: 8, android: 12 };
+// check:changed's own measure of what a run needs, kept per profile on the build host. A
+// reservation below its peak lets heavy-queue admit it beside other jobs, and the OOM killer then
+// takes whichever is largest. The checks reserve the most any of the last runs asked for.
+const CHECK_MEM_FILE = "check-changed-gib.json";
+const CHECK_MEM_RUNS = 10;
+// Before any run is recorded: the release checks peaked at 6.0 to 8.5 GiB in heavy-queue, whose
+// stable fork-checks label raises this once a run peaks higher.
+const CHECK_MEM_FALLBACK = 12;
+const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
+const connectConfig: {
+  publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
+} = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
+const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+// The threads the build is pinned to. Every tool in it sizes
+// its parallelism from the CPUs it may run on; sized to the whole busy host from the low
+// priority batch slice, browser tests starved past their timeouts.
+const BUILD_CPUS = 8;
+// A release waits this long for heavy-queue's room at most, then stops with QUEUE_GAVE_UP, so a
+// stuck queue shows well before a caller's two hour wait runs out.
+const MAX_QUEUE_MINUTES = 90;
+const QUEUE_GAVE_UP = 75;
+
+const REQUEUE = "FORK_VALIDATION_REQUEUE";
+const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire(import.meta.url)(
+  "./receipts.cjs",
+);
+// Receipts of releases older than this are removed when a build starts.
+const RECEIPT_DAYS = 180;
+const {
+  archiveFromReceipts,
+  askCeiling,
+  matchingReleaseImage,
+  publishedCliCheckBase,
+  releaseProfile,
+  reusableAndroid,
+  smallValidationKey,
+  stepMem,
+  validationKeyMem,
+} = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+
+interface BuildResult {
+  readonly imageId: string;
+  readonly tag: string;
+  readonly sha: string;
+  readonly version: string;
+  readonly outDir: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+/**
+ * The fork's tools (fork/tools) travel in the release archive, under tools/ in its
+ * root, so a host that runs the release has one copy of each: the Nix package unpacks
+ * the archive into libexec/t3, so they land in libexec/t3/tools. The node ones need
+ * node and the python one python3; neither is in the archive.
+ */
+function shippedTools(repo: string): ReadonlyArray<string> {
+  return NodeFS.readdirSync(NodePath.join(repo, "fork/tools"))
+    .filter((name) => /\.(cjs|py)$/.test(name) && !name.endsWith(".test.cjs"))
+    .slice()
+    .sort();
+}
+
+function extractedRoot(scratch: string): string {
+  const [root] = NodeFS.readdirSync(scratch);
+  if (root === undefined) throw new Error("the archive was empty");
+  return NodePath.join(scratch, root);
+}
+
+/** Adds tools/ to the archive upstream's build-cli-archive.ts wrote, which knows no fork files. */
+function addToolsToArchive(archive: string, repo: string): void {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-"));
+  try {
+    run("tar", ["-xzpf", archive, "-C", scratch]);
+    const root = extractedRoot(scratch);
+    const dest = NodePath.join(root, "tools");
+    NodeFS.mkdirSync(dest);
+    for (const name of shippedTools(repo)) {
+      NodeFS.copyFileSync(NodePath.join(repo, "fork/tools", name), NodePath.join(dest, name));
+      NodeFS.chmodSync(NodePath.join(dest, name), 0o755);
+    }
+    run("tar", [
+      "--hard-dereference",
+      "--owner=0",
+      "--group=0",
+      "--numeric-owner",
+      "-czf",
+      archive,
+      "-C",
+      scratch,
+      NodePath.basename(root),
+    ]);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Every tool is in the extracted archive and executable, and two of them run from it. */
+function smokeToolsInArchive(archive: string, repo: string): void {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-smoke-"));
+  try {
+    run("tar", ["-xzpf", archive, "-C", scratch]);
+    const tools = NodePath.join(extractedRoot(scratch), "tools");
+    for (const name of shippedTools(repo)) {
+      const file = NodePath.join(tools, name);
+      if (!NodeFS.existsSync(file)) throw new Error(`tools smoke: ${name} is not in the archive`);
+      if ((NodeFS.statSync(file).mode & 0o111) === 0) {
+        throw new Error(`tools smoke: ${name} is not executable`);
+      }
+    }
+    const usage = NodeChildProcess.spawnSync(
+      "python3",
+      [NodePath.join(tools, "t3-restart-when-idle.py"), "--help"],
+      { encoding: "utf8" },
+    );
+    if (usage.status !== 0 || !usage.stdout.includes("Usage: t3-restart-when-idle")) {
+      throw new Error(
+        `tools smoke: t3-restart-when-idle --help exited ${usage.status}\n${usage.stdout}${usage.stderr}`,
+      );
+    }
+    const settings = NodePath.join(scratch, "settings.json");
+    const rules = NodePath.join(scratch, "rules.md");
+    run("node", [NodePath.join(tools, "t3-instruction-files.cjs"), settings, rules]);
+    const synced = (
+      JSON.parse(NodeFS.readFileSync(settings, "utf8")) as { agentInstructionFiles?: unknown }
+    ).agentInstructionFiles;
+    if (JSON.stringify(synced) !== JSON.stringify([rules])) {
+      throw new Error(`tools smoke: t3-instruction-files wrote ${JSON.stringify(synced)}`);
+    }
+    log(
+      `Tools in the archive: ${shippedTools(repo).join(", ")}; --help and instruction sync ran from it.`,
+    );
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function log(message: string): void {
+  console.log(`[fork-release ${new Date().toISOString().slice(11, 19)}] ${message}`);
+}
+
+function run(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): void {
+  const result = NodeChildProcess.spawnSync(command, args, { stdio: "inherit", ...options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
+  }
+}
+
+function read(
+  command: string,
+  args: ReadonlyArray<string>,
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+  timeout?: number,
+): string {
+  return NodeChildProcess.execFileSync(command, args, {
+    cwd,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 64 * 1024 * 1024,
+    timeout,
+  }).trim();
+}
+
+function flags(argv: ReadonlyArray<string>): Map<string, string | true> {
+  const out = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!arg.startsWith("--")) throw new Error(`Unexpected argument ${arg}`);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) out.set(arg.slice(2), true);
+    else {
+      out.set(arg.slice(2), next);
+      i++;
+    }
+  }
+  return out;
+}
+
+function stringFlag(values: Map<string, string | true>, name: string, fallback?: string): string {
+  const value = values.get(name);
+  if (typeof value === "string") return value;
+  if (fallback !== undefined) return fallback;
+  throw new Error(
+    name === "host" ? "--host or FORK_RELEASE_HOST is required" : `--${name} is required`,
+  );
+}
+
+function sha256(file: string): string {
+  return NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+}
+
+function elapsed(start: number): string {
+  const s = Math.round((Date.now() - start) / 1000);
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** Runs a command with its output in `log` only, and answers its exit code. */
+function runLogged(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: { cwd: string; env: NodeJS.ProcessEnv; log: string },
+): Promise<number> {
+  const out = NodeFS.openSync(options.log, "w");
+  return new Promise<number>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", out, out],
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code ?? 1));
+  }).finally(() => NodeFS.closeSync(out));
+}
+
+// Evals call real models, so they cost money and answer differently from run to run.
+const SUITES_SKIPPED = new Set(["@t3tools/monorepo", "@t3tools/evals"]);
+// The server suite runs its files one at a time in one process, since side by side they share
+// sqlite and git state; test:cached gives each file its own process and runs them side by side.
+const SUITE_COMMANDS: Record<
+  string,
+  (root: string) => readonly [string, ReadonlyArray<string>, string]
+> = {
+  t3: (root) => [
+    "vp",
+    ["run", "test:cached", "--", "--concurrency", String(BUILD_CPUS), "apps/server"],
+    root,
+  ],
+};
+/** Where this run's stage receipts go and the facts they share; the suite plan adds its own. */
+interface ReceiptContext {
+  readonly dir: string;
+  readonly meta: Record<string, unknown>;
+}
+
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+function releaseSuites(cwd: string) {
+  const packages = JSON.parse(read("pnpm", ["-r", "ls", "--depth", "-1", "--json"], cwd)) as Array<{
+    readonly name: string;
+    readonly path: string;
+  }>;
+  return packages.flatMap(({ name, path }) => {
+    if (SUITES_SKIPPED.has(name)) return [];
+    const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(path, "package.json"), "utf8"));
+    const script: unknown = manifest.scripts?.test;
+    return typeof script === "string" ? [{ name, path, script }] : [];
+  });
+}
+
+function compilerCoveredByClientSuites(
+  suites: ReturnType<typeof releaseSuites>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const clients = [
+    {
+      name: "@t3tools/web",
+      args: ["--passWithNoTests", "--project", "unit", "--project", "browser"],
+    },
+    { name: "@t3tools/mobile", args: ["--project", "unit", "--project", "react"] },
+  ];
+  try {
+    for (const { name, args } of clients) {
+      const suite = suites.find((item) => item.name === name);
+      if (suite?.script !== ["vp", "test", "run", ...args].join(" ") || SUITE_COMMANDS[name]) {
+        return false;
+      }
+      const coverageFile = NodePath.join(suite.path, "src/reactCompilerCoverage.test.ts");
+      const files = JSON.parse(
+        read("vp", ["test", "list", "--filesOnly", "--json", ...args], suite.path, env),
+      ) as Array<{ readonly file: string; readonly projectName: string }>;
+      if (!files.some((test) => test.file === coverageFile && test.projectName === "unit")) {
+        return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    log(
+      `Could not confirm full compiler coverage: ${String(error)}. Keeping the preflight subset.`,
+    );
+    return false;
+  }
+}
+
+/**
+ * Runs each workspace test script, with its own log, and returns failures by package and test.
+ */
+async function runSuites(
+  suites: ReturnType<typeof releaseSuites>,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  logDir: string,
+  receipts: ReceiptContext,
+  webProject?: "unit" | "browser",
+): Promise<Array<string>> {
+  const failures: Array<string> = [];
+  for (const { name, path } of suites) {
+    const start = Date.now();
+    const file = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}.log`);
+    // The full web suite launches Chromium in parallel, which dominates validation memory.
+    const testArgs = name === WEB ? ["run", "test", "--maxWorkers=4"] : ["run", "test"];
+    const [command, args, dir] =
+      name === WEB && webProject
+        ? ([
+            "vp",
+            ["test", "run", "--passWithNoTests", "--project", webProject, "--maxWorkers=4"],
+            path,
+          ] as const)
+        : (SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path]);
+    const code = await runStage({
+      stage: name === WEB && webProject ? `${name}:${webProject}` : name,
+      command,
+      args,
+      cwd: dir,
+      env,
+      log: file,
+      root: cwd,
+      receiptsDir: receipts.dir,
+      meta: receipts.meta,
+      // The server command starts many Vitest processes, which read the report folder from the
+      // environment; the other suites take the reporter flags.
+      ...(SUITE_COMMANDS[name]
+        ? { reportEnv: (scratch: string) => ({ T3_TEST_RECEIPT_DIR: scratch }) }
+        : {
+            reportArgs: (report: string) => [
+              "--reporter=default",
+              "--reporter=json",
+              `--outputFile.json=${report}`,
+            ],
+          }),
+    });
+    log(`  ${name}: ${code === 0 ? "passed" : `failed (${code})`} in ${elapsed(start)}`);
+    if (code === 0) continue;
+    const failed = [
+      ...new Set(
+        NodeFS.readFileSync(file, "utf8")
+          .replace(ANSI, "")
+          .split("\n")
+          .filter((line) => /^\s*FAIL\s/.test(line))
+          .map((line) => line.trim().replace(/^FAIL\s+/, "")),
+      ),
+    ];
+    if (failed.length === 0) failures.push(`${name} exited with ${code} (${file})`);
+    else failures.push(...failed.map((test) => `${name}: ${test}`));
+  }
+  return failures;
+}
+
+function suitePlan(
+  suites: ReturnType<typeof releaseSuites>,
+  values: Map<string, string | true>,
+  config: Record<string, string>,
+  receipts: ReceiptContext,
+) {
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const fallback = {
+    selected: profile === "fast" && !values.has("validate-only") ? [] : suites,
+    record: () => undefined,
+  };
+  try {
+    const file = stringFlag(values, "evidence");
+    const git = (...args: string[]) => read("git", args);
+    const sha = git("rev-parse", "HEAD");
+    const clean = () => git("status", "--porcelain", "--untracked-files=normal") === "";
+    if (!clean()) throw new Error("generated changes in release worktree");
+    const names = suites.map(({ name }) => name).sort();
+    // The web browser project passes in a job of its own, so this run never vouches for the web suite.
+    const vouched = (passed: string[]) =>
+      values.has("browser-elsewhere") ? passed.filter((name) => name !== WEB) : passed;
+    const fingerprint = NodeCrypto.createHash("sha256")
+      .update(
+        JSON.stringify([
+          stringFlag(values, "image-id"),
+          process.version,
+          config,
+          stringFlag(values, "base"),
+          TOOL_FILES.map((name) => sha256(NodePath.join(HERE, name))),
+          sha256(".github/scripts/ci-changes.cjs"),
+          suites
+            .map(({ name, path, script }) => [name, NodePath.relative(process.cwd(), path), script])
+            .sort(),
+        ]),
+      )
+      .digest("hex");
+    receipts.meta.inputFingerprint = fingerprint;
+    const partial = file + "." + sha;
+    const save = (destination: string, passed: string[]) => {
+      if (!clean() || git("rev-parse", "HEAD") !== sha) {
+        log("Skipping suite evidence for a changed worktree.");
+        return;
+      }
+      const tmp = destination + "." + NodeCrypto.randomUUID();
+      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed: vouched(passed) }), {
+        flag: "wx",
+      });
+      NodeFS.renameSync(tmp, destination);
+      log(`Recorded ${passed.length} passing workspace suites at ${sha}.`);
+      if (destination === partial) {
+        const key = smallValidationKey(
+          names.filter((name) => !vouched(passed).includes(name)),
+          fingerprint,
+        );
+        if (key)
+          NodeFS.writeFileSync(NodePath.join(stringFlag(values, "logs"), "validation-key"), key);
+      }
+    };
+    const record = () => {
+      save(file, names);
+      NodeFS.rmSync(partial, { force: true });
+    };
+    if (values.has("validate-only") && NodeFS.existsSync(partial)) {
+      const { validationSuites } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+      const remaining: string[] = validationSuites(
+        names,
+        JSON.parse(NodeFS.readFileSync(partial, "utf8")),
+        sha,
+        fingerprint,
+      );
+      log(`Validation needs ${remaining.length} of ${names.length} suites at ${sha}.`);
+      return {
+        selected: suites.filter(({ name }) => remaining.includes(name)),
+        validationKey: smallValidationKey(remaining, fingerprint),
+        record,
+      };
+    }
+    if (!values.has("validate-only") && profile === "fast") {
+      return { selected: [], record: () => save(partial, []) };
+    }
+    if (profile === "safe" || values.has("validate-only") || !NodeFS.existsSync(file)) {
+      return { selected: suites, record };
+    }
+    try {
+      const receipt = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+      const require = NodeModule.createRequire(import.meta.url);
+      const { selectSuites } = require("./selection.cjs");
+      const ci = require(NodePath.resolve(".github/scripts/ci-changes.cjs"));
+      const changed = (from: string) => {
+        git("merge-base", "--is-ancestor", from, sha);
+        const paths = NodeChildProcess.execFileSync(
+          "git",
+          ["diff", "--name-only", "--no-renames", "-z", from, sha, "--"],
+          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+        );
+        return paths ? paths.split("\0").slice(0, -1) : [];
+      };
+      const runNames: string[] = selectSuites(names, receipt, fingerprint, changed, ci);
+      const selected = suites.filter((suite) => runNames.includes(suite.name));
+      if (selected.length < suites.length) {
+        for (const { name } of suites.filter((suite) => !selected.includes(suite))) {
+          writeReusedReceipt(receipts.dir, {
+            stage: name,
+            meta: receipts.meta,
+            reusedFromSha: receipt.sha,
+          });
+        }
+        log(
+          `Reusing ${suites.length - selected.length} of ${suites.length} suites from ${receipt.sha}. Running: ${runNames.join(", ") || "none"}.`,
+        );
+        return {
+          selected,
+          record: () =>
+            save(
+              partial,
+              selected.map(({ name }) => name),
+            ),
+        };
+      }
+    } catch (error) {
+      log(`No usable suite evidence: ${String(error)}. Running all suites.`);
+    }
+    return { selected: suites, record };
+  } catch (error) {
+    log(`Cannot establish reusable suite evidence: ${String(error)}`);
+    return fallback;
+  }
+}
+
+async function steps(values: Map<string, string | true>): Promise<void> {
+  const base = stringFlag(values, "base");
+  const version = stringFlag(values, "version");
+  const brand = stringFlag(values, "brand");
+  const outDir = stringFlag(values, "out");
+  const logDir = stringFlag(values, "logs");
+  const checkBase = stringFlag(values, "check-base", base);
+  const cwd = process.cwd();
+  const receipts: ReceiptContext = {
+    dir: stringFlag(values, "receipts"),
+    meta: {
+      tag: stringFlag(values, "tag"),
+      sha: read("git", ["rev-parse", "HEAD"], cwd),
+      mode: values.has("validate-only") ? "validation" : "gate",
+      worker: stringFlag(values, "worker"),
+      lease: stringFlag(values, "lease"),
+      control: values.has("control") ? stringFlag(values, "control") : null,
+      inputFingerprint: null,
+    },
+  };
+  const publicConfig = connectConfig.publicBuildEnv({
+    configFile: NodePath.join(cwd, "fork/connect.config.json"),
+    envExample: NodePath.join(cwd, ".env.example"),
+  });
+  const env = {
+    ...process.env,
+    ...publicConfig,
+    CI: "true",
+    PATH: `${NodePath.join(cwd, "node_modules/.bin")}:${process.env.PATH ?? ""}`,
+  };
+  const step = (name: string, command: string, args: ReadonlyArray<string>, extra = {}) => {
+    const start = Date.now();
+    log(`${name}...`);
+    run(command, args, { cwd, env: { ...env, ...extra } });
+    log(`${name} done in ${elapsed(start)}`);
+  };
+
+  step("Install dependencies", "pnpm", [
+    "install",
+    "--frozen-lockfile",
+    "--store-dir",
+    stringFlag(values, "store"),
+  ]);
+  NodeFS.rmSync(logDir, { recursive: true, force: true });
+  NodeFS.mkdirSync(logDir, { recursive: true });
+
+  if (values.has("browser-only")) {
+    const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
+    const failed = await runSuites(web, cwd, env, logDir, receipts, "browser");
+    if (failed.length > 0) throw new Error(`Release gate failed:\n${failed.join("\n")}`);
+    log(`Web browser tests passed on CPUs ${stringFlag(values, "cpus", "unknown")}`);
+    return;
+  }
+  const webProject = values.has("browser-elsewhere") ? "unit" : undefined;
+
+  if (!values.has("archive-only")) {
+    // Keep suite diagnostics together when changed checks report other failures.
+    const failures: Array<string> = [];
+    const suites = releaseSuites(cwd);
+    if (values.has("validate-only")) {
+      const plan = suitePlan(suites, values, publicConfig, receipts);
+      if (
+        values.has("validation-key") &&
+        (!("validationKey" in plan) || plan.validationKey !== stringFlag(values, "validation-key"))
+      ) {
+        NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
+        return;
+      }
+      const failed = await runSuites(plan.selected, cwd, env, logDir, receipts, webProject);
+      if (failed.length > 0) {
+        throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
+      }
+      plan.record();
+      return;
+    }
+    const checkStart = Date.now();
+    log("Check our changes against the base...");
+    const profile = releaseProfile(values.get("profile"), values.has("full"));
+    run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
+    const checkArgs = ["run", "check:changed", checkBase];
+    if (profile !== "fast") checkArgs.push("--skip-tests");
+    if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
+      checkArgs.push("--skip-react-compiler");
+      log("React Compiler coverage is included in the web and mobile suite results.");
+    }
+    const check = await runLogged("vp", checkArgs, {
+      cwd,
+      env,
+      log: NodePath.join(logDir, "check-changed.log"),
+    });
+    const asked = /give a run of this change at least (\d+) GiB/.exec(
+      NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8").replace(ANSI, ""),
+    )?.[1];
+    if (asked) {
+      const file = NodePath.join(NodePath.dirname(stringFlag(values, "evidence")), CHECK_MEM_FILE);
+      const kept: Record<string, number[]> = NodeFS.existsSync(file)
+        ? JSON.parse(NodeFS.readFileSync(file, "utf8"))
+        : {};
+      kept[profile] = [...(kept[profile] ?? []), Number(asked)].slice(-CHECK_MEM_RUNS);
+      NodeFS.writeFileSync(file, JSON.stringify(kept));
+      log(`check:changed asked for ${asked} GiB.`);
+    }
+    if (check !== 0) {
+      const checkLog = NodePath.join(logDir, "check-changed.log");
+      const summary = NodeFS.readFileSync(checkLog, "utf8")
+        .replace(ANSI, "")
+        .split("check:changed summary");
+      const steps = (summary[1] ?? "")
+        .split("\n")
+        // Each summary line is "  OUTCOME  step  time", its columns split by two spaces.
+        .flatMap((line) => {
+          const [outcome, step, time] = line.trim().split(/\s{2,}/);
+          return outcome === "FAIL" || outcome === "TIMEOUT" ? [`${step}: ${outcome} ${time}`] : [];
+        });
+      failures.push(
+        ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
+          (step) => `check:changed: ${step} (${checkLog})`,
+        ),
+      );
+      if (steps.some((step) => step.startsWith("format: FAIL"))) {
+        throw new Error(`Release gate failed before workspace suites:\n${failures.join("\n")}`);
+      }
+    }
+    log(`Check our changes against the base done in ${elapsed(checkStart)}`);
+
+    const plan = suitePlan(suites, values, publicConfig, receipts);
+    failures.push(...(await runSuites(plan.selected, cwd, env, logDir, receipts, webProject)));
+    if (failures.length > 0) {
+      throw new Error(`Release gate failed:\n${failures.join("\n")}`);
+    }
+    plan.record();
+    log(`Prepublication gate passed in ${elapsed(checkStart)}`);
+    return;
+  }
+  const monitorDir = NodePath.join(NodeOS.tmpdir(), "cli-resource-monitor");
+  step("Build resource monitor", "cargo", [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    "native/resource-monitor/Cargo.toml",
+    "--target",
+    "x86_64-unknown-linux-gnu",
+  ]);
+  NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(
+      cwd,
+      "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor",
+    ),
+    NodePath.join(monitorDir, "linux-x64/t3-resource-monitor"),
+  );
+
+  step("Align package versions", "node", ["scripts/update-release-package-versions.ts", version]);
+  step("Build server and web client", "vp", ["run", "--filter", "t3", "build"]);
+  step("Check the build carries our T3 Connect relay", "node", [
+    "fork/connect-config.cjs",
+    "check-dist",
+    "apps/server/dist",
+  ]);
+  // Upstream's release hands the client between jobs through upload-artifact,
+  // which drops hidden folders, so stock archives have no client/.well-known.
+  NodeFS.rmSync(NodePath.join(cwd, "apps/server/dist/client/.well-known"), {
+    recursive: true,
+    force: true,
+  });
+  step("Apply web client branding", "node", [
+    "scripts/apply-web-brand-assets.ts",
+    brand,
+    "apps/server/dist/client",
+  ]);
+  step(
+    "Build CLI single-executable",
+    "node",
+    ["apps/server/scripts/cli.ts", "build-exe", "--verbose"],
+    { T3CODE_TELEMETRY_CHANNEL: "dev" },
+  );
+  NodeFS.rmSync(outDir, { recursive: true, force: true });
+  step("Build CLI archive", "node", [
+    "scripts/build-cli-archive.ts",
+    "--platform",
+    "linux",
+    "--arch",
+    "x64",
+    "--version",
+    version,
+    "--resource-monitor-dir",
+    monitorDir,
+    "--output-dir",
+    outDir,
+  ]);
+  const archives = NodeFS.readdirSync(outDir);
+  if (archives.length !== 1) throw new Error(`Expected one archive, found ${archives.join(", ")}`);
+  addToolsToArchive(NodePath.join(outDir, archives[0]!), cwd);
+  smokeToolsInArchive(NodePath.join(outDir, archives[0]!), cwd);
+  step("Smoke-test CLI archive", "node", [
+    "scripts/smoke-cli-archive.ts",
+    "--archive",
+    NodePath.join(outDir, archives[0]!),
+    "--expect-version",
+    version,
+  ]);
+  NodeFS.writeFileSync(
+    NodePath.join(outDir, "SHA256SUMS"),
+    archives.map((name) => `${sha256(NodePath.join(outDir, name))}  ${name}\n`).join(""),
+  );
+}
+
+function ensureImage(values: Map<string, string | true>): void {
+  const image = stringFlag(values, "image");
+  if (!/^localhost\/fork-release-build:[a-f0-9]{16}$/.test(image)) {
+    throw new Error("Invalid release image tag");
+  }
+  if (NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status === 0) return;
+  const buildArgs = ["NODE_VERSION", "PNPM_VERSION", "PLAYWRIGHT_VERSION"].flatMap((name) => [
+    "--build-arg",
+    `${name}=${stringFlag(values, name)}`,
+  ]);
+  log(`Building image ${image}...`);
+  run("podman", [
+    "build",
+    "--file",
+    NodePath.join(HERE, "Containerfile"),
+    "--tag",
+    image,
+    ...buildArgs,
+    HERE,
+  ]);
+}
+
+function releaseImage(packageJson: string, webPackageJson: string) {
+  const pkg = JSON.parse(packageJson);
+  const webPkg = JSON.parse(webPackageJson);
+  const buildArgs = {
+    NODE_VERSION: String(pkg.engines.node),
+    PNPM_VERSION: String(pkg.packageManager).replace(/^pnpm@/, ""),
+    PLAYWRIGHT_VERSION: String(webPkg.devDependencies.playwright),
+  };
+  const imageHash = NodeCrypto.createHash("sha256")
+    .update(NodeFS.readFileSync(NodePath.join(HERE, "Containerfile")))
+    .update(JSON.stringify(buildArgs))
+    .digest("hex")
+    .slice(0, 16);
+  return { image: `localhost/fork-release-build:${imageHash}`, imageHash, buildArgs };
+}
+
+function cachedReleaseImage(
+  host: string,
+  podman: string,
+  image: string,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      "ssh",
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=3",
+        host,
+        podman,
+        "image",
+        "inspect",
+        "--format",
+        "'{{.Id}}'",
+        image,
+      ],
+      { timeout: 8000, maxBuffer: 4096 },
+      (error, stdout) => resolve(error === null ? stdout.trim() : undefined),
+    );
+  });
+}
+
+async function alternateArchiveImage(
+  host: string,
+  archiveHost: string,
+  sha: string,
+): Promise<string | undefined> {
+  let image: string;
+  try {
+    const packageAt = (file: string) => read("git", ["show", `${sha}:${file}`], HERE);
+    image = releaseImage(packageAt("package.json"), packageAt("apps/web/package.json")).image;
+  } catch {
+    return undefined;
+  }
+  const [checkImage, desktopImage] = await Promise.all([
+    cachedReleaseImage(host, "podman", image),
+    cachedReleaseImage(archiveHost, "/etc/t3-build/bin/podman", image),
+  ]);
+  return matchingReleaseImage(checkImage, desktopImage) ? desktopImage : undefined;
+}
+
+function build(values: Map<string, string | true>): void {
+  const sha = stringFlag(values, "sha");
+  const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
+  const archiveOnly = values.has("archive-only");
+  const browserOnly = values.has("browser-only");
+  const android = values.has("android");
+  const repo = NodePath.join(
+    root,
+    archiveOnly ? "repo-archive" : browserOnly ? "repo-browser" : android ? "repo-android" : "repo",
+  );
+  const cache = NodePath.join(root, "cache");
+  const start = Date.now();
+
+  if (!NodeFS.existsSync(repo)) {
+    run("git", ["clone", "--filter=blob:none", "--no-checkout", REPO_URL, repo]);
+  }
+  // Tags too: the base is the upstream release tag main is rebased onto.
+  run("git", ["-C", repo, "fetch", "--force", "--tags", "--quiet", "origin", "main", sha]);
+
+  // A failed build keeps its checkout for diagnosis; a day later no release can still be using it.
+  const builds = NodePath.join(root, "builds");
+  for (const name of NodeFS.existsSync(builds) ? NodeFS.readdirSync(builds) : []) {
+    const started = Number(name.split("-").at(-1));
+    if (Number.isFinite(started) && Date.now() - started > 24 * 60 * 60 * 1000) {
+      log(`Removing the checkout of an old build, ${name}`);
+      NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
+    }
+  }
+  const outs = NodePath.join(root, "out");
+  for (const name of NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : []) {
+    const file = NodePath.join(outs, name);
+    if (Date.now() - NodeFS.statSync(file).mtimeMs > 24 * 60 * 60 * 1000) {
+      NodeFS.rmSync(file, { recursive: true, force: true });
+    }
+  }
+  run("git", ["-C", repo, "worktree", "prune"]);
+  const worktree = NodePath.join(builds, `${sha.slice(0, 12)}-${Date.now()}`);
+  run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
+  run("git", ["-C", worktree, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"]);
+  run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
+
+  const git = (...args: ReadonlyArray<string>) => read("git", ["-C", worktree, ...args]);
+  if (android) {
+    // The Android apps build on the host, where the SDK and the signing key are.
+    const outDir = NodePath.join(
+      root,
+      "out",
+      `android-${sha.slice(0, 12)}-${NodeCrypto.randomUUID()}`,
+    );
+    // A later commit gets a higher versionCode, so each release installs over the one before.
+    const versionCode = String(Math.floor(Number(git("log", "-1", "--format=%ct", "HEAD")) / 60));
+    run(process.execPath, [NodePath.join(HERE, "android.ts"), worktree, versionCode, outDir]);
+    run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+    log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
+    const line = ANDROID_PREFIX + JSON.stringify({ sha, outDir });
+    // Written last, so a receipt names only a build that finished; a rerun of the commit reuses it.
+    NodeFS.appendFileSync(NodePath.join(outDir, "apks.txt"), `${line}\n`);
+    NodeFS.renameSync(NodePath.join(outDir, "apks.txt"), NodePath.join(outDir, ANDROID_RECEIPT));
+    console.log(line);
+    return;
+  }
+  const base = git(
+    "describe",
+    "--tags",
+    "--abbrev=0",
+    "--match",
+    "v[0-9]*.[0-9]*.[0-9]*",
+    "--exclude",
+    "*-preview*",
+    "HEAD",
+  );
+  const version = base.slice(1);
+  const tag = `fork-${base}-${git("rev-parse", "--short=7", "HEAD")}`;
+  const brand = base.includes("-nightly.") ? "nightly" : "production";
+  log(`${sha} is ${tag} (base ${base}, brand ${brand})`);
+
+  const { image, imageHash, buildArgs } = releaseImage(
+    NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"),
+    NodeFS.readFileSync(NodePath.join(worktree, "apps/web/package.json"), "utf8"),
+  );
+  const requiredImage = values.get("required-image");
+  if (
+    requiredImage === undefined &&
+    NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status !== 0
+  ) {
+    NodeFS.mkdirSync(cache, { recursive: true });
+    run("flock", [
+      NodePath.join(cache, `image-${imageHash}.lock`),
+      process.execPath,
+      NodeURL.fileURLToPath(import.meta.url),
+      "ensure-image",
+      "--image",
+      image,
+      ...Object.entries(buildArgs).flatMap(([name, value]) => [`--${name}`, value]),
+    ]);
+  }
+
+  const runName = `${tag}-${NodeCrypto.randomUUID()}${archiveOnly ? "-archive" : browserOnly ? "-browser" : "-checks"}`;
+  const outDir = NodePath.join(root, "out", runName);
+  const logs = NodePath.join(root, "logs", runName);
+  const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
+  if (!/^(?:sha256:)?[a-f0-9]{64}$/.test(imageId)) {
+    throw new Error("Missing release image ID");
+  }
+  if (requiredImage !== undefined && imageId !== requiredImage) {
+    throw new Error("Archive worker image changed before the build");
+  }
+  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
+    NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
+  }
+  // keep-id builds as this user like the runner's: root writes through file modes, so
+  // tests of read-only installs would see them writable. HOME is not in the image.
+  // The root is mounted at its own path so the worktree's .git link resolves.
+  // --cgroups=disabled keeps the build inside heavy-queue's unit and its memory cap.
+  const allowed = NodeFS.readFileSync("/proc/self/status", "utf8").match(
+    /^Cpus_allowed_list:\s*(.+)$/m,
+  )?.[1];
+  if (!allowed) throw new Error("Missing CPU affinity for the release worker.");
+  // A timing job holds heavy-queue's kept cores, which it names; its affinity can be wider.
+  const cpuList = (browserOnly && process.env.HEAVY_QUEUE_TIMING_CPUS) || allowed;
+  if (browserOnly && !process.env.HEAVY_QUEUE_TIMING_CPUS) {
+    log("No kept cores named for the browser job; using its whole affinity.");
+  }
+  const batchCpus = cpuList
+    .split(",")
+    .flatMap((range) => {
+      const [first, last = first] = range.split("-").map(Number);
+      return Array.from({ length: last! - first! + 1 }, (_, offset) => first! + offset);
+    })
+    .slice(0, BUILD_CPUS)
+    .join(",");
+  log(
+    `${browserOnly ? "Browser tests" : "Batch build"} on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
+  );
+  pruneReceipts(NodePath.join(root, "receipts"), RECEIPT_DAYS);
+  const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
+  try {
+    run("podman", [
+      "run",
+      "--rm",
+      "--pull=never",
+      "--cgroups=disabled",
+      "--userns=keep-id",
+      // An init reaps orphans as the runner's does, so a killed background process is gone.
+      "--init",
+      "--env",
+      `HOME=${home}`,
+      "--volume",
+      `${root}:${root}`,
+      "--volume",
+      `${HERE}:/tool:ro`,
+      // release.ts requires "../connect-config.cjs", which resolves to / inside the container.
+      "--volume",
+      `${NodePath.join(HERE, "../connect-config.cjs")}:/connect-config.cjs:ro`,
+      "--volume",
+      `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
+      "--volume",
+      `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
+      "--workdir",
+      worktree,
+      imageId,
+      // Inside the container: podman does not hand the host's CPU affinity to it.
+      "taskset",
+      "--cpu-list",
+      batchCpus,
+      "node",
+      "/tool/release.ts",
+      "steps",
+      "--base",
+      base,
+      "--version",
+      version,
+      "--brand",
+      brand,
+      ...(values.has("check-base") ? ["--check-base", stringFlag(values, "check-base")] : []),
+      "--out",
+      outDir,
+      "--logs",
+      logs,
+      "--receipts",
+      NodePath.join(root, "receipts", tag),
+      "--tag",
+      tag,
+      "--worker",
+      NodeOS.hostname(),
+      "--lease",
+      NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim(),
+      ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
+      ...(values.has("validation-key")
+        ? ["--validation-key", stringFlag(values, "validation-key")]
+        : []),
+      "--image-id",
+      imageId,
+      "--evidence",
+      NodePath.join(cache, "full-suite-evidence.json"),
+      "--profile",
+      releaseProfile(values.get("profile"), values.has("full")),
+      ...(archiveOnly ? ["--archive-only"] : []),
+      ...(browserOnly ? ["--browser-only", "--cpus", batchCpus] : []),
+      ...(values.has("browser-elsewhere") ? ["--browser-elsewhere"] : []),
+      ...(values.has("validate-only") ? ["--validate-only"] : []),
+      // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
+      "--store",
+      NodePath.join(cache, "pnpm-store"),
+    ]);
+  } finally {
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  }
+  run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+  if (browserOnly) {
+    console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
+    return;
+  }
+  if (values.has("validate-only")) {
+    console.log(GATE_PREFIX + JSON.stringify({ sha, imageId }));
+    if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
+      console.log(REQUEUE);
+      return;
+    }
+    log(`Full validation passed for ${sha} in ${elapsed(start)}`);
+    return;
+  }
+  if (!archiveOnly) {
+    const keyFile = NodePath.join(logs, "validation-key");
+    const result = {
+      sha,
+      imageId,
+      ...(NodeFS.existsSync(keyFile)
+        ? { validationKey: NodeFS.readFileSync(keyFile, "utf8") }
+        : {}),
+    };
+    console.log(GATE_PREFIX + JSON.stringify(result));
+    return;
+  }
+  const result: BuildResult = {
+    imageId,
+    tag,
+    sha,
+    version,
+    outDir,
+    files: NodeFS.readdirSync(outDir),
+  };
+  log(`Built ${tag} in ${elapsed(start)}`);
+  console.log(RESULT_PREFIX + JSON.stringify(result));
+}
+
+/**
+ * Memory asks from the build host: check:changed's own measure for the checks, the peaks
+ * heavy-queue recorded for the other steps. Every ask is held at what heavy-queue's batch slice
+ * holds there, since heavy-queue refuses a larger ask outright.
+ */
+function hostMemoryAsks(host: string | undefined, profile: string) {
+  const section = "FORK_RELEASE_SECTION";
+  const result = host
+    ? NodeChildProcess.spawnSync(
+        "ssh",
+        [
+          host,
+          [
+            "systemctl show batch.slice -p MemoryMax --value",
+            `echo ${section}`,
+            `cat scratch/fork-release/cache/${CHECK_MEM_FILE}`,
+            `echo ${section}`,
+            `grep '"label":"fork-' /var/lib/heavy-queue/runs.jsonl | tail -n 500`,
+          ].join("; "),
+        ],
+        { encoding: "utf8", timeout: 30_000 },
+      )
+    : undefined;
+  const [ceilingText = "", checkText = "", runsText = ""] = (result?.stdout ?? "").split(
+    `${section}\n`,
+  );
+  const ceiling = askCeiling(ceilingText);
+  let asked: number[] = [];
+  try {
+    asked = JSON.parse(checkText)[profile] ?? [];
+  } catch {
+    // No run has recorded a measure yet, or the host did not answer.
+  }
+  if (asked.length === 0) {
+    log(
+      `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
+    );
+  }
+  const checks = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
+  if (checks > ceiling) {
+    log(`check:changed asked for ${checks} GiB; a step on ${host} asks ${ceiling} GiB at most.`);
+  }
+  const records = runsText.split("\n").flatMap((line) => {
+    try {
+      return [JSON.parse(line) as { label?: string; peakGB?: number }];
+    } catch {
+      return [];
+    }
+  });
+  const asks = {
+    checks: String(Math.min(checks, ceiling)),
+    archive: String(stepMem(records, "archive", FIRST_MEM.archive, ceiling)),
+    browser: String(stepMem(records, "browser", FIRST_MEM.browser, ceiling)),
+    android: String(stepMem(records, "android", FIRST_MEM.android, ceiling)),
+  };
+  log(
+    `Memory asks in GiB: checks ${asks.checks}, archive ${asks.archive}, browser ${asks.browser}, Android ${asks.android}.`,
+  );
+  return asks;
+}
+
+function heavyHostNode(host: string): string {
+  const nodes = read("ssh", [host, "ls -d /nix/store/*-nodejs-*/bin/node"])
+    .split("\n")
+    .map((path) => ({ path, version: /-nodejs-(?:slim-)?(\d+)\.(\d+)\.(\d+)/.exec(path) }))
+    .filter((n) => n.version !== null)
+    .map((n) => ({ path: n.path, v: n.version!.slice(1).map(Number) }))
+    .filter((n) => n.v[0]! >= 24)
+    .slice()
+    .sort((a, b) => b.v[0]! - a.v[0]! || b.v[1]! - a.v[1]! || b.v[2]! - a.v[2]!);
+  if (nodes.length === 0) throw new Error(`No Node.js 24 or newer in ${host}'s Nix store`);
+  return nodes[0]!.path;
+}
+
+function resolveSha(rev: string): string {
+  const sha = /^[0-9a-f]{40}$/.test(rev)
+    ? rev
+    : read("git", ["ls-remote", REPO_URL, `refs/heads/${rev}`]).split(/\s/)[0];
+  if (!sha) throw new Error(`${rev} not found on ${REPO}`);
+  return sha;
+}
+
+function previousCliCheckBase(target: string): string {
+  const readRelease = (command: string, args: ReadonlyArray<string>) =>
+    read(command, args, undefined, { ...process.env, GIT_TERMINAL_PROMPT: "0" }, 30_000);
+  let release: { tagName?: string };
+  let refs: string;
+  let sums: string;
+  try {
+    release = JSON.parse(
+      readRelease("gh", ["release", "view", "--repo", REPO, "--json", "tagName,isDraft,assets"]),
+    );
+    if (
+      !release ||
+      typeof release.tagName !== "string" ||
+      !/^fork-v\d+\.\d+\.\d+(?:-[\w.]+)?-[a-f0-9]{7,40}$/.test(release.tagName)
+    ) {
+      throw new Error("latest release is not a CLI archive");
+    }
+    const tagRef = `refs/tags/${release.tagName}`;
+    refs = readRelease("git", ["ls-remote", REPO_URL, tagRef, `${tagRef}^{}`]);
+    sums = readRelease("gh", [
+      "release",
+      "download",
+      release.tagName,
+      "--repo",
+      REPO,
+      "--pattern",
+      "SHA256SUMS",
+      "--output",
+      "-",
+    ]);
+  } catch (error) {
+    throw new Error(
+      "Could not read the previous CLI release. Pass --check-base with an explicit ancestor",
+      { cause: error },
+    );
+  }
+  return publishedCliCheckBase({
+    release,
+    refs,
+    sums,
+    target,
+    isAncestor: (base: string, head: string) =>
+      NodeChildProcess.spawnSync("git", ["merge-base", "--is-ancestor", base, head], {
+        stdio: "ignore",
+        timeout: 10_000,
+      }).status === 0,
+  });
+}
+
+// Set inside the release's own unit to the file its exit code goes to.
+const EXIT_FILE_ENV = "FORK_RELEASE_EXIT_FILE";
+const WATCH_INTERVAL_MS = 5000;
+
+const connectorFile = "t3-relay-connector.mjs";
+
+function bundleConnector(): void {
+  const cwd = "fork/relay";
+  const pnpm = "pnpm@10.12.1";
+  run("corepack", [pnpm, "install", "--frozen-lockfile", "--ignore-workspace"], { cwd });
+  run(process.execPath, ["--test", "flow.test.mjs"], { cwd });
+  run(
+    "corepack",
+    [
+      pnpm,
+      "dlx",
+      "esbuild@0.25.0",
+      "connector.mjs",
+      "--bundle",
+      "--platform=node",
+      "--format=esm",
+      "--target=node22",
+      `--outfile=../../${connectorFile}`,
+      "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
+    ],
+    { cwd },
+  );
+  run(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { crypto, startEdge } from './${connectorFile}'; if (!crypto || typeof startEdge !== 'function') process.exit(1)`,
+  ]);
+  NodeFS.writeFileSync("SHA256SUMS", `${sha256(connectorFile)}  ${connectorFile}\n`);
+}
+
+function releaseConnector(
+  host: string | undefined,
+  sha: string,
+  mem: string,
+  dryRun: boolean,
+): void {
+  const tag = `connector-${sha.slice(0, 7)}`;
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-connector-"));
+  try {
+    const source = NodePath.join(cwd, "source.tar");
+    run("git", ["archive", "--output", source, sha, "fork/relay"], {
+      cwd: NodePath.resolve(HERE, "../.."),
+    });
+    run("tar", ["-xf", source], { cwd });
+    NodeFS.unlinkSync(source);
+    NodeFS.mkdirSync(NodePath.join(cwd, "tool"));
+    for (const name of ["release.ts", "selection.cjs", "../connect-config.cjs"]) {
+      NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(cwd, "tool", name));
+    }
+    run(
+      "remote-run",
+      [
+        // A host named for a release is a pin: its image cache, key and outputs live there.
+        ...(host ? ["--host", host, "--stay"] : []),
+        "--mem",
+        mem,
+        "--cpu",
+        "2",
+        "--label",
+        tag,
+        "--queue-minutes",
+        String(MAX_QUEUE_MINUTES),
+        "--back",
+        connectorFile,
+        "--back",
+        "SHA256SUMS",
+        "--",
+        host ? heavyHostNode(host) : "/etc/t3-build/bin/node",
+        "tool/release.ts",
+        "bundle-connector",
+      ],
+      { cwd },
+    );
+    const sums = `${sha256(NodePath.join(cwd, connectorFile))}  ${connectorFile}`;
+    if (NodeFS.readFileSync(NodePath.join(cwd, "SHA256SUMS"), "utf8").trim() !== sums) {
+      throw new Error("Connector does not match SHA256SUMS");
+    }
+    log(`Verified ${tag} ${sums}`);
+    if (dryRun) return;
+    const latest = read("gh", [
+      "release",
+      "list",
+      "--repo",
+      REPO,
+      "--exclude-drafts",
+      "--limit",
+      "100",
+      "--json",
+      "tagName",
+      "--jq",
+      '[.[] | select(.tagName | startswith("connector-"))][0].tagName // ""',
+    ]);
+    if (latest) {
+      const previous = read("gh", [
+        "release",
+        "download",
+        latest,
+        "--repo",
+        REPO,
+        "--pattern",
+        "SHA256SUMS",
+        "--output",
+        "-",
+      ]);
+      if (!/^[a-f0-9]{64}  t3-relay-connector\.mjs$/.test(previous)) {
+        throw new Error(`Invalid connector checksum for ${latest}`);
+      }
+      if (previous === sums) {
+        log(`Bundle unchanged from ${latest}`);
+        return;
+      }
+    }
+    run(
+      "gh",
+      [
+        "release",
+        "create",
+        tag,
+        connectorFile,
+        "SHA256SUMS",
+        "--repo",
+        REPO,
+        "--target",
+        sha,
+        "--title",
+        tag,
+        "--notes",
+        "",
+        "--latest=false",
+      ],
+      { cwd },
+    );
+    log(`Published ${tag}`);
+  } finally {
+    NodeFS.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs the release in a systemd user unit, so it outlives the session that started it, and
+ * follows its log until it ends. A unit already running for the commit is followed, not
+ * started twice. The unit writes its exit code last; a unit gone without one died.
+ */
+async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
+  const sha = resolveSha(stringFlag(values, "rev", "main"));
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${values.has("dry-run") ? "-trial" : ""}`;
+  const unit = `fork-release-${runId}`;
+  const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
+  const logFile = NodePath.join(stateDir, `${runId}.log`);
+  const exitFile = NodePath.join(stateDir, `${runId}.exit`);
+  const active = () =>
+    NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", "-q", unit]).status === 0;
+  // Gone only when systemd says so; a call it does not answer (a busy user manager) is no reading.
+  const gone = () =>
+    /^(inactive|failed)$/.test(
+      NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", unit], {
+        encoding: "utf8",
+      }).stdout.trim(),
+    );
+  NodeFS.mkdirSync(stateDir, { recursive: true });
+  if (active()) {
+    log(`Following ${unit}, already running`);
+  } else {
+    NodeFS.rmSync(logFile, { force: true });
+    NodeFS.rmSync(exitFile, { force: true });
+    const passed = [...values].flatMap(([name, value]) =>
+      name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
+    );
+    const inherited = [
+      "PATH",
+      "HOME",
+      "T3CODE_THREAD_ID",
+      "PASEO_AGENT_ID",
+      "FORK_RELEASE_HOST",
+      "FORK_RELEASE_ARCHIVE_HOST",
+    ]
+      .filter((name) => process.env[name])
+      .map((name) => `--setenv=${name}=${process.env[name]}`);
+    run("systemd-run", [
+      "--user",
+      `--unit=${unit}`,
+      "--collect",
+      "--quiet",
+      ...inherited,
+      `--setenv=${EXIT_FILE_ENV}=${exitFile}`,
+      "-p",
+      `StandardOutput=append:${logFile}`,
+      "-p",
+      `StandardError=append:${logFile}`,
+      "--",
+      process.execPath,
+      NodeURL.fileURLToPath(import.meta.url),
+      "--rev",
+      sha,
+      ...passed,
+    ]);
+    log(`Started ${unit}; rerunning this command follows it again`);
+  }
+  let offset = 0;
+  const follow = () => {
+    if (!NodeFS.existsSync(logFile)) return;
+    const text = NodeFS.readFileSync(logFile);
+    process.stdout.write(text.subarray(offset));
+    offset = text.length;
+  };
+  for (;;) {
+    follow();
+    if (NodeFS.existsSync(exitFile)) {
+      follow();
+      return Number(NodeFS.readFileSync(exitFile, "utf8").trim());
+    }
+    if (gone()) {
+      // The unit writes its exit code just before it ends; read once more after a pause.
+      await new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS));
+      if (gone() && !NodeFS.existsSync(exitFile)) {
+        follow();
+        throw new Error(`${unit} ended without a result; its log is ${logFile}`);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS));
+  }
+}
+
+async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
+  const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const mem = stringFlag(
+    values,
+    "mem",
+    values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
+  );
+  const asks = hostMemoryAsks(host, profile);
+  const checkMem = values.has("check-mem")
+    ? stringFlag(values, "check-mem")
+    : values.has("mem") || values.has("connector") || values.has("validate-only")
+      ? mem
+      : asks.checks;
+  const dryRun = values.get("dry-run") === true;
+  if (values.has("validate-only") && profile !== "safe") {
+    throw new Error("Post-publication validation requires the safe profile");
+  }
+  const start = Date.now();
+  const sha = resolveSha(stringFlag(values, "rev", "main"));
+  if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
+  if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
+  const checkBase = values.has("validate-only")
+    ? undefined
+    : values.has("check-base")
+      ? resolveSha(stringFlag(values, "check-base"))
+      : previousCliCheckBase(sha);
+  if (checkBase) log(`Affected checks use ${checkBase} as their base.`);
+  // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
+  const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
+  if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
+  log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
+
+  const node = heavyHostNode(host);
+  // Browser tests miss their timeouts on a busy host's batch cores, so whenever workspace suites
+  // run, the web browser project runs as a timing job on the cores heavy-queue keeps for one.
+  const browserElsewhere = profile !== "fast" || values.has("validate-only");
+  const running = new Set<NodeChildProcess.ChildProcess>();
+  let stopped: unknown;
+  // The first failing step ends the release: the others would only finish work nobody publishes.
+  // remote-run stops its heavy-queue job when it gets SIGTERM.
+  const allOrStop = async <T extends readonly unknown[]>(steps: {
+    [K in keyof T]: Promise<T[K]>;
+  }): Promise<T> => {
+    try {
+      return (await Promise.all(steps)) as unknown as T;
+    } catch (error) {
+      stopped = error;
+      for (const child of running) child.kill("SIGTERM");
+      await Promise.allSettled(steps);
+      throw error;
+    }
+  };
+  const worker = async (
+    kind: "checks" | "archive" | "browser" | "android",
+    workerHost = host,
+    requiredImage?: string,
+  ) => {
+    const archiveOnly = kind === "archive";
+    const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+    return await (async () => {
+      NodeFS.mkdirSync(NodePath.join(stage, "tool"));
+      for (const name of [...TOOL_FILES, "../connect-config.cjs"]) {
+        NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(stage, "tool", name));
+      }
+      const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
+      if (dryRun) delete env.REMOTE_RUN_PRIORITY;
+      else env.REMOTE_RUN_PRIORITY = "release";
+      return new Promise<string>((resolve, reject) => {
+        if (stopped !== undefined) return reject(stopped);
+        const child = NodeChildProcess.spawn(
+          "remote-run",
+          [
+            "--host",
+            workerHost,
+            // Every step needs this host's image cache, Android SDK, signing key and outputs.
+            "--stay",
+            "--mem",
+            archiveOnly
+              ? stringFlag(values, "mem", asks.archive)
+              : kind === "browser"
+                ? asks.browser
+                : kind === "android"
+                  ? asks.android
+                  : (validationKey && validationKeyMem(validationKey)) || checkMem,
+            "--cpu",
+            String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
+            // One label per step, never per commit: heavy-queue learns a label's peak from its
+            // past runs and raises an ask below it, so each step's ask follows what it used.
+            "--label",
+            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}`,
+            "--queue-minutes",
+            String(MAX_QUEUE_MINUTES),
+            ...(kind === "browser" ? ["--quiet"] : []),
+            "--",
+            ...(requiredImage !== undefined
+              ? [
+                  "bash",
+                  "-ec",
+                  'export PATH=/etc/t3-build/bin:$PATH; exec "$@"',
+                  "--",
+                  "/etc/t3-build/bin/node",
+                ]
+              : [node]),
+            "tool/release.ts",
+            "build",
+            "--sha",
+            sha,
+            ...(validationKey ? ["--validation-key", validationKey] : []),
+            "--profile",
+            profile,
+            ...(checkBase ? ["--check-base", checkBase] : []),
+            ...(archiveOnly ? ["--archive-only"] : []),
+            ...(kind === "browser" ? ["--browser-only"] : []),
+            ...(kind === "android" ? ["--android"] : []),
+            ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
+            ...(requiredImage ? ["--required-image", requiredImage] : []),
+            ...(values.has("validate-only") ? ["--validate-only"] : []),
+            ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
+          ],
+          { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
+        );
+        running.add(child);
+        child.on("close", () => running.delete(child));
+        let text = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+          text += chunk.toString();
+          process.stdout.write(chunk);
+        });
+        child.on("error", reject);
+        child.on("close", (code) =>
+          code === 0
+            ? resolve(text)
+            : reject(
+                new Error(
+                  code === QUEUE_GAVE_UP
+                    ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                    : `Build on ${workerHost} exited with ${code}`,
+                ),
+              ),
+        );
+      });
+    })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
+  };
+  const browserTests = async (imageId: () => Promise<string>) => {
+    if (!browserElsewhere) return;
+    const output = await worker("browser");
+    const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
+    if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
+    const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
+    if (receipt.sha !== sha || receipt.imageId !== (await imageId())) {
+      throw new Error("Web browser tests ran on another commit or release image");
+    }
+  };
+  // The signed Android APKs of the commit, from the build host, as android.ts reported them.
+  const androidApps = async () => {
+    const kept = NodeChildProcess.spawnSync(
+      "ssh",
+      [host, `cat scratch/fork-release/out/android-${sha.slice(0, 12)}-*/${ANDROID_RECEIPT}`],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    const reused: string | undefined = reusableAndroid(
+      kept.stdout ?? "",
+      sha,
+      ANDROID_PREFIX,
+      APK_PREFIX,
+    );
+    if (reused) log(`Reusing the signed Android apps built earlier for ${sha}.`);
+    const output = reused ?? (await worker("android"));
+    const line = output.split("\n").find((entry) => entry.startsWith(ANDROID_PREFIX));
+    if (!line) throw new Error(`The Android build on ${host} did not return a receipt`);
+    const receipt: { sha: string; outDir: string } = JSON.parse(line.slice(ANDROID_PREFIX.length));
+    const built: Array<{
+      name: string;
+      sha: string;
+      sha256: string;
+      packageId: string;
+      versionCode: number;
+      nativeCode: string;
+      certificateSha256: string;
+    }> = output
+      .split("\n")
+      .filter((entry) => entry.startsWith(APK_PREFIX))
+      .map((entry) => JSON.parse(entry.slice(APK_PREFIX.length)));
+    if (
+      receipt.sha !== sha ||
+      built.length !== 2 ||
+      built.some((apk) => apk.sha !== sha || !/^[a-f0-9]{64}$/.test(apk.sha256))
+    ) {
+      throw new Error("The Android build returned APKs of another commit or no checksums");
+    }
+    return {
+      outDir: receipt.outDir,
+      files: built.map(({ name, sha256 }) => ({ name, sha256 })),
+      // What a host pin reads without opening the APKs.
+      manifest: built.map((apk) => ({
+        file: apk.name,
+        package: apk.packageId,
+        versionCode: apk.versionCode,
+        abis: [...apk.nativeCode.matchAll(/'([^']+)'/g)].map((match) => match[1]),
+        certSha256: apk.certificateSha256,
+      })),
+    };
+  };
+  const gateImage = (output: string) => {
+    const line = output.split("\n").find((entry) => entry.startsWith(GATE_PREFIX));
+    if (!line) throw new Error(`Release on ${host} did not return a gate receipt`);
+    return JSON.parse(line.slice(GATE_PREFIX.length)) as {
+      sha: string;
+      imageId: string;
+      validationKey?: string;
+    };
+  };
+  if (values.has("validate-only")) {
+    const checks = worker("checks");
+    const [output] = await allOrStop<[string, void]>([
+      checks,
+      browserTests(async () => gateImage(await checks).imageId),
+    ]);
+    if (validationKey && output.split("\n").includes(REQUEUE)) {
+      log("Validation inputs changed. Requeuing at full capacity.");
+      await release(values);
+    } else if (!output.includes(`Full validation passed for ${sha} in `)) {
+      throw new Error(`Missing validation result for ${sha}`);
+    }
+    return;
+  }
+  const archiveCandidate = values.has("archive-host")
+    ? stringFlag(values, "archive-host")
+    : process.env.FORK_RELEASE_ARCHIVE_HOST;
+  const buildArchive = async () => {
+    if (
+      archiveCandidate &&
+      archiveCandidate !== host &&
+      profile === "fast" &&
+      !values.has("keep-archive-on-host")
+    ) {
+      const image = await alternateArchiveImage(host, archiveCandidate, sha);
+      if (image !== undefined) {
+        log(`Trying the release archive on ${archiveCandidate} with the matching cached image.`);
+        try {
+          return {
+            archiveHost: archiveCandidate,
+            output: await worker("archive", archiveCandidate, image),
+          };
+        } catch (error) {
+          log(
+            `Archive on ${archiveCandidate} stopped: ${error instanceof Error ? error.message : String(error)}. Building on ${host}.`,
+          );
+        }
+      } else {
+        log(`No matching cached image on ${archiveCandidate}. Building the archive on ${host}.`);
+      }
+    }
+    return { archiveHost: host, output: await worker("archive") };
+  };
+  const checks = worker("checks");
+  const [checked, archived, , apks] = await allOrStop<
+    [
+      string,
+      Awaited<ReturnType<typeof buildArchive>>,
+      void,
+      Awaited<ReturnType<typeof androidApps>>,
+    ]
+  >([
+    checks,
+    buildArchive(),
+    browserTests(async () => gateImage(await checks).imageId),
+    androidApps(),
+  ]);
+  const gate = gateImage(checked);
+  const readArchiveReceipt = (output: string): BuildResult => {
+    const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
+    if (!line) throw new Error("Release worker did not return an archive receipt");
+    return JSON.parse(line.slice(RESULT_PREFIX.length));
+  };
+  let { archiveHost } = archived;
+  let result = readArchiveReceipt(archived.output);
+  if (
+    archiveHost !== host &&
+    gate.sha === sha &&
+    result.sha === sha &&
+    gate.imageId !== result.imageId
+  ) {
+    log(`Release image changed on ${host}. Building the archive there.`);
+    archiveHost = host;
+    result = readArchiveReceipt(await worker("archive"));
+  }
+  const archiveName: string = archiveFromReceipts(sha, gate, result);
+
+  const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+  try {
+    run("scp", [
+      "-q",
+      ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
+      `${local}/`,
+    ]);
+    const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => l.split(/\s+/) as [string, string]);
+    if (
+      sums.length !== 1 ||
+      sums[0]?.[1] !== archiveName ||
+      sha256(NodePath.join(local, archiveName)) !== sums[0][0]
+    ) {
+      throw new Error(`${archiveName} does not match SHA256SUMS`);
+    }
+    run("scp", [
+      "-q",
+      ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
+      `${local}/`,
+    ]);
+    for (const { name, sha256: expected } of apks.files) {
+      if (sha256(NodePath.join(local, name)) !== expected) {
+        throw new Error(`${name} does not match the checksum its build reported`);
+      }
+      NodeFS.appendFileSync(NodePath.join(local, "SHA256SUMS"), `${expected}  ${name}\n`);
+    }
+    const apkManifest = NodePath.join(local, "apks.json");
+    NodeFS.writeFileSync(apkManifest, `${JSON.stringify(apks.manifest, null, 2)}\n`);
+    NodeFS.appendFileSync(
+      NodePath.join(local, "SHA256SUMS"),
+      `${sha256(apkManifest)}  apks.json\n`,
+    );
+    log(
+      `Verified ${[...sums.map(([, n]) => n), ...apks.files.map(({ name }) => name)].join(", ")}`,
+    );
+    if (dryRun) {
+      log(`Dry run: ${result.tag} built in ${elapsed(start)}, not published`);
+      return;
+    }
+    run("gh", [
+      "release",
+      "create",
+      result.tag,
+      ...result.files.map((f) => NodePath.join(local, f)),
+      ...apks.files.map(({ name }) => NodePath.join(local, name)),
+      apkManifest,
+      "--repo",
+      REPO,
+      "--target",
+      result.sha,
+      "--title",
+      result.tag,
+      "--notes",
+      "",
+      "--latest",
+    ]);
+    log(`Published ${result.tag} in ${elapsed(start)}`);
+    if (profile === "fast" || (profile === "medium" && checked.includes("] Reusing "))) {
+      log("Starting separate full validation after publication.");
+      await release(
+        new Map<string, string | true>([
+          ...values,
+          ["rev", sha],
+          ["dry-run", true],
+          ["profile", "safe"],
+          ["validate-only", true],
+        ]),
+        values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
+      );
+    }
+  } finally {
+    NodeFS.rmSync(local, { recursive: true, force: true });
+  }
+}
+
+const [mode, ...rest] = process.argv.slice(2);
+const exitFile = process.env[EXIT_FILE_ENV];
+let exitCode = 0;
+try {
+  if (mode === "bundle-connector") bundleConnector();
+  else if (mode === "steps") await steps(flags(rest));
+  else if (mode === "build") build(flags(rest));
+  else if (mode === "ensure-image") ensureImage(flags(rest));
+  else {
+    const values = flags(mode === undefined ? [] : [mode, ...rest]);
+    if (
+      values.has("connector") &&
+      (values.get("connector") !== true ||
+        values.has("full") ||
+        values.has("validate-only") ||
+        (values.has("dry-run") && values.get("dry-run") !== true))
+    ) {
+      throw new Error("Invalid connector flags. Use --connector with optional --dry-run.");
+    }
+    if (exitFile || values.get("foreground") === true) await release(values);
+    else exitCode = await releaseInUnit(values);
+  }
+} catch (error) {
+  console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
+  exitCode = 1;
+}
+if (exitFile) NodeFS.writeFileSync(exitFile, `${exitCode}\n`);
+process.exit(exitCode);

@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkedConnectState } from "@t3tools/client-runtime/linked-thread";
+import { ForwardPairingForm } from "../ForwardPairingForm";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -16,14 +18,19 @@ import { environmentCatalog } from "~/connection/catalog";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { EnvironmentPresentation } from "~/state/environments";
-import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
-import { peerLinkEnvironment } from "~/state/peerLinks";
+import {
+  type AddEnvironmentPrefill,
+  useLinkedEnvironmentConnector,
+} from "~/state/linkedThreadView";
+import { forwardAdoption, peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { EnvironmentAccessBadge } from "./EnvironmentAccessDialog";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
@@ -37,9 +44,11 @@ import {
   fleetSummary,
   fleetTwoWayLinks,
   isLinkEdge,
+  isRouteEdge,
   linkNeedsAttention,
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
+import { LinkInboundControl } from "./LinkInboundControl";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
@@ -635,15 +644,20 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
-function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
+/** `via` names the environment this client reaches the machine through, when it does. */
+function linksNote(node: FleetEnvironmentNode, via: string | null, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
   switch (node.outgoing) {
     case "off":
       return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
+    case "hidden":
+      return via === null
+        ? gt`This app was paired with ${{ label: node.label }} without access to its links, so it cannot show which machines it links to.`
+        : gt`${{ label: node.label }} gave ${{ via }} access without its links, so this app, which reaches it through ${{ via }}, cannot show which machines it links to.`;
     case "unknown":
-      return gt`This app may not read the links ${{ label: node.label }} holds.`;
+      return gt`Not connected, so its links are not shown.`;
     case "error":
       return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":
@@ -718,6 +732,11 @@ function NodeDetails({
   }
   const out = links.filter((edge) => edge.from === node.id);
   const incoming = links.filter((edge) => edge.to === node.id);
+  const connectedSources = new Set(
+    environments
+      .filter((environment) => environment.connection.phase === "connected")
+      .map((environment) => environment.environmentId),
+  );
   const linkedFrom = (
     <LinkList
       title={gt`${plural(
@@ -747,26 +766,42 @@ function NodeDetails({
     );
   }
   if (node.kind === "target") {
+    // A machine linking here that this client is connected to can connect this client too.
+    const through = incoming
+      .filter((edge) => connectedSources.has(edge.sourceEnvironmentId))
+      .toSorted((left, right) => linkTroubleRank(left.health) - linkTroubleRank(right.health))[0];
     return (
       <div className={SECTION}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Heading detail={gt`Known only through a link`}>
             <span dir={textDirection(node.label)}>{node.label}</span>
           </Heading>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              onAddEnvironment({
-                environmentId: node.environmentId,
-                label: node.label,
-                host: node.address,
-              })
-            }
-          >
-            <PlusIcon className="size-3" />
-            {gt`Add environment`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {through === undefined ? null : (
+              <AddThroughLink
+                viaEnvironmentId={through.sourceEnvironmentId}
+                viaLabel={labelOf(through.from)}
+                environmentId={node.environmentId}
+                label={node.label}
+                onManual={onAddEnvironment}
+              />
+            )}
+            <Button
+              size="xs"
+              variant="outline"
+              title={gt`Pair ${{ label: node.label }} with a code from it`}
+              onClick={() =>
+                onAddEnvironment({
+                  environmentId: node.environmentId,
+                  label: node.label,
+                  host: node.address,
+                })
+              }
+            >
+              <PlusIcon className="size-3" />
+              {gt`Add environment`}
+            </Button>
+          </div>
         </div>
         {/* A machine known only through its links is its links, so each one is shown in full. */}
         <div className="space-y-4">
@@ -788,7 +823,9 @@ function NodeDetails({
   }
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
   const saved = environment ? renderSavedEnvironment(environment) : null;
-  const note = linksNote(node, gt);
+  const routes = graph.edges.filter(isRouteEdge).filter((edge) => edge.to === node.id);
+  const via = (routes.find((edge) => edge.state === "in-use") ?? routes[0])?.via;
+  const note = linksNote(node, typeof via === "string" ? via : null, gt);
   const loaded = node.outgoing === "loaded";
   return (
     <>
@@ -810,6 +847,12 @@ function NodeDetails({
           />
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
+        {environment ? (
+          <EnvironmentAccessBadge
+            environmentId={environment.environmentId}
+            label={environment.label}
+          />
+        ) : null}
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
         <LinkList
@@ -832,6 +875,97 @@ function NodeDetails({
         />
         {linkedFrom}
       </div>
+    </>
+  );
+}
+
+/**
+ * Connects this client to a machine another one links to, through that one: at the machine's own
+ * address when this device reaches it, else at the path where the linking machine forwards it,
+ * which takes a pairing code from the machine the first time.
+ */
+function AddThroughLink({
+  viaEnvironmentId,
+  viaLabel,
+  environmentId,
+  label,
+  onManual,
+}: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly viaLabel: string;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly onManual: (target: AddEnvironmentPrefill) => void;
+}) {
+  const gt = useGT();
+  const connect = useLinkedEnvironmentConnector(viaEnvironmentId);
+  const [phase, setPhase] = useState<
+    "idle" | "connecting" | "unreachable" | "code" | "code_refused" | "blocked" | "failed"
+  >("idle");
+  // This app adds it by itself once it can; what kept that from working shows until a click.
+  const autoFailure = useAtomValue(forwardAdoption.failuresAtom, (failures) =>
+    failures.get(environmentId),
+  );
+  const [code, setCode] = useState("");
+  const run = async (forwardPairingCode?: string) => {
+    setPhase("connecting");
+    const outcome = await connect({
+      environmentId,
+      label,
+      ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
+    });
+    const next = linkedConnectState(outcome);
+    if (next.phase === "manual") {
+      setPhase("idle");
+      onManual({ environmentId, label: next.label, host: next.host });
+    } else {
+      setPhase(next.phase);
+    }
+  };
+  const connecting = phase === "connecting";
+  if (phase === "code" || phase === "code_refused" || (connecting && code.trim() !== "")) {
+    return (
+      <ForwardPairingForm
+        label={label}
+        viaLabel={viaLabel}
+        code={code}
+        setCode={setCode}
+        connecting={connecting}
+        refused={phase === "code_refused"}
+        onConnect={(value) => void run(value)}
+      />
+    );
+  }
+  const failure =
+    phase === "idle" && autoFailure?.viaEnvironmentId === viaEnvironmentId
+      ? autoFailure.reason
+      : phase;
+  return (
+    <>
+      {failure === "blocked" ||
+      failure === "client_access" ||
+      failure === "failed" ||
+      failure === "refused" ? (
+        <span className="text-warning">
+          {failure === "blocked" || failure === "client_access"
+            ? gt`Limited permissions`
+            : gt`Connection failed`}
+        </span>
+      ) : failure === "unreachable" ? (
+        <span className="inline-flex items-center gap-1 text-warning">
+          <TriangleAlertIcon className="size-3" />
+          {gt`${{ via: viaLabel }} cannot reach it now`}
+        </span>
+      ) : null}
+      <Button
+        size="xs"
+        disabled={connecting}
+        title={gt`Show ${{ label }}'s threads in this app, connected through ${{ via: viaLabel }}`}
+        onClick={() => void run()}
+      >
+        {connecting ? <Spinner size="xs" /> : <ArrowRightIcon className="size-3" />}
+        {gt`Add through ${{ via: viaLabel }}`}
+      </Button>
     </>
   );
 }
@@ -944,6 +1078,7 @@ function LinkDetails({
           </>
         ) : null}
       </dl>
+      <LinkInboundControl environmentId={edge.sourceEnvironmentId} link={link} />
     </div>
   );
 }

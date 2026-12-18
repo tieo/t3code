@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { missingStandardScopes } from "@t3tools/client-runtime/access-repair";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
@@ -52,6 +53,25 @@ export function readEnvironmentCanConfigureRelay(environmentId: EnvironmentId): 
   return sessionHasScope(result, AuthRelayConfigureScope);
 }
 
+const NO_SCOPES: ReadonlyArray<AuthEnvironmentScope> = [];
+
+/**
+ * The standard client permissions this client's session on the environment lacks. Empty until
+ * the host has answered, so nothing offers to widen a session that may already be full.
+ */
+export function useMissingStandardScopes(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<AuthEnvironmentScope> {
+  const result = useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+  );
+  if (result._tag !== "Success" || !result.value.authenticated) return NO_SCOPES;
+  const missing = missingStandardScopes(result.value);
+  return missing.length === 0 ? NO_SCOPES : missing;
+}
+
 /** This client's own session on the environment, or null until the host has said. */
 export function useEnvironmentSessionId(environmentId: EnvironmentId | null): string | null {
   return useAtomValue(
@@ -79,6 +99,29 @@ const environmentsWithScopeAtom = Atom.family((key: string) => {
     return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
   }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
 });
+
+/** Like `environmentsWithScopeAtom`, for the hosts that have answered without the scope. */
+const environmentsDenyingScopeAtom = Atom.family((key: string) => {
+  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
+  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+  const statesAtom = environmentSessionStatesAtom(idsKey);
+  return Atom.make((get) => {
+    const states = get(statesAtom);
+    return new Set(ids.filter((_, index) => sessionDeniesScope(states[index]!, scope)));
+  }).pipe(Atom.withLabel(`web-environments-denying-scope:${key}`));
+});
+
+/** Unlike the complement of `useEnvironmentsWithScope`, leaves out hosts that have not said. */
+export function useEnvironmentsDenyingScope(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(
+    environmentsDenyingScopeAtom(
+      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
+    ),
+  );
+}
 
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,

@@ -1,0 +1,201 @@
+import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import { describe } from "vite-plus/test";
+
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
+
+const nowMs = Date.parse("2026-12-09T06:00:00.000Z");
+const resetsAt = "2026-12-14T00:34:56.000Z";
+
+const seat = (usageLimits: ServerProvider["usageLimits"]) =>
+  ({
+    instanceId: ProviderInstanceId.make("antigravity"),
+    displayName: "Antigravity",
+    usageLimits,
+  }) as ServerProvider;
+
+const spentWindow = {
+  id: "gemini-weekly",
+  kind: "weekly" as const,
+  label: "Gemini Models · Weekly",
+  usedPercent: 100,
+  resetsAt,
+};
+
+const readings = (overrides: Partial<NonNullable<ServerProvider["usageLimits"]>> = {}) => ({
+  checkedAt: "2026-12-09T05:55:00.000Z",
+  windows: [spentWindow],
+  ...overrides,
+});
+
+describe("seatLimitReading", () => {
+  it("proves a model spent from fresh readings with a reset ahead", () => {
+    assert.deepEqual(SeatUsageReadings.seatLimitReading(seat(readings()), "gemini", nowMs), {
+      _tag: "spent",
+      resetAt: resetsAt,
+      seatName: "Antigravity",
+    });
+  });
+
+  // Review, 9 Dec: stale bars, a full window without a reset and a $0 cap after a raise all
+  // read as spent and failed runs on a seat with room.
+  it.each([
+    ["readings older than 15 minutes", readings({ checkedAt: "2026-12-09T05:40:00.000Z" })],
+  ])("asks again for %s", (_, limits) => {
+    assert.deepEqual(SeatUsageReadings.seatLimitReading(seat(limits), "gemini", nowMs), {
+      _tag: "stale",
+    });
+  });
+
+  it.each([
+    [
+      "a full window without a reset",
+      readings({ windows: [{ ...spentWindow, resetsAt: undefined }] }),
+    ],
+    ["a $0 spend cap", readings({ windows: [], zeroSpendCap: true })],
+    ["a failed probe", readings({ unavailable: { reason: "probeFailed" } })],
+    [
+      "a reset already passed",
+      readings({ windows: [{ ...spentWindow, resetsAt: "2026-12-09T05:59:00.000Z" }] }),
+    ],
+    [
+      "a window for other models",
+      readings({ windows: [{ ...spentWindow, modelIds: ["claude"] }] }),
+    ],
+  ])("cannot prove %s spent", (_, limits) => {
+    assert.isUndefined(SeatUsageReadings.seatLimitReading(seat(limits), "gemini", nowMs));
+  });
+});
+
+describe("seatLimitReading on Antigravity's separate buckets", () => {
+  // `t3 providers --json` on 10 Dec: a delegated Claude task failed on "Gemini Models · Weekly"
+  // while "Claude and GPT models · Weekly" had room; Antigravity was never asked.
+  const live = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: "antigravity",
+    displayName: "Antigravity",
+    models: [
+      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+    ],
+    usageLimits: {
+      checkedAt: "2026-12-09T05:55:00.000Z",
+      windows: [
+        { id: "3p-5h", kind: "session", label: "Claude and GPT models · 5-hour", usedPercent: 0 },
+        { id: "gemini-5h", kind: "session", label: "Gemini Models · 5-hour", usedPercent: 0 },
+        {
+          id: "3p-weekly",
+          kind: "weekly",
+          label: "Claude and GPT models · Weekly",
+          usedPercent: 78.52421551942825,
+          resetsAt: "2026-12-15T16:26:41.000Z",
+        },
+        spentWindow,
+      ],
+    },
+  } as unknown as ServerProvider;
+
+  it("holds only Gemini models spent on the Gemini weekly limit", () => {
+    assert.isUndefined(SeatUsageReadings.seatLimitReading(live, "claude-opus-5-5", nowMs));
+    assert.deepEqual(SeatUsageReadings.seatLimitReading(live, "gemini-4-neon", nowMs), {
+      _tag: "spent",
+      resetAt: resetsAt,
+      seatName: "Antigravity",
+    });
+  });
+});
+
+describe("SeatUsageReadings.spentUntil", () => {
+  const withProviders = (answers: Array<ServerProvider>, refreshed: Array<string>) =>
+    SeatUsageReadings.layer.pipe(
+      Layer.provide(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => [answers[0]!]),
+          refreshUsageLimits: (instanceId) =>
+            Effect.sync(() => {
+              refreshed.push(instanceId ?? "all");
+              answers.shift();
+            }),
+        }),
+      ),
+    );
+
+  it.effect.each([
+    ["still spent", readings({ checkedAt: "2026-12-09T06:00:00.000Z" }), true],
+    [
+      "reset by a redeemed credit",
+      readings({
+        checkedAt: "2026-12-09T06:00:00.000Z",
+        windows: [{ ...spentWindow, usedPercent: 40 }],
+      }),
+      false,
+    ],
+  ] as const)("reads stale readings again before trusting them: %s", ([, fresh, spent]) => {
+    const refreshed: Array<string> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+      const limit = yield* readingsService.spentUntil(
+        ProviderInstanceId.make("antigravity"),
+        "gemini",
+      );
+      assert.deepEqual(refreshed, ["antigravity"]);
+      assert.deepEqual(limit, spent ? { resetAt: resetsAt, seatName: "Antigravity" } : undefined);
+    }).pipe(
+      Effect.provide(
+        withProviders(
+          [seat(readings({ checkedAt: "2026-12-09T05:00:00.000Z" })), seat(fresh)],
+          refreshed,
+        ),
+      ),
+    );
+  });
+
+  // Review, 9 Dec: concurrent starts each read the seat again, and a failed read cost every
+  // automatic start its 20 s timeout.
+  it.effect(
+    "shares one read between concurrent starts and backs off after a read that failed",
+    () => {
+      const refreshed: Array<string> = [];
+      const stale = seat(readings({ checkedAt: "2026-12-09T05:00:00.000Z" }));
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const results = yield* Effect.all(
+          [
+            readingsService.spentUntil(instanceId, "gemini"),
+            readingsService.spentUntil(instanceId, "gemini"),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.deepEqual(results, [undefined, undefined]);
+        assert.deepEqual(refreshed, ["antigravity"]);
+        yield* readingsService.spentUntil(instanceId, "gemini");
+        assert.deepEqual(refreshed, ["antigravity"]);
+        yield* TestClock.adjust("6 minutes");
+        yield* readingsService.spentUntil(instanceId, "gemini");
+        assert.deepEqual(refreshed, ["antigravity", "antigravity"]);
+      }).pipe(
+        Effect.provide(
+          SeatUsageReadings.layer.pipe(
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([stale]),
+                // A read that fails leaves the old readings in place.
+                refreshUsageLimits: (instanceId) =>
+                  Effect.sync(() => void refreshed.push(instanceId ?? "all")).pipe(
+                    Effect.andThen(Effect.yieldNow),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+});

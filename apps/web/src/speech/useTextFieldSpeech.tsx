@@ -6,8 +6,8 @@ import {
   ComposerDictationLevel,
   ComposerDictationLevelPill,
   ComposerSpeechControls,
+  ComposerSpeechUnavailableButton,
 } from "~/components/chat/ComposerSpeechButton";
-import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -27,6 +27,8 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  /** Shows the microphone before voice input is set up, opening its setup on first use. */
+  readonly offerSetup?: boolean | undefined;
 }) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
@@ -41,7 +43,7 @@ export function useTextFieldSpeech(input: {
     label: input.label,
     persistentDraft: input.persistentDraft,
     disabled: input.disabled,
-    offerSetup: false,
+    offerSetup: input.offerSetup ?? false,
     readsActivity: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
@@ -95,22 +97,9 @@ export function TextFieldSpeechControls({
           onCancel={speech.cancel}
           onSkipPostProcessing={speech.skipPostProcessing}
         />
+      ) : speech.unavailable ? (
+        <ComposerSpeechUnavailableButton size="compact" unavailable={speech.unavailable} />
       ) : null}
-      <VoiceInputSetup
-        environmentId={speech.transcriptionEnvironmentId}
-        open={speech.setup.open}
-        step={speech.setup.step}
-        status={speech.status}
-        model={speech.setup.model}
-        language={speech.setup.language}
-        downloading={speech.setup.downloading}
-        error={speech.setup.error}
-        onOpenChange={speech.setup.setOpen}
-        onRetryCatalog={speech.setup.retryCatalog}
-        onDownload={() => void speech.setup.download()}
-        onCancelDownload={() => void speech.setup.cancelDownload()}
-        onStartRecording={() => void speech.setup.startRecording()}
-      />
     </>
   );
 }

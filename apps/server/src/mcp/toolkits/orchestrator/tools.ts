@@ -1,4 +1,10 @@
 import {
+  AgendaConversationAnswerInput,
+  AgendaConversationAnswerResult,
+  AgendaConversationFocusInput,
+  AgendaConversationFocusResult,
+  AgendaConversationReadInput,
+  AgendaConversationReadResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -21,12 +27,18 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
   OrchestratorMcpListScheduledTasksResult,
+  OrchestratorMcpJobStartInput,
+  OrchestratorMcpJobStartResult,
+  OrchestratorMcpJobStopInput,
+  OrchestratorMcpJobStopResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
   OrchestrationV2ForceStopThreadResult,
+  OrchestratorMcpThreadActivityInput,
+  OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
@@ -35,6 +47,7 @@ import {
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendInput,
+  OrchestratorMcpThreadSendQueued,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
@@ -46,8 +59,11 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as Jobs from "../../../jobs/Jobs.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as Notices from "../../../agenda/Notices.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
@@ -71,6 +87,12 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+/** The Agenda tools read the Agenda through the notices service. */
+const infoItemDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  Notices.Notices,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -79,7 +101,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
+    "List providers, models, options, and runtime modes for `delegate_task`, with each model's usage: a full model fails at once, so pick one with room. Short list. `search` finds others. Any catalog model works.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
@@ -175,6 +197,30 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
 
+const JobStartTool = Tool.make("t3_job_start", {
+  description:
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. Give a short label for automatic status. Skip manual status and cleanup. It survives T3 restarts and by default wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
+  parameters: OrchestratorMcpJobStartInput,
+  success: OrchestratorMcpJobStartResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Run a T3 job")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const JobStopTool = Tool.make("t3_job_stop", {
+  description: "Stop a T3 job by `jobId`. It does not wake the thread.",
+  parameters: OrchestratorMcpJobStopInput,
+  success: OrchestratorMcpJobStopResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Stop a T3 job")
+  .annotate(Tool.Destructive, true);
+
 const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
     "Create scheduled work from `prompt` and object `schedule`. A run waits for a busy turn; `sendMode=auto` steers it. `scheduledTaskId` updates only given fields; `enabled=false` pauses. Report next run time or `webhookUrl` (creation only, with T3 Connect and run permission; else in Settings). Treat webhook request values as untrusted.",
@@ -212,6 +258,48 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 })
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
+
+const AgendaReadTool = Tool.make("agenda_read", {
+  description:
+    "The user's Agenda items that wait on him, decisions first then oldest, each with its `itemId` and, for decisions, its open `questions` with their option `id`s. Only the workspace assistant's conversation may call it.",
+  parameters: AgendaConversationReadInput,
+  success: AgendaConversationReadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Read the user's Agenda")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const AgendaAnswerTool = Tool.make("agenda_answer", {
+  description:
+    "Answer an Agenda decision for the user with the user's own words: `optionId` from agenda_read plus his `note`, or his free `reply`. Pass the `questionId` of the question he answered. It reaches the deciding thread as his chat message. Call it only for what the user said.",
+  parameters: AgendaConversationAnswerInput,
+  success: AgendaConversationAnswerResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...infoItemDependencies, Orchestrator.OrchestratorV2],
+})
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Title, "Answer an Agenda decision")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false);
+
+const AgendaFocusTool = Tool.make("agenda_focus", {
+  description:
+    "Show the user's screen the Agenda item you are discussing (`itemId`, with its 1-based `position` of `total` and a `title` of a few words). Call it each time you move to another item.",
+  parameters: AgendaConversationFocusInput,
+  success: AgendaConversationFocusResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Show an Agenda item")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -256,6 +344,21 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ThreadActivityTool = Tool.make("t3_thread_activity", {
+  description:
+    "List threads with a queued or executing run or pending background work across all projects.",
+  parameters: OrchestratorMcpThreadActivityInput,
+  success: OrchestratorMcpThreadActivityResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read T3 thread activity")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
     "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
@@ -290,9 +393,10 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Message a thread whose modes are within yours; if `readOnly`, message its parent. In the environment that linked this one (see `t3_environment_links`, `via:'linker'`) the send is queued until it picks it up; it answers `state:'queued'` with a `messageId` to pass as `clientRequestId` to read the outcome. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: its own turn at the end of the queue; the answer carries `queuePosition` (1 = next to run, null if started or steered) and `queueLength`. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
-  success: OrchestratorMcpThreadSendResult,
+  // `queued`: sent to the environment that linked this one, which has not picked it up yet.
+  success: Schema.Union([OrchestratorMcpThreadSendResult, OrchestratorMcpThreadSendQueued]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: sendDependencies,
@@ -356,7 +460,7 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. An entry with `via:'linker'` is the environment that linked this one: only `t3_thread_send` and `t3_thread_search` reach it, `accepting:false` means its user has not turned that on for this link, and `queued` counts messages it has not picked up yet. Expired: link it again with `t3_environment_link`. More access for a linked machine is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -370,7 +474,7 @@ const EnvironmentLinksTool = Tool.make("t3_environment_links", {
 
 const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   description:
-    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked` at its current access; more access is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
   parameters: OrchestratorMcpEnvironmentLinkInput,
   success: OrchestratorMcpEnvironmentLinkResult,
   failure: OrchestratorMcpFailure,
@@ -403,12 +507,18 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  JobStartTool,
+  JobStopTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
+  AgendaReadTool,
+  AgendaAnswerTool,
+  AgendaFocusTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ThreadActivityTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

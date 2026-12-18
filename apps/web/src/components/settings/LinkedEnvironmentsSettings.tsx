@@ -48,6 +48,7 @@ import {
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { LinkInboundControl } from "./LinkInboundControl";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -233,6 +234,7 @@ function LinkedEnvironmentRow({
           </div>
         ) : null}
       </div>
+      <LinkInboundControl environmentId={environmentId} link={link} />
     </div>
   );
 }
@@ -358,6 +360,7 @@ export function LinkEnvironmentDialog({
     selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
+  const savedTarget = prefill?.saved ? prefilledExpected : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
@@ -574,6 +577,8 @@ export function LinkEnvironmentDialog({
               <T>Link an environment</T>
             ) : through !== null ? (
               gt`Link ${{ source: source.label }} to ${{ target: through.label }}`
+            ) : savedTarget !== null ? (
+              gt`Link ${{ source: source.label }} to ${{ target: savedTarget.label }}`
             ) : machine === null ? (
               gt`Link ${{ label: source.label }} to another machine`
             ) : (
@@ -600,6 +605,7 @@ export function LinkEnvironmentDialog({
             {machines.length > 0 && (through === null || through !== prefilledThrough) ? (
               <LinkMachineSelect
                 machines={machines}
+                addressLabel={savedTarget?.label ?? null}
                 value={selected}
                 disabled={busy}
                 onChange={(next) => {
@@ -609,7 +615,7 @@ export function LinkEnvironmentDialog({
                 }}
               />
             ) : null}
-            {machine?.linked ? (
+            {machine?.linked || savedTarget !== null ? (
               <p className="text-xs text-muted-foreground">
                 <T>Already linked. Linking again renews it with the access you pick.</T>
               </p>
@@ -647,7 +653,7 @@ export function LinkEnvironmentDialog({
                 ) : null}
               </label>
             ) : null}
-            {needsAddress && through === null && address.trim() ? (
+            {needsAddress && through === null && savedTarget === null && address.trim() ? (
               <LinkAddressWarning address={address} />
             ) : null}
             {selected === null || canMint || through !== null ? null : waiting !== null &&

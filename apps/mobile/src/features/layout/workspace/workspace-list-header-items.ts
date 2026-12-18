@@ -43,6 +43,7 @@ export function createWorkspaceListHeaderItems(input: {
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
   readonly onOpenSettings?: () => void;
+  readonly zenOverview?: { readonly count: number; readonly onPress: () => void };
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? mSource;
@@ -58,6 +59,20 @@ export function createWorkspaceListHeaderItems(input: {
         items: toNativeHeaderMenuItems(input.filter.items),
       },
     }),
+    ...(input.zenOverview
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg({ context: "button, opens the overview of every session" })`Zen`),
+            accessibilityLabel: resolve(
+              msg`Zen overview, ${{ count: input.zenOverview.count }} waiting`,
+            ),
+            icon: sfSymbolIcon("water.waves"),
+            onPress: input.zenOverview.onPress,
+          }),
+        ]
+      : []),
     ...(input.onOpenSettings
       ? [
           withNativeGlassHeaderItem({

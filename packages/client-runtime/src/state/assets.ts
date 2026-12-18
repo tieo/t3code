@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   type ProjectCloneSnapshot,
 } from "@t3tools/contracts";
+import { resolveEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
@@ -37,6 +38,7 @@ const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
 function parseAssetCollectionKey(key: string) {
   return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
+
 
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("asset-url:empty"),
@@ -295,7 +297,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    return {
+      ...asset,
+      relativeUrl: resolveEnvironmentUrl(local.httpBaseUrl, asset.relativeUrl).href,
+    };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

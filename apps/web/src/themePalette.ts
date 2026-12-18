@@ -648,6 +648,76 @@ function storedThemeHasCollectionId(storedTheme: unknown, collectionId: string):
   );
 }
 
+// A linked environment may supply palette data, but never stylesheets or local management flags.
+function portableThemes(values: unknown) {
+  if (!Array.isArray(values)) throw new Error("Invalid synced theme library");
+  const themes = new Map<string, ThemeDefinition>();
+  for (const value of values) {
+    if (
+      !isRecord(value) ||
+      !isThemeId(value.id) ||
+      themes.has(value.id) ||
+      BUILT_IN_THEME_DEFINITIONS.some((theme) => theme.id === value.id)
+    ) {
+      throw new Error("Invalid synced theme id");
+    }
+    const theme = parseThemeFile({
+      version: THEME_FILE_VERSION,
+      id: value.id,
+      name: value.label,
+      appearance: value.appearance,
+      colors: value.colors,
+      variants: value.variants,
+      syntax: value.syntax,
+      collection: value.collection,
+    });
+    themes.set(theme.id, theme);
+  }
+  return themes;
+}
+
+export function reconcileCustomThemes(remote: unknown, baseline: unknown) {
+  const library = readWritableCustomThemeLibrary();
+  if (library.themes.length !== library.storedThemes.length)
+    throw new Error("Unreadable local theme entries");
+  const incoming = portableThemes(remote);
+  const known = portableThemes(baseline);
+  const local = portableThemes(library.themes);
+  const merged = new Map(incoming);
+  for (const [id, theme] of local) {
+    const previous = known.get(id);
+    if (!previous && incoming.has(id) && !Equal.equals(incoming.get(id), theme)) {
+      throw new Error("Conflicting custom theme ids");
+    }
+    if (previous ? !Equal.equals(previous, theme) : !incoming.has(id)) merged.set(id, theme);
+  }
+  for (const id of known.keys()) {
+    if (!local.has(id)) merged.delete(id);
+  }
+  const themes = [...merged.values()];
+  const changed = !Equal.equals([...local.values()], themes);
+  if (changed) {
+    const saved = themes.map((theme) => {
+      const original = library.themes.find((entry) => entry.id === theme.id);
+      return {
+        ...theme,
+        ...(original?.css ? { css: original.css } : {}),
+        ...(original?.managed ? { managed: true } : {}),
+      };
+    });
+    const originals = new Map(
+      library.themes.map((theme, index) => [theme.id, library.storedThemes[index]]),
+    );
+    saveCustomThemes(
+      saved.map((theme) =>
+        Equal.equals(local.get(theme.id), merged.get(theme.id)) ? originals.get(theme.id) : theme,
+      ),
+      saved,
+    );
+  }
+  return { changed, themes, push: !Equal.equals([...incoming.values()], themes) };
+}
+
 export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
     throw translatableError(msg`The theme id "${{ id: theme.id }}" is reserved.`);
@@ -936,6 +1006,10 @@ export function parseThemeHalves(raw: string | null): ThemeHalves | null {
     for (const appearance of ["light", "dark"] as const) {
       const themeId = value[appearance];
       if (typeof themeId !== "string") continue;
+      if (themeId === "system") {
+        halves[appearance] = themeId;
+        continue;
+      }
       const definition = getThemeDefinition(themeId);
       if (definition && getThemeColorsForMode(definition, appearance) !== null) {
         halves[appearance] = definition.id;

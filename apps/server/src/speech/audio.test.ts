@@ -56,3 +56,21 @@ it("plans at pauses while recording and preserves ordered audio and final tails"
   expect(chunks.every((chunk) => chunk.length <= 40 * 16000)).toBe(true);
   expect(chunks.at(-1)!.length).toBeGreaterThanOrEqual(5 * 16000);
 });
+
+it("a live preview commits chunks of at most 8 s and hands out the open tail as pending", () => {
+  const audio = make({ livePreview: true, filterSilence: false });
+  const total = seconds(20);
+  const pcm = frames(total);
+  const committed: number[] = [];
+  for (let i = 0; i < total; i++) {
+    audio.append(pcm.subarray(i * frame, (i + 1) * frame));
+    // Speech with a short pause every 4 s gives the cutter its candidates.
+    audio.score(i, [i % seconds(4) < seconds(3.7) ? 0.9 : 0]);
+    for (const chunk of audio.take()) committed.push(chunk.length);
+  }
+  expect(committed.length).toBeGreaterThan(0);
+  expect(Math.max(...committed)).toBeLessThanOrEqual(8 * 16000);
+  const handedOut = committed.reduce((sum, length) => sum + length, 0);
+  expect(audio.pending().length).toBe(total * frame - handedOut);
+  expect(make({ filterSilence: false }).pending().length).toBe(0);
+});

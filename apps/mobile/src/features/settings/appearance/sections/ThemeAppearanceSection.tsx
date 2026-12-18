@@ -10,9 +10,9 @@ import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import {
   getMobileThemePreviewColors,
-  MOBILE_THEME_OPTIONS,
+  mobileThemeOptions,
   type MobileThemeAppearance,
-  type MobileThemeId,
+  type MobileThemeChoice,
   type MobileThemeIds,
   type MobileThemeMode,
 } from "../../../../lib/mobileTheme";
@@ -50,17 +50,17 @@ const previewPercentage = (value: number) => `${value * 100}%`;
 const PreviewOrb = memo(function PreviewOrb(props: {
   readonly appearance: MobileThemeAppearance;
   readonly compact?: boolean;
-  readonly themeId: MobileThemeId;
+  readonly themeId: MobileThemeChoice;
 }) {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
   const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes } = useAppearancePreferences();
+  const { customThemes, systemColorPalettes } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
   const colors =
     props.themeId === "material-you" && palette
       ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : getMobileThemePreviewColors(props.themeId, props.appearance);
+      : getMobileThemePreviewColors(props.themeId, props.appearance, customThemes);
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
@@ -137,7 +137,7 @@ function ThemeCard(props: {
   readonly lightSelected: boolean;
   readonly onSelectBoth: () => void;
   readonly onSelect: (appearance: MobileThemeAppearance) => void;
-  readonly themeId: MobileThemeId;
+  readonly themeId: MobileThemeChoice;
 }) {
   const gt = useGT();
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
@@ -315,6 +315,7 @@ export function ThemeAppearanceSection() {
   const gt = useGT();
   const m = useMessages();
   const {
+    customThemes,
     isReady,
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
@@ -346,20 +347,20 @@ export function ThemeAppearanceSection() {
       <View className="gap-3">
         <SectionLabel>{gt`Themes`}</SectionLabel>
         <View className="flex-row flex-wrap gap-3">
-          {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
-          ).map((theme) => (
-            <ThemeCard
-              disabled={!isReady}
-              key={theme.id}
-              label={themeName(theme, m)}
-              darkSelected={theme.id === themeIds.dark}
-              lightSelected={theme.id === themeIds.light}
-              onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
-              onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
-              themeId={theme.id}
-            />
-          ))}
+          {mobileThemeOptions(customThemes)
+            .filter((theme) => theme.id !== "material-you" || systemColorsAvailable)
+            .map((theme) => (
+              <ThemeCard
+                disabled={!isReady}
+                key={theme.id}
+                label={themeName(theme, m)}
+                darkSelected={theme.id === themeIds.dark}
+                lightSelected={theme.id === themeIds.light}
+                onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
+                onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
+                themeId={theme.id}
+              />
+            ))}
         </View>
       </View>
     </View>

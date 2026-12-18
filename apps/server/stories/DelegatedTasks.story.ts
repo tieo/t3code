@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -229,6 +230,119 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  // A child that ends its turn waiting on its own T3 job has no result yet.
+  const childWaitsOnJob = (parent: ThreadId, child: ThreadId, jobId: string) =>
+    [
+      Story.runningTurn(parent, "delegate checks"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.job(child, jobId, "running", "pending"),
+      Story.emit(Provider.assistantMessage(child, "JOB_STARTED_WAKES_ME")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(parent, ["completed"]),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "running");
+        assert.equal(p.subagents[0]?.result, null);
+      }),
+    ].flat();
+
+  it.effect(
+    "holds the parent's wake while the child's job runs and reports the turn it wakes",
+    () => {
+      const parent = Thread.ref("job-wake-parent");
+      const child = Thread.ref("job-wake-child");
+      return story(
+        childWaitsOnJob(parent, child, "t3job-checks"),
+
+        // The job ends and wakes the child, as the jobs service queues its wake.
+        Story.job(child, "t3job-checks", "exited", "sent"),
+        Story.when(Thread.queue(child, "T3 job t3job-checks ended")),
+        Story.turnStarts(child, /t3job-checks ended/),
+        Story.runs(parent, ["completed"]),
+        Story.emit(Provider.assistantMessage(child, "CHECKS_GREEN")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.turnStarts(parent, /CHECKS_GREEN/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+          assert.equal(p.subagents[0]?.result, "CHECKS_GREEN");
+        }),
+      );
+    },
+  );
+
+  it.effect("reports the child's last state when its job is stopped without a wake", () => {
+    const parent = Thread.ref("job-stop-parent");
+    const child = Thread.ref("job-stop-child");
+    return story(
+      childWaitsOnJob(parent, child, "t3job-stopped"),
+      Story.job(child, "t3job-stopped", "stopped", "none"),
+      Story.turnStarts(parent, /JOB_STARTED_WAKES_ME/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "completed");
+      }),
+    );
+  });
+
+  it.effect("reports a failure when the job ended but could not wake the child", () => {
+    const parent = Thread.ref("job-lost-parent");
+    const child = Thread.ref("job-lost-child");
+    return story(
+      childWaitsOnJob(parent, child, "t3job-lost"),
+      Story.job(child, "t3job-lost", "exited", "pending"),
+      Story.runs(parent, ["completed"]),
+      Story.job(child, "t3job-lost", "exited", "failed"),
+      Story.turnStarts(parent, /could not wake the task/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "failed");
+        assert.include(p.subagents[0]?.result ?? "", "JOB_STARTED_WAKES_ME");
+      }),
+    );
+  });
+
+  it.effect(
+    "reports after a restart when the job ended without a wake while the server was down",
+    () => {
+      const parent = Thread.ref("job-restart-parent");
+      const child = Thread.ref("job-restart-child");
+      return story(
+        childWaitsOnJob(parent, child, "t3job-restart"),
+        Story.job(child, "t3job-restart", "stopped", "none", { settles: false }),
+        Story.runs(parent, ["completed"]),
+        Story.reconcile("startup"),
+        Story.turnStarts(parent, /JOB_STARTED_WAKES_ME/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect("does not hold a child a user stopped while its job runs", () => {
+    const parent = Thread.ref("job-user-stop-parent");
+    const child = Thread.ref("job-user-stop-child");
+    return story(
+      Story.runningTurn(parent, "delegate checks"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.job(child, "t3job-running", "running", "pending"),
+      Story.when(Thread.stop(child)),
+      Story.turnInterrupts(child),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "interrupted");
+      }),
+    );
+  });
 });
 
 /**
@@ -407,9 +521,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.projection(parent, () => {
         failNextRead = true;
       }),
-      // Child startup attempts fail until retries exhaust, and the first parent lookup fails once.
+      // Child startup attempts fail until retries exhaust (StartRetry.ts waits), and the first parent lookup fails once.
       Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
-      ...[1, 2, 4, 8].flatMap((seconds) => [
+      ...[2, 10, 30, 30].flatMap((seconds) => [
         Story.advance(`${seconds} seconds`),
         Story.call(Provider.ensureThread, { threadId: child }),
         Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),

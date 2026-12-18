@@ -1,9 +1,13 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import * as Forwards from "../connection/forwards.ts";
+import { isEnvironmentAuthorizationError } from "../rpc/client.ts";
+import { createForwardPairCommand } from "./peerLinks.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
@@ -73,19 +77,32 @@ export function createEnvironmentCatalogAtoms<R, E>(
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serial = { mode: "serial" as const, key: () => "environment-catalog" };
+  const pairForward = createForwardPairCommand(runtime);
   const catalogAtom = runtime.atom(
-    Stream.unwrap(
-      EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.map((registry) =>
-          SubscriptionRef.changes(registry.entries).pipe(
-            Stream.map((entries) => ({
-              isReady: true,
-              entries,
-            })),
-          ),
-        ),
+    ({ registry }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const forwards = yield* Effect.serviceOption(Forwards.LinkedEnvironmentForwards);
+          if (Option.isSome(forwards)) {
+            yield* Forwards.adoptForwardedEnvironments((environmentId, target) =>
+              pairForward
+                .run(registry, { environmentId, input: { environmentId: target } })
+                .pipe(
+                  Effect.mapError((error): "client_access" | "failed" =>
+                    isEnvironmentAuthorizationError(error) ? "client_access" : "failed",
+                  ),
+                ),
+            ).pipe(
+              Effect.provideService(Forwards.LinkedEnvironmentForwards, forwards.value),
+              Effect.forkScoped,
+            );
+          }
+          return SubscriptionRef.changes(environments.entries).pipe(
+            Stream.map((entries) => ({ isReady: true, entries })),
+          );
+        }),
       ),
-    ),
     { initialValue: EMPTY_ENVIRONMENT_CATALOG_STATE },
   );
 

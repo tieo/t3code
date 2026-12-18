@@ -1,16 +1,28 @@
 import { Image } from "expo-image";
 import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   providerAccentForegroundColor,
   providerInstanceInitials,
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { Icon as TablerIcon } from "@tabler/icons-react-native";
+import IconArrowsShuffle from "@tabler/icons-react-native/IconArrowsShuffle";
+import IconBriefcase from "@tabler/icons-react-native/IconBriefcase";
+import IconKey from "@tabler/icons-react-native/IconKey";
+import IconRobot from "@tabler/icons-react-native/IconRobot";
+import IconServer from "@tabler/icons-react-native/IconServer";
+import IconUser from "@tabler/icons-react-native/IconUser";
 import { useId, useState } from "react";
+import { useResolveClassNames } from "uniwind";
 
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import {
+  type ProviderInstanceBadgeIcon,
+  resolveOfficialAcpRegistryIconUrl,
+} from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import {
@@ -19,6 +31,15 @@ import {
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
+
+const BADGE_ICONS: Record<ProviderInstanceBadgeIcon, TablerIcon> = {
+  user: IconUser,
+  briefcase: IconBriefcase,
+  shuffle: IconArrowsShuffle,
+  server: IconServer,
+  key: IconKey,
+  bot: IconRobot,
+};
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -172,6 +193,7 @@ export function ProviderInstanceIcon(props: {
   readonly size?: number;
   readonly displayName: string;
   readonly accentColor?: string;
+  readonly badgeIcon?: string | undefined;
   readonly showBadge?: boolean;
   readonly badgeText?: string;
   readonly surfaceColor?: string;
@@ -183,6 +205,9 @@ export function ProviderInstanceIcon(props: {
   const isDarkMode = themeAppearance === "dark";
   const size = props.size ?? 16;
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const badgeIconName = normalizeProviderBadgeIcon(props.badgeIcon);
+  const BadgeIcon = badgeIconName ? BADGE_ICONS[badgeIconName] : null;
+  const mutedForeground = StyleSheet.flatten(useResolveClassNames("text-foreground-muted"))?.color;
   const tab = providerInstanceTabMetrics(size);
   const corner = props.badgePlacement === "corner";
   const badge = props.showBadge ? (
@@ -202,22 +227,36 @@ export function ProviderInstanceIcon(props: {
         ...(corner ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),
       }}
     >
-      <Text
-        numberOfLines={1}
-        style={{
-          fontSize: tab.fontSize,
-          fontWeight: "700",
-          lineHeight: tab.height,
-          letterSpacing: 0.3,
-          color: accentColor
-            ? providerAccentForegroundColor(accentColor)
-            : isDarkMode
-              ? "#ffffff"
-              : "#171717",
-        }}
-      >
-        {props.badgeText ?? providerInstanceInitials(props.displayName)}
-      </Text>
+      {BadgeIcon ? (
+        <BadgeIcon
+          size={8}
+          strokeWidth={2.5}
+          color={
+            accentColor
+              ? providerAccentForegroundColor(accentColor)
+              : typeof mutedForeground === "string"
+                ? mutedForeground
+                : undefined
+          }
+        />
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: tab.fontSize,
+            fontWeight: "700",
+            lineHeight: tab.height,
+            letterSpacing: 0.3,
+            color: accentColor
+              ? providerAccentForegroundColor(accentColor)
+              : isDarkMode
+                ? "#ffffff"
+                : "#171717",
+          }}
+        >
+          {props.badgeText ?? providerInstanceInitials(props.displayName)}
+        </Text>
+      )}
     </View>
   ) : null;
   return (

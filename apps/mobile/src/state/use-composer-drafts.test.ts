@@ -474,7 +474,7 @@ describe("mobile composer drafts", () => {
     const h = modelReconciliationHarness(environmentId, threadId);
 
     h.update({ status: "queued" });
-    expect(getComposerDraftSnapshot(key)).toEqual(before);
+    expect({ ...getComposerDraftSnapshot(key), modelPickBasis: undefined }).toEqual(before);
     h.update({
       status: "running",
       modelSelection: { ...pick, options: [{ id: "fastMode", value: false }] },
@@ -492,7 +492,7 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key)).toEqual({ ...before, modelSelection: undefined });
   });
 
-  it("retains an unavailable provider pick through differing durable model updates", () => {
+  it("keeps a pick through thread updates that leave the thread's model alone", () => {
     const environmentId = EnvironmentId.make("environment-1");
     const threadId = ThreadId.make("thread-1");
     const key = `${environmentId}:${threadId}`;
@@ -505,26 +505,141 @@ describe("mobile composer drafts", () => {
       ],
     };
     updateComposerDraftSettings(key, { modelSelection: pick });
-    const before = getComposerDraftSnapshot(key);
     const h = modelReconciliationHarness(environmentId, threadId);
-    expect(getComposerDraftSnapshot(key)).toEqual(before);
-    for (const modelSelection of [
-      { ...pick, instanceId: ProviderInstanceId.make("codex") },
-      { ...pick, model: "gpt-5.4" },
-      { ...pick, options: [{ id: "reasoningEffort", value: "high" }] },
-      {
-        ...pick,
-        options: [
-          { id: "reasoningEffort", value: "low" },
-          { id: "fastMode", value: true },
-        ],
-      },
-    ]) {
-      h.update({ modelSelection });
-      expect(getComposerDraftSnapshot(key)).toEqual(before);
+    for (const status of ["queued", "running", "idle"] as const) {
+      h.update({ status });
+      expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
     }
     h.update({ modelSelection: { ...pick, options: pick.options!.toReversed() } });
     expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+  });
+
+  it("follows a model the server sets after the pick", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const fullSeat = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    setComposerDraftText(key, "continue");
+    updateComposerDraftSettings(key, { modelSelection: fullSeat, runtimeMode: "full-access" });
+    const h = modelReconciliationHarness(environmentId, threadId);
+    h.update({ status: "running" });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(fullSeat);
+
+    const movedTo = {
+      instanceId: ProviderInstanceId.make("seat-second"),
+      model: "claude-opus-5-5",
+    };
+    h.update({ modelSelection: movedTo });
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.modelSelection).toBeUndefined();
+    expect(draft.text).toBe("continue");
+    expect(draft.runtimeMode).toBe("full-access");
+  });
+
+  it("releases a pick restored without a basis once the thread runs another model", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const restored = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const decoded = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: { [key]: { text: "continue", attachments: [], modelSelection: restored } },
+    });
+    appAtomRegistry.set(composerDraftsAtom, decoded.drafts);
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(restored);
+
+    modelReconciliationHarness(environmentId, threadId);
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
+    expect(getComposerDraftSnapshot(key).text).toBe("continue");
+  });
+
+  it("keeps a pick made while offline after an app restart when nothing moved the thread", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId, "cached");
+    const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    h.flush();
+    const stored = JSON.parse(
+      JSON.stringify({ schemaVersion: 1, drafts: appAtomRegistry.get(composerDraftsAtom) }),
+    );
+    appAtomRegistry.set(composerDraftsAtom, decodePersistedComposerState(stored).drafts);
+    h.flush();
+
+    h.update({ status: "running" }, "live");
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
+  });
+
+  it("drops a pick made while offline once the live thread turns out moved since", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId, "cached");
+    updateComposerDraftSettings(key, {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+    });
+    h.flush();
+
+    h.update(
+      { modelSelection: { instanceId: ProviderInstanceId.make("seat-second"), model: "x" } },
+      "live",
+    );
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
+  });
+
+  it("undoes an edit merge's pick together with its basis", () => {
+    const key = "environment-1:thread-undo";
+    const before = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const merged = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const snapshot = {
+      text: "draft",
+      attachments: [],
+      modelSelection: before,
+      modelPickBasis: { pick: before, thread: before },
+    };
+    const mergedDraft = {
+      text: "draft edited",
+      attachments: [],
+      modelSelection: merged,
+      modelPickBasis: { pick: merged, thread: before },
+    };
+    const restored = undoComposerDraftMergeState(
+      { [key]: { ...mergedDraft, text: "draft edited and typed" } },
+      key,
+      snapshot,
+      mergedDraft,
+    )[key];
+    expect(restored?.modelSelection).toEqual(before);
+    expect(restored?.modelPickBasis).toEqual(snapshot.modelPickBasis);
+  });
+
+  it("keeps a pick made after the server changed the thread's model", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId);
+    h.update({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("seat-second"),
+        model: "claude-opus-5-5",
+      },
+    });
+    const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    h.flush();
+    h.update({ status: "running" });
+    h.update({ status: "idle" });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
   });
 
   it("drops chips and records for attachments a replace no longer keeps", () => {

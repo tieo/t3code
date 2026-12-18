@@ -49,6 +49,7 @@ import {
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { reportRpcExit } from "../errorReporting.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
@@ -1202,7 +1203,11 @@ export function createEnvironmentRpcCommand<
         Effect.tap(
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),
-        Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
+        Effect.onExit((exit) =>
+          Effect.sync(() => reportRpcExit(options.tag, environmentId, exit)).pipe(
+            Effect.andThen(options.onSettled?.(target, registry, exit) ?? Effect.void),
+          ),
+        ),
       );
     },
   });

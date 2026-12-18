@@ -25,6 +25,7 @@ function handler(
       } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult);
     },
     reconcilePendingWork: () => Effect.void,
+    retrySync: () => Effect.void,
   };
 }
 

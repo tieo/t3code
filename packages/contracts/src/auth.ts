@@ -142,16 +142,6 @@ export function sessionGrantsScope(
   return parent !== undefined && session.scopes?.includes(parent) === true;
 }
 
-export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean {
-  const permissions = session.permissions;
-  return (
-    session.authenticated &&
-    permissions !== undefined &&
-    permissions.every((scope) => legacyScopes.has(scope)) &&
-    Object.values(legacyParents).some((parent) => permissions.includes(parent))
-  );
-}
-
 // Shell and full-access agent scopes already confer access and relay authority.
 export const AuthStandardClientScopes = [
   AuthOrchestrationReadScope,
@@ -276,6 +266,9 @@ export const AuthMcpClientAccess = Schema.Literals([
 ]);
 export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
 
+/** The subject of every session an outside agent or a linked environment signs in with. */
+export const AuthMcpClientSubject = "mcp-client" as const;
+
 /** The scopes an agent session gets for an access level, and a pairing code must carry. */
 export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<AuthGrantScope> =>
   access === "read-only"
@@ -399,6 +392,12 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  /**
+   * What an agent client (an outside app or a linked environment) may do here; null when this
+   * server cannot tell until the client signs in again. Absent for every other client, and from
+   * older servers.
+   */
+  agentAccess: Schema.optionalKey(Schema.NullOr(AuthMcpClientAccess)),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 
@@ -491,6 +490,18 @@ export const AuthRevokeClientSessionInput = Schema.Struct({
 });
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
 
+export const AuthSetClientAccessInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  access: AuthMcpClientAccess,
+});
+export type AuthSetClientAccessInput = typeof AuthSetClientAccessInput.Type;
+
+export const AuthSetClientAccessResult = Schema.Struct({
+  /** False when no active agent client has that session. */
+  changed: Schema.Boolean,
+});
+export type AuthSetClientAccessResult = typeof AuthSetClientAccessResult.Type;
+
 export const AuthApproveConnectDeviceInput = Schema.Struct({
   pairingLinkId: TrimmedNonEmptyString,
 });
@@ -582,6 +593,11 @@ export const MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),
   software_id: Schema.optionalKey(Schema.String),
+  /**
+   * A linking T3 Code environment's own id, bound into its session when the owner approves the
+   * link, so what the link may do as a particular environment never rests on a per-request claim.
+   */
+  t3_environment_id: Schema.optionalKey(Schema.String),
   redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
   token_endpoint_auth_method: Schema.optionalKey(Schema.String),
 });
@@ -632,6 +648,13 @@ export const AuthMcpApprovalDetails = Schema.Struct({
   csrfToken: Schema.optionalKey(Schema.String),
   /** Only scopes held by this session qualify; others need a pairing code. Absent with `csrfToken`. */
   oneClickAccess: Schema.optionalKey(Schema.Array(AuthMcpClientAccess)),
+  /**
+   * The environment a link names itself as, and the name this environment knows it by when it
+   * links there itself (null when it does not). Self-declared, so shown as such.
+   */
+  linkingEnvironment: Schema.optionalKey(
+    Schema.Struct({ environmentId: Schema.String, knownAs: Schema.NullOr(Schema.String) }),
+  ),
   /** A managed policy's runtime-mode ceiling; the page loads without the server's config. */
   runtimeModeCeiling: Schema.optionalKey(
     Schema.Struct({ organization: Schema.String, maxRuntimeMode: RuntimeMode }),

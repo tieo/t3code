@@ -152,7 +152,11 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { AgendaItemScreen } from "./features/agenda/AgendaItemScreen";
+import { AgendaSuggestionsScreen } from "./features/agenda/AgendaSuggestionsScreen";
+import { AgendaScreen } from "./features/agenda/AgendaScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -228,6 +232,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  Agenda: msg("Agenda"),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -456,6 +461,11 @@ const SETTINGS_SCREENS = {
   SettingsUsage: createNativeStackScreen({
     screen: UsageRouteScreen,
     linking: "settings/usage",
+    options: settingsPage(),
+  }),
+  SettingsLinkedView: createNativeStackScreen({
+    screen: LinkedViewRouteScreen,
+    linking: "settings/views/:environmentId/:viewId",
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({
@@ -824,6 +834,19 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    AgendaSuggestions: createNativeStackScreen({
+      screen: AgendaSuggestionsScreen,
+      options: pageRoute(),
+    }),
+    AgendaItem: createNativeStackScreen({
+      screen: AgendaItemScreen,
+      options: pageRoute(),
+    }),
+    Agenda: createNativeStackScreen({
+      screen: AgendaScreen,
+      linking: "agenda",
+      options: pageRoute(),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

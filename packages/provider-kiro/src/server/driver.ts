@@ -1,12 +1,19 @@
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ServerProviderUsageLimits,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { kiroAccountKey, kiroUsageNotReadYet } from "./usageLimits.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -32,6 +39,7 @@ import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
   kiroDefaultModelId,
+  readKiroUsageLimits,
 } from "./status.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("kiro");
@@ -58,6 +66,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
     generateThreadTitle: () => unsupported("generateThreadTitle"),
     generateReviewGuide: () => unsupported("generateReviewGuide"),
     generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
+    generateAgendaText: () => unsupported("generateAgendaText"),
   };
 })();
 
@@ -105,8 +114,27 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies KiroSettings;
+    const host = yield* ProviderHost.ProviderHost;
+    // The last usage a user's refresh read and the sign-in it belongs to. Status checks never read
+    // usage, so they republish it while that sign-in lasts and drop it on sign-out or a new account.
+    const usageRef = yield* Ref.make<
+      { readonly account: string; readonly limits: ServerProviderUsageLimits } | undefined
+    >(undefined);
+    const withUsage = Effect.fnUntraced(function* (draft: ServerProviderDraft) {
+      const account = kiroAccountKey(draft.auth);
+      const stored = yield* Ref.get(usageRef);
+      if (stored !== undefined && stored.account !== account) yield* Ref.set(usageRef, undefined);
+      if (account === undefined) return draft;
+      return {
+        ...draft,
+        usageLimits:
+          stored?.account === account ? stored.limits : kiroUsageNotReadYet(draft.checkedAt),
+      };
+    });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<KiroSettings>>({
+    const managedSnapshot = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<KiroSettings>
+    >({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -114,6 +142,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       initialSnapshot: (settings) =>
         buildInitialKiroProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkKiroProviderStatus(effectiveConfig, processEnv).pipe(
+        Effect.flatMap(withUsage),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -130,6 +159,34 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
           }),
       ),
     );
+
+    // `/usage` starts the user's MCP servers, so only a refresh the user asked for runs it.
+    const readUsageForUser = Effect.fnUntraced(function* () {
+      const account = kiroAccountKey((yield* managedSnapshot.getSnapshot).auth);
+      if (account === undefined) return;
+      const limits = yield* readKiroUsageLimits(
+        effectiveConfig,
+        processEnv,
+        host.paths.providerStatusCacheDir,
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const previous = yield* Ref.get(usageRef);
+      const keepsBars =
+        limits.unavailable?.reason === "probeFailed" &&
+        previous?.account === account &&
+        previous.limits.windows.length > 0;
+      yield* Ref.set(usageRef, {
+        account,
+        limits: keepsBars ? { ...previous.limits, unavailable: limits.unavailable } : limits,
+      });
+      yield* managedSnapshot.refresh;
+    });
+    const snapshot: typeof managedSnapshot = {
+      ...managedSnapshot,
+      refreshUsage: (options) =>
+        options?.fresh === true && options.accessChanged !== true
+          ? readUsageForUser()
+          : Effect.void,
+    };
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
     const orchestrationAdapter = yield* makeLazyProviderAdapter({

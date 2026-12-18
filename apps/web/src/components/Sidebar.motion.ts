@@ -22,8 +22,44 @@ function progress(animation: Animation) {
     : (animation.effect?.getComputedTiming().progress ?? 0);
 }
 
-/** Position the list so all direct children's offsetTop share an origin. */
-export function createSidebarListMotion(parent: HTMLUListElement) {
+/**
+ * Position the list so all direct children's offsetTop share an origin. A virtualized list
+ * (`virtual`) is the scroll element itself: its rows are the `[data-sidebar-list-key]` wrappers,
+ * placed wherever the list puts them, and a row it mounts or unmounts while scrolling neither
+ * enters nor exits. Only keys that join or leave the data do.
+ */
+export function createSidebarListMotion(
+  parent: HTMLElement,
+  options?: { readonly virtual: boolean },
+) {
+  const virtual = options?.virtual === true;
+  let dataKeys: ReadonlySet<string> | null = null;
+  const keyOf = (node: HTMLElement) => node.dataset.sidebarListKey ?? null;
+  const rows = () =>
+    Array.from(
+      virtual ? parent.querySelectorAll<HTMLElement>("[data-sidebar-list-key]") : parent.children,
+    ).filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node));
+  // Content coordinates: a virtual row's offsetTop is relative to its own positioned container.
+  const measure = (node: HTMLElement): RowPosition => {
+    if (!virtual) {
+      return {
+        top: node.offsetTop,
+        left: node.offsetLeft,
+        width: node.offsetWidth,
+        height: node.offsetHeight,
+        section: node.dataset.sidebarSection,
+      };
+    }
+    const box = node.getBoundingClientRect();
+    const origin = parent.getBoundingClientRect();
+    return {
+      top: box.top - origin.top + parent.scrollTop - remainingOffset(node),
+      left: box.left - origin.left + parent.scrollLeft,
+      width: node.offsetWidth,
+      height: node.offsetHeight,
+      section: node.dataset.sidebarSection,
+    };
+  };
   let positions: Map<HTMLElement, RowPosition> | null = null;
   let disposed = false;
   const reducedMotion = parent.ownerDocument.defaultView?.matchMedia(
@@ -82,6 +118,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (
           (attribute.name === "id" && element.namespaceURI !== "http://www.w3.org/2000/svg") ||
           attribute.name === "data-thread-item" ||
+          attribute.name === "data-sidebar-list-key" ||
           attribute.name === "data-thread-selection-safe" ||
           attribute.name === "data-testid"
         ) {
@@ -155,8 +192,21 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
 
   return {
-    update(animate: boolean) {
+    /** `keys`: every key in a virtual list's data, mounted or not. */
+    update(animate: boolean, keys?: ReadonlySet<string>) {
       if (disposed) return;
+      const previousKeys = dataKeys;
+      if (keys) dataKeys = keys;
+      // In a virtual list a row only enters when its key is new to the data and only leaves when
+      // its key left it; others are mounted or unmounted by scrolling.
+      const joined = (node: HTMLElement) => {
+        const key = keyOf(node);
+        return !virtual || key === null || previousKeys === null || !previousKeys.has(key);
+      };
+      const left = (node: HTMLElement) => {
+        const key = keyOf(node);
+        return !virtual || key === null || dataKeys === null || !dataKeys.has(key);
+      };
       // A hidden list (the closed narrow sheet stays mounted) reports zero
       // offsets, which would make the first pass after it opens animate every row.
       if (parent.getClientRects().length === 0) {
@@ -171,36 +221,58 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         scroller.scrollTop = released.scrollTop;
       }
       trimReleasePadding();
-      const next = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [
-            node,
-            {
-              top: node.offsetTop,
-              left: node.offsetLeft,
-              width: node.offsetWidth,
-              height: node.offsetHeight,
-              section: node.dataset.sidebarSection,
-            },
-          ]),
-      );
-      // Rows that fade out and back in instead of moving.
+      const next = new Map(rows().map((node) => [node, measure(node)]));
+      // A virtual list can remount a row as another element; it is matched by key.
+      const byKey = (map: Map<HTMLElement, RowPosition> | null) =>
+        new Map(
+          virtual && map
+            ? [...map].flatMap(([node, position]) => {
+                const key = keyOf(node);
+                return key === null ? [] : [[key, position] as const];
+              })
+            : [],
+        );
+      const previousByKey = byKey(positions);
+      const nextByKey = byKey(next);
       const crossed = new Set<HTMLElement>();
+      const crossedKeys = new Set<string>();
+      for (const [node, position] of positions ?? []) {
+        const key = virtual ? keyOf(node) : null;
+        const target = next.get(node) ?? (key === null ? undefined : nextByKey.get(key));
+        if (target && crossesWorking(position, target)) {
+          crossed.add(node);
+          if (key !== null) crossedKeys.add(key);
+        }
+      }
+      for (const node of next.keys()) {
+        const key = virtual ? keyOf(node) : null;
+        if (key !== null && crossedKeys.has(key)) crossed.add(node);
+      }
+      const prevTop = (node: HTMLElement) => {
+        if (crossed.has(node)) return undefined;
+        const own = positions?.get(node)?.top;
+        if (own !== undefined || !virtual) return own;
+        const key = keyOf(node);
+        return key === null ? undefined : previousByKey.get(key)?.top;
+      };
+      const inPrev = (node: HTMLElement) => prevTop(node) !== undefined;
+      const inNext = (node: HTMLElement) => {
+        if (crossed.has(node)) return false;
+        if (next.has(node)) return true;
+        const key = virtual ? keyOf(node) : null;
+        return key !== null && nextByKey.has(key);
+      };
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
-          const nextPosition = next.get(node);
-          if (nextPosition !== undefined && crossesWorking(position, nextPosition)) {
-            crossed.add(node);
-          }
-          if ((!nextPosition || crossed.has(node)) && position.height > 0) fadeCount++;
+          if (!inNext(node) && position.height > 0 && (left(node) || crossed.has(node)))
+            fadeCount++;
         }
         for (const [node, position] of next) {
-          if ((!positions.has(node) || crossed.has(node)) && position.height > 0) fadeCount++;
+          if (!inPrev(node) && position.height > 0 && (joined(node) || crossed.has(node)))
+            fadeCount++;
         }
       }
-      const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
       const shouldAnimate =
         animate &&
         positions !== null &&
@@ -233,13 +305,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       if (!shouldAnimate) clearFades();
       else {
         for (const [node, position] of next) {
-          const previousTop = crossed.has(node) ? undefined : positions!.get(node)?.top;
+          const previousTop = prevTop(node);
           if (previousTop === undefined || previousTop + shift === position.top) continue;
           movedDelta.set(node, previousTop + remainingOffset(node) - position.top + shift);
         }
         for (const [node, position] of positions!) {
-          if (kept(node)) continue;
-          const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
+          if (inNext(node) || (!left(node) && !crossed.has(node))) continue;
+          const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), inNext);
           fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
         }
         // The clones above read these animations, so they stop only now.
@@ -261,14 +333,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       if (shouldAnimate) {
         for (const [index, node] of nextOrder.entries()) {
           const position = next.get(node)!;
-          const previousTop = positions!.get(node)?.top;
-          if (previousTop === undefined || crossed.has(node)) {
-            if (position.height > 0) {
-              const delta = ridingDelta(
-                nextOrder,
-                index,
-                (n) => positions!.has(n) && !crossed.has(n),
-              );
+          const previousTop = prevTop(node);
+          if (previousTop === undefined) {
+            if (position.height > 0 && (joined(node) || crossed.has(node))) {
+              const delta = ridingDelta(nextOrder, index, inPrev);
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
               const animation = node.animate(
                 [
@@ -312,11 +380,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const origin = parent.getBoundingClientRect().top + offset;
       released = {
         tops: new Map(
-          Array.from(parent.children)
-            .filter(
-              (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
-            )
-            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+          rows().map((node) => [
+            node,
+            // A virtual row's wrapper stays put; dnd-kit moves the row inside it.
+            (virtual
+              ? ((node.firstElementChild as HTMLElement | null) ?? node)
+              : node
+            ).getBoundingClientRect().top -
+              origin +
+              (virtual ? parent.scrollTop : 0),
+          ]),
         ),
         scrollTop: (scroller?.scrollTop ?? 0) - offset,
       };

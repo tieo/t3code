@@ -1,11 +1,16 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@t3tools/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  type AuthEnvironmentScope,
+  connectDeviceVerificationCode,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -419,6 +424,119 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .pipe(Effect.flip);
         expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("changes a linked client's access in place, effective on its next request", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const link = yield* serverAuth.issueMcpClientSession({
+          label: "T3 Code · A",
+          access: "auto-accept-edits",
+          peerLink: true,
+          client: requestMetadata,
+        });
+        const accessOf = (token: string) =>
+          serverAuth
+            .authenticateMcpClient(makeBearerRequest(token))
+            .pipe(Effect.map((client) => client.access));
+        const listed = (sessionId: string) =>
+          serverAuth
+            .listSessions()
+            .pipe(Effect.map((all) => all.find((session) => session.sessionId === sessionId)));
+
+        expect(yield* accessOf(link.token)).toBe("auto-accept-edits");
+        expect((yield* listed(link.sessionId))?.agentAccess).toBe("auto-accept-edits");
+
+        // A caller hands out only what it holds, and changing access takes access:write.
+        const refusal = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+          serverAuth.setClientAccess(scopes, link.sessionId, "full-access").pipe(
+            Effect.flip,
+            Effect.map((error) =>
+              error._tag === "ServerAuthClientAccessScopeRequiredError"
+                ? error.requiredScope
+                : error._tag,
+            ),
+          );
+        expect(
+          yield* refusal(
+            AuthAdministrativeClientScopes.filter((scope) => scope !== "access:write"),
+          ),
+        ).toBe("access:write");
+        expect(
+          yield* refusal(["access:write", "orchestration:read", "orchestration:operate"]),
+        ).toBe("settings:write");
+        expect(yield* accessOf(link.token)).toBe("auto-accept-edits");
+
+        // The token keeps its old claims; the row it is checked against holds the new level.
+        expect(
+          yield* serverAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            link.sessionId,
+            "full-access",
+          ),
+        ).toBe(true);
+        expect(yield* accessOf(link.token)).toBe("full-access");
+        expect((yield* listed(link.sessionId))?.scopes).toEqual([
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "source-control:write",
+        ]);
+        expect(
+          yield* serverAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            link.sessionId,
+            "read-only",
+          ),
+        ).toBe(true);
+        expect(yield* accessOf(link.token)).toBe("read-only");
+        expect((yield* listed(link.sessionId))?.scopes).toEqual(["orchestration:read"]);
+
+        // Only agent clients have a level to change.
+        const person = yield* serverAuth.issueSession({ label: "Phone" });
+        expect(
+          yield* serverAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            person.sessionId,
+            "full-access",
+          ),
+        ).toBe(false);
+        expect((yield* listed(person.sessionId))?.agentAccess).toBeUndefined();
+
+        // A session paired without a level, like a hub's browser forward, runs supervised on
+        // /mcp and shows that level from the start.
+        const forward = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+          scopes: ["orchestration:read", "orchestration:operate"],
+        });
+        expect((yield* listed(forward.sessionId))?.agentAccess).toBe("approval-required");
+
+        // A row from before levels were kept learns its level on its first use of any kind,
+        // not only on /mcp.
+        const older = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+          scopes: ["orchestration:read", "orchestration:operate"],
+          runtimeModeCeiling: "auto-accept-edits",
+          peerLink: true,
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE auth_sessions SET agent_access = NULL WHERE session_id = ${older.sessionId}`;
+        expect((yield* listed(older.sessionId))?.agentAccess).toBeNull();
+        yield* sessions.verify(older.token);
+        expect((yield* listed(older.sessionId))?.agentAccess).toBe("auto-accept-edits");
+        expect(yield* accessOf(older.token)).toBe("auto-accept-edits");
+        expect(
+          yield* serverAuth.setClientAccess(
+            AuthAdministrativeClientScopes,
+            older.sessionId,
+            "full-access",
+          ),
+        ).toBe(true);
+        expect(yield* accessOf(older.token)).toBe("full-access");
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
@@ -1051,6 +1169,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           },
         } as never;
         expect((yield* serverAuth.authenticateHttpRequest(request)).sessionId).toBeTypeOf("string");
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
+    it.effect("takes a DPoP authorization over this origin's own session cookie", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const key = makeDpopKey();
+        // The page's own session, which the browser also sends to the paths this origin forwards.
+        const page = yield* serverAuth.issueSession({ label: "Owner" });
+        const { access_token: token } = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          ["orchestration:read"],
+          requestMetadata,
+          { proofKeyThumbprint: key.thumbprint },
+        );
+        const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+        const url = "/peers/linked/api/auth/websocket-ticket/rpc";
+        const request = {
+          method: "POST",
+          url,
+          originalUrl: url,
+          cookies: { [sessions.cookieName]: page.token },
+          headers: {
+            host: "t3.example.test",
+            "sec-fetch-site": "same-origin",
+            authorization: `DPoP ${token}`,
+            dpop: key.sign({ method: "POST", url: `http://t3.example.test${url}`, token, iat }),
+          },
+        } as never;
+        const verified = yield* serverAuth.authenticateHttpRequest(request);
+        expect(verified.sessionId).not.toBe(page.sessionId);
+        expect(verified.proofKeyThumbprint).toBe(key.thumbprint);
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),

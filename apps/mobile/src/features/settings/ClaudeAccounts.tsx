@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -80,15 +81,18 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
+  const status =
+    provider.unknownSince !== undefined
+      ? gt`Status unknown since ${{ time: formatMessageTimestamp(provider.unknownSince) }}`
+      : !provider.enabled
+        ? gt`Turned off`
+        : provider.auth.status === "authenticated"
+          ? gt`Signed in`
+          : provider.auth.status === "unauthenticated"
+            ? gt`Not signed in`
+            : !provider.installed
+              ? gt`Not installed`
+              : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(

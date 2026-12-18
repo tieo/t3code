@@ -279,8 +279,8 @@ export function defaultNewThreadModel(
   project: EnvironmentProject | null,
 ): ModelSelection | null {
   const settings = projectSettingsOf(config, project);
-  const options = buildModelOptions(config, null, project?.id ?? null);
   const projectDefault = settings.defaultModelSelection ?? null;
+  const options = buildModelOptions(config, projectDefault, project?.id ?? null);
   const usableDefault =
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
@@ -292,7 +292,7 @@ export function defaultNewThreadModel(
     null;
   return resolveNewThreadModelSelection({
     defaultSelection,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    modelChain: config?.settings.modelChain ?? [],
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),

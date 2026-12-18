@@ -1,9 +1,11 @@
 import {
+  type DefaultReasoningLevel,
   type ModelCapabilities,
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import * as Predicate from "effect/Predicate";
 import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
 
@@ -104,19 +106,42 @@ function clampPiThinkingLevel(
   availableLevels: ReadonlyArray<PiThinkingLevel>,
 ): PiThinkingLevel | undefined {
   if (typeof input !== "string") return undefined;
-  const requestedIndex = PI_THINKING_LEVELS.findIndex((level) => level === input);
+  const requestedIndex = PI_THINKING_LEVELS.findIndex(
+    (level) => level === (isLowReasoning(input) ? "medium" : input),
+  );
   if (requestedIndex === -1) return undefined;
-  const exact = availableLevels.find((level) => level === input);
+  const exact = availableLevels.find((level) => level === input && !isLowReasoning(level));
   if (exact !== undefined) return exact;
   for (let index = requestedIndex + 1; index < PI_THINKING_LEVELS.length; index += 1) {
-    const higher = availableLevels.find((level) => level === PI_THINKING_LEVELS[index]);
+    const higher = availableLevels.find(
+      (level) => level === PI_THINKING_LEVELS[index] && !isLowReasoning(level),
+    );
     if (higher !== undefined) return higher;
   }
   for (let index = requestedIndex - 1; index >= 0; index -= 1) {
-    const lower = availableLevels.find((level) => level === PI_THINKING_LEVELS[index]);
+    const lower = availableLevels.find(
+      (level) => level === PI_THINKING_LEVELS[index] && !isLowReasoning(level),
+    );
     if (lower !== undefined) return lower;
   }
-  return availableLevels[0];
+  return availableLevels.find((level) => !isLowReasoning(level));
+}
+
+/** The thinking level a thread without one starts on: the model's level nearest `level`. */
+export function piDefaultThinkingLevel(
+  model: unknown,
+  level: DefaultReasoningLevel,
+): PiThinkingLevel | undefined {
+  const chosen = nearestReasoningOption(
+    supportedPiThinkingLevelsFromModel(model).map((id) => ({
+      id,
+      label: PI_THINKING_LEVEL_LABELS[id],
+    })),
+    level,
+  )?.id;
+  return chosen === undefined
+    ? undefined
+    : PI_THINKING_LEVELS.find((candidate) => candidate === chosen);
 }
 
 function supportedPiThinkingLevelsFromModel(model: unknown): ReadonlyArray<PiThinkingLevel> {

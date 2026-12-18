@@ -1,0 +1,147 @@
+import {
+  CommandId,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  InfoItemsError,
+  type AgendaStartRequestThreadInput,
+  type AgendaStartRequestThreadResult,
+  MessageId,
+  type ModelSelection,
+  ThreadId,
+} from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+
+const refuse = (message: string) => new InfoItemsError({ message });
+
+const quoted = (text: string) => `> ${text.replaceAll("\n", "\n> ")}`;
+
+/** Each ask as its message wrote it, oldest first; the request text where none can be read. */
+const firstMessage = (asks: ReadonlyArray<string>, fallback: string) =>
+  `Work on this request of the user, quoted as they asked it:\n\n${(asks.length > 0
+    ? asks
+    : [fallback]
+  )
+    .map(quoted)
+    .join("\n\n")}`;
+
+interface StoreAsk {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly start: number;
+  readonly end: number | null;
+}
+
+/** One ask as its message wrote it: the span the assistant read, or the message from there on. */
+const readAsk = (sql: SqlClient.SqlClient, ask: StoreAsk) =>
+  sql<{ readonly text: string | null }>`
+    SELECT json_extract(m.payload_json,'$.text') AS text
+    FROM orchestration_v2_projection_messages m
+    JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+    WHERE m.thread_id = ${ask.threadId} AND m.message_id = ${ask.messageId}
+      AND m.streaming = 0 AND t.deleted_at IS NULL`.pipe(
+    Effect.map((rows) => rows[0]?.text?.slice(ask.start, ask.end ?? undefined).trim() ?? ""),
+    Effect.orElseSucceed(() => ""),
+  );
+
+/**
+ * Starts the one thread of an open request of the assistant's store and binds the request to it:
+ * the row's `ownerThreadId` is the thread. The thread and its first message have ids derived from
+ * the request, so a retry after a failure resumes the same launch, and a call for a request that
+ * already has an owner thread returns that thread.
+ */
+export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
+  input: AgendaStartRequestThreadInput,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const launcher = yield* ThreadLaunchService.ThreadLaunchService;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = yield* ProjectService.ProjectService;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const fail = (error: { readonly message: string }) => refuse(error.message);
+
+  const [item] = yield* sql<{
+    readonly threadId: string;
+    readonly ownerThreadId: string | null;
+    readonly text: string;
+  }>`
+    SELECT s.thread_id AS "threadId", s.owner_thread_id AS "ownerThreadId",
+      COALESCE((SELECT l.quote FROM agenda_assistant_shadow_lines l WHERE l.item_id=s.item_id
+        ORDER BY l.line_id LIMIT 1), '') AS text
+    FROM agenda_assistant_shadow_items s WHERE s.item_id=${input.itemId} AND s.state='open'`.pipe(
+    Effect.mapError(fail),
+  );
+  if (item === undefined) return yield* refuse(`No open request has the id ${input.itemId}.`);
+  if (item.ownerThreadId !== null) {
+    return {
+      threadId: ThreadId.make(item.ownerThreadId),
+      created: false,
+    } satisfies AgendaStartRequestThreadResult;
+  }
+
+  const projectId =
+    input.projectId ??
+    (yield* threads.getThreadShell(ThreadId.make(item.threadId)).pipe(
+      Effect.flatMap((shell) =>
+        shell === null ? refuse("The thread that asked is gone.") : Effect.succeed(shell.projectId),
+      ),
+      Effect.mapError(fail),
+    ));
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(fail));
+  const defaults = resolveProjectSettings(
+    yield* serverSettings.getSettings,
+    projectId,
+    Option.getOrUndefined(project),
+  ).settings;
+  const modelSelection: ModelSelection | undefined =
+    input.provider !== undefined && input.model !== undefined
+      ? { instanceId: input.provider, model: input.model }
+      : (defaults.defaultModelSelection ?? undefined);
+  if (modelSelection === undefined) {
+    return yield* refuse("Pass a provider and model: the project has no default.");
+  }
+
+  const storedAsks = yield* sql<StoreAsk>`
+    SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
+      (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
+        WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
+          AND l.start_offset=a.start_offset LIMIT 1) AS "end"
+    FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
+    ORDER BY a.at, a.message_id`.pipe(Effect.mapError(fail));
+  const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask))).filter(
+    (text) => text !== "",
+  );
+  const threadId = ThreadId.make(`thread:request:${input.itemId}`);
+  const launched = yield* launcher
+    .launch({
+      commandId: CommandId.make(`request-thread:${input.itemId}`),
+      threadId,
+      reuseExistingThread: true,
+      projectId,
+      title: Array.from(item.text).slice(0, 80).join("") || "Request",
+      titleRenamed: true,
+      modelSelection,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: defaults.defaultRuntimeMode,
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make(`request-thread:${input.itemId}`),
+        text: firstMessage(asks, item.text),
+        attachments: [],
+      },
+      createdBy: "system",
+      creationSource: "server",
+    })
+    .pipe(
+      Effect.mapError((error) => refuse(`Could not start the thread: ${String(error.message)}`)),
+    );
+  yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${launched.threadId}
+    WHERE item_id=${input.itemId}`.pipe(Effect.mapError(fail));
+  return { threadId: launched.threadId, created: true } satisfies AgendaStartRequestThreadResult;
+});

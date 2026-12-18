@@ -137,6 +137,11 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /**
+     * Set before a pairing code is spent when the address answers as the platform environment,
+     * which a registration cannot update; the client pairs that one through its own session.
+     */
+    savedEnvironmentId: Schema.optionalKey(EnvironmentId),
   },
 ) {
   override get message(): string {
@@ -205,6 +210,11 @@ export interface SupervisorConnectionState {
    * probe, so it had delivered every earlier update. Missing until the first.
    */
   readonly confirmedResumes?: number;
+  /**
+   * Epoch ms when the last connected session ended; missing while connected and before the
+   * first. What the environment reported is not known to be current since then.
+   */
+  readonly disconnectedAt?: number;
 }
 
 export const NO_REFUSED_ROUTES: ReadonlyArray<string> = Object.freeze([]);

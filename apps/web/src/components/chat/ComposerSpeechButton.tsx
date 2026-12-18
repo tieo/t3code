@@ -1,9 +1,12 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { mSource, msg, useGT, useMessages } from "gt-react";
-import { MicIcon, XIcon } from "lucide-react";
+import { MicIcon, MicOffIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
+import type { VoiceUnavailable } from "../../speech/useEnvironmentSpeechInput";
+import { VoiceDestinationQuickPick } from "../../speech/VoiceDestinationQuickPick";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
@@ -23,6 +26,20 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 type DownloadProgress = { downloaded: number; total: number } | null;
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
+
+/** The environment installing its transcription model on first use; size 0 while it is unknown. */
+function speechInstallStatus(
+  progress: NonNullable<DownloadProgress>,
+  resolve: MessageResolver = m,
+): string {
+  return progress.total > 0
+    ? resolve(
+        msg`Downloading model ${{
+          percent: speechModelDownloadPercent(progress.downloaded, progress.total),
+        }}%`,
+      )
+    : resolve(msg("Preparing the speech model…"));
+}
 
 /** One short status line per phase; also mirrored into the preview annotation editor. */
 export function resolveSpeechPresentation(
@@ -55,7 +72,11 @@ export function resolveSpeechPresentation(
         active: true,
       };
     case "transcribing":
-      return { status: resolve(msg("Transcribing…")), active: true };
+      // A recording can end before the environment's first-use model install does.
+      return {
+        status: progress ? speechInstallStatus(progress, resolve) : resolve(msg("Transcribing…")),
+        active: true,
+      };
     case "post-processing":
       return { status: resolve(msg("Cleaning up…")), active: true };
   }
@@ -258,6 +279,76 @@ function ComposerSpeechDownload(props: {
   );
 }
 
+/** Why voice input cannot record here, as the popover over the microphone says it. */
+function voiceUnavailableReasonText(
+  unavailable: VoiceUnavailable,
+  resolve: MessageResolver = m,
+): string {
+  const destination = unavailable.destinationLabel ?? resolve(msg("the chosen environment"));
+  switch (unavailable.reason) {
+    case "off":
+      return resolve(msg("Off"));
+    case "connecting":
+      return resolve(msg("Connecting…"));
+    case "browser":
+      return window.isSecureContext
+        ? resolve(msg("This browser cannot record voice input."))
+        : resolve(msg("Voice input needs a secure address (https or localhost)."));
+    case "apple-speech-unavailable":
+      return resolve(msg("Apple Speech is not available on this device."));
+    case "environment-missing":
+      return resolve(msg`${{ destination }} is not connected in this window.`);
+    case "environment-offline":
+      return resolve(msg`${{ destination }} is offline.`);
+    case "environment-unsupported":
+      return resolve(msg`${{ destination }} cannot transcribe.`);
+    case "no-permission":
+      return resolve(msg`This connection may not use voice on ${{ destination }}.`);
+    case "busy":
+      return resolve(msg("Voice input is recording in another draft."));
+  }
+}
+
+/**
+ * The microphone of a field that cannot record now. It stays where the microphone is and opens
+ * the transcription choice over the field, so a draft typed there is never left behind.
+ */
+export function ComposerSpeechUnavailableButton(props: {
+  unavailable: VoiceUnavailable;
+  size?: "default" | "compact";
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const reason = voiceUnavailableReasonText(props.unavailable, resolve);
+  const busy = props.unavailable.reason === "busy";
+  const choosable = props.unavailable.reason !== "browser" && !busy;
+  const label = choosable ? gt`Choose where to transcribe. ${{ reason }}` : reason;
+  const button = (
+    <Button
+      type="button"
+      size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+      variant="ghost-muted"
+      aria-label={label}
+      aria-disabled={busy}
+      data-voice-unavailable={props.unavailable.reason}
+      onPointerDown={keepFocus}
+      className="shrink-0"
+    >
+      <MicOffIcon />
+    </Button>
+  );
+  if (busy) return <SharedTooltipTrigger label={label} render={button} />;
+  return (
+    <Popover>
+      <PopoverTrigger render={button} />
+      <PopoverPopup side="top" align="end" className="w-72">
+        <PopoverTitle>{reason}</PopoverTitle>
+        {choosable ? <VoiceDestinationQuickPick /> : null}
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 /** Subscribe here so microphone levels never re-render the editor. */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
@@ -328,6 +419,8 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
   download: DownloadProgress;
+  /** The environment's first-use model install while this recording waits on it. */
+  install?: DownloadProgress | undefined;
   disabled?: boolean;
   onStart(): void;
   onCancel(): void;
@@ -358,6 +451,15 @@ export function ComposerSpeechNotice(props: {
         onRetry={props.onStart}
         onDismiss={props.onCancel}
       />
+    ) : props.install && (phase === "recording" || phase === "transcribing") ? (
+      <VoiceInputPill>
+        <div role="status" className="flex min-w-0 items-center gap-2 px-3">
+          <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {speechInstallStatus(props.install, m)}
+          </span>
+        </div>
+      </VoiceInputPill>
     ) : phase === "post-processing" ? (
       <VoiceInputPill>
         <div role="status" className="flex min-w-0 items-center gap-2 ps-3">

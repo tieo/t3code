@@ -21,7 +21,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { assertTargetWithinLimits, assertThreadExists, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -138,5 +138,22 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).toContain("this environment's id, not a thread id");
     expect(error.message).toContain("t3-thread://v2/<environmentId>/<threadId>");
     expect(error.message).not.toContain("t3_environment_links");
+  }),
+);
+
+it.effect("names a thread an item is handed to only when it exists", () =>
+  Effect.gen(function* () {
+    const check = (threadId: ThreadId) =>
+      assertThreadExists(threadId).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, client),
+        Effect.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(id === bareId ? liveThreadShell(bareId) : null),
+          }),
+        ),
+      );
+    yield* check(bareId);
+    const error = yield* Effect.flip(check(ThreadId.make("thread-nobody")));
+    expect(error.code).toBe("thread_not_found");
   }),
 );

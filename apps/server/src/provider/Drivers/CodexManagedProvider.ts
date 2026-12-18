@@ -359,6 +359,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         models,
         resolveRuntime: runtime.resolve,
+        historyHomePath: runtime.homePath,
       }),
   });
   const nativeGeneration = yield* makeCodexTextGeneration(
@@ -394,6 +395,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
+    generateAgendaText: (value) =>
+      protect("generateAgendaText", nativeGeneration.generateAgendaText(value)),
   };
   return {
     instanceId,

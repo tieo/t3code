@@ -85,6 +85,7 @@ function makeExecutorLayer(input: {
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
         failStartingRun: () => Effect.void,
+        recordStartRetry: () => Effect.succeed({ attempt: 1 }),
         start: () => Effect.void,
       }),
     ),

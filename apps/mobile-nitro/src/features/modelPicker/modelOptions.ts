@@ -1,3 +1,4 @@
+import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -12,6 +13,11 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  type ModelUsageState,
+  modelUsageState,
+  nextUsageChange,
+} from "@t3tools/shared/usageLimits";
 
 export type ModelOption = {
   readonly key: string;
@@ -23,6 +29,8 @@ export type ModelOption = {
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
   readonly supportsAudioInput?: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  readonly usage: ModelUsageState;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly selection: ModelSelection;
@@ -77,16 +85,18 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
-  if (config === null) return computeModelOptions(config, current, projectId);
-  let byArguments = modelOptionsCache.get(config);
-  if (!byArguments) {
-    byArguments = new Map();
-    modelOptionsCache.set(config, byArguments);
+  if (config === null) return computeModelOptions(Date.now(), config, current, projectId);
+  const now = Date.now();
+  let cache = modelOptionsCache.get(config);
+  if (!cache || now >= cache.expiresAt) {
+    cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
+    modelOptionsCache.set(config, cache);
   }
+  const { byArguments } = cache;
   const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
   let options = byArguments.get(key);
   if (!options) {
-    options = computeModelOptions(config, current, projectId);
+    options = computeModelOptions(now, config, current, projectId);
     byArguments.set(key, options);
   }
   return options;
@@ -95,9 +105,13 @@ export function buildModelOptions(
 // A config is replaced, never changed, when the server pushes one. The composer, its menus and
 // the picker each rebuild options on every render for every model offered, hundreds with some
 // providers.
-const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<
+  ServerConfig,
+  { expiresAt: number; byArguments: Map<string, ReadonlyArray<ModelOption>> }
+>();
 
 function computeModelOptions(
+  now: number,
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
@@ -149,13 +163,30 @@ function computeModelOptions(
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         supportsAudioInput: model.supportsAudioInput === true,
+        usage: modelUsageState(provider, model.slug, now),
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
         selection: { instanceId: provider.instanceId, model: model.slug },
       });
     }
   }
-  return [...options.values()];
+  const seats = modelPickerSeats(
+    config?.settings,
+    config?.providers ?? [],
+    current,
+    now,
+    projectId,
+  );
+  return seats
+    .project([...options.values()], (option) => ({
+      provider: option.selection.instanceId,
+      model: option.selection.model,
+    }))
+    .map((option) => {
+      const id = option.selection.instanceId;
+      const label = seats.labelOf(id);
+      return label ? { ...option, providerKey: seats.tabOf(id), providerLabel: label } : option;
+    });
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

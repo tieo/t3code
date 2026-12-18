@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { parseMobileCustomThemes } from "@t3tools/shared/mobileTheme";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useEffect, useRef } from "react";
@@ -121,8 +122,9 @@ function installSubscriptionUsageRefresh(): () => void {
 }
 
 function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
-  const light = themeFor(preferences.lightThemeId, "light").variables;
-  const dark = themeFor(preferences.darkThemeId, "dark").variables;
+  const customThemes = parseMobileCustomThemes(preferences.customThemes);
+  const light = themeFor(preferences.lightThemeId, "light", customThemes).variables;
+  const dark = themeFor(preferences.darkThemeId, "dark", customThemes).variables;
   return createWidgetTheme(preferences.theme, { light, dark });
 }
 

@@ -1,6 +1,7 @@
 import type { ApplicationStoredEvent, ThreadId } from "@t3tools/contracts";
 
 import {
+  isShellInvisibleEvent,
   isSubagentTranscriptEvent,
   toShellApplicationEvent,
   type ShellApplicationEvent,
@@ -15,6 +16,7 @@ type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "p
 
 interface ThreadChange {
   readonly threadId: ThreadId;
+  /** The last event a shell row reads; 0 when none. */
   readonly sequence: number;
   /** The last event a subagent's shell row keeps; 0 when none. */
   readonly subagentSequence: number;
@@ -51,7 +53,7 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
     const { event, sequence } = stored;
     return {
       threadId: event.threadId,
-      sequence,
+      sequence: isShellInvisibleEvent(event) ? (previous?.sequence ?? 0) : sequence,
       subagentSequence: isSubagentTranscriptEvent(event)
         ? (previous?.subagentSequence ?? 0)
         : sequence,

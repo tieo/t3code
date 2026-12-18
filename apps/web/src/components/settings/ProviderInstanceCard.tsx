@@ -42,7 +42,8 @@ import {
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { normalizeProviderAccentColor } from "../../providerInstances";
+import { useClientSettings } from "../../hooks/useSettings";
+import { normalizeProviderAccentColor, normalizeProviderBadgeIcon } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -66,6 +67,7 @@ import {
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderBadgeIconPicker } from "./ProviderBadgeIconPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
@@ -870,13 +872,14 @@ export function ProviderInstanceCard({
 }: ProviderInstanceCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const summary = enabled
-    ? getProviderSummary(effectiveProvider, m)
+    ? getProviderSummary(effectiveProvider, m, timestampFormat)
     : { headline: gt({ context: "provider status" })`Disabled`, detail: null };
   const authEmail = liveProvider?.auth.email?.trim();
   const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
@@ -1019,6 +1022,15 @@ export function ProviderInstanceCard({
     );
   };
 
+  const updateBadgeIcon = (value: string | undefined) => {
+    const { badgeIcon: _omit, ...rest } = instance;
+    onUpdate(
+      value
+        ? ({ ...rest, badgeIcon: value } as ProviderInstanceConfig)
+        : (rest as ProviderInstanceConfig),
+    );
+  };
+
   const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
     const { config: _omit, ...rest } = instance;
     onUpdate(
@@ -1069,6 +1081,7 @@ export function ProviderInstanceCard({
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
+      badgeIcon={instance.badgeIcon}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
           ? undefined
@@ -1079,7 +1092,10 @@ export function ProviderInstanceCard({
           ? undefined
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
-      showBadge={Boolean(accentColor)}
+      showBadge={
+        Boolean(accentColor) || normalizeProviderBadgeIcon(instance.badgeIcon) !== undefined
+      }
+      nameTooltip={false}
       className="h-5 min-w-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"
@@ -1107,6 +1123,19 @@ export function ProviderInstanceCard({
         ? gt`Unsupported`
         : gt`Limited support`
     : summary.detail;
+  const verification = enabled ? liveProvider?.accessRecovery : undefined;
+  const verificationLink =
+    verification?.kind === "verification" ? (
+      <a
+        href={verification.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 underline"
+      >
+        {verification.label}
+        <ExternalLinkIcon className="size-3" aria-hidden />
+      </a>
+    ) : null;
   const editorStatusNode =
     isAuthenticated && authEmail ? (
       <>
@@ -1123,6 +1152,7 @@ export function ProviderInstanceCard({
         {inlineStatusDetail ? (
           <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
         ) : null}
+        {verificationLink}
       </>
     ) : (
       <>
@@ -1131,6 +1161,7 @@ export function ProviderInstanceCard({
         {inlineStatusDetail ? (
           <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
         ) : null}
+        {verificationLink}
       </>
     );
   const versionAdvisoryNode = versionAdvisory ? (
@@ -1455,6 +1486,11 @@ export function ProviderInstanceCard({
                 displayName={displayName}
                 value={accentColor}
                 onCommit={updateAccentColor}
+              />
+              <ProviderBadgeIconPicker
+                displayName={displayName}
+                value={instance.badgeIcon}
+                onCommit={updateBadgeIcon}
               />
               <DraftInput
                 id={`provider-instance-${instanceId}-display-name`}

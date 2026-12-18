@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
+import type { ThreadSyncRecord } from "./threadSyncSteps.ts";
 
 export const THREAD_SYNC_ERROR = msg("Could not synchronize the thread.");
 
@@ -55,6 +56,8 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** This client's measurements of its latest sync attempt; missing before the first. */
+  readonly sync?: ThreadSyncRecord;
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

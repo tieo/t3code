@@ -397,7 +397,10 @@ export function ComposerEditor({
       autoCorrect={props.autoCorrect ?? true}
       spellCheck={props.spellCheck ?? true}
       textPasteThresholdBytes={onPasteText ? PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES : 0}
-      maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+      maxInputChars={Math.min(
+        props.maxInputChars ?? PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+        PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+      )}
       style={style as StyleProp<ViewStyle>}
       onComposerChange={(event) => {
         applyNativeChange(event.nativeEvent);

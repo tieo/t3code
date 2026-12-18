@@ -163,7 +163,7 @@ describe("getComposerReasoningStep", () => {
     });
   }
 
-  it("walks the catalog order, wrapping at both ends and keeping the other traits", () => {
+  it("walks the eligible catalog order and keeps the other traits", () => {
     const models = modelWith([
       selectDescriptor("contextWindow", [
         { id: "200k", label: "200k", isDefault: true },
@@ -173,9 +173,11 @@ describe("getComposerReasoningStep", () => {
     ]);
     for (const [from, direction, to] of [
       ["low", -1, "persistent"],
-      ["low", 1, "medium"],
+      ["low", 1, "high"],
+      ["medium", -1, "persistent"],
+      ["medium", 1, "high"],
       ["high", 1, "persistent"],
-      ["persistent", 1, "low"],
+      ["persistent", 1, "medium"],
       ["high", -1, "medium"],
     ] as const) {
       expect(

@@ -61,6 +61,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { migrateModelChain } from "@t3tools/shared/modelChain";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -337,6 +338,12 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+/** A conditional write found the settings changed since they were read. */
+class SettingsChangedSinceRead extends Schema.TaggedError<SettingsChangedSinceRead>()(
+  "SettingsChangedSinceRead",
+  {},
+) {}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -352,6 +359,15 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /**
+     * Applies `patch` only if `unchanged` still holds for the settings at the moment of writing,
+     * so a value read earlier never overwrites an edit made since. None when it no longer held.
+     */
+    readonly updateSettingsIf: (
+      patch: ServerSettingsPatch,
+      unchanged: (current: ServerSettings) => boolean,
+    ) => Effect.Effect<Option.Option<ServerSettings>, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
@@ -402,9 +418,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
-  const updateTestSettings = (
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+  const updateTestSettings = <E = never>(
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
       Ref.get(currentSettingsRef).pipe(
         Effect.flatMap(update),
@@ -423,6 +439,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+      ),
+    updateSettingsIf: (patch, unchanged) =>
+      updateTestSettings((currentSettings) =>
+        unchanged(currentSettings)
+          ? Effect.succeed(applyServerSettingsPatch(currentSettings, patch))
+          : Effect.fail(new SettingsChangedSinceRead()),
+      ).pipe(
+        Effect.asSome,
+        Effect.catchTags({ SettingsChangedSinceRead: () => Effect.succeedNone }),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
@@ -1149,13 +1174,14 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
+    const beforeModelChain = migrateProviderDisplayNames(
       normalizeProviderInstances(
         legacyProviders === undefined
           ? settings
           : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
       ),
     );
+    const loaded = migrateModelChain(beforeModelChain);
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
@@ -1189,6 +1215,10 @@ const make = Effect.gen(function* () {
       : folded;
     if (
       migrated !== loaded ||
+      // A chain built from the default and fallback models is saved, so a later empty chain stays.
+      (settingsFileTrusted &&
+        !beforeModelChain.modelChainMigrated &&
+        loaded.modelChain.length > 0) ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
@@ -1500,10 +1530,10 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const updateAndPersistSettings = (
+  const updateAndPersistSettings = <E = never>(
     patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const { settings: current, parseFailure } = yield* reloadSettings;
@@ -1746,6 +1776,17 @@ const make = Effect.gen(function* () {
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
           Effect.as(applyServerSettingsPatch(current, patch)),
         ),
+      ),
+    updateSettingsIf: (patch, unchanged) =>
+      updateAndPersistSettings(patch, (current) =>
+        unchanged(current)
+          ? ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+              Effect.as(applyServerSettingsPatch(current, patch)),
+            )
+          : Effect.fail(new SettingsChangedSinceRead()),
+      ).pipe(
+        Effect.asSome,
+        Effect.catchTags({ SettingsChangedSinceRead: () => Effect.succeedNone }),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>

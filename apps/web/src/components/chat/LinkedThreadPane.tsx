@@ -1,4 +1,9 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
+import { LinkedHandoff, useLinkedMoveNotice } from "./LinkedHandoff";
+import {
+  linkedHandoffProposal,
+  isLinkedThreadWorking,
+  linkedThreadFailure,
+} from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
@@ -14,6 +19,7 @@ import {
   useLinkedThreadView,
 } from "../../state/linkedThreadView";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
+import { ForwardPairingForm } from "../ForwardPairingForm";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerSurface } from "./ComposerSurface";
@@ -90,6 +96,7 @@ export function LinkedThread(props: {
   readonly renderHeader?: (title: string) => ReactNode;
   /** Connect once without being asked; what it cannot do alone is left to the button. */
   readonly autoConnect?: boolean;
+  readonly renderMissingLink?: (retry: () => void) => ReactNode;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
@@ -102,15 +109,26 @@ export function LinkedThread(props: {
   const connection = useConnectLinkedEnvironment(panelRef, surface);
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
+  const canAutoConnect = props.autoConnect === true && projection !== null && error === null;
   const autoConnect = useEffectEvent(() => {
-    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
+    if (autoConnectTried.has(surface.environmentId)) return;
     autoConnectTried.add(surface.environmentId);
     void connection.connect({ unasked: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
-  useEffect(() => autoConnect(), []);
-  const connect = async () => {
-    const outcome = await connection.connect();
+  useEffect(() => {
+    if (canAutoConnect) autoConnect();
+  }, [canAutoConnect]);
+  const [code, setCode] = useState("");
+  const asksForCode =
+    connectState.phase === "code" ||
+    connectState.phase === "code_refused" ||
+    (connecting && code !== "");
+  const connect = async (forwardPairingCode?: string) => {
+    const outcome = await connection.connect(
+      forwardPairingCode === undefined ? {} : { forwardPairingCode },
+    );
+    setCode("");
     if (outcome.type === "connected") {
       toastManager.add({
         type: "success",
@@ -119,41 +137,83 @@ export function LinkedThread(props: {
       });
     }
   };
-  const connectNotice: ComposerBannerStackItem | null =
-    connectState.phase === "connecting"
+  const connectNotice: ComposerBannerStackItem | null = asksForCode
+    ? {
+        id: "code",
+        variant: "info",
+        icon: <PlugIcon />,
+        title: gt`Add through ${{ via }}`,
+        children: (
+          <ForwardPairingForm
+            label={label}
+            viaLabel={via}
+            code={code}
+            setCode={setCode}
+            connecting={connecting}
+            refused={connectState.phase === "code_refused"}
+            onConnect={(value) => void connect(value)}
+          />
+        ),
+      }
+    : connectState.phase === "blocked" || connectState.phase === "failed"
       ? {
-          id: "connecting",
-          variant: "info",
-          icon: <Spinner size="sm" />,
-          title: gt`Connecting to ${{ label }}…`,
+          id: "failed",
+          variant: "warning",
+          icon: <PlugIcon />,
+          title: connectState.phase === "blocked" ? gt`Limited permissions` : gt`Connection failed`,
         }
-      : connectState.phase === "unreachable"
+      : connectState.phase === "connecting"
         ? {
-            id: "unreachable",
-            variant: "warning",
-            icon: <PlugIcon />,
-            title: gt`${{ label: connectState.label }} is not reachable from this device`,
-            description: gt`Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.`,
+            id: "connecting",
+            variant: "info",
+            icon: <Spinner size="sm" />,
+            title: gt`Connecting to ${{ label }}…`,
           }
-        : connectState.phase === "manual"
+        : connectState.phase === "unreachable"
           ? {
-              id: "manual",
-              variant: "info",
+              id: "unreachable",
+              variant: "warning",
               icon: <PlugIcon />,
-              title: gt`${{ label: connectState.prefill.label }} needs a pairing code`,
-              description: gt`Create one on it, then add it to this device as an environment.`,
-              actions: (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => connection.addWithCode(connectState.prefill)}
-                >
-                  <T>Enter code</T>
-                </Button>
-              ),
+              title: gt`${{ label: connectState.label }} is not reachable from this device`,
+              description: gt`Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.`,
             }
-          : null;
-  const connectAction = (
+          : connectState.phase === "manual"
+            ? {
+                id: "manual",
+                variant: "info",
+                icon: <PlugIcon />,
+                title: gt`${{ label: connectState.label }} needs a pairing code`,
+                description: gt`Create one on it, then add it to this device as an environment.`,
+                actions: (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() =>
+                      connection.addWithCode({
+                        environmentId: surface.environmentId,
+                        label: connectState.label,
+                        host: connectState.host,
+                      })
+                    }
+                  >
+                    <T>Enter code</T>
+                  </Button>
+                ),
+              }
+            : null;
+  const connectAction = asksForCode ? (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={connecting}
+      onClick={() => {
+        setCode("");
+        connection.dismiss();
+      }}
+    >
+      <T>Cancel</T>
+    </Button>
+  ) : (
     <Button size="sm" variant="outline" disabled={connecting} onClick={() => void connect()}>
       <PlugIcon aria-hidden />
       <span className="@max-[320px]/composer-surface:sr-only">
@@ -175,6 +235,9 @@ export function LinkedThread(props: {
       {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
+  const proposal =
+    props.visible && failure === null ? linkedHandoffProposal(projection, surface) : undefined;
+  const moveNotice = useLinkedMoveNotice(surface, proposal !== undefined);
   const working = projection !== null && isLinkedThreadWorking(projection);
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
@@ -185,6 +248,8 @@ export function LinkedThread(props: {
           error: view.history.failed ? gt`Could not load earlier turns. Try again.` : null,
           onLoadEarlier: view.loadEarlier,
         };
+  if (failure?.missingLink && props.renderMissingLink && projection === null)
+    return props.renderMissingLink(retry);
   return (
     // `data-chat-canvas` gives the timeline the side gutters it has in a thread's own chat.
     <div
@@ -221,7 +286,7 @@ export function LinkedThread(props: {
             label={label}
             via={via}
             working={false}
-            notice={connectNotice}
+            notice={connectNotice ?? moveNotice}
             action={connectAction}
           />
         </>
@@ -256,8 +321,20 @@ export function LinkedThread(props: {
                 label={label}
                 via={via}
                 working={working}
-                notice={connectNotice}
-                action={connectAction}
+                notice={connectNotice ?? moveNotice}
+                action={
+                  <div className="flex max-w-[65%] flex-wrap justify-end gap-1">
+                    {proposal && moveNotice === null && (
+                      <LinkedHandoff
+                        key={proposal.id}
+                        target={surface}
+                        request={proposal}
+                        via={via}
+                      />
+                    )}
+                    {connectAction}
+                  </div>
+                }
               />
             </>
           )}
