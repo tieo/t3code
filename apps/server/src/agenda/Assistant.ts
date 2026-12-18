@@ -37,7 +37,13 @@ import * as Stream from "effect/Stream";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import { forkParked } from "../serverActivation.ts";
-import { afterRowFailure, estimateCall, isExtractorDown, isoPlus } from "./assistantQueue.ts";
+import {
+  afterInvalidAnswer,
+  afterRowFailure,
+  estimateCall,
+  isExtractorDown,
+  isoPlus,
+} from "./assistantQueue.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
@@ -543,7 +549,10 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       const timedOut = error._tag === "TimeoutError";
       return {
         prompt,
-        ranOn: modelSelection,
+        ranOn:
+          error._tag === "TextGenerationError" && error.ranOn !== undefined
+            ? error.ranOn
+            : modelSelection,
         answer: null,
         failure: {
           timedOut,
@@ -1053,8 +1062,8 @@ const make = Effect.gen(function* () {
         {
           reason: "model",
           detail: called.failure.message,
-          model: modelSelection.model,
-          instance: modelSelection.instanceId,
+          model: called.ranOn.model,
+          instance: called.ranOn.instanceId,
         },
         true,
       );
@@ -1092,7 +1101,7 @@ const make = Effect.gen(function* () {
         input_tokens,cached_tokens,output_tokens,cost_usd,cost_estimated,result_json,suggested_json,error,attempts,state,at,duration_ms)
         VALUES(${row.queueId},${row.threadId},${row.pass},${planned.fromSequence},${planned.uptoSequence},${pack.version},
         ${`${called.ranOn.instanceId}/${called.ranOn.model}`},${cost.inputTokens},${cost.cachedTokens},${cost.outputTokens},
-        ${cost.costUsd},1,${called.resolved?.result ? encodeResult(called.resolved.result) : null},
+        ${cost.costUsd},1,${called.resolved?.result ? encodeResult(called.resolved.result) : called.answer},
         ${suggested === null ? null : encodeSuggestion(suggested)},${error},${attempts},${state},${at},
         ${called.durationMs + (called.match?.durationMs ?? 0)})`;
     if (called.failure !== null) {
@@ -1108,9 +1117,14 @@ const make = Effect.gen(function* () {
     yield* pause(null, false);
     const resolved = called.resolved!;
     if (resolved.result === null) {
-      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), row.attempts + 1);
-      yield* setRow(row.queueId, "failed", { attempts: row.attempts + 1, error: "invalid answer" });
-      return "failed" as const;
+      const next = afterInvalidAnswer(row.attempts, at);
+      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), next.attempts);
+      yield* setRow(row.queueId, next.state, {
+        attempts: next.attempts,
+        nextAt: next.state === "waiting" ? next.nextAt : null,
+        error: "invalid answer",
+      });
+      return next.state;
     }
     const result = resolved.result;
     return yield* sql.withTransaction(

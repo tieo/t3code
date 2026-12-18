@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { afterRowFailure, estimateCall, isExtractorDown } from "./assistantQueue.ts";
+import {
+  afterInvalidAnswer,
+  afterRowFailure,
+  estimateCall,
+  isExtractorDown,
+} from "./assistantQueue.ts";
 
 describe("Agenda assistant queue", () => {
   it("retries a pass that never answered at 1 min, 10 min and 1 h, then fails it", () => {
@@ -21,6 +26,16 @@ describe("Agenda assistant queue", () => {
       nextAt: "2026-12-17T13:00:00.000Z",
     });
     assert.deepStrictEqual(afterRowFailure(3, now), { state: "failed", attempts: 4 });
+  });
+
+  it("retries an invalid answer once after 1 min, then fails it", () => {
+    const now = "2026-12-17T12:00:00.000Z";
+    assert.deepStrictEqual(afterInvalidAnswer(0, now), {
+      state: "waiting",
+      attempts: 1,
+      nextAt: "2026-12-17T12:01:00.000Z",
+    });
+    assert.deepStrictEqual(afterInvalidAnswer(1, now), { state: "failed", attempts: 2 });
   });
 
   it.each([

@@ -23,6 +23,14 @@ export function afterRowFailure(attempts: number, now: string): RowFailure {
     : { state: "waiting", attempts: next, nextAt: isoPlus(now, wait * 60_000) };
 }
 
+/** An invalid answer gets one retry after the initial backoff before the row fails. */
+export function afterInvalidAnswer(attempts: number, now: string): RowFailure {
+  const next = attempts + 1;
+  return next === 1
+    ? { state: "waiting", attempts: next, nextAt: isoPlus(now, RETRY_MINUTES[0] * 60_000) }
+    : { state: "failed", attempts: next };
+}
+
 /**
  * A failure no retry of the same row can help: the model cannot be used here at all (not
  * available on this host, signed out, at its usage limit, no provider). Rows wait and the
