@@ -9581,21 +9581,43 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  for (const [name, failure] of [
+    [
+      "a seat failure",
+      {
+        class: "seat_unavailable" as const,
+        message:
+          "Claude Code can't use your Claude subscription, usually because a payment is past due",
+        code: null,
+        retryable: null,
+      },
+    ],
+    // Stored before Antigravity's verification refusal was read as the seat's.
+    [
+      "a permission failure asking to verify the account",
+      {
+        class: "permission_error" as const,
+        message: "Verify your Google account, then retry this turn.",
+        code: "VALIDATION_REQUIRED",
+        retryable: false,
+      },
+    ],
+  ] as const)
   it.effect(
-    "a seat failure makes its thread a recovery candidate, and keeps its seat off its picks",
+    `${name} makes its thread a recovery candidate, and keeps its seat off its picks`,
     () =>
       Effect.gen(function* () {
         const store = yield* ProjectionStore.ProjectionStoreV2;
-        const threadId = yield* addRolledBackRecoveryCandidate("seat-failure");
+        const threadId = yield* addRolledBackRecoveryCandidate(`seat-failure:${failure.class}`);
         const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
         const now = yield* DateTime.now;
         yield* store.apply({
-          id: EventId.make("event:seat-failure:error"),
+          id: EventId.make(`event:seat-failure:${failure.class}:error`),
           type: "turn-item.updated",
           threadId,
           occurredAt: now,
           payload: {
-            id: TurnItemId.make("seat-failure:error"),
+            id: TurnItemId.make(`seat-failure:${failure.class}:error`),
             threadId,
             runId: original.id,
             nodeId: original.rootNodeId,
@@ -9610,17 +9632,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             completedAt: now,
             updatedAt: now,
             type: "error" as const,
-            failure: {
-              class: "seat_unavailable" as const,
-              message:
-                "Claude Code can't use your Claude subscription, usually because a payment is past due",
-              code: null,
-              retryable: null,
-            },
+            failure,
           },
         });
         yield* store.apply({
-          id: EventId.make("event:seat-failure:run"),
+          id: EventId.make(`event:seat-failure:${failure.class}:run`),
           type: "run.updated",
           threadId,
           occurredAt: now,
@@ -9635,14 +9651,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const context = yield* store.getSeatMoveContext({ threadId, runId: original.id, now });
         assert.deepStrictEqual(context?.deadInstances, [original.providerInstanceId]);
         assert.deepStrictEqual(context?.threadInstances, [original.providerInstanceId]);
-        // An old failure says nothing about the seat now, and days-old work is not continued unasked.
+        // An old failure says nothing about the seat now, yet the thread still waits to continue.
         const later = DateTime.add(now, {
           milliseconds: ProjectionStore.SEAT_FAILURE_WINDOW_MS + 1000,
         });
-        assert.isUndefined(
+        assert.strictEqual(
           (yield* store.getLimitRecoveryCandidates({ ...options, now: later })).find(
             (row) => row.id === threadId,
-          ),
+          )?.lastErrorClass,
+          "seat_unavailable",
+        );
+        assert.deepStrictEqual(
+          (yield* store.getSeatMoveContext({ threadId, runId: original.id, now: later }))
+            ?.deadInstances,
+          [],
         );
       }),
   );

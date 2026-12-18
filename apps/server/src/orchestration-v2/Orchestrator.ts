@@ -105,6 +105,7 @@ import {
   modelSelectionsEqual,
 } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isStoredSeatFailure } from "@t3tools/shared/providerSeatFailure";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -9607,7 +9608,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
       const replacedSeat =
-        failure?.class === "seat_unavailable" &&
+        isStoredSeatFailure(failure) &&
         command.createdBy === "agent" &&
         command.creationSource === "server" &&
         command.modelSelection === undefined &&

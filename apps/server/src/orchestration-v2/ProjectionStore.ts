@@ -271,9 +271,8 @@ export const UNKNOWN_RESET_HOLD_MS = 30 * 60_000;
 export const SEAT_FAILURE_COMMAND_PREFIX = "seat-failure:";
 
 /**
- * How long a seat-unavailable failure counts: it sends its thread to another seat and keeps the
- * seat off the thread's later picks. An older failure says nothing about the seat now, and
- * continuing days-old work unasked would surprise the user.
+ * How long a seat-unavailable failure keeps its seat off the thread's later picks. An older
+ * failure says nothing about the seat now; the thread itself stays a candidate until it continues.
  */
 export const SEAT_FAILURE_WINDOW_MS = 6 * 60 * 60_000;
 
@@ -951,7 +950,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
   /**
    * Usage-limited threads, and with them threads whose latest run failed on the seat, not the
-   * request (`lastErrorClass: "seat_unavailable"`, within {@link SEAT_FAILURE_WINDOW_MS}).
+   * request (`lastErrorClass: "seat_unavailable"`), however long ago.
    */
   readonly getLimitRecoveryCandidates: (options: {
     readonly threadId?: ThreadId;
@@ -6586,8 +6585,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     const getSeatFailureCandidates = Effect.fn("ProjectionStore.getSeatFailureCandidates")(
-      function* (options: { readonly now: DateTime.Utc }) {
-        const nowIso = DateTime.formatIso(options.now);
+      function* () {
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -6618,19 +6616,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
-            -- Spelled as in 139_SeatFailureIndex so the partial index serves the scan.
+            -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves the scan.
             AND t.thread_id IN (
               SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
               WHERE failure.type = 'error' AND failure.status = 'failed'
                 AND CASE WHEN json_valid(failure.payload_json) THEN
                   json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+                  OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                    AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
                   ELSE 0 END
             )
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-            AND json_valid(item.payload_json)
-            AND json_extract(item.payload_json, '$.failure.class') = 'seat_unavailable'
-            AND julianday(r.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${nowIso})
+            -- isStoredSeatFailure. No age limit: a thread no seat could take waits for one.
+            AND CASE WHEN json_valid(item.payload_json) THEN
+              json_extract(item.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(item.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(item.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+              ELSE 0 END
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
@@ -6676,7 +6679,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const limited = yield* getUsageLimitCandidates(options);
-        const seatFailed = yield* getSeatFailureCandidates(options);
+        const seatFailed = yield* getSeatFailureCandidates();
         return [...limited, ...seatFailed];
       },
     );
@@ -6704,10 +6707,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT DISTINCT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id
           FROM orchestration_v2_projection_turn_items failure
           INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
-          -- Spelled as in 139_SeatFailureIndex so the partial index serves it.
+          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
           WHERE failure.type = 'error' AND failure.status = 'failed'
             AND CASE WHEN json_valid(failure.payload_json) THEN
               json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
               ELSE 0 END
             AND failure.thread_id = ${input.threadId}
             AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})

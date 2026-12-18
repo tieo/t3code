@@ -6721,10 +6721,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit", "seat_unavailable"] as const)(
+  // account_verification: a stored permission failure carrying the seat's verification code.
+  it.effect.each(["interrupted", "usage_limit", "seat_unavailable", "account_verification"] as const)(
     "manually resumes an %s run ahead of its queued message only once",
     (reason) =>
       Effect.gen(function* () {
+        const seatFailure = reason === "seat_unavailable" || reason === "account_verification";
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const events = yield* EventSink.EventSinkV2;
         const threadId = ThreadId.make(`manual-resume:${reason}`);
@@ -6828,9 +6830,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                   completedAt: now,
                   updatedAt: now,
                   failure: {
-                    class: reason,
+                    class: reason === "account_verification" ? "permission_error" : reason,
                     message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
+                    code:
+                      reason === "account_verification"
+                        ? "VALIDATION_REQUIRED"
+                        : "usageLimitExceeded",
                     retryable: null,
                     resetAt: reason === "usage_limit" ? resetAt : null,
                   },
@@ -6861,11 +6866,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           text: "Continue where you left off.",
           attachments: [],
           dispatchMode: { type: "start_immediately" as const },
-          ...(reason === "seat_unavailable"
+          ...(seatFailure
             ? { createdBy: "agent" as const, creationSource: "server" as const }
             : { createdBy: "user" as const, creationSource: "web" as const }),
         });
-        if (reason === "seat_unavailable") {
+        if (seatFailure) {
           assert.equal(
             (yield* orchestrator.dispatch(resume("unchanged")).pipe(Effect.exit))._tag,
             "Failure",
@@ -6873,7 +6878,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* orchestrator.dispatch({
             type: "provider.switch",
             threadId,
-            commandId: CommandId.make("manual-resume:replace-seat"),
+            commandId: CommandId.make(`manual-resume:replace-seat:${reason}`),
             modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
             expectedModelSelection: modelSelection,
           });

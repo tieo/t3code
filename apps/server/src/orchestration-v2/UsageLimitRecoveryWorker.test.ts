@@ -2432,12 +2432,18 @@ describe("a thread whose seat cannot run it", () => {
     );
   });
 
-  const sweepSeatFailure = (input: { readonly providers: ReadonlyArray<ServerProvider> }) =>
+  const sweepSeatFailure = (input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    /** Seat readings that arrive once the sweeps found the thread stuck. */
+    readonly laterProviders?: ReadonlyArray<ServerProvider>;
+  }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
       const sent: Array<string> = [];
       const told: Array<string | undefined> = [];
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      let providers = input.providers;
       const layer = UsageLimitRecoveryWorker.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -2460,8 +2466,8 @@ describe("a thread whose seat cannot run it", () => {
               streamDomainEvents: Stream.fromQueue(events),
             }),
             Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed(input.providers),
-              streamChanges: Stream.never,
+              getProviders: Effect.sync(() => providers),
+              streamChanges: Stream.fromQueue(providerChanges),
             }),
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
@@ -2499,6 +2505,10 @@ describe("a thread whose seat cannot run it", () => {
         // The failure is still the thread's latest: a run event wakes the next sweep.
         yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
         yield* TestClock.adjust("10 seconds");
+        if (input.laterProviders === undefined) return;
+        providers = input.laterProviders;
+        yield* Queue.offer(providerChanges, providers);
+        yield* TestClock.adjust("10 seconds");
       }).pipe(Effect.provide(layer));
       return { sent, told };
     });
@@ -2520,6 +2530,20 @@ describe("a thread whose seat cannot run it", () => {
         providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
       });
       assert.deepStrictEqual(sent, []);
+      assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
+    }),
+  );
+
+  it.effect("continues a stuck thread once new seat readings show a live seat", () =>
+    Effect.gen(function* () {
+      const { sent, told } = yield* sweepSeatFailure({
+        providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
+        laterProviders: [seat(seatA), seat(seatB)],
+      });
+      assert.deepStrictEqual(sent, [
+        "seat-failure:thread:limited:run:limited:seat-b:claude-opus",
+        "seat-failure-resume:thread:limited:run:limited",
+      ]);
       assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
     }),
   );
