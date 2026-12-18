@@ -2477,7 +2477,7 @@ describe("a thread whose seat cannot run it", () => {
 
   it.effect("continues a stuck thread once new seat readings show a live seat", () =>
     Effect.gen(function* () {
-      const { sent, told } = yield* sweepSeatFailure({
+      const { sent, notices } = yield* sweepSeatFailure({
         providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
         laterProviders: [seat(seatA), seat(seatB)],
       });
@@ -2485,7 +2485,10 @@ describe("a thread whose seat cannot run it", () => {
         "seat-failure:thread:limited:run:limited:seat-b:claude-opus",
         "seat-failure-resume:thread:limited:run:limited",
       ]);
-      assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
+      assert.deepStrictEqual(
+        notices.map((notice) => notice.commandId),
+        ["seat-failure-notice:thread:limited:run:limited"],
+      );
     }),
   );
 });
