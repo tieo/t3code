@@ -1020,7 +1020,6 @@ describe("deriveThreadPendingBackgroundTasks", () => {
   );
 });
 
-
 describe("resolveThreadErrorBanner", () => {
   const base = {
     isServerThread: true,

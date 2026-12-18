@@ -99,7 +99,9 @@ export const layerWithLinkState = <E = never>(
         )
           return null;
         return yield* peerLinks.value.names.pipe(
-          Effect.map((links) => links.find((link) => link.environmentId === claimed)?.label ?? null),
+          Effect.map(
+            (links) => links.find((link) => link.environmentId === claimed)?.label ?? null,
+          ),
           Effect.catch((error) =>
             Effect.logWarning("Could not verify the linking environment.", { error }).pipe(
               Effect.as(null),

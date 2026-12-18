@@ -22175,7 +22175,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(yield* projectionStore.getThreadRecords(
           childThreadId,
           ["runs", "messages", "subagents", "providerThreads", "turnItems"],
-          { messageRoles: ["user"], turnItemTypes: ["user_message"], turnItemStatuses: ["pending"] },
+          {
+            messageRoles: ["user"],
+            turnItemTypes: ["user_message"],
+            turnItemStatuses: ["pending"],
+          },
         )),
         jobs: yield* projectionStore.getThreadJobHolds(childThreadId),
       };

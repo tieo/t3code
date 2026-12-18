@@ -3537,7 +3537,8 @@ const layerWsRpc = (
                 const environment = instance?.environment?.findLast(
                   (variable) => variable.name === "CLAUDE_CONFIG_DIR",
                 )?.value;
-                const configured = (instance?.config as { homePath?: unknown } | undefined)?.homePath;
+                const configured = (instance?.config as { homePath?: unknown } | undefined)
+                  ?.homePath;
                 const homes = [
                   typeof configured === "string" ? configured : "",
                   typeof environment === "string" ? environment : "",
@@ -4131,11 +4132,15 @@ const layerWsRpc = (
           [WS_METHODS.agendaAssistantReplay]: (input) =>
             agendaAssistant
               .replay(input)
-              .pipe(Effect.mapError((error) => new AgendaAssistantError({ message: error.message }))),
+              .pipe(
+                Effect.mapError((error) => new AgendaAssistantError({ message: error.message })),
+              ),
           [WS_METHODS.agendaAssistantScan]: (_input) =>
             agendaAssistant
               .scan()
-              .pipe(Stream.mapError((error) => new AgendaAssistantError({ message: error.message }))),
+              .pipe(
+                Stream.mapError((error) => new AgendaAssistantError({ message: error.message })),
+              ),
           [WS_METHODS.agendaAnswered]: (input) =>
             agendaAssistant.answered(input).pipe(Effect.mapError(toInfoItemsError)),
           [WS_METHODS.agendaAnswerDismiss]: (input) =>
