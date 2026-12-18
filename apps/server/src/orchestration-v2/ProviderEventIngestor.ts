@@ -1034,7 +1034,13 @@ export const layer: Layer.Layer<
                     };
                     if (attemptedRecently()) return;
                     const { usageLimits } = yield* instance.snapshot.getSnapshot;
-                    if (usageLimits === undefined || usageLimits.unavailable !== undefined) return;
+                    if (usageLimits === undefined) return;
+                    // A failed read may succeed later; a missing capability or access will not.
+                    if (
+                      usageLimits.unavailable !== undefined &&
+                      usageLimits.unavailable.reason !== "probeFailed"
+                    )
+                      return;
                     const checkedAtMs = Date.parse(usageLimits.checkedAt);
                     if (
                       !Number.isFinite(checkedAtMs) ||

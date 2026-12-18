@@ -13,7 +13,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { isNetworkFailure } from "@t3tools/shared/providerNetworkFailure";
-import { isSeatFailure } from "@t3tools/shared/providerSeatFailure";
+import { isSeatFailure, isSeatFailureCode } from "@t3tools/shared/providerSeatFailure";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -418,7 +418,7 @@ export function makeProviderFailure(input: {
         input.class !== "usage_limit" &&
           input.class !== "network" &&
           input.class !== "validation_error" &&
-          isSeatFailure({ message: rawMessage, driver: input.driver })
+          (isSeatFailure({ message: rawMessage, driver: input.driver }) || isSeatFailureCode(code))
         ? "seat_unavailable"
         : (input.class ?? "unknown");
 

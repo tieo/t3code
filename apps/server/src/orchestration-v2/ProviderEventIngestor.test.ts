@@ -336,26 +336,38 @@ describe("ProviderEventIngestor usage refresh on ended turns", () => {
     },
   );
 
-  it.effect("skips refresh on completed turn when checkedAt is fresh or limits unavailable", () => {
-    const harness = makeUsageHarness({
-      checkedAt: "2026-12-18T11:55:00.001Z",
-      windows: [],
-    });
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(baseTimeMs);
-      yield* createThread;
-      const fresh = yield* startTurn("fresh");
-      yield* completeTurn(fresh, 1);
-      assert.equal(harness.refreshCalls.length, 0);
-
-      harness.setUsageLimits({
-        checkedAt: "2026-12-18T11:50:00.000Z",
+  it.effect(
+    "skips refresh on completed turn when checkedAt is fresh or limits unavailable for good",
+    () => {
+      const harness = makeUsageHarness({
+        checkedAt: "2026-12-18T11:55:00.001Z",
         windows: [],
-        unavailable: { reason: "unsupported" },
       });
-      const unavailable = yield* startTurn("unavailable", 2);
-      yield* completeTurn(unavailable, 2);
-      assert.equal(harness.refreshCalls.length, 0);
-    }).pipe(Effect.provide(harness.layer));
-  });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(baseTimeMs);
+        yield* createThread;
+        const fresh = yield* startTurn("fresh");
+        yield* completeTurn(fresh, 1);
+        assert.equal(harness.refreshCalls.length, 0);
+
+        harness.setUsageLimits({
+          checkedAt: "2026-12-18T11:50:00.000Z",
+          windows: [],
+          unavailable: { reason: "unsupported" },
+        });
+        const unavailable = yield* startTurn("unavailable", 2);
+        yield* completeTurn(unavailable, 2);
+        assert.equal(harness.refreshCalls.length, 0);
+
+        harness.setUsageLimits({
+          checkedAt: "2026-12-18T11:50:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        });
+        const failed = yield* startTurn("probe-failed", 3);
+        yield* completeTurn(failed, 3);
+        assert.equal(harness.refreshCalls.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 });

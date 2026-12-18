@@ -6721,189 +6721,285 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit", "seat_unavailable"] as const)(
-    "manually resumes an %s run ahead of its queued message only once",
-    (reason) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const events = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`manual-resume:${reason}`);
-        const projectId = ProjectId.make(`manual-resume:project:${reason}`);
-        const now = yield* DateTime.now;
-        const createdAt = DateTime.formatIso(now);
-        yield* seedProject({
-          projectId,
-          title: "Resume project",
-          workspaceRoot: process.cwd(),
-          defaultModelSelection: modelSelection,
-          createdAt,
-        });
+  it.effect("tells a seat move the server made from one the user picked", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("moved-by-server");
+      const projectId = ProjectId.make("moved-by-server:project");
+      const now = yield* DateTime.now;
+      yield* seedProject({
+        projectId,
+        title: "Moved project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("moved-by-server:create"),
+        threadId,
+        projectId,
+        title: "Moved thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("moved-by-server:start"),
+        threadId,
+        messageId: MessageId.make("moved-by-server:start"),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const runId = run.id;
+      // The run failed on its seat, so the thread may move.
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("moved-by-server:failed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "failed", completedAt: now },
+          },
+        ],
+      });
+      const movedByServer = Effect.map(
+        projections.getSeatMoveContext({ threadId, runId, now }),
+        (context) => context?.movedByServer,
+      );
+      const alternate = { ...modelSelection, instanceId: alternateInstanceId };
+      for (const prefix of [
+        ProjectionStore.SEAT_MOVE_COMMAND_PREFIX,
+        ProjectionStore.LIMIT_CHAIN_COMMAND_PREFIX,
+        ProjectionStore.SEAT_FAILURE_COMMAND_PREFIX,
+      ]) {
+        const [from, to] =
+          (yield* orchestrator.getThreadProjection(threadId)).thread.providerInstanceId ===
+          modelSelection.instanceId
+            ? [modelSelection, alternate]
+            : [alternate, modelSelection];
         yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`manual-resume:create:${reason}`),
+          type: "provider.switch",
+          commandId: CommandId.make(`${prefix}moved-by-server:${to.instanceId}`),
           threadId,
-          projectId,
-          title: "Interrupted thread",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
+          modelSelection: to,
+          expectedModelSelection: from,
         });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`manual-resume:start:${reason}`),
-          threadId,
-          messageId: MessageId.make(`manual-resume:start:${reason}`),
-          text: "Start work.",
-          attachments: [],
-          dispatchMode: { type: "defer_start" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`manual-resume:queue:${reason}`),
-          threadId,
-          messageId: MessageId.make(`manual-resume:queue:${reason}`),
-          text: "Follow up.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const [source, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs as [
-          OrchestrationV2Run,
-          OrchestrationV2Run,
-        ];
-        // Hold the queue like user Stop so the terminal worker cannot start it before explicit resume.
+        assert.isTrue(yield* movedByServer, prefix);
+      }
+      // Three switches leave the thread on the alternate seat.
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("moved-by-server:user-pick"),
+        threadId,
+        modelSelection,
+      });
+      assert.isFalse(yield* movedByServer);
+    }),
+  );
+
+  // account_verification: a stored permission failure carrying the seat's verification code.
+  it.effect.each([
+    "interrupted",
+    "usage_limit",
+    "seat_unavailable",
+    "account_verification",
+  ] as const)("manually resumes an %s run ahead of its queued message only once", (reason) =>
+    Effect.gen(function* () {
+      const seatFailure = reason === "seat_unavailable" || reason === "account_verification";
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`manual-resume:${reason}`);
+      const projectId = ProjectId.make(`manual-resume:project:${reason}`);
+      const now = yield* DateTime.now;
+      const createdAt = DateTime.formatIso(now);
+      yield* seedProject({
+        projectId,
+        title: "Resume project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`manual-resume:create:${reason}`),
+        threadId,
+        projectId,
+        title: "Interrupted thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`manual-resume:start:${reason}`),
+        threadId,
+        messageId: MessageId.make(`manual-resume:start:${reason}`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`manual-resume:queue:${reason}`),
+        threadId,
+        messageId: MessageId.make(`manual-resume:queue:${reason}`),
+        text: "Follow up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const [source, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs as [
+        OrchestrationV2Run,
+        OrchestrationV2Run,
+      ];
+      // Hold the queue like user Stop so the terminal worker cannot start it before explicit resume.
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`manual-resume:hold:${reason}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...queued, queueHeld: true },
+          },
+          {
+            id: EventId.make(`manual-resume:stop:${reason}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...source,
+              status: reason === "interrupted" ? "interrupted" : "failed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
+      if (reason !== "interrupted") {
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
         yield* events.write({
           events: [
             {
-              id: EventId.make(`manual-resume:hold:${reason}`),
-              type: "run.updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...queued, queueHeld: true },
-            },
-            {
-              id: EventId.make(`manual-resume:stop:${reason}`),
-              type: "run.updated",
+              id: EventId.make(`manual-resume:error:${reason}`),
+              type: "turn-item.updated",
               threadId,
               occurredAt: now,
               payload: {
-                ...source,
-                status: reason === "interrupted" ? "interrupted" : "failed",
+                id: TurnItemId.make(`manual-resume:error:${reason}`),
+                type: "error",
+                threadId,
+                runId: source.id,
+                nodeId: source.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
                 completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: reason === "account_verification" ? "permission_error" : reason,
+                  message: "Plan limit reached.",
+                  code:
+                    reason === "account_verification"
+                      ? "VALIDATION_REQUIRED"
+                      : "usageLimitExceeded",
+                  retryable: null,
+                  resetAt: reason === "usage_limit" ? resetAt : null,
+                },
               },
             },
           ],
         });
-        let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
-        if (reason !== "interrupted") {
-          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`manual-resume:error:${reason}`),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make(`manual-resume:error:${reason}`),
-                  type: "error",
-                  threadId,
-                  runId: source.id,
-                  nodeId: source.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: "failed",
-                  title: "Usage limit reached",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  failure: {
-                    class: reason,
-                    message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
-                    retryable: null,
-                    resetAt: reason === "usage_limit" ? resetAt : null,
-                  },
-                },
-              },
-            ],
-          });
-          if (reason === "usage_limit") {
-            const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-              (thread) => thread.id === threadId,
-            )!;
-            yield* orchestrator.dispatch(
-              limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
-            );
-            const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
-              (thread) => thread.id === threadId,
-            )!;
-            scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
-            assert.isNotNull(scheduledResume);
-          }
-        }
-        const resume = (suffix: string) => ({
-          type: "message.dispatch" as const,
-          commandId: CommandId.make(`manual-resume:${suffix}:${reason}`),
-          threadId,
-          messageId: MessageId.make(`manual-resume:${suffix}:${reason}`),
-          manualContinuationOfRunId: source.id,
-          text: "Continue where you left off.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" as const },
-          ...(reason === "seat_unavailable"
-            ? { createdBy: "agent" as const, creationSource: "server" as const }
-            : { createdBy: "user" as const, creationSource: "web" as const }),
-        });
-        if (reason === "seat_unavailable") {
-          assert.equal(
-            (yield* orchestrator.dispatch(resume("unchanged")).pipe(Effect.exit))._tag,
-            "Failure",
+        if (reason === "usage_limit") {
+          const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          yield* orchestrator.dispatch(
+            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
           );
-          yield* orchestrator.dispatch({
-            type: "provider.switch",
-            threadId,
-            commandId: CommandId.make("manual-resume:replace-seat"),
-            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
-            expectedModelSelection: modelSelection,
-          });
+          const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
+          assert.isNotNull(scheduledResume);
         }
-        yield* orchestrator.dispatch(resume("first"));
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(after.runs, 3);
-        assert.equal(after.runs[1]?.status, "queued");
-        assert.equal(after.runs[2]?.status, "starting");
-        assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
-        const resumeMessage = after.messages.find(
-          (message) => message.id === resume("first").messageId,
-        );
-        assert.equal(resumeMessage?.text, "");
-        assert.equal(resumeMessage?.notification?.summary, "Resumed thread");
-        assert.isFalse(
-          after.turnItems.some(
-            (item) => item.runId === after.runs[2]?.id && item.type === "user_message",
-          ),
-        );
+      }
+      const resume = (suffix: string) => ({
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`manual-resume:${suffix}:${reason}`),
+        threadId,
+        messageId: MessageId.make(`manual-resume:${suffix}:${reason}`),
+        manualContinuationOfRunId: source.id,
+        text: "Continue where you left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" as const },
+        ...(seatFailure
+          ? { createdBy: "agent" as const, creationSource: "server" as const }
+          : { createdBy: "user" as const, creationSource: "web" as const }),
+      });
+      if (seatFailure) {
         assert.equal(
-          (yield* orchestrator.dispatch(resume("second")).pipe(Effect.exit))._tag,
+          (yield* orchestrator.dispatch(resume("unchanged")).pipe(Effect.exit))._tag,
           "Failure",
         );
-        if (scheduledResume !== null) {
-          yield* TestClock.adjust("1 minute");
-          yield* orchestrator.dispatch(scheduledResume);
-        }
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
-      }),
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          threadId,
+          commandId: CommandId.make(`manual-resume:replace-seat:${reason}`),
+          modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          expectedModelSelection: modelSelection,
+        });
+      }
+      yield* orchestrator.dispatch(resume("first"));
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(after.runs, 3);
+      assert.equal(after.runs[1]?.status, "queued");
+      assert.equal(after.runs[2]?.status, "starting");
+      assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
+      const resumeMessage = after.messages.find(
+        (message) => message.id === resume("first").messageId,
+      );
+      assert.equal(resumeMessage?.text, "");
+      assert.equal(resumeMessage?.notification?.summary, "Resumed thread");
+      assert.isFalse(
+        after.turnItems.some(
+          (item) => item.runId === after.runs[2]?.id && item.type === "user_message",
+        ),
+      );
+      assert.equal(
+        (yield* orchestrator.dispatch(resume("second")).pipe(Effect.exit))._tag,
+        "Failure",
+      );
+      if (scheduledResume !== null) {
+        yield* TestClock.adjust("1 minute");
+        yield* orchestrator.dispatch(scheduledResume);
+      }
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
+    }),
   );
 
   it.effect.each([

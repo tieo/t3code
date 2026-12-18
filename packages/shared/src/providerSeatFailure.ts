@@ -92,3 +92,24 @@ export function isSeatFailure(input: {
       entry !== undefined && "patterns" in entry && entry.patterns.some((p) => p.test(message)),
   );
 }
+
+/** Codes a provider gives when the account, not the request, must act (Google's verification). */
+const SEAT_FAILURE_CODES: ReadonlySet<string> = new Set(["VALIDATION_REQUIRED"]);
+
+export function isSeatFailureCode(code: string | null | undefined): boolean {
+  return code != null && SEAT_FAILURE_CODES.has(code);
+}
+
+/**
+ * Whether a stored failure stopped its seat. Permission failures stored before their code was
+ * read as the seat's count too; the projection's seat-failure SQL and its index spell the same.
+ */
+export function isStoredSeatFailure(
+  failure: { readonly class: string; readonly code?: string | null } | null | undefined,
+): boolean {
+  return (
+    failure != null &&
+    (failure.class === "seat_unavailable" ||
+      (failure.class === "permission_error" && isSeatFailureCode(failure.code)))
+  );
+}
