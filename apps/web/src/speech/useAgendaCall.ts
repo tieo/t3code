@@ -315,7 +315,7 @@ export function useAgendaCall(input: {
     ) {
       driver.focus(focus.itemId, focus.index, focus.total, focus.title ?? undefined);
     }
-  }, [driver, items, runs]);
+  }, [driver, items, m, runs]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden page cannot keep the microphone, and an unmounted call must release it
   useEffect(() => {

@@ -675,7 +675,7 @@ describe("delegated limit recovery sweep", () => {
           Layer.succeed(PendingSettleScripts.PendingSettleScripts, {
             has: () => false,
             isQueued: () => false,
-            isPersisted: () => false,
+            isPersisted: () => Effect.succeed(false),
             track: () => (effect) => effect,
             unstarted: [],
             enqueue: () => Effect.succeed(false),
