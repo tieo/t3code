@@ -40,7 +40,7 @@ export function AgendaScopeSegments(props: {
     >
       {props.segments.map(({ scope, disabled }) => {
         const selected = scope === props.selected;
-        const tint = selected ? colors.primaryText : colors.muted;
+        const tint = disabled ? colors.line : selected ? colors.primaryText : colors.muted;
         return (
           <Pressable
             key={scope}
@@ -57,15 +57,10 @@ export function AgendaScopeSegments(props: {
                     : scope;
               if (target !== null && target !== props.selected) props.onSelect(target);
             })}
-            className={
-              props.iconOnly
-                ? "min-h-[40px] w-10 flex-none flex-row items-center justify-center rounded-full"
-                : "min-h-[40px] flex-1 flex-row items-center justify-center gap-1 rounded-full px-3"
-            }
+            className="min-h-[40px] flex-1 flex-row items-center justify-center gap-1 rounded-full px-3"
             style={{
               backgroundColor: selected ? colors.zen : undefined,
-              minWidth: props.iconOnly ? 38 : 0,
-              opacity: disabled ? 0.5 : 1,
+              minWidth: props.iconOnly ? 36 : 0,
             }}
             onPress={() => {
               if (!selected) props.onSelect(scope);

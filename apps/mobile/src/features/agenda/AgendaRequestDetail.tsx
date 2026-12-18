@@ -63,22 +63,11 @@ export function AgendaRequestDetail(props: {
   const m = useMessages();
   const colors = useZenColors();
   const { row } = props;
-  const [open, setOpen] = useState(true);
-  const sameName = (a: string | null | undefined, b: string | null | undefined) =>
-    Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
-  const chipName = row.thread.state !== "none" ? row.thread.name : null;
-  const showThreadLine = !sameName(props.thread.threadTitle, chipName);
-  const showOwner =
-    Boolean(row.owner) &&
-    !sameName(row.owner, props.thread.threadTitle) &&
-    !sameName(row.owner, chipName);
-  const metCount = row.lines.filter(
-    (line) => line.status === "met" || line.status === "claimed",
-  ).length;
+  const [open, setOpen] = useState(false);
   return (
     <ScrollView
       className="flex-1"
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: 16 }}
+      contentContainerStyle={{ paddingBottom: 16 }}
       keyboardShouldPersistTaps="handled"
     >
       <AgendaSwipeNav swipe={props.swipe}>
@@ -86,9 +75,9 @@ export function AgendaRequestDetail(props: {
           <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
             {row.subject}
           </Text>
-          {showThreadLine ? <ThreadLine {...props.thread} /> : null}
+          <ThreadLine {...props.thread} />
           {row.promised ? <PromisedTag /> : null}
-          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <View className="flex-row flex-wrap items-center gap-x-2">
             <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
             {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
             {row.blockedOn ? (
@@ -98,11 +87,8 @@ export function AgendaRequestDetail(props: {
                 onPress={() => props.onBlocked(props.blockedTarget)}
               />
             ) : null}
-            {!showThreadLine && props.thread.age ? (
-              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.thread.age}</Text>
-            ) : null}
           </View>
-          {showOwner ? (
+          {row.owner ? (
             <Text style={{ color: colors.muted, fontSize: 13 }}>{row.owner}</Text>
           ) : null}
           {row.reopened > 0 ? (
@@ -116,79 +102,66 @@ export function AgendaRequestDetail(props: {
           ) : null}
         </View>
       </AgendaSwipeNav>
-      <AgendaSwipeNav swipe={props.swipe} horizontalOnly>
-        <View className="flex-1">
-          {row.lines.length > 0 ? (
-            <View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: open }}
-                className="min-h-[48px] flex-row items-center gap-2 px-4"
-                onPress={() => setOpen(!open)}
-              >
-                {row.lines.map((line) => (
-                  <View
-                    key={line.id}
-                    className="h-1.5 flex-1 rounded-full"
-                    style={{
-                      backgroundColor:
-                        line.status === "open"
-                          ? colors.line
-                          : lineColor(colors, AGENDA_LINE_TONE[line.status]),
-                      opacity: line.status === "unverified" ? 0.45 : 1,
-                    }}
+      {row.lines.length > 0 ? (
+        <View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            className="min-h-[48px] flex-row items-center gap-2 px-4"
+            onPress={() => setOpen(!open)}
+          >
+            {row.lines.map((line) => (
+              <View
+                key={line.id}
+                className="h-1.5 flex-1 rounded-full"
+                style={{
+                  backgroundColor:
+                    line.status === "open"
+                      ? colors.line
+                      : lineColor(colors, AGENDA_LINE_TONE[line.status]),
+                  opacity: line.status === "unverified" ? 0.45 : 1,
+                }}
+              />
+            ))}
+          </Pressable>
+          {open
+            ? row.lines.map((line) => (
+                <Pressable
+                  key={line.id}
+                  accessibilityRole="button"
+                  disabled={line.source === null}
+                  className="min-h-[48px] flex-row items-center gap-3 px-4 py-2"
+                  onPress={() =>
+                    line.source && props.onOpenSource(line.source.threadId, line.source.messageId)
+                  }
+                >
+                  <SymbolView
+                    name={LINE_ICON[line.status]}
+                    size={18}
+                    accessibilityLabel={m(AGENDA_LINE_LABEL[line.status])}
+                    tintColor={lineColor(colors, AGENDA_LINE_TONE[line.status])}
                   />
-                ))}
-                <Text style={{ color: colors.muted, fontSize: 12 }}>
-                  {`${metCount} / ${row.lines.length}`}
-                </Text>
-                <SymbolView
-                  name={open ? "chevron.up" : "chevron.down"}
-                  size={14}
-                  tintColor={colors.muted}
-                />
-              </Pressable>
-              {open
-                ? row.lines.map((line) => (
-                    <Pressable
-                      key={line.id}
-                      accessibilityRole="button"
-                      disabled={line.source === null}
-                      className="min-h-[48px] flex-row items-center gap-3 px-4 py-2"
-                      onPress={() =>
-                        line.source &&
-                        props.onOpenSource(line.source.threadId, line.source.messageId)
-                      }
-                    >
-                      <SymbolView
-                        name={LINE_ICON[line.status]}
-                        size={18}
-                        accessibilityLabel={m(AGENDA_LINE_LABEL[line.status])}
-                        tintColor={lineColor(colors, AGENDA_LINE_TONE[line.status])}
-                      />
-                      <Text className="flex-1" style={{ color: colors.ink }}>
-                        {line.quote}
-                      </Text>
-                    </Pressable>
-                  ))
-                : null}
-            </View>
-          ) : null}
-          {props.asks.length > 0 ? (
-            <View className="pt-2">
-              <Text className="px-4" style={{ color: colors.muted, fontSize: 13 }}>
-                {gt`Asked`}
-              </Text>
-              <View className="px-2">
-                {props.asks.map((ask) => (
-                  <TextButton key={ask.at} label={ask.label} onPress={ask.open} />
-                ))}
-              </View>
-            </View>
-          ) : null}
-          {row.thread.state === "none" ? <StartThreadButton request={row} /> : null}
+                  <Text className="flex-1" style={{ color: colors.ink }}>
+                    {line.quote}
+                  </Text>
+                </Pressable>
+              ))
+            : null}
         </View>
-      </AgendaSwipeNav>
+      ) : null}
+      {props.asks.length > 0 ? (
+        <View className="pt-2">
+          <Text className="px-4" style={{ color: colors.muted, fontSize: 13 }}>
+            {gt`Asked`}
+          </Text>
+          <View className="px-2">
+            {props.asks.map((ask) => (
+              <TextButton key={ask.at} label={ask.label} onPress={ask.open} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {row.thread.state === "none" ? <StartThreadButton request={row} /> : null}
     </ScrollView>
   );
 }
