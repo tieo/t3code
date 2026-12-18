@@ -778,30 +778,24 @@ export function AgendaItemScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: index >= 0 ? `${index + 1} / ${order.length}` : "" }}
+        actions={{
+          items: [
+            ...(index > 0
+              ? [{ id: "previous", title: m(msg("Previous")), systemImage: "chevron.left" }]
+              : []),
+            ...(index >= 0 && index < order.length - 1
+              ? [{ id: "next", title: m(msg("Next")), systemImage: "chevron.right" }]
+              : []),
+          ],
+          onSelect: (id) => {
+            if (id === "previous") step(-1);
+            else if (id === "next") step(1);
+          },
+        }}
         menu={{
           title: m(msg("More")),
           items: [
-            { id: "later", title: m(msg("Later")), icon: "chevron.right", onPress: later },
-            ...(index > 0
-              ? [
-                  {
-                    id: "previous",
-                    title: m(msg("Previous")),
-                    icon: "chevron.up",
-                    onPress: () => step(-1),
-                  },
-                ]
-              : []),
-            ...(index >= 0 && index < order.length - 1
-              ? [
-                  {
-                    id: "next",
-                    title: m(msg("Next")),
-                    icon: "chevron.down",
-                    onPress: () => step(1),
-                  },
-                ]
-              : []),
+            { id: "later", title: m(msg("Later")), icon: "clock", onPress: later },
             {
               id: "list",
               title: m(msg("Agenda")),

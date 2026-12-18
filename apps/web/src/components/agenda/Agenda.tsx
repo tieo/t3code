@@ -29,10 +29,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   EllipsisIcon,
   ListIcon,
   SearchIcon,
+  WifiOffIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -551,9 +553,17 @@ function AgendaPanel({ current }: AgendaProps) {
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
       {unavailableHost ? (
-        <p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
-          {gt`Unavailable: ${{ host: unavailableHost }}`}
-        </p>
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          onClick={() => void navigate({ to: "/settings/connections" })}
+        >
+          <WifiOffIcon className="size-3.5 shrink-0 text-warning-foreground" />
+          <span className="min-w-0 flex-1 truncate">
+            {gt`Unavailable: ${{ host: unavailableHost }}`}
+          </span>
+          <ChevronRightIcon className="size-3.5 shrink-0 opacity-60" />
+        </button>
       ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {opened ? (

@@ -154,7 +154,7 @@ function AgendaQuestionStage(props: {
     onShow: setShown,
   });
   const retry = useAgendaAction(mockRetryKey(row, row.questionId, option?.id ?? ""));
-  const source = useAgendaSource(raw);
+  const source = useAgendaSource(raw, { initialOpen: !raw.context && !hasMocks });
   const dockNode = <AgendaDock {...dock} />;
   // Esc: the chat gives the stage back, then an unfocused pick is dropped.
   const escape = agendaKeyProps(["Escape"], () => {
@@ -267,19 +267,26 @@ function AgendaQuestionStage(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: source.text !== undefined }}
-          className="min-h-[48px] justify-center px-4"
+          className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl border px-3 py-2.5"
+          style={{ backgroundColor: colors.panel, borderColor: colors.line }}
           onPress={source.toggle}
         >
-          <Text style={{ color: colors.zen }}>
+          <SymbolView name="doc.text" size={16} tintColor={colors.zen} />
+          <Text numberOfLines={1} className="flex-1" style={{ color: colors.ink, fontSize: 13 }}>
             {gt`Full message from ${{ thread: row.title ?? gt`the thread` }}`}
           </Text>
+          <SymbolView
+            name={source.text !== undefined ? "chevron.up" : "chevron.down"}
+            size={14}
+            tintColor={colors.muted}
+          />
         </Pressable>
         {source.text !== undefined ? (
-          <View className="px-4 pb-3">
-            <Text style={{ color: source.text ? colors.ink : colors.muted }}>
+          <View className="px-4 pb-3 pt-2">
+            <Text selectable style={{ color: source.text ? colors.ink : colors.muted }}>
               {source.text === null ? gt`Source unavailable` : source.text || gt`Loading…`}
             </Text>
-            {source.text === null ? <TextButton label={gt`Retry`} onPress={source.toggle} /> : null}
+            {source.text === null ? <TextButton label={gt`Retry`} onPress={source.retry} /> : null}
           </View>
         ) : null}
       </ScrollView>
