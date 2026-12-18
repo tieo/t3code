@@ -335,7 +335,8 @@ const make = Effect.gen(function* () {
       }
       const shell = lookup.success;
       // A queued reminder can outlive the status it quotes. Leave it unclaimed until idle.
-      const due: OverdueOfThread = { slots: [], owed: snapshot.owed };
+      // Open items belong to the Agenda assistant, so a session is never asked to progress or close one.
+      const due: OverdueOfThread = { slots: [], owed: [] };
       for (const slot of snapshot.slots) {
         if (slot.kind === "status" && shell && !shell.archivedAt && !shell.deletedAt) {
           if (shell.activeRunId !== null) continue;
@@ -346,14 +347,21 @@ const make = Effect.gen(function* () {
         }
         due.slots.push(slot);
       }
-      if (!due.slots.length && !due.owed.length) continue;
+      if (!due.slots.length && !snapshot.owed.length) continue;
       const claim = infos.claimOverdue({
         slots: due.slots.map((slot) => slot.itemId),
-        owed: due.owed.map(({ itemId, waitUntil }) => ({ itemId, waitUntil })),
+        owed: snapshot.owed.map(({ itemId, waitUntil }) => ({ itemId, waitUntil })),
       });
       if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
         alertStates.delete(threadId);
         yield* claim;
+        continue;
+      }
+      if (!due.slots.length) {
+        yield* claim;
+        for (const _ of snapshot.owed) {
+          yield* infos.recordFeltMiss(shell.modelSelection.model, "owed-overdue");
+        }
         continue;
       }
       const lines = overdueLines(due);
@@ -421,7 +429,7 @@ const make = Effect.gen(function* () {
       if (next.report === "recovered") yield* infos.endKey(alertKey).pipe(Effect.ignore);
       yield* claim;
       // The user felt each owed wait that passed, so it counts against the owner's model.
-      for (const _ of due.owed) {
+      for (const _ of snapshot.owed) {
         yield* infos.recordFeltMiss(shell.modelSelection.model, "owed-overdue");
       }
     }

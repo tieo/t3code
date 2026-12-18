@@ -142,85 +142,87 @@ it.effect("a committed answer survives a failed dispatch and is delivered once o
     }).pipe(Effect.provide(reactor));
   }),
 );
-it.effect("a sweep sends each session one alert for all its overdue waits, claimed once sent", () =>
-  Effect.gen(function* () {
-    const { sent, reactor } = yield* setup(1);
-    yield* Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const openItems = yield* Requests.Requests;
-      const reactions = yield* Delivery.Delivery;
-      for (const key of ["deploy:a", "deploy:b"]) {
+it.effect(
+  "a sweep sends each session one alert for its overdue statuses, never for open items, claimed once sent",
+  () =>
+    Effect.gen(function* () {
+      const { sent, reactor } = yield* setup(1);
+      yield* Effect.gen(function* () {
+        const infos = yield* Notices.Notices;
+        const openItems = yield* Requests.Requests;
+        const reactions = yield* Delivery.Delivery;
+        for (const key of ["deploy:a", "deploy:b"]) {
+          yield* infos.tell({
+            threadId: live,
+            input: { kind: "result", key, text: `Deploying ${key}`, eta: yield* inMinutes(5) },
+            model: "model-live",
+          });
+        }
         yield* infos.tell({
-          threadId: live,
-          input: { kind: "result", key, text: `Deploying ${key}`, eta: yield* inMinutes(5) },
-          model: "model-live",
+          threadId: archived,
+          input: { kind: "status", text: "Paused", eta: yield* inMinutes(5) },
         });
-      }
-      yield* infos.tell({
-        threadId: archived,
-        input: { kind: "status", text: "Paused", eta: yield* inMinutes(5) },
-      });
-      const request = yield* openItems.create({
-        text: "show the eta",
-        kind: "request",
-        askerThreadId: asker,
-        blockedOnThreadId: live,
-      });
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Mock ready",
-        byThreadId: live,
-        waitUntil: yield* inMinutes(5),
-      });
-      yield* TestClock.adjust("6 minutes");
+        const request = yield* openItems.create({
+          text: "show the eta",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: live,
+        });
+        yield* openItems.progress({
+          itemId: request.itemId,
+          note: "Mock ready",
+          byThreadId: live,
+          waitUntil: yield* inMinutes(5),
+        });
+        yield* TestClock.adjust("6 minutes");
 
-      // The dispatch fails: nothing of the live session is claimed, the archived one is quiet.
-      yield* reactions.sweep();
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
-      const left = yield* infos.overdue();
-      assert.deepStrictEqual(
-        left.slots.map((slot) => [slot.threadId, slot.key]),
-        [
-          [live, "deploy:a"],
-          [live, "deploy:b"],
-        ],
-      );
-      assert.strictEqual(left.owed.length, 1);
+        // The dispatch fails: nothing of the live session is claimed, the archived one is quiet.
+        yield* reactions.sweep();
+        assert.deepStrictEqual(yield* Ref.get(sent), []);
+        const left = yield* infos.overdue();
+        assert.deepStrictEqual(
+          left.slots.map((slot) => [slot.threadId, slot.key]),
+          [
+            [live, "deploy:a"],
+            [live, "deploy:b"],
+          ],
+        );
+        assert.strictEqual(left.owed.length, 1);
 
-      // The sweep after the wait sends one message naming all three, then nothing more.
-      yield* reactions.sweep();
-      assert.deepStrictEqual(yield* Ref.get(sent), []);
-      yield* TestClock.adjust("5 minutes");
-      yield* reactions.sweep();
-      const alerts = yield* Ref.get(sent);
-      assert.deepStrictEqual(
-        alerts.map((alert) => alert.threadId),
-        [live],
-      );
-      const alert = alerts[0]!;
-      assert.include(alert.text, "open_item_progress");
-      assert.include(alert.text, "show the eta");
-      const refresh = () => infos.currentReminder(live, alert.messageId, alert.text);
-      assert.strictEqual(yield* refresh(), alert.text);
-      yield* openItems.progress({
-        itemId: request.itemId,
-        note: "Rechecked",
-        byThreadId: live,
-        waitUntil: yield* inMinutes(30),
-      });
-      const remaining = yield* refresh();
-      assert.include(remaining, "deploy:a");
-      assert.notInclude(remaining, request.itemId);
-      assert.notInclude(remaining, "open_item_progress");
-      for (const key of ["deploy:a", "deploy:b"]) yield* infos.endKey(key);
-      assert.strictEqual(yield* refresh(), "");
-      assert.strictEqual(yield* infos.currentReminder(live, alert.messageId, "Edited"), "Edited");
-      assert.strictEqual(alerts[0]!.text.split("\n").length, 4);
-      yield* reactions.sweep();
-      assert.strictEqual((yield* Ref.get(sent)).length, 1);
-      assert.deepStrictEqual(yield* infos.overdue(), { slots: [], owed: [] });
-    }).pipe(Effect.provide(reactor));
-  }),
+        // The sweep after the wait sends one message naming all three, then nothing more.
+        yield* reactions.sweep();
+        assert.deepStrictEqual(yield* Ref.get(sent), []);
+        yield* TestClock.adjust("5 minutes");
+        yield* reactions.sweep();
+        const alerts = yield* Ref.get(sent);
+        assert.deepStrictEqual(
+          alerts.map((alert) => alert.threadId),
+          [live],
+        );
+        const alert = alerts[0]!;
+        assert.notInclude(alert.text, "open_item_progress");
+        assert.notInclude(alert.text, "show the eta");
+        const refresh = () => infos.currentReminder(live, alert.messageId, alert.text);
+        assert.strictEqual(yield* refresh(), alert.text);
+        yield* openItems.progress({
+          itemId: request.itemId,
+          note: "Rechecked",
+          byThreadId: live,
+          waitUntil: yield* inMinutes(30),
+        });
+        const remaining = yield* refresh();
+        assert.include(remaining, "deploy:a");
+        assert.notInclude(remaining, request.itemId);
+        assert.notInclude(remaining, "open_item_progress");
+        for (const key of ["deploy:a", "deploy:b"]) yield* infos.endKey(key);
+        assert.strictEqual(yield* refresh(), "");
+        assert.strictEqual(yield* infos.currentReminder(live, alert.messageId, "Edited"), "Edited");
+        assert.strictEqual(alerts[0]!.text.split("\n").length, 3);
+        yield* reactions.sweep();
+        assert.strictEqual((yield* Ref.get(sent)).length, 1);
+        assert.deepStrictEqual(yield* infos.overdue(), { slots: [], owed: [] });
+      }).pipe(Effect.provide(reactor));
+    }),
 );
 
 it.effect(
@@ -323,7 +325,7 @@ it.effect(
     }),
 );
 
-it.effect("a busy session defers status reminders without delaying its open requests", () =>
+it.effect("a busy session defers status reminders and is never reminded of open requests", () =>
   Effect.gen(function* () {
     const { sent, reactor, busy } = yield* setup(0);
     yield* Effect.gen(function* () {
@@ -348,13 +350,11 @@ it.effect("a busy session defers status reminders without delaying its open requ
       yield* TestClock.adjust("6 minutes");
       yield* reactions.sweep();
       const alerts = yield* Ref.get(sent);
-      assert.lengthOf(alerts, 1);
-      assert.include(alerts[0]!.text, request.itemId);
-      assert.notInclude(alerts[0]!.text, "First build");
+      assert.lengthOf(alerts, 0);
       const pending = (yield* infos.overdue()).slots;
       assert.lengthOf(pending, 1);
       yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 1);
+      assert.lengthOf(yield* Ref.get(sent), 0);
       yield* infos.tell({
         threadId: live,
         input: { kind: "status", text: "Next build", eta: yield* inMinutes(5) },
@@ -362,10 +362,10 @@ it.effect("a busy session defers status reminders without delaying its open requ
       assert.isFalse(yield* infos.statusStillDue(pending[0]!.itemId));
       yield* Ref.set(busy, false);
       yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 1);
+      assert.lengthOf(yield* Ref.get(sent), 0);
       yield* TestClock.adjust("6 minutes");
       yield* reactions.sweep();
-      assert.include((yield* Ref.get(sent))[1]!.text, "Next build");
+      assert.include((yield* Ref.get(sent))[0]!.text, "Next build");
       yield* infos.tell({
         threadId: live,
         input: {
@@ -378,7 +378,7 @@ it.effect("a busy session defers status reminders without delaying its open requ
       yield* requests.close({ itemId: request.itemId, resolution: "done" });
       yield* TestClock.adjust("6 minutes");
       yield* reactions.sweep();
-      assert.lengthOf(yield* Ref.get(sent), 2);
+      assert.lengthOf(yield* Ref.get(sent), 1);
     }).pipe(Effect.provide(reactor));
   }),
 );
