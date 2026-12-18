@@ -759,24 +759,32 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     if (entry.kind !== "decide" && entry.kind !== "act")
       errors.push(`${where}: kind ${String(entry.kind)}`);
+    const trimmed = (value: unknown) => {
+      const text = str(value)?.trim();
+      return text && text.length > 0 ? text : undefined;
+    };
     const quoted = Array.isArray(entry.options) ? (entry.options as ReadonlyArray<unknown>) : [];
     const spans =
       from === undefined
         ? []
-        : quoted.map((option, optionIndex) =>
-            cut(
+        : quoted.map((option, optionIndex) => ({
+            span: cut(
               from,
               typeof option === "object" && option !== null ? (option as Loose).quote : option,
               `${where}.options[${optionIndex}]`,
             ),
-          );
-    const starts = spans.map((span) => span.start).toSorted((a, b) => a - b);
+            description:
+              typeof option === "object" && option !== null
+                ? trimmed((option as Loose).description)
+                : undefined,
+          }));
+    const starts = spans.map(({ span }) => span.start).toSorted((a, b) => a - b);
     const options =
       from === undefined
         ? []
         : spans
-            .filter((span) => span.end > span.start)
-            .map((span) => {
+            .filter(({ span }) => span.end > span.start)
+            .map(({ span, description }) => {
               const href = hrefIn(
                 from.text,
                 span.start,
@@ -789,14 +797,19 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
                 id: `${from.id}:${span.start}`,
                 ...span,
                 label,
+                ...(description === undefined ? {} : { description }),
                 ...(href === undefined ? {} : { href }),
                 ...(recommended === undefined ? {} : { recommended }),
               };
             });
+    const summary = trimmed(entry.summary);
+    const context = trimmed(entry.context);
     out.pending.push({
       kind: entry.kind === "act" ? "act" : "decide",
       messageId: from?.id ?? "",
       ...cut(from, entry.quote, where),
+      ...(summary === undefined ? {} : { summary }),
+      ...(context === undefined ? {} : { context }),
       ...(options.length > 0 ? { options } : {}),
       ...about(entry.about, where),
     });

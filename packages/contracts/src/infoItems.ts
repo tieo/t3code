@@ -233,6 +233,8 @@ export const AgendaDecisionOption = Schema.Struct({
   /** Stable across re-reads: the option's place in its message. */
   id: Schema.String,
   label: Schema.String,
+  /** What picking this choice changes. */
+  description: Schema.optional(Schema.String),
   /** Certainty in percent, 0 to 100, as written ("Recommended, 80 %"); null when unstated. */
   recommended: Schema.optional(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
   mock: Schema.optional(Schema.Struct({ href: Schema.String, quote: AgendaQuote })),

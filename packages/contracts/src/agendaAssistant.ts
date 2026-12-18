@@ -89,6 +89,8 @@ export const AgendaAssistantDecisionOption = Schema.Struct({
   start: NonNegativeInt,
   end: NonNegativeInt,
   label: Schema.String,
+  /** What picking this choice changes. */
+  description: Schema.optionalKey(Schema.String),
   href: Schema.optionalKey(Schema.String),
   /** Certainty in percent as written; null when unstated. */
   recommended: Schema.optionalKey(Schema.Struct({ certainty: Schema.NullOr(Schema.Number) })),
@@ -143,6 +145,10 @@ export const AgendaAssistantResult = Schema.Struct({
     Schema.Struct({
       kind: Schema.Literals(["decide", "act"]),
       ...Span,
+      /** Standalone plain-word heading or question (up to ~140 chars). */
+      summary: Schema.optionalKey(Schema.String),
+      /** Short standalone brief naming the topic/workflow and why it matters now. */
+      context: Schema.optionalKey(Schema.String),
       /** Each choice as quoted, with the link and recommendation code read from its words. */
       options: Schema.optionalKey(Schema.Array(AgendaAssistantDecisionOption)),
       about: Schema.optionalKey(Schema.String),

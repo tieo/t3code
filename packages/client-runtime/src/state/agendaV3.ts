@@ -204,6 +204,7 @@ type DecisionSource = {
 export type AgendaOptionV3 = {
   readonly id: string;
   readonly label: string;
+  readonly description?: string;
   /** percent is null when the source gave no certainty; cells fill a five cell gauge. */
   readonly recommendation: { readonly percent: number | null; readonly cells: number } | null;
   readonly mock: AgendaMockV3;
@@ -412,6 +413,7 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
           options: question.options.map((option) => ({
             id: option.id,
             label: option.label,
+            ...(option.description !== undefined ? { description: option.description } : {}),
             recommendation: option.recommended
               ? {
                   percent: percentOf(option.recommended.certainty),

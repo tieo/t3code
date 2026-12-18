@@ -65,6 +65,9 @@ function OptionRows(props: {
             />
             <View className="flex-1">
               <Text style={{ color: picked ? colors.mint : colors.ink }}>{option.label}</Text>
+              {option.description ? (
+                <Text style={{ color: colors.muted, fontSize: 13 }}>{option.description}</Text>
+              ) : null}
               {option.recommendation ? (
                 <RecommendationGauge recommendation={option.recommendation} />
               ) : null}
@@ -119,6 +122,11 @@ function OptionSwitch(props: {
                 {option.label}
               </Text>
             </View>
+            {option.description ? (
+              <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12 }}>
+                {option.description}
+              </Text>
+            ) : null}
             {option.recommendation ? (
               <Text style={{ color: colors.muted, fontSize: 11 }}>
                 {option.recommendation.percent === null

@@ -398,6 +398,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       waitUntil: null,
       requestThreadId: null,
       messageId: MessageId.make(decision.messageId),
+      context: decision.context,
       waitingFor: null,
       decisionState: "open",
       visuals: decision.visuals,
@@ -413,6 +414,7 @@ const decisionRowId = (messageId: string) => `shadow:${messageId}`;
 
 type Decision = Omit<AgendaAnsweredDecision, "at"> & {
   readonly messageId: string;
+  readonly context: string | null;
   readonly answeredAt: string | null;
   /** Per option id (unique across the message): the mock stored for it. */
   readonly mocks: NonNullable<AgendaItem["decisionMocks"]>;
@@ -435,6 +437,8 @@ const decisionsOf = Effect.fnUntraced(function* (
     readonly start: number | null;
     readonly end: number | null;
     readonly quote: string | null;
+    readonly summary: string | null;
+    readonly context: string | null;
     readonly optionsJson: string | null;
     readonly state: string;
     readonly createdAt: string;
@@ -448,6 +452,7 @@ const decisionsOf = Effect.fnUntraced(function* (
   }>`
     SELECT e.entry_id AS id, e.kind, e.thread_id AS "threadId", t.project_id AS "projectId", t.title,
       e.message_id AS "messageId", e.start_offset AS start, e.end_offset AS "end", e.quote,
+      e.summary, e.context,
       e.options_json AS "optionsJson", e.decision_state AS state, e.created_at AS "createdAt",
       e.answer_message_id AS "answerMessageId", e.answer_option_id AS "answerOptionId",
       e.answer_start AS "answerStart", e.answer_end AS "answerEnd",
@@ -532,13 +537,14 @@ const decisionsOf = Effect.fnUntraced(function* (
     const options = decoded !== null && Result.isSuccess(decoded) ? decoded.success : [];
     const question: AgendaDecisionQuestion = {
       id: entry.id,
-      text: entry.quote ?? "",
+      text: entry.summary ?? entry.quote ?? "",
       quote: quoteOf(entry.threadId, entry.messageId, entry.start, entry.end)!,
       state:
         (["open", "answered", "acted", "ended"] as const).find((s) => s === entry.state) ?? "ended",
       options: options.map((option) => ({
         id: option.id,
         label: option.label,
+        ...(option.description === undefined ? {} : { description: option.description }),
         ...(option.recommended === undefined ? {} : { recommended: option.recommended }),
         ...(option.href === undefined
           ? {}
@@ -575,6 +581,7 @@ const decisionsOf = Effect.fnUntraced(function* (
         projectId: entry.projectId === null ? null : ProjectId.make(entry.projectId),
         title: entry.title,
         messageId: entry.messageId,
+        context: entry.context,
         askedAt: entry.createdAt,
         answeredAt: entry.answeredAt,
         mocks: mocksOf(entry.messageId),
@@ -585,6 +592,7 @@ const decisionsOf = Effect.fnUntraced(function* (
     }
     byMessage.set(entry.messageId, {
       ...known,
+      context: known.context ?? entry.context,
       askedAt: entry.createdAt < known.askedAt ? entry.createdAt : known.askedAt,
       answeredAt:
         entry.answeredAt !== null &&
