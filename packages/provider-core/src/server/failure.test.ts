@@ -66,6 +66,7 @@ it("reports an oversized provider request as not retryable instead of the gatewa
     "413 <html>\n<head><title>413 Request Entity Too Large</title></head>\n<body>\n<center><h1>413 Request Entity Too Large</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>",
     "unexpected status 413 Payload Too Large: request body exceeds the limit",
     'API Error: 413 {"type":"error","error":{"type":"request_too_large"}}',
+    "Request too large (max 32MB). Accumulated images and attachments in the conversation pushed the request over the limit. Remove older images or compact the conversation.",
   ]) {
     const failure = makeProviderFailure({ message, class: "provider_error", retryable: true });
 

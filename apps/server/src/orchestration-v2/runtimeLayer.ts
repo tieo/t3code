@@ -3,6 +3,8 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as NetworkProbe from "./NetworkProbe.ts";
 import * as NetworkRecoveryStore from "./NetworkRecoveryStore.ts";
 import * as NetworkRecoveryWorker from "./NetworkRecoveryWorker.ts";
+import * as OversizedRecoveryStore from "./OversizedRecoveryStore.ts";
+import * as OversizedRecoveryWorker from "./OversizedRecoveryWorker.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -474,6 +476,15 @@ export const layerProduction = Layer.mergeAll(
         Notices.layerProvided,
         NetworkRecoveryStore.layer,
         NetworkProbe.layer,
+      ),
+    ),
+  ),
+  OversizedRecoveryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        OversizedRecoveryStore.layer,
       ),
     ),
   ),

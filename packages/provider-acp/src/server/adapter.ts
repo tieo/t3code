@@ -93,7 +93,6 @@ import {
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
-import { findFabricatedUserTurn } from "./fabricatedUserTurn.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
@@ -2175,8 +2174,6 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
-  /** Set once assistant text started a user-turn envelope; later assistant text is dropped. */
-  fabricatedUserTurnCut?: boolean;
   /** Set once the agent parked the turn; the cancelled prompt then fails with it. */
   parkedFailure?: OrchestrationV2ProviderFailure | undefined;
   providerRetry?:
@@ -4866,28 +4863,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return segment;
         });
 
-        // The agent kept writing after its reply and began the next user turn itself. Cutting only
-        // the display would leave the invented turn in the agent's own history, so the prompt is
-        // cancelled too; the log line reaches the error tracker with the thread id.
-        const cutFabricatedUserTurn = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-          segment: ActiveTextSegment,
-        ) {
-          const cut = findFabricatedUserTurn(segment.text);
-          if (cut === null) return;
-          const dropped = segment.text.length - cut;
-          segment.text = segment.text.slice(0, cut).trimEnd();
-          if (context.fabricatedUserTurnCut === true) return;
-          context.fabricatedUserTurnCut = true;
-          yield* Effect.logError("ACP assistant text started a user turn; cut it and cancelled", {
-            driver,
-            threadId: context.input.threadId,
-            providerTurnId: context.providerTurnId,
-            droppedCharacters: dropped,
-          });
-          yield* runtime.cancel.pipe(Effect.ignore({ log: true }), Effect.forkIn(sessionScope));
-        });
-
         const appendText = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           kind: "user" | "assistant" | "reasoning",
@@ -4895,7 +4870,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           messageId?: string | null,
         ) {
           if (text.length === 0) return;
-          if (kind === "assistant" && context.fabricatedUserTurnCut === true) return;
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
@@ -4917,7 +4891,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment.sourceMessageId = sourceMessageId;
           }
           segment.text += text;
-          if (kind === "assistant") yield* cutFabricatedUserTurn(context, segment);
           yield* publishTextSegment(context, kind);
         });
 
@@ -4927,7 +4900,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           text: string,
           messageId: string,
         ) {
-          if (kind === "assistant" && context.fabricatedUserTurnCut === true) return;
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
@@ -4937,7 +4909,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
-          if (kind === "assistant") yield* cutFabricatedUserTurn(context, segment);
           yield* publishTextSegment(context, kind);
         });
 

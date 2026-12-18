@@ -3233,25 +3233,6 @@ describe("AcpAdapterV2", () => {
         ["reasoning", "Thinking more"],
       ],
     },
-    {
-      label: "assistant text starts a user turn, which is cut and the rest dropped",
-      steps: [
-        answer("answer", "Waiting on t3job-1 until 14:44. claude user <USER_"),
-        answer("answer", "REQUEST> job done, sha 75ac6787 </USER_REQUEST>"),
-        answer("answer", " <ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>"),
-      ],
-      expected: [["assistant_message", "Waiting on t3job-1 until 14:44."]],
-    },
-    {
-      label: "the same envelope sits inside a fenced code block",
-      steps: [
-        answer("answer", "Example:\n```xml\n<USER_REQUEST>x</USER_REQUEST>\n"),
-        answer("answer", "```\ndone"),
-      ],
-      expected: [
-        ["assistant_message", "Example:\n```xml\n<USER_REQUEST>x</USER_REQUEST>\n```\ndone"],
-      ],
-    },
   ] satisfies ReadonlyArray<{
     readonly label: string;
     readonly steps: ReadonlyArray<ScriptedTextStep>;

@@ -48,6 +48,8 @@ const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
 const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large\b/u;
+// Anthropic's size refusal carries no status code: "Request too large (max 32MB). ...".
+const REQUEST_TOO_LARGE_LIMIT = /^\s*Request too large \(max \d+\s*[KMG]i?B\)/iu;
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
@@ -64,6 +66,7 @@ export function isOversizedProviderRequest(
     (message !== undefined &&
       (message === REQUEST_TOO_LARGE_MESSAGE ||
         REQUEST_TOO_LARGE_STATUS.test(message) ||
+        REQUEST_TOO_LARGE_LIMIT.test(message) ||
         REQUEST_TOO_LARGE_REASON.test(message)))
   );
 }
