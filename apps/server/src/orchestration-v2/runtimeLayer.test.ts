@@ -7445,6 +7445,20 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
                 occurredAt: now,
                 payload: { ...activeRun, status: "completed", completedAt: now },
               },
+            ],
+          });
+          // Let the terminal run-update listener finish its failure hold before seeding usageLimit.
+          yield* events.stream({ threadId, afterSequence: 0, eventType: "run.updated" }).pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === queuedRun.id &&
+                stored.event.payload.queueHeld === true,
+            ),
+            Stream.runHead,
+          );
+          yield* events.write({
+            events: [
               {
                 id: EventId.make(`${threadId}:queued-usage-limit-held`),
                 type: "run.updated",
