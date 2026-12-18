@@ -71,6 +71,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -603,6 +604,8 @@ export interface AcpAdapterV2Flavor {
   readonly modelOptionArrivesLate?: boolean;
   /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
   readonly preferResumeSession?: boolean;
+  /** The agent pins each session's cwd at creation and ignores a changed cwd on resume/load. */
+  readonly pinsSessionCwd?: boolean;
   /**
    * Cancel a freshly resumed session before its first restart-continuation prompt when no detached
    * subagents are running, clearing any auto-resume the agent started before `session/resume`
@@ -1496,6 +1499,7 @@ function makeProviderThread(input: {
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
   readonly itemIdentityVersion?: 2;
+  readonly acpSessionCwd?: string;
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
@@ -1522,9 +1526,14 @@ function makeProviderThread(input: {
     forkedFrom: input.forkedFrom ?? null,
     contextUsage: null,
     nativeMetadata:
-      input.itemIdentityVersion === undefined
+      input.itemIdentityVersion === undefined && input.acpSessionCwd === undefined
         ? null
-        : { itemIdentityVersion: input.itemIdentityVersion },
+        : {
+            ...(input.itemIdentityVersion === undefined
+              ? {}
+              : { itemIdentityVersion: input.itemIdentityVersion }),
+            ...(input.acpSessionCwd === undefined ? {} : { acpSessionCwd: input.acpSessionCwd }),
+          },
     createdAt: input.now,
     updatedAt: input.now,
   };
@@ -2798,6 +2807,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 ) {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
   // ripgrep leaves out the filename when it searches one file, so grep output needs to know.
   const isSearchedFile = (toolCall: AcpToolCallState, path: string | undefined, cwd?: string) => {
     if (toolCall.kind !== "search" || path === undefined) return Effect.succeed(false);
@@ -2897,6 +2907,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
+        let sessionRuntimePolicy = input.runtimePolicy;
+        const normalizeSessionCwd = (cwd: string | null | undefined): string | undefined =>
+          cwd === null || cwd === undefined ? undefined : pathService.resolve(cwd);
+        const pinnedSessionCwd = (cwd: string | null | undefined): string | undefined =>
+          flavor.pinsSessionCwd === true ? normalizeSessionCwd(cwd) : undefined;
         const providerNativeId = (nativeId: string) =>
           acpProviderItemNativeId({
             instanceId: options.instanceId,
@@ -3780,6 +3795,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           if (knownProviderThread === undefined) return;
           const now = yield* DateTime.now;
+          const rememberedMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId);
           const providerThread: OrchestrationV2ProviderThread = {
             ...knownProviderThread,
             // The settled turn's snapshot is still cached as active; no turn runs now.
@@ -3791,9 +3807,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               knownProviderThread.contextUsage ??
               null,
             nativeMetadata:
-              (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
-              knownProviderThread.nativeMetadata ??
-              null,
+              rememberedMetadata === undefined
+                ? (knownProviderThread.nativeMetadata ?? null)
+                : knownProviderThread.nativeMetadata === null
+                  ? rememberedMetadata
+                  : { ...knownProviderThread.nativeMetadata, ...rememberedMetadata },
             // The server orders a late report against the turn's closing snapshot by this
             // stamp, and agents can send both within the same millisecond.
             updatedAt:
@@ -4073,11 +4091,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
           return {
-            cwd: input.runtimePolicy.cwd ?? process.cwd(),
-            runtimePolicy: input.runtimePolicy,
-            ...(input.runtimePolicy.workspace === undefined
+            cwd: sessionRuntimePolicy.cwd ?? process.cwd(),
+            runtimePolicy: sessionRuntimePolicy,
+            ...(sessionRuntimePolicy.workspace === undefined
               ? {}
-              : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
+              : { extraRoots: sessionRuntimePolicy.workspace.extraRoots }),
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
@@ -4182,6 +4200,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
+        let runtimeCwd: string | null = input.runtimePolicy.cwd;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -10223,6 +10242,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
+          runtimeCwd = sessionRuntimePolicy.cwd;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -10303,6 +10323,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               stagedSessionUpdates.push(notification);
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
+          const replacementCwd = sessionRuntimePolicy.cwd;
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
@@ -10375,6 +10396,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtimeScope = replacementScope;
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
+                  runtimeCwd = replacementCwd;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
@@ -10485,7 +10507,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+          if (
+            threadId !== runtimeThreadId ||
+            normalizeSessionCwd(sessionRuntimePolicy.cwd) !== normalizeSessionCwd(runtimeCwd) ||
+            (yield* Ref.get(runtimeRestartRequired))
+          ) {
             return yield* startReplacementAcpRuntime(threadId, (candidate) =>
               commitReplacementSession(threadId, candidate),
             );
@@ -13504,12 +13530,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       });
                     yield* awaitRuntimeTeardown();
                     const previousItemIdentityVersion = itemIdentityVersion;
+                    const previousRuntimePolicy = sessionRuntimePolicy;
                     itemIdentityVersion = 2;
+                    sessionRuntimePolicy = threadInput.runtimePolicy;
                     prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
                     yield* startFreshSession(threadInput.threadId).pipe(
                       Effect.tapError(() =>
                         Effect.sync(() => {
                           itemIdentityVersion = previousItemIdentityVersion;
+                          sessionRuntimePolicy = previousRuntimePolicy;
                         }),
                       ),
                     );
@@ -13522,6 +13551,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       detail: "ACP runtime did not produce a session id",
                     });
                   }
+                  const acpSessionCwd = pinnedSessionCwd(sessionRuntimePolicy.cwd);
                   const created = makeProviderThread({
                     driver,
                     providerInstanceId: options.instanceId,
@@ -13530,6 +13560,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: sessionId,
                     ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
+                    ...(acpSessionCwd === undefined ? {} : { acpSessionCwd }),
                     now,
                   });
                   const replayedUsage = (yield* Ref.get(contextUsageBySessionId)).get(sessionId);
@@ -13577,6 +13608,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   driver,
                   detail: "The native session history is unusable.",
                 });
+              }
+              if (flavor.pinsSessionCwd === true) {
+                const recordedCwd = normalizeSessionCwd(
+                  threadInput.providerThread.nativeMetadata?.acpSessionCwd,
+                );
+                const requestedCwd = normalizeSessionCwd(
+                  threadInput.runtimePolicy?.cwd ?? sessionRuntimePolicy.cwd,
+                );
+                if (
+                  recordedCwd !== undefined &&
+                  requestedCwd !== undefined &&
+                  recordedCwd !== requestedCwd
+                ) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: `The native session cwd (${recordedCwd}) differs from the requested cwd (${requestedCwd}).`,
+                  });
+                }
               }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
@@ -14301,6 +14350,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     rollbackInput.providerThread.appThreadId,
                   ).pipe(Effect.retry({ times: 1 }));
                   const now = yield* DateTime.now;
+                  const acpSessionCwd = pinnedSessionCwd(sessionRuntimePolicy.cwd);
                   return {
                     providerThread: {
                       ...rollbackInput.providerThread,
@@ -14313,6 +14363,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       nativeMetadata: {
                         ...rollbackInput.providerThread.nativeMetadata,
                         itemIdentityVersion: 2 as const,
+                        ...(acpSessionCwd === undefined ? {} : { acpSessionCwd }),
                       },
                       status: "idle" as const,
                       updatedAt: now,
@@ -14381,6 +14432,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Ref.set(activeInteractionMode, null);
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
+                  const acpSessionCwd = pinnedSessionCwd(sessionRuntimePolicy.cwd);
                   const providerThread = makeProviderThread({
                     driver,
                     providerInstanceId: options.instanceId,
@@ -14389,6 +14441,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: forked.sessionId,
                     itemIdentityVersion: 2,
+                    ...(acpSessionCwd === undefined ? {} : { acpSessionCwd }),
                     ...(forkInput.ownerNodeId === undefined
                       ? {}
                       : { ownerNodeId: forkInput.ownerNodeId }),

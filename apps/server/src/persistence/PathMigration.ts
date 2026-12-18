@@ -81,8 +81,9 @@ export interface PathMigrationResult {
 // Transcript text quotes paths as the agent saw them; rewriting it would change what was said.
 const TRANSCRIPT_KEYS = new Set(["text", "search_text"]);
 // Names under which an agent filed its own store, not folders T3 opens: Cursor finds a moved
-// thread's conversation by the folder it started in.
-const STORE_KEYS = new Set(["cursorStoreCwd"]);
+// thread's conversation by the folder it started in, and ACP flavors that pin cwd at session
+// creation need the original path preserved so resume detects the move and starts fresh.
+const STORE_KEYS = new Set(["cursorStoreCwd", "acpSessionCwd"]);
 const SKIPPED_TABLES = new Set(["effect_sql_migrations"]);
 // JSON files in the state directory that hold absolute paths.
 const STATE_FILES = ["settings.json", "storage-cleanup-leftovers.json"];
