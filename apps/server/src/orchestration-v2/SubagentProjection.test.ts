@@ -469,7 +469,7 @@ describe("delegated task holds on the child's own pending work", () => {
   type Event =
     | { readonly type: "start_job" }
     | { readonly type: "start_awaited_command" }
-    | { readonly type: "end_turn"; readonly outcome: "completed" | "failed" }
+    | { readonly type: "end_turn"; readonly outcome: "completed" | "failed" | "interrupted" }
     | { readonly type: "end_job"; readonly jobId: string; readonly wake: Wake | "pending" }
     | { readonly type: "resolve_wake"; readonly jobId: string; readonly wake: "sent" | "failed" }
     | { readonly type: "end_command"; readonly wakes: boolean };
@@ -492,12 +492,17 @@ describe("delegated task holds on the child's own pending work", () => {
   const wakeChild = (model: Model) =>
     addRun(model, activeRun(model) === undefined ? "running" : "queued");
 
-  const applicable = (model: Model, wake: Wake, flag: boolean): ReadonlyArray<Event> => {
+  const applicable = (
+    model: Model,
+    wake: Wake,
+    outcome: "completed" | "failed" | "interrupted",
+    flag: boolean,
+  ): ReadonlyArray<Event> => {
     const events: Array<Event> = [];
     const running = model.runs.find((run) => run.status === "running");
     if (running !== undefined) {
       events.push({ type: "start_job" }, { type: "start_awaited_command" });
-      events.push({ type: "end_turn", outcome: flag ? "failed" : "completed" });
+      events.push({ type: "end_turn", outcome });
     }
     for (const job of model.jobs) {
       if (job.running)
@@ -592,6 +597,11 @@ describe("delegated task holds on the child's own pending work", () => {
           fc.record({
             pick: fc.nat(),
             wake: fc.constantFrom<Wake>("sent", "none", "failed"),
+            outcome: fc.constantFrom(
+              "completed" as const,
+              "failed" as const,
+              "interrupted" as const,
+            ),
             flag: fc.boolean(),
           }),
           { maxLength: 40 },
@@ -600,16 +610,20 @@ describe("delegated task holds on the child's own pending work", () => {
           const model: Model = { runs: [], jobs: [], awaitedCommand: false, nowMs: 0 };
           addRun(model, "running");
           for (const step of steps) {
-            const events = applicable(model, step.wake, step.flag);
+            const events = applicable(model, step.wake, step.outcome, step.flag);
             if (events.length === 0) break;
             apply(model, events[step.pick % events.length]!);
             const progress = progressOf(model);
             const busy = activeRun(model) !== undefined;
             const result = progress.resultRun;
             if (progress.state === "result_available") {
-              // The parent hears now: the child's turn ended and nothing of its own waits, or it failed.
+              // The parent hears now: the child's turn ended and nothing waits, or it failed/stopped.
               assert.isFalse(busy);
-              assert.isTrue(result?.status === "failed" || !pendingWork(model));
+              assert.isTrue(
+                result?.status === "failed" ||
+                  result?.status === "interrupted" ||
+                  !pendingWork(model),
+              );
               const lost = jobWakeLost(model.jobs, result!);
               assert.equal(
                 lost !== undefined,
@@ -627,8 +641,8 @@ describe("delegated task holds on the child's own pending work", () => {
                 `the parent never hears of a child that waits on nothing: ${progress.state}`,
               );
             }
-            if (!busy && result?.status === "failed") {
-              assert.fail("a failed turn held the parent's result");
+            if (!busy && (result?.status === "failed" || result?.status === "interrupted")) {
+              assert.fail(`a ${result.status} turn held the parent's result`);
             }
           }
         },

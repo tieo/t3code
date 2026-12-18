@@ -452,7 +452,7 @@ function childWorkPending(child: {
 /**
  * Whether a delegated task's parent hears of it now. A turn that ended with work of the child's
  * own pending (a subagent, awaited background work, a T3 job) reports nothing: that work wakes
- * the child, whose next turn reports. A failed turn reports at once.
+ * the child, whose next turn reports. A failed or stopped turn reports at once.
  */
 function delegatedTaskWorkState(child: {
   /** A run executes, or a held message the user wrote is the child's next work. */
@@ -461,7 +461,7 @@ function delegatedTaskWorkState(child: {
   readonly pendingWork: boolean;
 }): "working" | "waiting_for_children" | "result_available" {
   if (child.working || child.resultRun === undefined) return "working";
-  return child.pendingWork && child.resultRun.status !== "failed"
+  return child.pendingWork && child.resultRun.status === "completed"
     ? "waiting_for_children"
     : "result_available";
 }

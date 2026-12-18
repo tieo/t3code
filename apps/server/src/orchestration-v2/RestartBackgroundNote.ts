@@ -476,9 +476,9 @@ export function delegatedTaskAwaitsWork(
   },
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
-  // A failed turn reports at once, as the original task's does.
+  // A failed or stopped turn reports at once, as the original task's does.
   const resultRun = delegatedTaskResultRun(runs);
-  if (resultRun === undefined || resultRun.status === "failed") return false;
+  if (resultRun === undefined || resultRun.status !== "completed") return false;
   return (
     (child.jobs ?? []).some(jobHoldsCompletion) ||
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||

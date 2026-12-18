@@ -283,4 +283,23 @@ describe("Spec: Delegated Completion Delivery", () => {
       );
     },
   );
+
+  it.effect("does not hold a child a user stopped while its job runs", () => {
+    const parent = Thread.ref("job-user-stop-parent");
+    const child = Thread.ref("job-user-stop-child");
+    return story(
+      Story.runningTurn(parent, "delegate checks"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.job(child, "t3job-running", "running", "pending"),
+      Story.when(Thread.stop(child)),
+      Story.turnInterrupts(child),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "interrupted");
+      }),
+    );
+  });
 });
