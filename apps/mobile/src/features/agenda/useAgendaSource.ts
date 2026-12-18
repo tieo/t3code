@@ -2,18 +2,55 @@ import { RegistryContext } from "@effect/atom-react";
 import type { AgendaRow } from "@t3tools/client-runtime/state/agenda";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import { useContext, useEffect, useRef, useState } from "react";
+import { type ContextType, useContext, useEffect, useRef, useState } from "react";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 
 function canReadAgendaSource(row: AgendaRow) {
   return (
     row.available &&
-    Boolean(row.requestId) &&
-    Boolean(row.requestThreadId) &&
     Boolean(row.messageId) &&
+    ((Boolean(row.requestId) && Boolean(row.requestThreadId)) || Boolean(row.threadId)) &&
     readEnvironmentScope(row.environmentId, AuthOrchestrationReadScope)
   );
+}
+
+function fetchAgendaSourceText(
+  registry: ContextType<typeof RegistryContext>,
+  row: Pick<
+    AgendaRow,
+    "environmentId" | "requestId" | "requestThreadId" | "threadId" | "messageId" | "sourceRevision"
+  >,
+  signal: AbortSignal,
+) {
+  if (row.requestId && row.requestThreadId && row.messageId) {
+    return runAtomCommand(
+      registry,
+      serverEnvironment.agendaSource,
+      {
+        environmentId: row.environmentId,
+        input: {
+          requestId: row.requestId,
+          threadId: row.requestThreadId,
+          messageId: row.messageId,
+          sourceRevision: row.sourceRevision,
+        },
+      },
+      { signal },
+    ).then((result) => (result._tag === "Success" ? result.value || null : null));
+  }
+  if (row.threadId && row.messageId) {
+    return runAtomCommand(
+      registry,
+      serverEnvironment.agendaAnswerText,
+      {
+        environmentId: row.environmentId,
+        input: { threadId: row.threadId, messageId: row.messageId },
+      },
+      { signal },
+    ).then((result) => (result._tag === "Success" ? result.value.text || null : null));
+  }
+  return Promise.resolve(null);
 }
 
 /** The whole message a row was derived from, read on demand when its fold opens. */
@@ -26,16 +63,22 @@ export function useAgendaSource(row: AgendaRow, options?: { readonly initialOpen
   const controller = useRef<AbortController | null>(null);
   const autoOpened = useRef(false);
   const dismissed = useRef(false);
-  const { environmentId, requestId, requestThreadId: threadId, messageId, sourceRevision } = row;
+  const {
+    environmentId,
+    requestId,
+    requestThreadId,
+    threadId: rowThreadId,
+    messageId,
+    sourceRevision,
+  } = row;
   const available = row.available;
 
   const load = () => {
     controller.current?.abort();
     if (
       !available ||
-      !requestId ||
-      !threadId ||
       !messageId ||
+      ((!requestId || !requestThreadId) && !rowThreadId) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
     ) {
       setText(null);
@@ -44,13 +87,19 @@ export function useAgendaSource(row: AgendaRow, options?: { readonly initialOpen
     const current = new AbortController();
     controller.current = current;
     setText("");
-    void runAtomCommand(
+    void fetchAgendaSourceText(
       registry,
-      serverEnvironment.agendaSource,
-      { environmentId, input: { requestId, threadId, messageId, sourceRevision } },
-      { signal: current.signal },
-    ).then((result) => {
-      if (!current.signal.aborted) setText(result._tag === "Success" ? result.value || null : null);
+      {
+        environmentId,
+        requestId,
+        requestThreadId,
+        threadId: rowThreadId,
+        messageId,
+        sourceRevision,
+      },
+      current.signal,
+    ).then((value) => {
+      if (!current.signal.aborted) setText(value);
     });
   };
 
@@ -60,9 +109,8 @@ export function useAgendaSource(row: AgendaRow, options?: { readonly initialOpen
     autoOpened.current = true;
     if (
       !available ||
-      !requestId ||
-      !threadId ||
       !messageId ||
+      ((!requestId || !requestThreadId) && !rowThreadId) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
     ) {
       return;
@@ -70,14 +118,20 @@ export function useAgendaSource(row: AgendaRow, options?: { readonly initialOpen
     const current = new AbortController();
     controller.current = current;
     let settled = false;
-    void runAtomCommand(
+    void fetchAgendaSourceText(
       registry,
-      serverEnvironment.agendaSource,
-      { environmentId, input: { requestId, threadId, messageId, sourceRevision } },
-      { signal: current.signal },
-    ).then((result) => {
+      {
+        environmentId,
+        requestId,
+        requestThreadId,
+        threadId: rowThreadId,
+        messageId,
+        sourceRevision,
+      },
+      current.signal,
+    ).then((value) => {
       settled = true;
-      if (!current.signal.aborted) setText(result._tag === "Success" ? result.value || null : null);
+      if (!current.signal.aborted) setText(value);
     });
     return () => {
       current.abort();
@@ -89,7 +143,8 @@ export function useAgendaSource(row: AgendaRow, options?: { readonly initialOpen
     available,
     environmentId,
     requestId,
-    threadId,
+    requestThreadId,
+    rowThreadId,
     messageId,
     sourceRevision,
   ]);
