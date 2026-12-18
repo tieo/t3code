@@ -33,13 +33,16 @@ describe("check:changed", () => {
   it.effect("routes standalone fork tests to Node and keeps the release selector on Vitest", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(
-        splitTests([
-          "fork/sync.test.ts",
-          "fork/tools/t3-send.test.cjs",
-          "fork/relay/flow.test.mjs",
-          "fork/releaser/selection.test.mjs",
-          ".github/scripts/ci-changes.test.cjs",
-        ]),
+        splitTests(
+          [
+            "fork/sync.test.ts",
+            "fork/tools/t3-send.test.cjs",
+            "fork/relay/flow.test.mjs",
+            "fork/releaser/selection.test.mjs",
+            ".github/scripts/ci-changes.test.cjs",
+          ],
+          "linux",
+        ),
         {
           nodeTests: [
             "fork/sync.test.ts",

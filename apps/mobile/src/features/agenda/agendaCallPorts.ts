@@ -11,9 +11,9 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { msg } from "gt-react-native";
+import { getMessages, mSource, msg } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { buildModelOptions, resolveDefaultableModelSelection } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -56,6 +56,7 @@ async function ensureAssistantThread(environmentIdText: string): Promise<string>
     { reportFailure: false },
   );
   if (scratch._tag === "Failure") throw unreachable(agendaFailureWords(scratch.cause));
+  const m = await getMessages();
   const project = scratch.value;
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
   if (!config) throw unreachable(m(msg("T3 Code could not open the assistant")));
@@ -139,6 +140,7 @@ async function openCapture(label: string): Promise<CallCapture> {
       transcript = text.trim();
     },
   });
+  const m = await getMessages();
   const started = session.controller.currentState;
   if (started.phase !== "recording") {
     throw new CallPortError({
@@ -172,6 +174,7 @@ function readAloudSettings(): ReadAloudSettings {
 }
 
 async function play(text: string, signal: AbortSignal) {
+  const m = await getMessages();
   const stop = () => readAloudController.interrupt(PLAYBACK_ID, "stop");
   signal.addEventListener("abort", stop, { once: true });
   await readAloudController.start(PLAYBACK_ID, spokenForm(text), readAloudSettings());
@@ -185,7 +188,10 @@ async function play(text: string, signal: AbortSignal) {
   }
 }
 
-export function agendaCallPorts(environmentId: () => string | null): AgendaCallDeps {
+export function agendaCallPorts(
+  environmentId: () => string | null,
+  m: MessageResolver = mSource,
+): AgendaCallDeps {
   return {
     environmentId,
     ensureThread: ensureAssistantThread,

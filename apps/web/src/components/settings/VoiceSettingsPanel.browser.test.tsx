@@ -457,13 +457,22 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     errorCode: "no-speech",
   } as const;
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      prepared,
+      blocked: null,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         () => {
           const [state, setState] = useState<VoiceInputState>(idle);
           return {
             available: true,
+            canStart: true,
+            unavailable: null,
+            install: null,
             rawAudio: false,
             status,
             transcriptionEnvironmentId: target.environmentId,

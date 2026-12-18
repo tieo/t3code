@@ -3490,7 +3490,7 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -3949,7 +3949,7 @@ it.effect(
 
 it.effect("pending model selection deferred for background work applies once work settles", () => {
   let backgroundBusy = true;
-  const bgAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const bgAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
     ...adapter,
     openSession: (input) =>
       Effect.gen(function* () {
@@ -3965,7 +3965,7 @@ it.effect("pending model selection deferred for background work applies once wor
             status: "ready" as const,
             cwd: process.cwd(),
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: openedAt,
             updatedAt: openedAt,
             lastError: null,

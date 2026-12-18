@@ -44,6 +44,7 @@ const setup = (options: {
             size: 205_171_744,
           }),
           align,
+          workerPid: Effect.undefined,
         }),
       ),
     ),

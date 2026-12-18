@@ -4,15 +4,17 @@ import { assert, it } from "@effect/vitest";
 import type { WorkflowRun } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
-import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import type { McpToolSession, mcpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -39,7 +41,11 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
 });
 
 /** Runs `t3 workflow <args>` against a live-looking server whose t3_workflow is `call`. */
-const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
+const runCli = (
+  args: ReadonlyArray<string>,
+  call: McpToolSession["call"],
+  env: NodeJS.ProcessEnv = {},
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -52,32 +58,47 @@ const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
       }),
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
+    const sessions: Array<Parameters<typeof mcpToolSession>[0]> = [];
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(
-      Effect.provideService(ThreadToolSessionConnector, () =>
-        Effect.succeed({
+      Effect.provideService(ThreadToolSessionConnector, (options) => {
+        sessions.push(options);
+        return Effect.succeed({
           call: (tool, input) => {
             calls.push(input);
             return call(tool, input);
           },
-        }),
-      ),
+        });
+      }),
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
+    const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
+    const labels = (yield* fs.exists(dbPath))
+      ? yield* SqlClient.SqlClient.use(
+          (sql) =>
+            sql<{ readonly client_label: string | null }>`SELECT client_label FROM auth_sessions`,
+        ).pipe(
+          Effect.map((rows) =>
+            rows.flatMap((row) => (row.client_label === null ? [] : [row.client_label])),
+          ),
+          Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+        )
+      : [];
     return {
       error,
       calls,
       errors: yield* TestConsole.errorLines,
-      sessions: _session.mock.calls.map(([options]) => options),
+      sessions,
+      labels,
     };
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
-    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(HostProcess.Environment, env),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -142,7 +163,6 @@ it.effect("list pages with --limit and --before, and says on stderr when more ru
 
 it.effect("signal answers as the calling thread on the one session it keeps for signals", () =>
   Effect.gen(function* () {
-    sessionLabels.length = 0;
     const answer = (title: string) =>
       runCli(
         ["signal", '{"choice":"Merge"}', "--run", "run-1", "--wait", "merge"],
@@ -160,7 +180,7 @@ it.effect("signal answers as the calling thread on the one session it keeps for 
 
     // A session per title would write a row, and keep a file, for every thread that answers.
     assert.deepStrictEqual(
-      new Set(sessionLabels),
+      new Set([...first.labels, ...second.labels]),
       new Set(["t3 thread cli", "t3 workflow signal"]),
     );
     assert.deepStrictEqual(

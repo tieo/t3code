@@ -236,26 +236,23 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
       ),
     ),
   );
-  return ShellThreadReads.layer
-    .pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          layerManagement,
-          layerProjectService,
-          layerEnrichment,
-          layerRuntime,
-          ProjectStore.layer,
-          OrchestrationEventStore.layer,
-          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-            getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
-          }),
-        ),
+  return ShellThreadReads.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerManagement,
+        layerProjectService,
+        layerEnrichment,
+        layerRuntime,
+        ProjectStore.layer,
+        OrchestrationEventStore.layer,
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
+        }),
       ),
-    )
-    .pipe(
-      Layer.provideMerge(layerDb),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
+    ),
+    Layer.provideMerge(layerDb),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 };
 class TransferApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,

@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
+import { useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
@@ -36,6 +36,7 @@ import { agendaAtom } from "./useAgendaV3";
 
 const sessions = candidateSessions(serverEnvironment);
 export function AgendaSuggestionsScreen({ route }: StaticScreenProps<AgendaSuggestionsParams>) {
+  const m = useMessages();
   const navigation = useNavigation(),
     params = route.params;
   const colors = useZenColors(),

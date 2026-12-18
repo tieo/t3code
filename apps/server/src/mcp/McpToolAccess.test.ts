@@ -628,6 +628,7 @@ const makeLinkedProbeServer = () => {
         Schema.decodeEffect(input.success)({
           ran: `${input.tool} in ${input.environmentId}`,
         }).pipe(Effect.orDie),
+      upload: () => Effect.void,
     }),
   );
   const layerPeerForwarding = PeerForwarding.layer.pipe(

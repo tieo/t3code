@@ -186,10 +186,7 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
     streamChanges: Stream.never,
     subscribeChanges: PubSub.subscribe(registryChanges),
   });
-  const authLayer = Layer.effect(
-    ProviderAuthService.ProviderAuthService,
-    ProviderAuthService.makeProviderAuthService,
-  ).pipe(
+  const authLayer = ProviderAuthService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         registryLayer,

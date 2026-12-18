@@ -2,13 +2,14 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentId, OpenItemId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { m } from "../../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { installAgendaServerActions } from "./agendaServerActions";
 
 /** The failure of a settled command in the server's own words. */
-export function agendaFailureWords(cause: Cause.Cause<unknown>) {
+export function agendaFailureWords(cause: Cause.Cause<unknown>, m: MessageResolver = mSource) {
   const error = Cause.squash(cause);
   return errorDisplayMessage(error, m) ?? (error instanceof Error ? error.message : String(error));
 }

@@ -49,6 +49,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpWebhookTransport from "../mcp/McpWebhookTransport.ts";
+import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -792,10 +793,12 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const isForegroundItem = makeForegroundWorkTracker();
   yield* forkParked(
     resumeOutbox.pipe(
       Effect.andThen(
         Stream.runForEach(threads.streamDomainEvents, (event) => {
+          const foreground = isForegroundItem(event);
           if (event.type === "thread.deleted") {
             lastPushed.delete(event.threadId);
             return sql`DELETE FROM web_push_threads WHERE thread_id = ${event.threadId}`.pipe(
@@ -806,7 +809,7 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          return shouldPublishAgentAwarenessEvent(event)
+          return shouldPublishAgentAwarenessEvent(event, foreground)
             ? evaluations.enqueue(event.threadId)
             : Effect.void;
         }),

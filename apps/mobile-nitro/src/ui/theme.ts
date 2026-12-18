@@ -5,7 +5,6 @@ import {
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
-  isDarkThemeColor,
   normalizeMobileThemeChoice,
   parseMobileCustomThemes,
   resolveMobileThemeAppearance,

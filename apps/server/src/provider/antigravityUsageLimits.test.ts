@@ -125,7 +125,7 @@ describe("Antigravity usage limits", () => {
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(yield* usage.accountEmail).toBe("person@x.com");
         // Neither credential includes an email. Replacing it invalidates the CLI's last address.
@@ -178,7 +178,7 @@ describe("Antigravity usage limits", () => {
             "fi",
           ].join("\n"),
         });
-        const result = yield* usage.probe;
+        const { limits: result } = yield* usage.probe;
         expect(result.windows).toEqual([]);
         expect(result.unavailable?.message).toContain("Sign in");
       }).pipe(Effect.scoped),
@@ -191,7 +191,7 @@ describe("Antigravity usage limits", () => {
           signedIn: false,
           script: "exit 9",
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject({
           reason: "unsupported",
@@ -254,7 +254,7 @@ describe("Antigravity usage limits", () => {
           },
           executable: Effect.succeed({ executablePath: shim, version: "1.5.30" }),
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
@@ -274,7 +274,7 @@ describe("Antigravity usage limits", () => {
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
-        expect((yield* usage.probe).windows).toHaveLength(3);
+        expect((yield* usage.probe).limits.windows).toHaveLength(3);
         expect(yield* usage.accountEmail).toBe("active@example.com");
       }).pipe(Effect.scoped),
     );
@@ -315,7 +315,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
           ["gemini-5h", "Session"],
           ["gemini-weekly", "Weekly"],
@@ -328,9 +328,10 @@ describe("Antigravity usage limits", () => {
     it.effect("names the models each window meters, from its group's model list", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const read = yield* probeWith({
+        const usage = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
         });
+        const read = yield* usage.probe;
         const named = (models: ReadonlyArray<ServerProviderModel>) =>
           Object.fromEntries(
             withAntigravityModelIds(read, models).windows.map((window) => [
@@ -400,7 +401,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),

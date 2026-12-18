@@ -119,6 +119,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
+  nameTooltip?: boolean;
   badgeText?: string | undefined;
   badgeContent?: "initials" | "none";
   /**

@@ -28,6 +28,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -1211,8 +1212,15 @@ export const AntigravityDriver: ProviderDriver<
             },
           }
         : {}),
-      probeAccess: Effect.suspend(
-        (): Effect.Effect<AntigravityAccessProbeResult> => textGeneration.probeAccess,
+      probeAccess: Effect.suspend((): Effect.Effect<AntigravityAccessProbeResult> =>
+        Effect.flatMap(loadTextGeneration, (service) => service.probeAccess).pipe(
+          Effect.catchCause((cause) =>
+            Effect.succeed({
+              _tag: "Unknown" as const,
+              reason: `Could not load Antigravity text generation: ${Cause.pretty(cause)}`,
+            }),
+          ),
+        ),
       ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1301,22 +1309,27 @@ export const AntigravityDriver: ProviderDriver<
         });
       }),
     });
+    const loadTextGeneration = Effect.promise(
+      () => import("../../textGeneration/AntigravityTextGeneration.ts"),
+    ).pipe(
+      Effect.flatMap(({ makeAntigravityTextGeneration }) =>
+        makeAntigravityTextGeneration({
+          profileDirectory,
+          defaultModel,
+          withProcess: authFlow.withProcess,
+          makeRuntime: (cwd) =>
+            makeRuntime({
+              cwd,
+              mcpServers: [],
+            }),
+        }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER,
-      load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
-        Effect.flatMap(({ makeAntigravityTextGeneration }) =>
-          makeAntigravityTextGeneration({
-            profileDirectory,
-            defaultModel,
-            withProcess: authFlow.withProcess,
-            makeRuntime: (cwd) =>
-              makeRuntime({
-                cwd,
-                mcpServers: [],
-              }),
-          }),
-        ),
-      ),
+      load: loadTextGeneration,
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(

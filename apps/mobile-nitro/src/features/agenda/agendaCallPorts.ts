@@ -157,6 +157,7 @@ async function openCapture(): Promise<CallCapture> {
   let transcript = "";
   await globalVoiceSession.start({
     ownerKey: CALL_OWNER,
+    recordingHandler: null,
     label: m(msg("Agenda call")),
     readDraft: () => ({ ownerKey: CALL_OWNER, text: "", selection: { start: 0, end: 0 } }),
     commitDraft: (text) => {
