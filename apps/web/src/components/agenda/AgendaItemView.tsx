@@ -140,8 +140,16 @@ function PartialAnswer({
   );
 }
 
-function Fold({ title, text }: { title: string; text: string }) {
-  const [open, setOpen] = useState(false);
+function Fold({
+  title,
+  text,
+  defaultOpen = false,
+}: {
+  title: string;
+  text: string;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <div>
       <Button size="sm" variant="ghost-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -240,7 +248,11 @@ function Decision({
           <Line row={row} actions={actions} />
           <PartialAnswer row={row} actions={actions} />
           {raw.context ? <p className="text-sm text-muted-foreground">{raw.context}</p> : null}
-          <Fold title={gt`Full message from ${{ thread: row.title ?? "" }}`} text={raw.text} />
+          <Fold
+            title={gt`Full message from ${{ thread: row.title ?? "" }}`}
+            text={raw.text}
+            defaultOpen={!raw.context && !hasMock}
+          />
         </div>
         {hasMock && shownId !== null && threadRef && (!desktop || stageOpen) ? (
           <AgendaMockViewer
