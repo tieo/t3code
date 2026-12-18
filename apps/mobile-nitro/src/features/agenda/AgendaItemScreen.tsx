@@ -689,16 +689,10 @@ function FollowUp(props: { readonly view: AgendaAnswerView }) {
   );
 }
 
-function makeSwipe(onStep: (direction: 1 | -1) => void) {
+function makeSwipe() {
   const pan = new PanGestureRecognizer();
   pan.minimumNumberOfTouches = 1;
   pan.maximumNumberOfTouches = 1;
-  pan.onPan = (recognizer, view) => {
-    if (recognizer.state !== GestureRecognizerState.Ended) return;
-    const { x, y } = recognizer.translation(view);
-    const direction = itemSwipe(x, y);
-    if (direction !== null) onStep(direction === "next" ? 1 : -1);
-  };
   return pan;
 }
 
@@ -755,13 +749,21 @@ export function AgendaItemScreen() {
   };
   const rawRow = row ? raw.get(row.key) : undefined;
   // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
-  const stepperRef = useRef({ step });
-  useEffect(() => {
-    stepperRef.current = { step };
-  });
   // One recognizer per view it is attached to.
-  const swipe = useMemo(() => [makeSwipe((direction) => stepperRef.current.step(direction))], []);
-  const bodySwipe = useMemo(() => [makeSwipe((direction) => stepperRef.current.step(direction))], []);
+  const swipe = useMemo(() => [makeSwipe()], []);
+  const bodySwipe = useMemo(() => [makeSwipe()], []);
+  useEffect(() => {
+    const onPan: PanGestureRecognizer["onPan"] = (recognizer, view) => {
+      if (recognizer.state !== GestureRecognizerState.Ended) return;
+      const { x, y } = recognizer.translation(view);
+      const direction = itemSwipe(x, y);
+      if (direction === null) return;
+      const next = order[index + (direction === "next" ? 1 : -1)];
+      if (next !== undefined) setOpenKey(next);
+    };
+    swipe[0]!.onPan = onPan;
+    bodySwipe[0]!.onPan = onPan;
+  }, [bodySwipe, index, order, swipe]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

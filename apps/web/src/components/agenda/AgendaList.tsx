@@ -16,7 +16,6 @@ import { InboxIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { AgendaRow, AnswerUndoRow, type RowActions } from "./AgendaRows";
-import { Tip } from "./Tip";
 
 type List = ReturnType<typeof agendaListV3>;
 

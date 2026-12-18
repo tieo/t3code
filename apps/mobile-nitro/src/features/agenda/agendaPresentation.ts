@@ -1,7 +1,6 @@
 import type { AgendaItem, AgendaLineStatus } from "@t3tools/contracts";
 import type {
   AgendaBlockedOn,
-  AgendaSectionV3,
   AgendaThreadChip,
   AgendaThreadState,
 } from "@t3tools/client-runtime/state/agenda-v3";

@@ -1928,6 +1928,7 @@ describe("AcpRegistryAdapterV2", () => {
         ],
       );
       assert.deepEqual(childThreads.at(-1)?.nativeMetadata, {
+        itemIdentityVersion: 2,
         title: "Child review",
         updatedAt: "2026-10-19T00:00:00Z",
       });
