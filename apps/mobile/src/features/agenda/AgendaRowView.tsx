@@ -103,7 +103,9 @@ export function ThreadChip(props: {
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={hover}
-      className={props.plain ? "min-h-8 justify-center self-start" : "min-h-[48px] justify-center self-start"}
+      className={
+        props.plain ? "min-h-8 justify-center self-start" : "min-h-[48px] justify-center self-start"
+      }
       onPress={() => props.onOpenThread(thread.threadId)}
     >
       <View
@@ -467,12 +469,7 @@ export function AgendaRowView(
             />
           ) : null}
           {row.thread.state === "none" ? null : (
-            <ThreadChip
-              plain
-              thread={row.thread}
-              request={row}
-              onOpenThread={props.onOpenThread}
-            />
+            <ThreadChip plain thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
           )}
         </View>
       ) : null}

@@ -74,7 +74,13 @@ describe("agenda list sections", () => {
       row(5, { kind: "request", section: "needs_you", state: "needs_user" }),
     ];
     const result = list(rows);
-    expect(result.sections.map((s) => s.id)).toEqual(["needs", "answers", "follow", "works", "blocked"]);
+    expect(result.sections.map((s) => s.id)).toEqual([
+      "needs",
+      "answers",
+      "follow",
+      "works",
+      "blocked",
+    ]);
     expect(result.review.count).toBe(2);
   });
 

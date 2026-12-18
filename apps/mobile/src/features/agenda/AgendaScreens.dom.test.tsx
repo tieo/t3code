@@ -163,8 +163,13 @@ describe("agenda list", () => {
       (b) => b.getAttribute("aria-label") === "Dismiss",
     );
     press(dismissButtons[1]);
-    const shown = agendaListV3({ rows, scope: "all", current: null, shells: [], now: NOW })
-      .sections.find((section) => section.id === "answers")!.rows;
+    const shown = agendaListV3({
+      rows,
+      scope: "all",
+      current: null,
+      shells: [],
+      now: NOW,
+    }).sections.find((section) => section.id === "answers")!.rows;
     const target = answerDismissTarget(shown, shown[1]!.key)!;
     expect(events).toEqual([{ type: "dismiss", target }]);
     rerender(

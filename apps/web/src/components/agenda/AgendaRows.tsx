@@ -238,10 +238,7 @@ export function AgendaRow({
         ) : null,
       ].filter(Boolean)
     : [];
-  const context = [
-    row.kind === "answer" ? row.questionText : null,
-    ...sub,
-  ].filter(Boolean);
+  const context = [row.kind === "answer" ? row.questionText : null, ...sub].filter(Boolean);
   return (
     <li
       data-agenda-row={row.key}

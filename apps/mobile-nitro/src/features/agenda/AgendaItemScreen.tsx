@@ -140,7 +140,9 @@ function DecisionBody(props: {
                 {question.state !== "open" && (
                   <Icon name="checkmark" size={14} color={theme.secondary} />
                 )}
-                {question.partial && <Icon name="quote.opening" size={14} color={theme.secondary} />}
+                {question.partial && (
+                  <Icon name="quote.opening" size={14} color={theme.secondary} />
+                )}
               </Pressable>
             );
           })}

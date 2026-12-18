@@ -105,7 +105,9 @@ function PartialAnswer(props: { readonly row: AgendaStageView }) {
       accessibilityLabel={label}
       disabled={quote === null}
       className="min-h-[48px] flex-row items-center gap-2"
-      onPress={() => quote && openThread(EnvironmentId.make(row.environmentId), quote.threadId, quote.messageId)}
+      onPress={() =>
+        quote && openThread(EnvironmentId.make(row.environmentId), quote.threadId, quote.messageId)
+      }
     >
       <SymbolView name="quote.opening" size={16} tintColor={colors.zen} />
       <View className="flex-1">

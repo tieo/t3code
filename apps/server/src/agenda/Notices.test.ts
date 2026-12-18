@@ -120,46 +120,50 @@ it.layer(layer)("Notices", (it) => {
     }),
   );
 
-  it.effect("Agenda holds no job receipt, and opening a thread retires its answers but no decision", () =>
-    Effect.gen(function* () {
-      const infos = yield* Notices.Notices;
-      const sql = yield* SqlClient.SqlClient;
-      const at = "2026-12-17T10:00:00.000Z";
-      yield* sql`INSERT OR IGNORE INTO orchestration_v2_projection_threads (thread_id,project_id,title,
+  it.effect(
+    "Agenda holds no job receipt, and opening a thread retires its answers but no decision",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* Notices.Notices;
+        const sql = yield* SqlClient.SqlClient;
+        const at = "2026-12-17T10:00:00.000Z";
+        yield* sql`INSERT OR IGNORE INTO orchestration_v2_projection_threads (thread_id,project_id,title,
           default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
         VALUES ('thread-visit','project','Visit','codex','default','default',${at},${at},'{}')`;
-      yield* sql`INSERT INTO agenda_jobs (item_id,thread_id,label,state,created_at,ended_at,exit_code)
+        yield* sql`INSERT INTO agenda_jobs (item_id,thread_id,label,state,created_at,ended_at,exit_code)
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<440)
         SELECT 'info:job:'||i,'thread-visit','build '||i,'exited',${at},${at},0 FROM n`;
-      for (const [id, kind] of [
-        ["visit-answer", "answer"],
-        ["visit-decide", "decide"],
-      ] as const) {
-        yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
+        for (const [id, kind] of [
+          ["visit-answer", "answer"],
+          ["visit-decide", "decide"],
+        ] as const) {
+          yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
             end_offset,quote,decision_state,created_at)
           VALUES (${id},${kind},'thread-visit',${"m-" + id},0,10,'text','open',${at})`;
-      }
-      const ready = yield* Deferred.make<void>();
-      const events = yield* Effect.forkChild(
-        infos.subscribeAgenda().pipe(
-          Stream.tap((page) => (page.complete ? Deferred.succeed(ready, undefined) : Effect.void)),
-          Stream.takeUntil((page) => !page.reset && page.removed.length > 0),
-          Stream.runCollect,
-        ),
-      );
-      yield* Deferred.await(ready);
-      yield* sql`UPDATE orchestration_v2_projection_threads
+        }
+        const ready = yield* Deferred.make<void>();
+        const events = yield* Effect.forkChild(
+          infos.subscribeAgenda().pipe(
+            Stream.tap((page) =>
+              page.complete ? Deferred.succeed(ready, undefined) : Effect.void,
+            ),
+            Stream.takeUntil((page) => !page.reset && page.removed.length > 0),
+            Stream.runCollect,
+          ),
+        );
+        yield* Deferred.await(ready);
+        yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json='{"lastVisitedAt":"2026-12-17T11:00:00.000Z"}' WHERE thread_id='thread-visit'`;
-      yield* infos.notifyAgenda();
-      const pages = Array.from(yield* Fiber.join(events));
-      const firstLoad = pages.slice(0, pages.findIndex((page) => page.complete) + 1);
-      const ids = firstLoad.flatMap((page) => page.items.map((row) => row.id));
-      assert.isFalse(ids.some((id) => id.startsWith("info:job:")));
-      assert.includeMembers(ids, ["visit-answer", "shadow:m-visit-decide"]);
-      assert.deepStrictEqual(pages.at(-1)!.removed, ["visit-answer"]);
-      yield* sql`DELETE FROM agenda_assistant_shadow_entries WHERE thread_id='thread-visit'`;
-      yield* sql`DELETE FROM agenda_jobs WHERE thread_id='thread-visit'`;
-    }),
+        yield* infos.notifyAgenda();
+        const pages = Array.from(yield* Fiber.join(events));
+        const firstLoad = pages.slice(0, pages.findIndex((page) => page.complete) + 1);
+        const ids = firstLoad.flatMap((page) => page.items.map((row) => row.id));
+        assert.isFalse(ids.some((id) => id.startsWith("info:job:")));
+        assert.includeMembers(ids, ["visit-answer", "shadow:m-visit-decide"]);
+        assert.deepStrictEqual(pages.at(-1)!.removed, ["visit-answer"]);
+        yield* sql`DELETE FROM agenda_assistant_shadow_entries WHERE thread_id='thread-visit'`;
+        yield* sql`DELETE FROM agenda_jobs WHERE thread_id='thread-visit'`;
+      }),
   );
 
   it.effect("Agenda pages the assistant's requests and retires only the one that closed", () =>

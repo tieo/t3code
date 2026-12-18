@@ -43,13 +43,7 @@ import { Spinner } from "../ui/spinner";
 import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
-import {
-  BlockedChip,
-  EtaLabel,
-  PromisedTag,
-  StartThreadButton,
-  ThreadChip,
-} from "./AgendaRows";
+import { BlockedChip, EtaLabel, PromisedTag, StartThreadButton, ThreadChip } from "./AgendaRows";
 
 export type ItemActions = {
   openThread: (threadId: string) => void;
@@ -166,8 +160,16 @@ const LINE_LOOK = {
   met: { Icon: CircleCheckIcon, tone: "text-success-foreground", bar: "bg-success" },
   rejected: { Icon: CircleXIcon, tone: "text-destructive-foreground", bar: "bg-destructive" },
   failing: { Icon: TriangleAlertIcon, tone: "text-destructive-foreground", bar: "bg-destructive" },
-  unverified: { Icon: CircleHelpIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/25" },
-  deferred: { Icon: CalendarClockIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/50" },
+  unverified: {
+    Icon: CircleHelpIcon,
+    tone: "text-muted-foreground",
+    bar: "bg-muted-foreground/25",
+  },
+  deferred: {
+    Icon: CalendarClockIcon,
+    tone: "text-muted-foreground",
+    bar: "bg-muted-foreground/50",
+  },
   waived: { Icon: BanIcon, tone: "text-muted-foreground", bar: "bg-muted-foreground/40" },
 } as const satisfies Record<AgendaLineStatus, { Icon: unknown; tone: string; bar: string }>;
 
@@ -395,40 +397,40 @@ function Request({
               {row.lines.map((line) => {
                 const { Icon, tone } = LINE_LOOK[line.status];
                 return (
-                <li key={line.id} data-agenda-line={line.status} className="flex gap-2 py-1">
-                  <Tip label={m(AGENDA_LINE_LABEL[line.status])}>
-                    <span
-                      role="img"
-                      aria-label={m(AGENDA_LINE_LABEL[line.status])}
-                      className={cn("mt-0.5 shrink-0", tone)}
-                    >
-                      <Icon className="size-4" />
-                    </span>
-                  </Tip>
-                  <div className="min-w-0">
-                  <button
-                    type="button"
-                    className="text-left [overflow-wrap:anywhere]"
-                    disabled={!line.source}
-                    onClick={() => line.source && actions.openQuote(line.source, line.quote)}
-                  >
-                    {line.quote}
-                  </button>
-                  {line.evidence.map((evidence) => (
-                    <button
-                      key={evidence.at + evidence.text}
-                      type="button"
-                      className="block pl-3 text-left text-xs text-muted-foreground"
-                      disabled={!evidence.source}
-                      onClick={() =>
-                        evidence.source && actions.openQuote(evidence.source, evidence.text)
-                      }
-                    >
-                      {evidence.text}
-                    </button>
-                  ))}
-                  </div>
-                </li>
+                  <li key={line.id} data-agenda-line={line.status} className="flex gap-2 py-1">
+                    <Tip label={m(AGENDA_LINE_LABEL[line.status])}>
+                      <span
+                        role="img"
+                        aria-label={m(AGENDA_LINE_LABEL[line.status])}
+                        className={cn("mt-0.5 shrink-0", tone)}
+                      >
+                        <Icon className="size-4" />
+                      </span>
+                    </Tip>
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        className="text-left [overflow-wrap:anywhere]"
+                        disabled={!line.source}
+                        onClick={() => line.source && actions.openQuote(line.source, line.quote)}
+                      >
+                        {line.quote}
+                      </button>
+                      {line.evidence.map((evidence) => (
+                        <button
+                          key={evidence.at + evidence.text}
+                          type="button"
+                          className="block pl-3 text-left text-xs text-muted-foreground"
+                          disabled={!evidence.source}
+                          onClick={() =>
+                            evidence.source && actions.openQuote(evidence.source, evidence.text)
+                          }
+                        >
+                          {evidence.text}
+                        </button>
+                      ))}
+                    </div>
+                  </li>
                 );
               })}
             </ul>

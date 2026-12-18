@@ -112,7 +112,9 @@ export function AgendaRequestDetail(props: {
                 className="h-1.5 flex-1 rounded-full"
                 style={{
                   backgroundColor:
-                    line.status === "open" ? colors.line : lineColor(colors, AGENDA_LINE_TONE[line.status]),
+                    line.status === "open"
+                      ? colors.line
+                      : lineColor(colors, AGENDA_LINE_TONE[line.status]),
                   opacity: line.status === "unverified" ? 0.45 : 1,
                 }}
               />

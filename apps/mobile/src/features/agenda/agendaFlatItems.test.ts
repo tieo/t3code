@@ -68,12 +68,9 @@ describe("agenda list sections", () => {
       row(index, { kind: "answer", section: "answers", state: undefined, answer: undefined });
     const both = list([answer(1), answer(2)]);
     const answers = both.sections.find((s) => s.id === "answers")!;
-    expect(agendaFlatItems(both.sections, { after: answers.rows[0]!.key }).map((i) => i.key)).toEqual([
-      "head:answers",
-      answers.rows[0]!.key,
-      "undo:answers",
-      answers.rows[1]!.key,
-    ]);
+    expect(
+      agendaFlatItems(both.sections, { after: answers.rows[0]!.key }).map((i) => i.key),
+    ).toEqual(["head:answers", answers.rows[0]!.key, "undo:answers", answers.rows[1]!.key]);
     expect(agendaFlatItems(list([]).sections, { after: null }).map((i) => i.key)).toEqual([
       "head:answers",
       "undo:answers",
