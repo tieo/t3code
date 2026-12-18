@@ -109,28 +109,21 @@ function RowView(props: {
   const body = (
     <View style={{ opacity: row.available ? 1 : 0.5 }}>
       <View layout={{ flexDirection: "row", alignItems: "flex-start" }}>
-        <Pressable
-          onPress={() => {
-            if (!row.available) return;
-            if (row.kind === "answer" && row.message) {
-              openThread({
-                environmentId: row.environmentId,
-                threadId: row.message.threadId,
-                title: row.title ?? "",
-              });
-            } else props.onOpen();
-          }}
-          onLongPress={() => props.onTip(row.subject)}
-          layout={{
-            minHeight: 48,
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 12,
-            paddingVertical: 8,
-            flex: 1,
-          }}
-        >
-          <View layout={{ flex: 1, gap: 2 }}>
+        <View layout={{ minHeight: 48, flex: 1, justifyContent: "center", paddingVertical: 8, gap: 2 }}>
+          <Pressable
+            onPress={() => {
+              if (!row.available) return;
+              if (row.kind === "answer" && row.message) {
+                openThread({
+                  environmentId: row.environmentId,
+                  threadId: row.message.threadId,
+                  title: row.title ?? "",
+                });
+              } else props.onOpen();
+            }}
+            onLongPress={() => props.onTip(row.subject)}
+            layout={{ gap: 2 }}
+          >
             <Text fontSize={15} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
               {row.subject}
             </Text>
@@ -139,51 +132,60 @@ function RowView(props: {
                 {row.questionText}
               </Text>
             )}
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text
-                fontSize={12}
-                color={theme.secondary}
-                numberOfLines={1}
-                layout={{ flexShrink: 1 }}
-              >
+          </Pressable>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Pressable
+              onPress={() => {
+                if (!row.available) return;
+                if (row.kind === "answer" && row.message) {
+                  openThread({
+                    environmentId: row.environmentId,
+                    threadId: row.message.threadId,
+                    title: row.title ?? "",
+                  });
+                } else props.onOpen();
+              }}
+              layout={{ flexShrink: 1 }}
+            >
+              <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
                 {[props.project, row.title, age].filter(Boolean).join(" · ")}
               </Text>
-              {request?.state === "in_progress" && (
-                <EtaText
-                  eta={agendaEtaDisplay(rawEta)}
-                  {...(rawEta?.quote
-                    ? {
-                        onPress: () =>
-                          openRef({ threadId: rawEta.quote!.threadId, title: request.title }),
-                      }
-                    : {})}
-                />
-              )}
-              {request?.state === "blocked" && (
-                <BlockedChipView
-                  blockedOn={request.blockedOn}
-                  onPress={() => {
-                    const blocked = request.blockedOn;
-                    openRef({
-                      threadId: blocked?.ref ?? blocked?.quote?.threadId ?? null,
-                      title: blocked?.label ?? null,
-                    });
-                  }}
-                />
-              )}
-              {request && !request.thread.startable && (
-                <ThreadChipView
-                  chip={request.thread}
-                  onTip={props.onTip}
-                  onOpen={() =>
-                    openRef({ threadId: request.thread.threadId, title: request.thread.name })
-                  }
-                />
-              )}
-              {row.promised && <PromisedTag />}
-            </View>
+            </Pressable>
+            {request?.state === "in_progress" && (
+              <EtaText
+                eta={agendaEtaDisplay(rawEta)}
+                {...(rawEta?.quote
+                  ? {
+                      onPress: () =>
+                        openRef({ threadId: rawEta.quote!.threadId, title: request.title }),
+                    }
+                  : {})}
+              />
+            )}
+            {request?.state === "blocked" && (
+              <BlockedChipView
+                blockedOn={request.blockedOn}
+                onPress={() => {
+                  const blocked = request.blockedOn;
+                  openRef({
+                    threadId: blocked?.ref ?? blocked?.quote?.threadId ?? null,
+                    title: blocked?.label ?? null,
+                  });
+                }}
+              />
+            )}
+            {request && !request.thread.startable && (
+              <ThreadChipView
+                chip={request.thread}
+                onTip={props.onTip}
+                onOpen={() =>
+                  openRef({ threadId: request.thread.threadId, title: request.thread.name })
+                }
+              />
+            )}
+            {row.promised && <PromisedTag />}
           </View>
-        </Pressable>
+        </View>
         {dismiss && (
           <Pressable
             onPress={() => {

@@ -382,15 +382,14 @@ export function AgendaRowView(
   const body = (
     <View style={{ backgroundColor: props.lit ? colors.selected : colors.bg }}>
       <View className="flex-row items-start">
-        <Pressable
-          ref={open}
-          accessibilityRole="button"
-          accessibilityLabel={row.subject}
-          className="min-h-[48px] flex-1 px-4 pt-2"
-          onPress={props.onOpen}
-          accessibilityHint={hover}
-        >
-          <View className="flex-1 pb-1.5">
+        <View className="min-h-[48px] flex-1 justify-center px-4 py-1.5">
+          <Pressable
+            ref={open}
+            accessibilityRole="button"
+            accessibilityLabel={row.subject}
+            onPress={props.onOpen}
+            accessibilityHint={hover}
+          >
             <View className="flex-row items-baseline gap-2">
               <Text
                 numberOfLines={1}
@@ -409,46 +408,53 @@ export function AgendaRowView(
                 {row.questionText}
               </Text>
             ) : null}
-            <View className="flex-row items-center gap-x-2 overflow-hidden">
-              {props.project ? (
-                <Text numberOfLines={1} style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}>
-                  {props.project}
-                </Text>
-              ) : null}
-              {row.kind !== "request" && row.title ? (
-                <Text
-                  numberOfLines={1}
-                  style={{ color: colors.muted, fontSize: 12, flexShrink: 1 }}
-                >
-                  {row.title}
-                </Text>
-              ) : null}
-              {!row.available ? (
-                <Text style={{ color: colors.gold, fontSize: 12 }}>{gt`Unavailable`}</Text>
-              ) : null}
-              {row.kind === "request" && chips.eta ? (
-                <EtaChip plain eta={chips.eta.display} now={props.now} onPress={props.onEta} />
-              ) : null}
-              {row.kind === "request" && chips.blocked ? (
-                <BlockedChip
-                  plain
-                  kind={chips.blocked.kind}
-                  label={chips.blocked.label}
-                  onPress={() => props.onBlocked(chips.blocked!.target)}
-                />
-              ) : null}
-              {row.kind === "request" && row.thread.state !== "none" ? (
-                <ThreadChip
-                  plain
-                  thread={row.thread}
-                  request={row}
-                  onOpenThread={props.onOpenThread}
-                />
-              ) : null}
-              {row.promised ? <PromisedTag /> : null}
-            </View>
+          </Pressable>
+          <View className="flex-row items-center gap-x-2 overflow-hidden">
+            {props.project ? (
+              <Text
+                numberOfLines={1}
+                onPress={props.onOpen}
+                style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}
+              >
+                {props.project}
+              </Text>
+            ) : null}
+            {row.kind !== "request" && row.title ? (
+              <Text
+                numberOfLines={1}
+                onPress={props.onOpen}
+                style={{ color: colors.muted, fontSize: 12, flexShrink: 1 }}
+              >
+                {row.title}
+              </Text>
+            ) : null}
+            {!row.available ? (
+              <Text onPress={props.onOpen} style={{ color: colors.gold, fontSize: 12 }}>
+                {gt`Unavailable`}
+              </Text>
+            ) : null}
+            {row.kind === "request" && chips.eta ? (
+              <EtaChip plain eta={chips.eta.display} now={props.now} onPress={props.onEta} />
+            ) : null}
+            {row.kind === "request" && chips.blocked ? (
+              <BlockedChip
+                plain
+                kind={chips.blocked.kind}
+                label={chips.blocked.label}
+                onPress={() => props.onBlocked(chips.blocked!.target)}
+              />
+            ) : null}
+            {row.kind === "request" && row.thread.state !== "none" ? (
+              <ThreadChip
+                plain
+                thread={row.thread}
+                request={row}
+                onOpenThread={props.onOpenThread}
+              />
+            ) : null}
+            {row.promised ? <PromisedTag /> : null}
           </View>
-        </Pressable>
+        </View>
         {dismiss ? (
           <Pressable
             accessibilityRole="button"
