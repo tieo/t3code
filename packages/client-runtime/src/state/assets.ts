@@ -39,7 +39,6 @@ function parseAssetCollectionKey(key: string) {
   return JSON.parse(key) as readonly [EnvironmentId, ReadonlyArray<AssetResource>];
 }
 
-
 export const EMPTY_ASSET_URL_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("asset-url:empty"),
 );

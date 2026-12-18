@@ -782,10 +782,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
         ManagedProjectFolders.ManagedProjectFolders,
         Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
           ManagedProjectFolders.ManagedProjectFolders.of({
-        ...real,
-        namedProjectsRoot: "/p",
-        ensureScratchProject: Effect.succeed({ projectId: boxScratchProject }),
-      }),
+            ...real,
+            namedProjectsRoot: "/p",
+            ensureScratchProject: Effect.succeed({ projectId: boxScratchProject }),
+          }),
         ),
       ),
     ),

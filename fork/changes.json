@@ -282,22 +282,6 @@
       "upstream": []
     },
     {
-      "id": "restart-hold-autosend",
-      "summary": "After a server restart, a steer the cut run left unconfirmed is checked against the provider's own history (Claude transcript by derived prompt uuid, Codex rollout by client id): one the agent got is marked delivered, any other is queued again, and messages only the restart held are sent in order once nothing it resumes is pending",
-      "terms": [
-        "restart held queue",
-        "queueHoldReason restart",
-        "unread steer restart",
-        "steer delivered before restart",
-        "messageDelivery adapter",
-        "queue held after restart"
-      ],
-      "upstream": [
-        "https://github.com/pingdotgg/t3code/issues/19233",
-        "https://github.com/pingdotgg/t3code/pull/21473"
-      ]
-    },
-    {
       "id": "sidebar-host-filter",
       "summary": "One sidebar filter for hosts and projects (multi-select, chips, unreachable hosts shown as unknown); palette, Zen and new-thread targets follow it; host list shared with mobile",
       "terms": [
@@ -324,16 +308,6 @@
         "many threads sidebar slow"
       ],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/10136"]
-    },
-    {
-      "id": "queued-send-removed-instance",
-      "summary": "A send that names no model falls back to the thread's selection when the queued run ahead of it names a removed provider instance",
-      "terms": [
-        "queued run removed provider instance",
-        "No orchestration provider adapter is registered",
-        "queue tail model selection"
-      ],
-      "upstream": ["https://github.com/pingdotgg/t3code/pull/58616"]
     },
     {
       "id": "thread-show-reads-from-end",

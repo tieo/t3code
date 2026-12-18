@@ -744,7 +744,9 @@ describe("AcpRegistryAdapter", () => {
             resume: true,
             turnModels: ["default", "default"],
             runtime: {
-              configOptions: [selectOpt("depth", "thought_level", "high", ["low", "medium", "high"])],
+              configOptions: [
+                selectOpt("depth", "thought_level", "high", ["low", "medium", "high"]),
+              ],
               onPrompt: (_p, _o, ctrl) =>
                 ++turn === 1
                   ? ctrl

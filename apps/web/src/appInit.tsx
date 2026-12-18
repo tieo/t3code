@@ -345,6 +345,5 @@ export function startAppServices(): AppRouter {
 
   startWebPushNavigation(router);
 
-
   return router;
 }

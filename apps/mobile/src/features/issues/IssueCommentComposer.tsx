@@ -96,11 +96,7 @@ export function IssueCommentComposer(props: {
     onChangeSelection: setSelection,
   });
   const speechInstall = useSpeechInstallProgress();
-  const voicePresentation = resolveVoiceComposerPresentation(
-    voiceInput.state,
-    m,
-    speechInstall,
-  );
+  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, m, speechInstall);
   // The bars cover the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
     !voiceInput.draftHadText &&

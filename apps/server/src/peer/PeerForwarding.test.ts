@@ -317,16 +317,16 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
               threadId: input.threadId!,
               projection: {
                 ...idleThreadProjection({
-                ...liveThreadShell(input.threadId!, {
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
-                }),
-                projectId: input.projectId,
-                title: input.title,
-                modelSelection: input.modelSelection ?? {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
+                  ...liveThreadShell(input.threadId!, {
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  }),
+                  projectId: input.projectId,
+                  title: input.title,
+                  modelSelection: input.modelSelection ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
                 }),
                 messages: [{ attachments: input.initialMessage?.attachments ?? [] }] as never,
               },
@@ -499,11 +499,9 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-    const served = yield* servePeer(
-      box,
-      tools,
-      ServerHttp.layerAttachmentUploadRoute,
-    ).pipe(Effect.provide(Layer.merge(layerConfig, layerUploads)));
+    const served = yield* servePeer(box, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
+      Effect.provide(Layer.merge(layerConfig, layerUploads)),
+    );
     return {
       ...served,
       attachmentsDir: Context.get(config, ServerConfig.ServerConfig).attachmentsDir,
@@ -766,7 +764,9 @@ it.effect(
                   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
                 ),
               ),
-              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-read-" })),
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-read-" }),
+              ),
               Layer.provide(NodeServices.layer),
             ),
           ),
