@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentId } from "./baseSchemas.ts";
 import { KeybindingsConfig } from "./keybindings.ts";
+import { EnvironmentThemeFile, EnvironmentThemeId } from "./server.ts";
 import {
   ClientSettingsSchema,
   type ClientSettings,
@@ -170,8 +171,17 @@ export const serverSettingOfPersonalKey = (key: string): PersonalServerSettingKe
 /** The person's own keybinding rules, as an environment's keybindings file holds them. */
 export const PERSONAL_KEYBINDINGS_KEY = "keybindings.rules";
 
+/** The themes an environment publishes, by id; the files of its themes directory travel as one value. */
+export const PERSONAL_ENVIRONMENT_THEMES_KEY = "environmentThemes.published";
+
+/** A record's key schema is not enforced on decode, so the ids are checked as property names. */
+export const PersonalEnvironmentThemes = Schema.Record(Schema.String, EnvironmentThemeFile).check(
+  Schema.isPropertyNames(EnvironmentThemeId),
+);
+
 const PERSONAL_KEY_SET = new Set<string>([
   PERSONAL_KEYBINDINGS_KEY,
+  PERSONAL_ENVIRONMENT_THEMES_KEY,
   ...PERSONAL_SERVER_SETTING_KEYS.map(personalServerKey),
   ...PERSONAL_CLIENT_SETTING_KEYS.map(personalClientKey),
   ...PERSONAL_THEME_KEYS.map(personalThemeKey),
@@ -195,6 +205,7 @@ export const isSeedOnlyPersonalKey = (key: string): boolean => SEED_ONLY_PERSONA
 
 const EXTRA_VALUE_SCHEMAS: Record<string, Schema.Top> = {
   [PERSONAL_KEYBINDINGS_KEY]: KeybindingsConfig,
+  [PERSONAL_ENVIRONMENT_THEMES_KEY]: PersonalEnvironmentThemes,
   [personalThemeKey("light")]: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
   [personalThemeKey("dark")]: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
   [personalThemeKey("theme")]: Schema.String.check(Schema.isMaxLength(256)),
@@ -377,8 +388,11 @@ export const latestPersonalSettingsClock = (
  */
 export const PERSONAL_SETTINGS_SYNC_ROUTE = "/api/links/personal-settings";
 
-/** The most a document exchange may carry either way. */
-export const PERSONAL_SETTINGS_MAX_BYTES = 256 * 1024;
+/**
+ * The most a document exchange may carry either way. Holds the published themes, which the
+ * server caps at 2 MiB in total (`MAX_THEME_TOTAL_BYTES`).
+ */
+export const PERSONAL_SETTINGS_MAX_BYTES = 2 * 1024 * 1024;
 
 export const PersonalSettingsSyncRequest = Schema.Struct({
   document: PersonalSettingsDocument,
