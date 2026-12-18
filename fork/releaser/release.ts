@@ -1125,9 +1125,26 @@ function heavyHostNode(host: string): string {
 }
 
 function resolveSha(rev: string): string {
-  const sha = /^[0-9a-f]{40}$/.test(rev)
-    ? rev
-    : read("git", ["ls-remote", REPO_URL, `refs/heads/${rev}`]).split(/\s/)[0];
+  if (/^[0-9a-f]{40}$/.test(rev)) return rev;
+  const lines = read("git", [
+    "ls-remote",
+    REPO_URL,
+    `refs/heads/${rev}`,
+    `refs/tags/${rev}`,
+    `refs/tags/${rev}^{}`,
+  ])
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const byRef = new Map<string, string>();
+  for (const line of lines) {
+    const [hash, ref] = line.split(/\s+/);
+    if (hash && ref) byRef.set(ref, hash);
+  }
+  const sha =
+    byRef.get(`refs/heads/${rev}`) ??
+    byRef.get(`refs/tags/${rev}^{}`) ??
+    byRef.get(`refs/tags/${rev}`);
   if (!sha) throw new Error(`${rev} not found on ${REPO}`);
   return sha;
 }
