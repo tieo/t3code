@@ -67,19 +67,6 @@ const words = {
 };
 const clock = (iso: string) => formatClock(iso, NOW, "en-GB", "UTC");
 
-describe("row kinds", () => {
-  it("gives each kind its own icon", () => {
-    const icon = (over: Record<string, unknown>) =>
-      agendaRowChips(first([row(1, over)]), null, { kind: "none" }).kindIcon;
-    expect(icon({})).toBe("quote.opening");
-    expect(
-      icon({ kind: "decide", section: "needs_you", state: "needs_user", options: ["a", "b"] }),
-    ).toBe("arrow.triangle.split");
-    expect(icon({ kind: "answer", section: "answers", state: undefined })).toBe("bubble.left");
-    expect(icon({ kind: "act", section: "needs_you", state: "needs_user" })).toBe("hand.tap");
-  });
-});
-
 describe("ETA and blocked display", () => {
   it("writes the server's estimate, never a computed time", () => {
     const text = (etaState: Parameters<typeof agendaEtaDisplay>[0]) =>

@@ -10,13 +10,6 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 
-export const KIND_ICON = {
-  request: "quote.opening",
-  decide: "arrow.triangle.split",
-  answer: "bubble.left",
-  act: "hand.tap",
-} as const satisfies Record<string, AppSymbolName>;
-
 export const THREAD_STATE_ICON = {
   running: "play.fill",
   waiting_on_you: "hand.tap",
@@ -69,7 +62,6 @@ export function etaText(eta: AgendaEtaDisplay, words: EtaWords, clock: (iso: str
 }
 
 export type AgendaRowChips = {
-  readonly kindIcon: (typeof KIND_ICON)[keyof typeof KIND_ICON];
   readonly eta: { readonly display: AgendaEtaDisplay; readonly warn: boolean } | null;
   readonly blocked: {
     readonly kind: keyof typeof BLOCKED_ICON;
@@ -82,7 +74,7 @@ export type AgendaRowChips = {
   } | null;
 };
 
-/** What a row shows besides its subject: kind icon, ETA, blocked chip and thread chip, as the server gave them. */
+/** What a row shows besides its subject: ETA, blocked chip and thread chip, as the server gave them. */
 export function agendaRowChips(
   row: AgendaRowViewV3,
   eta: AgendaEtaDisplay | null,
@@ -90,7 +82,6 @@ export function agendaRowChips(
 ): AgendaRowChips {
   const request = row.kind === "request" ? row : null;
   return {
-    kindIcon: KIND_ICON[row.kind],
     eta:
       request && eta ? { display: eta, warn: eta.kind === "late" || eta.kind === "overdue" } : null,
     blocked: request?.blockedOn

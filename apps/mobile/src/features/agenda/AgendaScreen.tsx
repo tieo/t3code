@@ -15,7 +15,6 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { useProjects } from "../../state/entities";
 import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { KIND_ICON } from "./agendaModel";
 import { agendaCall, useAgendaCall } from "./agendaCall";
 import { agendaCallHost, agendaCallView, agendaSpokenRow } from "./agendaModel";
 import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
@@ -277,7 +276,6 @@ export function AgendaScreen() {
             position={
               call.subject ? { index: call.subject.index, total: call.subject.total } : null
             }
-            kindIcon={KIND_ICON[spoken?.kind ?? "decide"]}
             call={call}
             onOpen={() => spoken && open(spoken.key)}
             onToggle={toggleCall}

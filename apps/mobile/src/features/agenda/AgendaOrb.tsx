@@ -69,7 +69,6 @@ function usePhaseWords() {
 export function AgendaMiniBar(props: {
   readonly subject: string;
   readonly position: { readonly index: number; readonly total: number } | null;
-  readonly kindIcon: Parameters<typeof SymbolView>[0]["name"];
   readonly call: CallState;
   readonly onOpen: () => void;
   readonly onToggle: () => void;
@@ -110,12 +109,9 @@ export function AgendaMiniBar(props: {
           {line}
         </Text>
         {props.position ? (
-          <View className="flex-row items-center gap-1">
-            <SymbolView name={props.kindIcon} size={14} tintColor={colors.muted} />
-            <Text style={{ color: colors.muted, fontSize: 12 }}>
-              {gt`${{ index: props.position.index }} of ${{ total: props.position.total }}`}
-            </Text>
-          </View>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>
+            {gt`${{ index: props.position.index }} of ${{ total: props.position.total }}`}
+          </Text>
         ) : null}
         <SymbolView name="chevron.down" size={16} tintColor={colors.muted} />
       </Pressable>

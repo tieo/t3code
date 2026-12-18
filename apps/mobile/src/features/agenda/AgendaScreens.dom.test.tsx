@@ -717,7 +717,6 @@ describe("conversation orb", () => {
       <AgendaMiniBar
         subject="Which one should ship?"
         position={{ index: 2, total: 5 }}
-        kindIcon="arrow.triangle.split"
         call={call("speaking")}
         onOpen={() => {}}
         onToggle={() => {}}
@@ -730,7 +729,6 @@ describe("conversation orb", () => {
       <AgendaMiniBar
         subject="Which one should ship?"
         position={null}
-        kindIcon="arrow.triangle.split"
         call={call("failed", { kind: "unreachable", message: "Call dropped" })}
         onOpen={() => {}}
         onToggle={() => {}}
