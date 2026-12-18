@@ -32,6 +32,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { logFailure } from "../serverShutdown.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnstartedSend } from "./StartFailureReport.ts";
 import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
@@ -184,7 +185,7 @@ export const layerExecutor: Layer.Layer<
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
-            Effect.logError(
+            logFailure("Error")(
               "Last run start attempt failed",
               { effectId: effect.id, effectType: effect.request.type, runId },
               cause,
@@ -1120,7 +1121,7 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          yield* Effect.logWarning("Orchestration effect execution failed", {
+          yield* logFailure("Warning")("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
             attemptCount: effect.attemptCount,

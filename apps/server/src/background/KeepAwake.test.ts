@@ -168,3 +168,11 @@ describe("KeepAwake.retryWithBackoff", () => {
     }),
   );
 });
+
+describe("KeepAwake.isInhibitorDenied", () => {
+  it("recognises the host denying the inhibitor and no other exit", () => {
+    expect(KeepAwake.isInhibitorDenied("Failed to inhibit: Access denied")).toBe(true);
+    expect(KeepAwake.isInhibitorDenied("Failed to connect to bus")).toBe(false);
+    expect(KeepAwake.isInhibitorDenied("")).toBe(false);
+  });
+});

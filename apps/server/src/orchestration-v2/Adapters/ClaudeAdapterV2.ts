@@ -299,6 +299,7 @@ import {
   type BackgroundWorkReport,
   backgroundWorkNotification,
 } from "@t3tools/provider-core/server/notification";
+import { logFailure } from "../../serverShutdown.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   consumeTranscriptEdited,
@@ -2332,7 +2333,7 @@ export const layerQueryRunner: Layer.Layer<
                 const startupExit = answered ? undefined : claudeProcessExit(cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
-                  yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
+                  yield* logFailure("Warning")("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
                     status: startupExit.status,
                     stderr: stderrTail,
@@ -12101,7 +12102,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return next;
           });
           if (cause !== undefined) {
-            yield* Effect.logWarning("orchestration-v2.claude-query-stream-failed", {
+            yield* logFailure("Warning")("orchestration-v2.claude-query-stream-failed", {
               providerSessionId: input.providerSessionId,
               providerThreadId: context.input.providerThread.id,
               providerTurnId: context.providerTurnId,

@@ -161,6 +161,8 @@ export const retryWithBackoff =
       );
     });
 
+export const isInhibitorDenied = (stderr: string) => /access denied/i.test(stderr);
+
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
   { exitCode: Schema.Number, stderr: Schema.String },
@@ -286,6 +288,8 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
+    // A host that denies the inhibitor denies it every time, so the process stops asking.
+    const denied = yield* Ref.make(false);
     const holdOnce = Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
@@ -317,12 +321,17 @@ export const layer = Layer.effectDiscard(
         Effect.forkScoped,
       );
       const exitCode = yield* child.exitCode;
-      return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
-      });
+      const output = (yield* Fiber.join(stderr)).trim();
+      if (isInhibitorDenied(output)) {
+        yield* Ref.set(denied, true);
+        return yield* Effect.logInfo("keep-awake sleep inhibitor denied by the host; not retrying", {
+          stderr: output,
+        });
+      }
+      return yield* new KeepAwakeInhibitorExited({ exitCode: Number(exitCode), stderr: output });
     }).pipe(Effect.scoped);
-    const hold = holdOnce.pipe(
+    const hold = Ref.get(denied).pipe(
+      Effect.flatMap((isDenied) => (isDenied ? Effect.void : holdOnce)),
       retryWithBackoff("keep-awake sleep inhibitor stopped"),
       Effect.ignore,
     );
