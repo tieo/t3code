@@ -4226,7 +4226,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             ];
           }),
-          ...(selectionChanged || projection.thread.pendingModelSelection != null
+          ...(selectionChanged ||
+          (projection.thread.pendingModelSelection != null &&
+            !isBufferedProviderNotification(queuedMessage))
             ? [
                 {
                   type:
@@ -4237,7 +4239,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...withoutPendingModelSelection(projection.thread),
+                    ...(isBufferedProviderNotification(queuedMessage)
+                      ? projection.thread
+                      : withoutPendingModelSelection(projection.thread)),
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -11014,10 +11018,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const clearsPendingModelSelection =
+      projection.thread.pendingModelSelection != null &&
+      !isBufferedProviderNotification(incomingMessage);
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId ||
-      projection.thread.pendingModelSelection != null
+      clearsPendingModelSelection
     ) {
       yield* emit(
         events,
@@ -11031,7 +11038,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...withoutPendingModelSelection(projection.thread),
+          ...(clearsPendingModelSelection
+            ? withoutPendingModelSelection(projection.thread)
+            : projection.thread),
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
