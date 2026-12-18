@@ -12,6 +12,7 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+export { pickableProjectGroups };
 import {
   hiddenFromChosen,
   hostFilterAdmits,

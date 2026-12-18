@@ -125,6 +125,7 @@ export function DecisionDock(props: {
     return () => clearInterval(timer);
   }, [flow.phase]);
 
+  const editable = flow.phase === "draft" || flow.phase === "failed";
   const dictation = useDictation({
     disabled: !editable,
     ownerKey: `agenda:${view.flowKey}`,
@@ -156,7 +157,6 @@ export function DecisionDock(props: {
       dispatch({ event: { type: "pick", optionId: pickId } });
   }, [pickN, pickId]);
 
-  const editable = flow.phase === "draft" || flow.phase === "failed";
   const sendable = (flow.pick !== null || flow.note.trim() !== "") && editable;
   const undoNow = useSecondClock(flow.phase === "undoable");
   const remaining = Math.ceil(answerUndoRemainingMs(flow, undoNow) / 1000);
