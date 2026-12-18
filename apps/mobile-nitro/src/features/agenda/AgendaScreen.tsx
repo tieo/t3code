@@ -109,7 +109,9 @@ function RowView(props: {
   const body = (
     <View style={{ opacity: row.available ? 1 : 0.5 }}>
       <View layout={{ flexDirection: "row", alignItems: "flex-start" }}>
-        <View layout={{ minHeight: 48, flex: 1, justifyContent: "center", paddingVertical: 8, gap: 2 }}>
+        <View
+          layout={{ minHeight: 48, flex: 1, justifyContent: "center", paddingVertical: 8, gap: 2 }}
+        >
           <Pressable
             onPress={() => {
               if (!row.available) return;
