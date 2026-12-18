@@ -331,6 +331,8 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  /** The connection the current recording was prepared on was replaced. */
+  private transcriptionStale = false;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -432,6 +434,7 @@ export class VoiceInputController {
         this.recordingUri = retry.uri;
         this.capturedDraft = initiatingDraft;
         this.transcription = retry.transcription;
+        this.transcriptionStale = false;
         this.retryRecording = null;
         await this.finishRecording(true, this.recordingUri);
         return;
@@ -454,6 +457,7 @@ export class VoiceInputController {
       }
 
       try {
+        this.transcriptionStale = false;
         this.transcription = await runTranscriptionOperation(() =>
           transcriber.prepare({ signal: abortController.signal }),
         );
@@ -493,7 +497,11 @@ export class VoiceInputController {
         ).then(
           (text) => ({ text }),
           (error: unknown) => {
-            if (this.isCurrent(operationToken) && this.state.phase === "recording") {
+            if (!this.isCurrent(operationToken) || this.state.phase !== "recording")
+              return { error };
+            // Only a refusal by the speech service ends the recording. A lost connection keeps
+            // recording; stopping uploads the kept file instead.
+            if (isVoiceTranscriptionError(error) && error.code === "transcription-failed") {
               const failure = transcriptionFailure(error, this.resolve);
               void this.discardRecording(failure.message, failure.code);
             }
@@ -532,7 +540,30 @@ export class VoiceInputController {
     transcription: PreparedVoiceTranscription | null,
   ): void {
     if (this.dependencies.retryFailedRecording)
-      this.retryRecording = { uri, ownerKey, transcription };
+      this.retryRecording = {
+        uri,
+        ownerKey,
+        transcription: this.transcriptionStale ? null : transcription,
+      };
+  }
+
+  /**
+   * The transcriber's connection was replaced, as after a reconnect. A recording keeps going and
+   * lands through the new connection; only a start that has not recorded yet is called off.
+   */
+  transcriberChanged(): void {
+    switch (this.state.phase) {
+      case "idle":
+        return;
+      case "preparing":
+        this.cancel();
+        return;
+      case "error":
+        if (this.retryRecording) this.retryRecording.transcription = null;
+        return;
+      default:
+        this.transcriptionStale = true;
+    }
   }
 
   /** True while a recording whose transcription failed waits for the next start. */
@@ -686,8 +717,27 @@ export class VoiceInputController {
       const owner = this.capturedDraft?.ownerKey;
       if (this.recordingUri && owner) this.dependencies.keepRecording?.(this.recordingUri, owner);
       if (!this.isCurrent(operationToken)) return;
-      const transcription = this.transcription;
       const recordingUri = this.recordingUri;
+      if (this.transcriptionStale && recordingUri && this.transcriptionAbortController) {
+        const transcriber = this.dependencies.getTranscriber();
+        const signal = this.transcriptionAbortController.signal;
+        this.liveTranscription = null;
+        this.transcription = transcriber
+          ? await runTranscriptionOperation(() => transcriber.prepare({ signal })).catch(
+              (error: unknown) => {
+                reportClientError({
+                  kind: "voice-preparation-failed",
+                  error,
+                  tags: { kept: "true" },
+                });
+                return null;
+              },
+            )
+          : null;
+        if (!this.isCurrent(operationToken)) return;
+        if (this.transcription) this.transcriptionStale = false;
+      }
+      const transcription = this.transcription;
       if (
         !transcription ||
         (!transcription.streaming && !recordingUri) ||
