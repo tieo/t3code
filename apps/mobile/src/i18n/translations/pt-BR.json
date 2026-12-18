@@ -4099,7 +4099,6 @@
   "4b2a03ff6edb3323": "Comentário",
   "4b2bd36b3e5f58d9": "Limpar todos os dados em cache",
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dispensar da thread",
   "4b4e3f89847aaaef": [
     [
@@ -9174,6 +9173,7 @@
   "9f63780fba436eaf": ["A política de ", ["organization"], " não permite o T3 Connect."],
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
   "9f6b439458af058c": "Conectando",
+  "9f6c523d5c8281ea": "Em andamento",
   "9f7fb2408b2b8d4c": "Não foi possível iniciar a gravação de voz.",
   "9f8348a59b2613e2": "Configuração em segundo plano",
   "9f88f92f3dc304d1": "acompanhando",
@@ -9699,6 +9699,7 @@
   ],
   "a8522353343a1b62": "Esquecer um ambiente vinculado",
   "a856c8aadc52ce1a": "Nenhuma tarefa neste projeto.",
+  "a862a706ac0b9e11": "Novas respostas",
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "a8820c942835b549": "Remover desta thread",
   "a8968b7abd7a57e4": [
@@ -11395,7 +11396,6 @@
   "c9be494877701d18": "Configuração do worktree cancelada",
   "c9d86f68f5e2e61f": "Desfazer",
   "c9e7bc311a041f09": "Projeto",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Voz",
   "c9fe2820f84e609f": ["Remover a solicitação de revisão da equipe ", ["login"]],
   "ca125bcb6f054c11": "Conecte um ambiente para criar uma tarefa agendada.",
@@ -12921,7 +12921,6 @@
   ],
   "e23b66ef9bf17fd7": "A fala no dispositivo está ocupada. Aguarde terminar e tente o ditado novamente.",
   "e23d70029f516309": "Desativar preferência de Live Activity",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Abrir pré-visualização em tela cheia de ", ["name"]],
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
   "e24e7413a7f190ff": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo. O Android ainda pode usar outro microfone se o preferido não puder ser roteado.",
@@ -13766,7 +13765,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Os arquivos de teste estão ocultos nesta revisão.",
   "f235265e67e05d5f": [
     [
@@ -13941,6 +13939,7 @@
   "f51ea80f1211150b": ["Deixa o modelo escolher ", ["examples"], " ou outro prefixo."],
   "f5241e2cbb0a4c18": "Editar",
   "f524249a7d244eac": "Transcrever em",
+  "f5351bf692afdbf7": "Com você",
   "f5367df81d216e89": "A solicitação falhou. Tente novamente.",
   "f540512317e4ec1a": "Adiciona os commits como estão. Exige que o branch contenha a base.",
   "f5416717675d12c3": "Vinculado",

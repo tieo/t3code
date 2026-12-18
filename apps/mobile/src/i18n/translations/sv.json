@@ -4051,7 +4051,6 @@
   "4b2a03ff6edb3323": "Kommentar",
   "4b2bd36b3e5f58d9": "Rensa all cachad data",
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Avfärda från tråden",
   "4b4e3f89847aaaef": [
     [
@@ -9103,6 +9102,7 @@
   "9f63780fba436eaf": ["Policyn för ", ["organization"], " tillåter inte T3 Connect."],
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
   "9f6b439458af058c": "Ansluter",
+  "9f6c523d5c8281ea": "Pågår",
   "9f7fb2408b2b8d4c": "Kunde inte starta röstinspelningen.",
   "9f8348a59b2613e2": "Konfiguration i bakgrunden",
   "9f88f92f3dc304d1": "bevakar",
@@ -9625,6 +9625,7 @@
   ],
   "a8522353343a1b62": "Glöm en länkad miljö",
   "a856c8aadc52ce1a": "Inga uppgifter i det här projektet.",
+  "a862a706ac0b9e11": "Nya svar",
   "a87c05459518cd4a": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller ta bort det först.",
   "a8820c942835b549": "Ta bort från den här tråden",
   "a8968b7abd7a57e4": [
@@ -11302,7 +11303,6 @@
   "c9be494877701d18": "Konfigurationen av worktree avbröts",
   "c9d86f68f5e2e61f": "Ångra",
   "c9e7bc311a041f09": "Projekt",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Röst",
   "c9fe2820f84e609f": ["Ta bort granskningsbegäran från teamet ", ["login"]],
   "ca125bcb6f054c11": "Anslut en miljö för att skapa en schemalagd uppgift.",
@@ -12810,7 +12810,6 @@
   ],
   "e23b66ef9bf17fd7": "Tal på enheten är upptaget. Vänta tills det är klart och försök sedan diktera igen.",
   "e23d70029f516309": "Stäng av inställningen för liveaktiviteter",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Öppna helskärmsförhandsvisning av ", ["name"]],
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "e24e7413a7f190ff": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den. Android kan ändå använda en annan mikrofon om den föredragna inte kan dirigeras.",
@@ -13648,7 +13647,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Testfiler är dolda i den här granskningen.",
   "f235265e67e05d5f": [
     [
@@ -13819,6 +13817,7 @@
   "f51ea80f1211150b": ["Låt modellen välja ", ["examples"], " eller ett annat prefix."],
   "f5241e2cbb0a4c18": "Redigera",
   "f524249a7d244eac": "Transkribera på",
+  "f5351bf692afdbf7": "Väntar på dig",
   "f5367df81d216e89": "Begäran misslyckades. Försök igen.",
   "f540512317e4ec1a": "Lägg till commits som de är. Kräver att grenen innehåller basen.",
   "f5416717675d12c3": "Länkad",

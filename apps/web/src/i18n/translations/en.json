@@ -6922,7 +6922,6 @@
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4b3d0128311d3d2f": ["Sort and filter models: ", ["sort"]],
   "4b3db949f2222922": "Reset review guide instructions to default",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dismiss from thread",
   "4b4e3f89847aaaef": [
     [
@@ -11052,7 +11051,6 @@
   "766eecc1c2a407e8": "Unlink a pull request",
   "76711c22a3f59fcb": "Clipboard API is unavailable while copying error-report.",
   "7675677d0e0f3d4d": "This thread is no longer available",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Toggle terminal drawer (", ["shortcut"], ")"],
   "7680872380257a67": "Wrap lines",
   "76818662686601b1": "Pasted text is too large to attach",
@@ -14726,6 +14724,7 @@
   "9f601fccc54bd2e1": "Launch",
   "9f63780fba436eaf": [["organization"], "'s policy does not allow T3 Connect."],
   "9f69134e21a5865e": "Select an environment to see usage.",
+  "9f6c523d5c8281ea": "In progress",
   "9f6d295cdaf7958b": "This environment's server does not support reordering pinned threads yet. Update the server to reorder pins.",
   "9f6da3c4955bdd3a": "Pending",
   "9f7c800f44d9f94c": "Continue without project",
@@ -15584,6 +15583,7 @@
   "a8522353343a1b62": "Forget a linked environment",
   "a85d67300d52c648": "Only this machine can connect. Restart with a non-loopback host for remote pairing.",
   "a85e5014889a9732": "wide full width column layout messages composer monitor",
+  "a862a706ac0b9e11": "New answers",
   "a86874fadf5bd02d": ["Waiting for ", ["environment"], "'s configuration."],
   "a86d0533b83a8d96": [
     [
@@ -18754,7 +18754,6 @@
   "c9ecf66bcd100d79": "Add header",
   "c9f0735ef91f895b": "The project is still available. Try opening the draft again.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Cancel annotation",
   "c9fdb65e43b1029c": "Voice",
   "ca04162de1fbce83": "Refresh telemetry snapshot",
@@ -20911,7 +20910,6 @@
   "e02e5f476042e71b": ["Clear ", ["field"]],
   "e037b5138d879a2a": "The agent won't see earlier messages in this thread.",
   "e0481a08ad44c426": ["Could not open the local connection catalog: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "No environments connected.",
   "e053282fe38fdc95": "Version mismatch. Try syncing the client and server to the same T3 Code version.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21087,7 +21085,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Open in system browser",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "iOS Simulators",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "e250dd3ecc9f364a": ["Open parent thread: ", ["title"]],
@@ -22593,7 +22590,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Parent folder",
   "f22bc7b2110bce2c": "Executable",
   "f22f04439026c7a9": "Tokens",
@@ -22837,6 +22833,7 @@
   "f5293dc1049d47c1": "Composer",
   "f52bb55b43d2db0c": "Identity",
   "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
+  "f5351bf692afdbf7": "On you",
   "f5416717675d12c3": "Linked",
   "f5506b73a24c8877": "You",
   "f551cf1d56d50a62": "Add action",

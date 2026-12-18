@@ -65,7 +65,7 @@ const list = (rows: AgendaRowV3[], extra = {}) =>
   });
 
 describe("agenda list sections", () => {
-  it("orders Needs you, In the works, Blocked, Answers and counts decisions and steps", () => {
+  it("orders On you, New answers, In progress, Waiting", () => {
     const rows = [
       row(1, { kind: "request", section: "in_the_works", state: "in_progress" }),
       row(2, { kind: "decide", section: "needs_you", options: ["A"] }),
@@ -74,7 +74,7 @@ describe("agenda list sections", () => {
       row(5, { kind: "request", section: "needs_you", state: "needs_user" }),
     ];
     const result = list(rows);
-    expect(result.sections.map((s) => s.id)).toEqual(["needs", "works", "blocked", "answers"]);
+    expect(result.sections.map((s) => s.id)).toEqual(["needs", "answers", "follow", "works", "blocked"]);
     expect(result.review.count).toBe(2);
   });
 

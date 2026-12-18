@@ -7400,7 +7400,6 @@
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4b3d0128311d3d2f": ["Sortuj i filtruj modele: ", ["sort"]],
   "4b3db949f2222922": "Zresetuj instrukcje przewodnika przeglądu do domyślnych",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "4b4e3f89847aaaef": [
     [
@@ -11894,7 +11893,6 @@
   "766eecc1c2a407e8": "Odwiąż pull request",
   "76711c22a3f59fcb": "Clipboard API jest niedostępne podczas kopiowania raportu o błędach.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Przełącz panel terminala (", ["shortcut"], ")"],
   "7680872380257a67": "Zawijaj wiersze",
   "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
@@ -15832,6 +15830,7 @@
   "9f601fccc54bd2e1": "Uruchom",
   "9f63780fba436eaf": ["Zasady ", ["organization"], " nie zezwalają na T3 Connect."],
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
+  "9f6c523d5c8281ea": "W toku",
   "9f6d295cdaf7958b": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności przypiętych wątków. Zaktualizuj serwer, aby zmieniać kolejność przypięć.",
   "9f6da3c4955bdd3a": "Nie rozpoczęto",
   "9f7c800f44d9f94c": "Kontynuuj bez projektu",
@@ -16777,6 +16776,7 @@
   "a8522353343a1b62": "Zapomnij powiązane środowisko",
   "a85d67300d52c648": "Tylko ten komputer może się połączyć. Uruchom ponownie z hostem bez loopback, aby parować zdalnie.",
   "a85e5014889a9732": "szeroki pełna szerokość kolumnowy układ wiadomości composer monitor",
+  "a862a706ac0b9e11": "Nowe odpowiedzi",
   "a86874fadf5bd02d": ["Oczekiwanie na konfigurację ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -20322,7 +20322,6 @@
   "c9ecf66bcd100d79": "Dodaj nagłówek",
   "c9f0735ef91f895b": "Projekt jest nadal dostępny. Spróbuj otworzyć szkic ponownie.",
   "c9f1f42e42062d68": "Katalog roboczy",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Anuluj adnotację",
   "c9fdb65e43b1029c": "Głos",
   "ca04162de1fbce83": "Odśwież migawkę telemetrii",
@@ -22664,7 +22663,6 @@
   "e02e5f476042e71b": ["Wyczyść ", ["field"]],
   "e037b5138d879a2a": "Agent nie zobaczy wcześniejszych wiadomości w tym wątku.",
   "e0481a08ad44c426": ["Nie udało się otworzyć katalogu połączeń lokalnych: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "Brak połączonych środowisk.",
   "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -22848,7 +22846,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Otwórz w przeglądarce systemowej",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "Symulatory iOS",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "e250dd3ecc9f364a": ["Otwórz nadrzędny wątek: ", ["title"]],
@@ -24433,7 +24430,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Folder nadrzędny",
   "f22bc7b2110bce2c": "Plik wykonywalny",
   "f22f04439026c7a9": "Tokeny",
@@ -24697,6 +24693,7 @@
   "f5293dc1049d47c1": "Composer",
   "f52bb55b43d2db0c": "Tożsamość",
   "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
+  "f5351bf692afdbf7": "Czeka na ciebie",
   "f5416717675d12c3": "Powiązano",
   "f5506b73a24c8877": "Ty",
   "f551cf1d56d50a62": "Dodaj działanie",

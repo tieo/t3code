@@ -6980,7 +6980,6 @@
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
   "4b3d0128311d3d2f": ["Ordenar e filtrar modelos: ", ["sort"]],
   "4b3db949f2222922": "Redefinir as instruções dos guias de revisão para o padrão",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dispensar da thread",
   "4b4e3f89847aaaef": [
     [
@@ -11182,7 +11181,6 @@
   "766eecc1c2a407e8": "Desvincular um pull request",
   "76711c22a3f59fcb": "A API da área de transferência não está disponível ao copiar o relatório de erro.",
   "7675677d0e0f3d4d": "Esta thread não está mais disponível",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Alternar gaveta do terminal (", ["shortcut"], ")"],
   "7680872380257a67": "Quebrar linhas",
   "76818662686601b1": "O texto colado é grande demais para anexar",
@@ -14914,6 +14912,7 @@
   "9f601fccc54bd2e1": "Iniciar",
   "9f63780fba436eaf": ["A política de ", ["organization"], " não permite o T3 Connect."],
   "9f69134e21a5865e": "Selecione um ambiente para ver o uso.",
+  "9f6c523d5c8281ea": "Em andamento",
   "9f6d295cdaf7958b": "O servidor deste ambiente ainda não permite reordenar threads fixadas. Atualize o servidor para reordená-las.",
   "9f6da3c4955bdd3a": "Não iniciada",
   "9f7c800f44d9f94c": "Continuar sem projeto",
@@ -15778,6 +15777,7 @@
   "a8522353343a1b62": "Esquecer um ambiente vinculado",
   "a85d67300d52c648": "Só esta máquina pode se conectar. Reinicie com um host que não seja loopback para o pareamento remoto.",
   "a85e5014889a9732": "largo largura total coluna layout mensagens editor de mensagens monitor",
+  "a862a706ac0b9e11": "Novas respostas",
   "a86874fadf5bd02d": ["Aguardando a configuração de ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -19002,7 +19002,6 @@
   "c9ecf66bcd100d79": "Adicionar cabeçalho",
   "c9f0735ef91f895b": "O projeto continua disponível. Tente abrir o rascunho novamente.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Cancelar anotação",
   "c9fdb65e43b1029c": "Voz",
   "ca04162de1fbce83": "Atualizar snapshot de telemetria",
@@ -21181,7 +21180,6 @@
   "e02e5f476042e71b": ["Limpar ", ["field"]],
   "e037b5138d879a2a": "O agente não verá as mensagens anteriores desta thread.",
   "e0481a08ad44c426": ["Não foi possível abrir o catálogo de conexões local: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "Nenhum ambiente conectado.",
   "e053282fe38fdc95": "Versões incompatíveis. Tente sincronizar o cliente e o servidor na mesma versão do T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21361,7 +21359,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Abrir no navegador do sistema",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "Simuladores iOS",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
   "e250dd3ecc9f364a": ["Abrir a thread principal: ", ["title"]],
@@ -22877,7 +22874,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Pasta pai",
   "f22bc7b2110bce2c": "Executável",
   "f22f04439026c7a9": "Tokens",
@@ -23138,6 +23134,7 @@
   "f5293dc1049d47c1": "Editor de mensagens",
   "f52bb55b43d2db0c": "Identidade",
   "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
+  "f5351bf692afdbf7": "Com você",
   "f5416717675d12c3": "Vinculada",
   "f5506b73a24c8877": "Você",
   "f551cf1d56d50a62": "Adicionar ação",

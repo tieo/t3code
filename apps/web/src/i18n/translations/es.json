@@ -7000,7 +7000,6 @@
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
   "4b3d0128311d3d2f": ["Ordenar y filtrar modelos: ", ["sort"]],
   "4b3db949f2222922": "Restablecer las instrucciones de guías de revisión al valor predeterminado",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Descartar del hilo",
   "4b4e3f89847aaaef": [
     [
@@ -11199,7 +11198,6 @@
   "766eecc1c2a407e8": "Desvincular una pull request",
   "76711c22a3f59fcb": "La API del portapapeles no está disponible al copiar el informe de error.",
   "7675677d0e0f3d4d": "Este hilo ya no está disponible",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Mostrar u ocultar el panel de terminal (", ["shortcut"], ")"],
   "7680872380257a67": "Ajustar líneas",
   "76818662686601b1": "El texto pegado es demasiado grande para adjuntarlo",
@@ -14913,6 +14911,7 @@
   "9f601fccc54bd2e1": "Iniciar",
   "9f63780fba436eaf": ["La política de ", ["organization"], " no permite T3 Connect."],
   "9f69134e21a5865e": "Selecciona un entorno para ver el uso.",
+  "9f6c523d5c8281ea": "En curso",
   "9f6d295cdaf7958b": "El servidor de este entorno aún no permite reordenar los hilos fijados. Actualiza el servidor para reordenarlos.",
   "9f6da3c4955bdd3a": "Sin empezar",
   "9f7c800f44d9f94c": "Continuar sin proyecto",
@@ -15775,6 +15774,7 @@
   "a8522353343a1b62": "Olvidar un entorno vinculado",
   "a85d67300d52c648": "Solo esta máquina puede conectarse. Reinicia con un host que no sea de loopback para el emparejamiento remoto.",
   "a85e5014889a9732": "ancho ancho completo columna diseño mensajes cuadro mensaje compositor monitor",
+  "a862a706ac0b9e11": "Respuestas nuevas",
   "a86874fadf5bd02d": ["Esperando la configuración de ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -19013,7 +19013,6 @@
   "c9ecf66bcd100d79": "Añadir encabezado",
   "c9f0735ef91f895b": "El proyecto sigue disponible. Vuelve a intentar abrir el borrador.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Cancelar anotación",
   "c9fdb65e43b1029c": "Voz",
   "ca04162de1fbce83": "Actualizar instantánea de telemetría",
@@ -21177,7 +21176,6 @@
   "e02e5f476042e71b": ["Borrar ", ["field"]],
   "e037b5138d879a2a": "El agente no verá los mensajes anteriores de este hilo.",
   "e0481a08ad44c426": ["No se pudo abrir el catálogo de conexiones local: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "No hay entornos conectados.",
   "e053282fe38fdc95": "Las versiones no coinciden. Prueba a sincronizar el cliente y el servidor a la misma versión de T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21357,7 +21355,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Abrir en el navegador del sistema",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "Simuladores de iOS",
   "e24e37b097fc521a": ["Abrir en ", ["editor"]],
   "e250dd3ecc9f364a": ["Abrir el hilo principal: ", ["title"]],
@@ -22869,7 +22866,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Carpeta superior",
   "f22bc7b2110bce2c": "Ejecutable",
   "f22f04439026c7a9": "Tokens",
@@ -23130,6 +23126,7 @@
   "f5293dc1049d47c1": "Cuadro de mensaje",
   "f52bb55b43d2db0c": "Identidad",
   "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
+  "f5351bf692afdbf7": "Para ti",
   "f5416717675d12c3": "Vinculada",
   "f5506b73a24c8877": "Tú",
   "f551cf1d56d50a62": "Añadir acción",

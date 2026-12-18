@@ -4109,7 +4109,6 @@
   "4b2a03ff6edb3323": "Commentaire",
   "4b2bd36b3e5f58d9": "Effacer toutes les données en cache",
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Écarter du fil",
   "4b4e3f89847aaaef": [
     [
@@ -9207,6 +9206,7 @@
   "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T3 Connect."],
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "9f6b439458af058c": "Connexion",
+  "9f6c523d5c8281ea": "En cours",
   "9f7fb2408b2b8d4c": "Impossible de démarrer l’enregistrement vocal.",
   "9f8348a59b2613e2": "Configuration en arrière-plan",
   "9f88f92f3dc304d1": "suivi",
@@ -9735,6 +9735,7 @@
   ],
   "a8522353343a1b62": "Oublier un environnement associé",
   "a856c8aadc52ce1a": "Aucune tâche dans ce projet.",
+  "a862a706ac0b9e11": "Nouvelles réponses",
   "a87c05459518cd4a": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "a8820c942835b549": "Retirer de ce fil",
   "a8968b7abd7a57e4": [
@@ -11428,7 +11429,6 @@
   "c9be494877701d18": "Configuration du worktree annulée",
   "c9d86f68f5e2e61f": "Annuler",
   "c9e7bc311a041f09": "Projet",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Voix",
   "c9fe2820f84e609f": ["Retirer la demande de revue à l’équipe ", ["login"]],
   "ca125bcb6f054c11": "Connectez un environnement pour créer une tâche planifiée.",
@@ -12964,7 +12964,6 @@
   ],
   "e23b66ef9bf17fd7": "La reconnaissance vocale sur l’appareil est occupée. Attendez qu’elle termine, puis relancez la dictée.",
   "e23d70029f516309": "Désactiver la préférence Live Activity",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Ouvrir l’aperçu plein écran de ", ["name"]],
   "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
   "e24e7413a7f190ff": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier. Android peut quand même utiliser un autre microphone si le microphone préféré ne peut pas être sélectionné.",
@@ -13820,7 +13819,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Les fichiers de test sont masqués dans cette revue.",
   "f235265e67e05d5f": [
     [
@@ -13995,6 +13993,7 @@
   "f51ea80f1211150b": ["Laisse le modèle choisir ", ["examples"], " ou un autre préfixe."],
   "f5241e2cbb0a4c18": "Modifier",
   "f524249a7d244eac": "Transcrire sur",
+  "f5351bf692afdbf7": "À vous",
   "f5367df81d216e89": "La requête a échoué. Réessayez.",
   "f540512317e4ec1a": "Ajoute les commits tels quels. La branche doit contenir la base.",
   "f5416717675d12c3": "Associé",

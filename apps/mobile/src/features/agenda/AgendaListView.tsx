@@ -1,8 +1,9 @@
 import type { AgendaBlockedTarget } from "@t3tools/client-runtime/state/agenda-stage-v3";
-import type {
-  AgendaScopeV3,
-  AgendaSectionIdV3,
-  AgendaSectionV3,
+import {
+  agendaSectionLabelsV3,
+  type AgendaScopeV3,
+  type AgendaSectionIdV3,
+  type AgendaSectionV3,
 } from "@t3tools/client-runtime/state/agenda-v3";
 import type { AgendaEtaDisplay } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import {
@@ -13,7 +14,7 @@ import {
   type AnswerDismissState,
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { LegendList } from "@legendapp/list/react-native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -23,15 +24,10 @@ import { agendaFlatItems } from "./agendaFlatItems";
 import { AgendaRowView, AnswerUndoRow, type AgendaRowActions } from "./AgendaRowView";
 
 function SectionHead(props: { readonly section: AgendaSectionV3 }) {
-  const gt = useGT();
+  const m = useMessages();
   const colors = useZenColors();
   const { section } = props;
-  const label = {
-    needs: gt`Needs you`,
-    works: gt`In the works`,
-    blocked: gt`Blocked`,
-    answers: gt`Answers`,
-  }[section.id];
+  const label = m(agendaSectionLabelsV3[section.id]);
   return (
     <View
       accessibilityRole="header"

@@ -4032,7 +4032,6 @@
   "4b2a03ff6edb3323": "Comment",
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dismiss from thread",
   "4b4e3f89847aaaef": [
     [
@@ -9054,6 +9053,7 @@
   "9f63780fba436eaf": [["organization"], "'s policy does not allow T3 Connect."],
   "9f69134e21a5865e": "Select an environment to see usage.",
   "9f6b439458af058c": "Connecting",
+  "9f6c523d5c8281ea": "In progress",
   "9f7fb2408b2b8d4c": "Could not start voice recording.",
   "9f8348a59b2613e2": "Background setup",
   "9f88f92f3dc304d1": "watching",
@@ -9578,6 +9578,7 @@
   ],
   "a8522353343a1b62": "Forget a linked environment",
   "a856c8aadc52ce1a": "No tasks in this project.",
+  "a862a706ac0b9e11": "New answers",
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
   "a8820c942835b549": "Remove from this thread",
   "a8968b7abd7a57e4": [
@@ -11223,7 +11224,6 @@
   "c9be494877701d18": "Worktree setup cancelled",
   "c9d86f68f5e2e61f": "Undo",
   "c9e7bc311a041f09": "Project",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Voice",
   "c9fe2820f84e609f": ["Remove review request from ", ["login"], " team"],
   "ca125bcb6f054c11": "Connect an environment to create a scheduled task.",
@@ -12734,7 +12734,6 @@
   ],
   "e23b66ef9bf17fd7": "On-device speech is busy. Wait for it to finish, then retry dictation.",
   "e23d70029f516309": "Turn off Live Activity preference",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Open full-screen preview of ", ["name"]],
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
@@ -13561,7 +13560,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Test files are hidden from this review.",
   "f235265e67e05d5f": [
     [
@@ -13726,6 +13724,7 @@
   "f51ea80f1211150b": ["Let the model choose ", ["examples"], ", or another prefix."],
   "f5241e2cbb0a4c18": "Edit",
   "f524249a7d244eac": "Transcribe on",
+  "f5351bf692afdbf7": "On you",
   "f5367df81d216e89": "The request failed. Try again.",
   "f540512317e4ec1a": "Add the commits as they are. Needs the branch to contain the base.",
   "f5416717675d12c3": "Linked",

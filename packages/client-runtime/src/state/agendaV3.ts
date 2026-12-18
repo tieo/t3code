@@ -488,20 +488,41 @@ function viewOf(row: AgendaRowV3, now: number, states: AgendaThreadStates): Agen
 const newest = (a: AgendaRow, b: AgendaRow) =>
   b.at.localeCompare(a.at) || a.key.localeCompare(b.key);
 
-export type AgendaSectionIdV3 = "needs" | "works" | "blocked" | "answers";
+export type AgendaSectionIdV3 = "needs" | "answers" | "follow" | "works" | "blocked";
 const SECTION_OF = {
   needs_you: "needs",
   in_the_works: "works",
   blocked: "blocked",
   answers: "answers",
 } as const;
-const SECTION_ORDER: readonly AgendaSectionIdV3[] = ["needs", "works", "blocked", "answers"];
+const SECTION_ORDER: readonly AgendaSectionIdV3[] = [
+  "needs",
+  "answers",
+  "follow",
+  "works",
+  "blocked",
+];
 /**
  * The server's section decides. LEGACY(request-tracking): a row without a
  * section, from a server that predates it, files by kind; delete the fallback
  * once every server sends sections.
  */
 function sectionOf(row: AgendaRowV3): AgendaSectionIdV3 {
+  const filed = filedBy(row);
+  return (filed === "works" || filed === "blocked") && isFollowUp(row) ? "follow" : filed;
+}
+/** A request in the works or waiting whose estimate passed or whose line failed, was rejected or is unverified. */
+function isFollowUp(row: AgendaRowV3) {
+  return (
+    row.kind === "request" &&
+    (row.etaState?.status === "overdue" ||
+      row.lines?.some(
+        (line) =>
+          line.status === "failing" || line.status === "rejected" || line.status === "unverified",
+      ) === true)
+  );
+}
+function filedBy(row: AgendaRowV3): AgendaSectionIdV3 {
   if (row.section) return SECTION_OF[row.section];
   if (row.kind === "decide" || row.kind === "act") return "needs";
   return row.kind === "answer" ? "answers" : "works";
@@ -520,13 +541,13 @@ export type AgendaSectionV3 = {
   readonly rows: readonly AgendaRowViewV3[];
   /** Rows still to load, the "n more" button. */
   readonly more: number;
-  readonly counts: { readonly decide: number; readonly request: number; readonly act: number };
 };
 export const agendaSectionLabelsV3 = {
-  needs: msg("Needs you"),
-  works: msg("In the works"),
-  blocked: msg("Blocked"),
-  answers: msg("Answers"),
+  needs: msg("On you"),
+  answers: msg("New answers"),
+  follow: msg("Follow up"),
+  works: msg("In progress"),
+  blocked: msg("Waiting"),
 };
 
 export type AgendaListParams = {
@@ -560,9 +581,10 @@ export function agendaListV3(params: AgendaListParams) {
   const rows = agendaScopeRows(held, scope, current, shells);
   const filed: Record<AgendaSectionIdV3, AgendaRowV3[]> = {
     needs: [],
+    answers: [],
+    follow: [],
     works: [],
     blocked: [],
-    answers: [],
   };
   for (const row of [...rows].sort(compareRows)) filed[sectionOf(row)].push(row);
 
@@ -575,11 +597,6 @@ export function agendaListV3(params: AgendaListParams) {
       total: ordered.length,
       rows: page.map((row) => viewOf(row, now, states)),
       more: ordered.length - page.length,
-      counts: {
-        decide: ordered.filter((r) => r.kind === "decide").length,
-        request: ordered.filter((r) => r.kind === "request").length,
-        act: ordered.filter((r) => r.kind === "act").length,
-      },
     };
   };
   const sections = SECTION_ORDER.map((id) => section(id, filed[id]));

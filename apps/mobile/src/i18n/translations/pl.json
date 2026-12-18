@@ -4278,7 +4278,6 @@
   "4b2a03ff6edb3323": "Komentarz",
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "4b4e3f89847aaaef": [
     [
@@ -9805,6 +9804,7 @@
   "9f63780fba436eaf": ["Polityka ", ["organization"], " nie zezwala na T3 Connect."],
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
   "9f6b439458af058c": "Łączenie",
+  "9f6c523d5c8281ea": "W toku",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosu.",
   "9f8348a59b2613e2": "Konfiguracja w tle",
   "9f88f92f3dc304d1": "obserwowanie",
@@ -10360,6 +10360,7 @@
   ],
   "a8522353343a1b62": "Zapomnij podłączone środowisko",
   "a856c8aadc52ce1a": "Brak zadań w tym projekcie.",
+  "a862a706ac0b9e11": "Nowe odpowiedzi",
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "a8820c942835b549": "Usuń z tego wątku",
   "a8968b7abd7a57e4": [
@@ -12217,7 +12218,6 @@
   "c9be494877701d18": "Konfigurowanie worktree anulowane",
   "c9d86f68f5e2e61f": "Cofnij",
   "c9e7bc311a041f09": "Projekt",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Głos",
   "c9fe2820f84e609f": ["Usuń żądanie przeglądu od zespołu ", ["login"]],
   "ca125bcb6f054c11": "Połącz środowisko, aby utworzyć zaplanowane zadanie.",
@@ -13953,7 +13953,6 @@
   ],
   "e23b66ef9bf17fd7": "Mowa na urządzeniu jest zajęta. Poczekaj, aż się zakończy, a następnie ponów dyktowanie.",
   "e23d70029f516309": "Wyłącz preferencję Live Activity",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Otwórz pełnoekranowy podgląd ", ["name"]],
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
@@ -14824,7 +14823,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Pliki testowe są ukryte w tym przeglądzie.",
   "f235265e67e05d5f": [
     [
@@ -15009,6 +15007,7 @@
   "f51ea80f1211150b": ["Pozwól modelowi wybrać ", ["examples"], " albo inny prefiks."],
   "f5241e2cbb0a4c18": "Edytuj",
   "f524249a7d244eac": "Transkrybuj na",
+  "f5351bf692afdbf7": "Czeka na ciebie",
   "f5367df81d216e89": "The request failed. Try again.",
   "f540512317e4ec1a": "Dodaj commity takimi, jakie są. Wymaga, aby gałąź zawierała bazę.",
   "f5416717675d12c3": "Połączono",

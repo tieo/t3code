@@ -7021,7 +7021,6 @@
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4b3d0128311d3d2f": ["Modelle sortieren und filtern: ", ["sort"]],
   "4b3db949f2222922": "Anweisungen für Review-Leitfäden auf Standard zurücksetzen",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "4b4e3f89847aaaef": [
     [
@@ -11217,7 +11216,6 @@
   "766eecc1c2a407e8": "Verknüpfung eines Pull Requests aufheben",
   "76711c22a3f59fcb": "Die Zwischenablage-API ist beim Kopieren des Fehlerberichts nicht verfügbar.",
   "7675677d0e0f3d4d": "Dieser Thread ist nicht mehr verfügbar",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Terminalbereich umschalten (", ["shortcut"], ")"],
   "7680872380257a67": "Zeilen umbrechen",
   "76818662686601b1": "Der eingefügte Text ist zu groß zum Anhängen",
@@ -14934,6 +14932,7 @@
   "9f601fccc54bd2e1": "Starten",
   "9f63780fba436eaf": ["Die Richtlinie von ", ["organization"], " erlaubt T3 Connect nicht."],
   "9f69134e21a5865e": "Wähle eine Umgebung, um die Nutzung zu sehen.",
+  "9f6c523d5c8281ea": "In Arbeit",
   "9f6d295cdaf7958b": "Der Server dieser Umgebung unterstützt das Umsortieren angehefteter Threads noch nicht. Aktualisiere den Server, um sie umzusortieren.",
   "9f6da3c4955bdd3a": "Nicht begonnen",
   "9f7c800f44d9f94c": "Ohne Projekt fortfahren",
@@ -15799,6 +15798,7 @@
   "a8522353343a1b62": "Verknüpfte Umgebung entfernen",
   "a85d67300d52c648": "Nur dieser Rechner kann sich verbinden. Starte mit einem Nicht-Loopback-Host neu, um Remote-Kopplung zu ermöglichen.",
   "a85e5014889a9732": "breit volle breite spalte layout nachrichten eingabefeld monitor",
+  "a862a706ac0b9e11": "Neue Antworten",
   "a86874fadf5bd02d": ["Warte auf die Konfiguration von ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -19046,7 +19046,6 @@
   "c9ecf66bcd100d79": "Header hinzufügen",
   "c9f0735ef91f895b": "Das Projekt ist noch verfügbar. Versuche, den Entwurf erneut zu öffnen.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Anmerkung abbrechen",
   "c9fdb65e43b1029c": "Spracheingabe",
   "ca04162de1fbce83": "Telemetrie-Snapshot aktualisieren",
@@ -21254,7 +21253,6 @@
   "e02e5f476042e71b": [["field"], " leeren"],
   "e037b5138d879a2a": "Der Agent sieht frühere Nachrichten in diesem Thread nicht.",
   "e0481a08ad44c426": ["Der lokale Verbindungskatalog konnte nicht geöffnet werden: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "Keine Umgebungen verbunden.",
   "e053282fe38fdc95": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21442,7 +21440,6 @@
     ]
   ],
   "e23a337ce7f03a2c": "Im Systembrowser öffnen",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "iOS-Simulatoren",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
   "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
@@ -22940,7 +22937,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Übergeordneter Ordner",
   "f22bc7b2110bce2c": "Programm",
   "f22f04439026c7a9": "Tokens",
@@ -23201,6 +23197,7 @@
   "f5293dc1049d47c1": "Eingabefeld",
   "f52bb55b43d2db0c": "Identität",
   "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
+  "f5351bf692afdbf7": "An dir",
   "f5416717675d12c3": "Verknüpft",
   "f5506b73a24c8877": "Du",
   "f551cf1d56d50a62": "Aktion hinzufügen",

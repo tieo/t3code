@@ -6948,7 +6948,6 @@
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4b3d0128311d3d2f": ["Sortera och filtrera modeller: ", ["sort"]],
   "4b3db949f2222922": "Återställ instruktioner för granskningsguider till standard",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Avfärda från tråden",
   "4b4e3f89847aaaef": [
     [
@@ -11110,7 +11109,6 @@
   "766eecc1c2a407e8": "Ta bort länk till en pull request",
   "76711c22a3f59fcb": "Urklipps-API:t är inte tillgängligt vid kopiering av felrapporten.",
   "7675677d0e0f3d4d": "Den här tråden är inte längre tillgänglig",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Växla terminallådan (", ["shortcut"], ")"],
   "7680872380257a67": "Bryt rader",
   "76818662686601b1": "Den inklistrade texten är för stor för att bifogas",
@@ -14810,6 +14808,7 @@
   "9f601fccc54bd2e1": "Starta",
   "9f63780fba436eaf": ["Policyn för ", ["organization"], " tillåter inte T3 Connect."],
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
+  "9f6c523d5c8281ea": "Pågår",
   "9f6d295cdaf7958b": "Den här miljöns server stöder inte att ändra ordning på fästa trådar än. Uppdatera servern för att ändra ordningen.",
   "9f6da3c4955bdd3a": "Inte påbörjad",
   "9f7c800f44d9f94c": "Fortsätt utan projekt",
@@ -15670,6 +15669,7 @@
   "a8522353343a1b62": "Glöm en länkad miljö",
   "a85d67300d52c648": "Bara den här datorn kan ansluta. Starta om med en värd som inte är loopback för fjärrparkoppling.",
   "a85e5014889a9732": "bred full bredd kolumn layout meddelanden inmatningsfält skärm",
+  "a862a706ac0b9e11": "Nya svar",
   "a86874fadf5bd02d": ["Väntar på konfigurationen för ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -18869,7 +18869,6 @@
   "c9ecf66bcd100d79": "Lägg till rubrik",
   "c9f0735ef91f895b": "Projektet är fortfarande tillgängligt. Försök öppna utkastet igen.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Avbryt anteckning",
   "c9fdb65e43b1029c": "Röst",
   "ca04162de1fbce83": "Uppdatera telemetriögonblicksbild",
@@ -21039,7 +21038,6 @@
   "e02e5f476042e71b": ["Rensa ", ["field"]],
   "e037b5138d879a2a": "Agenten ser inte tidigare meddelanden i den här tråden.",
   "e0481a08ad44c426": ["Kunde inte öppna den lokala anslutningskatalogen: ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "Inga miljöer anslutna.",
   "e053282fe38fdc95": "Versionerna matchar inte. Försök synka klienten och servern till samma T3 Code-version.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21219,7 +21217,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Öppna i systemets webbläsare",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "iOS-simulatorer",
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "e250dd3ecc9f364a": ["Öppna överordnad tråd: ", ["title"]],
@@ -22715,7 +22712,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Överordnad mapp",
   "f22bc7b2110bce2c": "Körbar fil",
   "f22f04439026c7a9": "Token",
@@ -22972,6 +22968,7 @@
   "f5293dc1049d47c1": "Inmatningsfält",
   "f52bb55b43d2db0c": "Identitet",
   "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"],
+  "f5351bf692afdbf7": "Väntar på dig",
   "f5416717675d12c3": "Länkad",
   "f5506b73a24c8877": "Du",
   "f551cf1d56d50a62": "Lägg till åtgärd",

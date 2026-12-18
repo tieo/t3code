@@ -78,6 +78,8 @@ const list = (
   rows: readonly AgendaRowV3[],
   extra: Partial<Parameters<typeof agendaListV3>[0]> = {},
 ) => agendaListV3({ rows, scope: "all", current, shells, now: NOW, ...extra });
+const sec = (view: ReturnType<typeof agendaListV3>, id: string) =>
+  view.sections.find((s) => s.id === id)!;
 const flat = (view: ReturnType<typeof agendaListV3>) =>
   view.sections.flatMap((section) => section.rows.map((r) => r.key));
 
@@ -125,7 +127,7 @@ describe("scope", () => {
 });
 
 describe("order", () => {
-  it("puts a decision above a stalled request, sections in Needs you, In the works, Blocked, Answers", () => {
+  it("puts a decision above a stalled request, sections in On you, New answers, Follow up, In progress, Waiting", () => {
     const stalled = row({
       kind: "request",
       at: at(1),
@@ -140,9 +142,36 @@ describe("order", () => {
     const decision = row({ kind: "decide", at: at(50) });
     const step = row({ kind: "act", at: at(60), url: "https://example.test" });
     const view = list([stalled, plain, answer, decision, step]);
-    expect(view.sections.map((s) => s.id)).toEqual(["needs", "works", "blocked", "answers"]);
-    expect(flat(view)).toEqual([decision.key, step.key, stalled.key, plain.key, answer.key]);
-    expect(view.sections[0]!.counts).toEqual({ decide: 1, request: 0, act: 1 });
+    expect(view.sections.map((s) => s.id)).toEqual([
+      "needs",
+      "answers",
+      "follow",
+      "works",
+      "blocked",
+    ]);
+    expect(flat(view)).toEqual([decision.key, step.key, answer.key, stalled.key, plain.key]);
+  });
+
+  it("files a request whose estimate passed or whose line failed under Follow up, not In progress or Waiting", () => {
+    const late = row({
+      kind: "request",
+      state: "in_progress",
+      section: "in_the_works",
+      etaState: { at: at(5), status: "overdue", since: at(5), quote: null },
+    });
+    const failing = row({
+      kind: "request",
+      state: "blocked",
+      section: "blocked",
+      lines: [{ lineId: 1, quote: "run it", status: "failing" }],
+    } as never);
+    const fine = row({ kind: "request", state: "in_progress", section: "in_the_works" });
+    const view = list([late, failing, fine]);
+    const filed = Object.fromEntries(view.sections.map((s) => [s.id, s.rows.map((r) => r.key)]));
+    expect(filed.follow).toEqual(expect.arrayContaining([late.key, failing.key]));
+    expect(filed.follow).toHaveLength(2);
+    expect(filed.works).toEqual([fine.key]);
+    expect(filed.blocked).toEqual([]);
   });
 
   it("orders a section by server priority, then newest first, then id", () => {
@@ -188,6 +217,7 @@ describe("order", () => {
       [100, 40, 60],
       [0, 0, 0],
       [100, 40, 60],
+      [0, 0, 0],
     ]);
     const full = list(rows, { pageSize: 1000 });
     expect(flat(full)).toHaveLength(300);
@@ -205,8 +235,8 @@ describe("order", () => {
     const base = row({ kind: "request", id: "same", at: at(5), priority: 2 });
     const other = row({ kind: "request", id: "other", at: at(1), priority: 1 });
     const again = { ...base, priority: 0 } as AgendaRowV3;
-    expect(list([base, other]).sections[1]!.rows.map((r) => r.id)).toEqual(["other", "same"]);
-    const second = list([base, other, again]).sections[1]!.rows;
+    expect(sec(list([base, other]), "works").rows.map((r) => r.id)).toEqual(["other", "same"]);
+    const second = sec(list([base, other, again]), "works").rows;
     expect(second.map((r) => r.id)).toEqual(["same", "other"]);
     expect(second[0]).not.toHaveProperty("asks");
   });
@@ -233,11 +263,10 @@ describe("order", () => {
     const view = list([finished, stuck, step, working, asks, decision, onYou]);
     const ids = (i: number) => view.sections[i]!.rows.map((r) => r.key);
     expect(ids(0)).toEqual([onYou.key, asks.key, decision.key, step.key]);
-    expect(view.sections[0]!.counts).toEqual({ decide: 1, request: 2, act: 1 });
-    expect(ids(1)).toEqual([working.key]);
-    expect(ids(2)).toEqual([stuck.key]);
+    expect(ids(3)).toEqual([working.key]);
+    expect(ids(4)).toEqual([stuck.key]);
     expect(view.review.keys).toEqual(ids(0));
-    expect(view.sections[2]!.rows[0]).toMatchObject({
+    expect(view.sections[4]!.rows[0]).toMatchObject({
       state: "blocked",
       blockedOn: { label: "dotfiles", kind: "session" },
     });
@@ -251,9 +280,10 @@ describe("order", () => {
     const view = list([answer, request, step, decision]);
     expect(view.sections.map((s) => s.rows.map((r) => r.key))).toEqual([
       [decision.key, step.key],
+      [answer.key],
+      [],
       [request.key],
       [],
-      [answer.key],
     ]);
   });
 
@@ -267,7 +297,8 @@ describe("order", () => {
       etaState: { at: at(5), status: "overdue", since: at(5), quote: null },
     });
     const bare = row({ kind: "request" });
-    const rows = list([stated, late, bare]).sections[1]!.rows;
+    const view = list([stated, late, bare]);
+    const rows = [...sec(view, "follow").rows, ...sec(view, "works").rows];
     const eta = (key: string) => {
       const r = rows.find((x) => x.key === key)!;
       if (r.kind !== "request") throw new Error("kind");
@@ -300,7 +331,7 @@ describe("row views", () => {
       progressAt: at(5),
       title: "Owner session",
     });
-    const view = list([stalled]).sections[1]!.rows[0]!;
+    const view = list([stalled]).sections.flatMap((s) => s.rows)[0]!;
     expect(view).toMatchObject({
       kind: "request",
       owner: "Owner session",
@@ -325,7 +356,7 @@ describe("row views", () => {
       waitingFor: "dotfiles",
       stalledSince: null,
     });
-    const waitView = list([waiting]).sections[1]!.rows[0]!;
+    const waitView = list([waiting]).sections[3]!.rows[0]!;
     expect(waitView).toMatchObject({
       stall: { kind: "waiting", until: at(-3), waitingFor: "dotfiles" },
       reopened: 0,
@@ -342,7 +373,7 @@ describe("row views", () => {
       ownerThreadId: ThreadId.make("t-2"),
     });
     const states = new Map([[JSON.stringify([env, "t-2"]), "running" as const]]);
-    const rows = list([running, unreadable, bare, delegated], { threadStates: states }).sections[1]!
+    const rows = list([running, unreadable, bare, delegated], { threadStates: states }).sections[3]!
       .rows;
     const chip = (key: string) => {
       const r = rows.find((x) => x.key === key)!;
@@ -512,7 +543,7 @@ describe("row views", () => {
       kind: "answer",
       answer: { message: quote("t-2", "m-8"), question: null, questionText: "stale" },
     });
-    const rows = list([answer, finding]).sections[3]!.rows;
+    const rows = list([answer, finding]).sections[1]!.rows;
     const view = rows.find((r) => r.key === answer.key);
     const lone = rows.find((r) => r.key === finding.key);
     expect(view).toMatchObject({

@@ -7021,7 +7021,6 @@
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4b3d0128311d3d2f": ["Trier et filtrer les modèles : ", ["sort"]],
   "4b3db949f2222922": "Réinitialiser les instructions des guides de revue à la valeur par défaut",
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Écarter du fil",
   "4b4e3f89847aaaef": [
     [
@@ -11242,7 +11241,6 @@
   "766eecc1c2a407e8": "Dissocier une pull request",
   "76711c22a3f59fcb": "L’API Presse-papiers n’est pas disponible pour copier le rapport d’erreur.",
   "7675677d0e0f3d4d": "Ce fil n’est plus disponible",
-  "76761b7ac7ebd970": "Decisions",
   "767a05d136c8f38e": ["Afficher/masquer le tiroir du terminal (", ["shortcut"], ")"],
   "7680872380257a67": "Retour à la ligne",
   "76818662686601b1": "Le texte collé est trop long pour être joint",
@@ -14971,6 +14969,7 @@
   "9f601fccc54bd2e1": "Lancer",
   "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T3 Connect."],
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
+  "9f6c523d5c8281ea": "En cours",
   "9f6d295cdaf7958b": "Le serveur de cet environnement ne permet pas encore de réordonner les fils épinglés. Mettez à jour le serveur pour réordonner les épingles.",
   "9f6da3c4955bdd3a": "Non commencé",
   "9f7c800f44d9f94c": "Continuer sans projet",
@@ -15837,6 +15836,7 @@
   "a8522353343a1b62": "Oublier un environnement associé",
   "a85d67300d52c648": "Seule cette machine peut se connecter. Redémarrez avec un hôte autre que loopback pour l’appairage à distance.",
   "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
+  "a862a706ac0b9e11": "Nouvelles réponses",
   "a86874fadf5bd02d": ["En attente de la configuration de ", ["environment"], "."],
   "a86d0533b83a8d96": [
     [
@@ -19080,7 +19080,6 @@
   "c9ecf66bcd100d79": "Ajouter un en-tête",
   "c9f0735ef91f895b": "Le projet est toujours disponible. Essayez de rouvrir le brouillon.",
   "c9f1f42e42062d68": "Worktree",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fc09daec3f3771": "Annuler l’annotation",
   "c9fdb65e43b1029c": "Voix",
   "ca04162de1fbce83": "Actualiser l’instantané de télémétrie",
@@ -21265,7 +21264,6 @@
   "e02e5f476042e71b": ["Effacer ", ["field"]],
   "e037b5138d879a2a": "L’agent ne verra pas les messages précédents de ce fil.",
   "e0481a08ad44c426": ["Impossible d’ouvrir le catalogue de connexions local : ", ["cause"]],
-  "e04f13145dc71ca0": "Steps",
   "e051bdc6c63a0b4b": "Aucun environnement connecté.",
   "e053282fe38fdc95": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
@@ -21445,7 +21443,6 @@
     "."
   ],
   "e23a337ce7f03a2c": "Ouvrir dans le navigateur du système",
-  "e2409a74e480d0c1": "Blocked",
   "e24d919461c4febd": "Simulateurs iOS",
   "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
   "e250dd3ecc9f364a": ["Ouvrir le fil parent : ", ["title"]],
@@ -22973,7 +22970,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f22992613247c387": "Dossier parent",
   "f22bc7b2110bce2c": "Exécutable",
   "f22f04439026c7a9": "Tokens",
@@ -23234,6 +23230,7 @@
   "f5293dc1049d47c1": "Zone de saisie",
   "f52bb55b43d2db0c": "Identité",
   "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "f5351bf692afdbf7": "À vous",
   "f5416717675d12c3": "Liée",
   "f5506b73a24c8877": "Vous",
   "f551cf1d56d50a62": "Ajouter une action",

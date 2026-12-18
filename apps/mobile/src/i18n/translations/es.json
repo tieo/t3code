@@ -4096,7 +4096,6 @@
   "4b2a03ff6edb3323": "Comentario",
   "4b2bd36b3e5f58d9": "Borrar todos los datos en caché",
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
-  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Descartar del hilo",
   "4b4e3f89847aaaef": [
     [
@@ -9178,6 +9177,7 @@
   "9f63780fba436eaf": ["La política de ", ["organization"], " no permite T3 Connect."],
   "9f69134e21a5865e": "Selecciona un entorno para ver el uso.",
   "9f6b439458af058c": "Conectando",
+  "9f6c523d5c8281ea": "En curso",
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
   "9f8348a59b2613e2": "Configuración en segundo plano",
   "9f88f92f3dc304d1": "en seguimiento",
@@ -9703,6 +9703,7 @@
   ],
   "a8522353343a1b62": "Olvidar un entorno vinculado",
   "a856c8aadc52ce1a": "No hay tareas en este proyecto.",
+  "a862a706ac0b9e11": "Respuestas nuevas",
   "a87c05459518cd4a": "Aún hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
   "a8820c942835b549": "Quitar de este hilo",
   "a8968b7abd7a57e4": [
@@ -11407,7 +11408,6 @@
   "c9be494877701d18": "Se canceló la configuración del worktree",
   "c9d86f68f5e2e61f": "Deshacer",
   "c9e7bc311a041f09": "Proyecto",
-  "c9f6fab93f8e9c38": "Answers",
   "c9fdb65e43b1029c": "Voz",
   "c9fe2820f84e609f": ["Quitar la solicitud de revisión al equipo ", ["login"]],
   "ca125bcb6f054c11": "Conecta un entorno para crear una tarea programada.",
@@ -12938,7 +12938,6 @@
   ],
   "e23b66ef9bf17fd7": "La voz en el dispositivo está ocupada. Espera a que termine y reintenta el dictado.",
   "e23d70029f516309": "Desactivar la preferencia de Actividad en directo",
-  "e2409a74e480d0c1": "Blocked",
   "e2428d6c91729176": ["Abrir vista previa a pantalla completa de ", ["name"]],
   "e24e37b097fc521a": ["Abrir en ", ["editor"]],
   "e24e7413a7f190ff": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo. Android puede usar otro micrófono si no puede enrutar el preferido.",
@@ -13790,7 +13789,6 @@
       }
     ]
   ],
-  "f22919a6c679eee4": "In the works",
   "f23504b38c62f3f3": "Los archivos de pruebas están ocultos en esta revisión.",
   "f235265e67e05d5f": [
     [
@@ -13965,6 +13963,7 @@
   "f51ea80f1211150b": ["Deja que el modelo elija ", ["examples"], " u otro prefijo."],
   "f5241e2cbb0a4c18": "Editar",
   "f524249a7d244eac": "Transcribir en",
+  "f5351bf692afdbf7": "Para ti",
   "f5367df81d216e89": "La solicitud falló. Inténtalo de nuevo.",
   "f540512317e4ec1a": "Añade los commits tal cual. Requiere que la rama contenga la base.",
   "f5416717675d12c3": "Vinculado",

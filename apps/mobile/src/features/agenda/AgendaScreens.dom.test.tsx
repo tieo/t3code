@@ -121,7 +121,7 @@ function listProps(
 }
 
 describe("agenda list", () => {
-  it("shows the four sections in order, each with a head, and a kind icon per row", () => {
+  it("shows the sections in order, each with a head, and no kind icon per row", () => {
     const rows = [
       row(1, {
         kind: "decide",
@@ -138,14 +138,13 @@ describe("agenda list", () => {
     const { container, unmount } = mount(<AgendaListView {...listProps(rows)} />);
     const heads = [...container.querySelectorAll("[role=header]")].map((h) => h.textContent);
     expect(heads).toHaveLength(4);
-    expect(heads[0]).toContain("Needs you");
-    expect(heads[1]).toContain("In the works");
-    expect(heads[2]).toContain("Blocked");
-    expect(heads[3]).toContain("Answers");
+    expect(heads[0]).toContain("On you");
+    expect(heads[1]).toContain("New answers");
+    expect(heads[2]).toContain("In progress");
+    expect(heads[3]).toContain("Waiting");
     const icons = [...container.querySelectorAll("i")].map((i) => i.dataset.icon);
-    expect(icons).toEqual(
-      expect.arrayContaining(["arrow.triangle.split", "quote.opening", "bubble.left", "hand.tap"]),
-    );
+    expect(icons).not.toContain("arrow.triangle.split");
+    expect(icons).not.toContain("quote.opening");
     unmount();
   });
 
