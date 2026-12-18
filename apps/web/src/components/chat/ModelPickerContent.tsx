@@ -293,6 +293,14 @@ function ModelPickerProviderNotices({
         </>
       );
     }
+    if (recovery.kind === "verification") {
+      return (
+        <>
+          <BanIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{gt`${{ provider }} needs account verification`}</span>
+        </>
+      );
+    }
     return (
       <>
         <BanIcon className="size-3.5 shrink-0" aria-hidden />

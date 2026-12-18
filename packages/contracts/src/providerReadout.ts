@@ -27,6 +27,7 @@ export const ProviderReadout = Schema.Struct({
   /** Where the account can ask to get its access back, when the provider revoked it. */
   accessRecovery: Schema.optionalKey(
     Schema.Struct({
+      kind: Schema.optionalKey(Schema.Literal("verification")),
       label: TrimmedNonEmptyString,
       url: TrimmedNonEmptyString,
       deniedAt: Schema.optionalKey(IsoDateTime),

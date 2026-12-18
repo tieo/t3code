@@ -29,6 +29,7 @@ export * from "./chatAttachment.ts";
 export * from "./checkpointDiff.ts";
 export * from "./model.ts";
 export * from "./keybindings.ts";
+export * from "./googleAccount.ts";
 export * from "./server.ts";
 export * from "./settings.ts";
 export * from "./personalSettings.ts";

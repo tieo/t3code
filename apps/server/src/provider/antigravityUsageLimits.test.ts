@@ -264,6 +264,11 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "probeFailed" },
       },
       {
+        name: "an account Google asks to verify",
+        script: "echo 'PERMISSION_DENIED (code 403): Verify your account to continue.' >&2; exit 1",
+        expected: { reason: "probeFailed", message: "Verify your account to continue." },
+      },
+      {
         name: "an unexpected payload",
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
