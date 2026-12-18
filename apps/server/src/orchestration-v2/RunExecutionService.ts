@@ -69,6 +69,7 @@ import {
   type StartRetryItem,
 } from "./StartRetry.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { endsInRunawayRepetition } from "./runawayOutput.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -1490,6 +1491,7 @@ export const layer: Layer.Layer<
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
+        let runawayStopped = false;
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
         const analyticsContext = {
@@ -2208,6 +2210,37 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          if (
+            !runawayStopped &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.streaming &&
+            event.turnItem.threadId === input.run.threadId &&
+            endsInRunawayRepetition(event.turnItem.text)
+          ) {
+            runawayStopped = true;
+            const rootTurn = yield* Ref.get(latestRootProviderTurn);
+            yield* Effect.logWarning("orchestration V2 stopped a turn repeating the same output", {
+              runId: input.run.id,
+              threadId: input.run.threadId,
+              turnItemId: event.turnItem.id,
+            });
+            if (rootTurn !== null)
+              yield* Ref.get(latestProviderThread).pipe(
+                Effect.flatMap((providerThread) =>
+                  input.session.interruptTurn({ providerThread, providerTurnId: rootTurn.id }),
+                ),
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning("orchestration V2 failed to stop a repeating turn", {
+                      runId: input.run.id,
+                      cause,
+                    }),
+                ),
+                Effect.forkIn(scope),
+              );
+          }
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
