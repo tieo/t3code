@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { agendaMenu, suggestionsTitle } from "@t3tools/client-runtime/state/agenda";
+import {
+  agendaMenu,
+  agendaUnavailableHost,
+  suggestionsTitle,
+} from "@t3tools/client-runtime/state/agenda";
 import {
   agendaSectionLabelsV3,
   type AgendaRowViewV3,
@@ -135,10 +139,49 @@ function RowView(props: {
                 {row.questionText}
               </Text>
             )}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-              {[props.project, row.title, age].filter(Boolean).join(" · ")}
-            </Text>
-            {row.promised && <PromisedTag />}
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text
+                fontSize={12}
+                color={theme.secondary}
+                numberOfLines={1}
+                layout={{ flexShrink: 1 }}
+              >
+                {[props.project, row.title, age].filter(Boolean).join(" · ")}
+              </Text>
+              {request?.state === "in_progress" && (
+                <EtaText
+                  eta={agendaEtaDisplay(rawEta)}
+                  {...(rawEta?.quote
+                    ? {
+                        onPress: () =>
+                          openRef({ threadId: rawEta.quote!.threadId, title: request.title }),
+                      }
+                    : {})}
+                />
+              )}
+              {request?.state === "blocked" && (
+                <BlockedChipView
+                  blockedOn={request.blockedOn}
+                  onPress={() => {
+                    const blocked = request.blockedOn;
+                    openRef({
+                      threadId: blocked?.ref ?? blocked?.quote?.threadId ?? null,
+                      title: blocked?.label ?? null,
+                    });
+                  }}
+                />
+              )}
+              {request && !request.thread.startable && (
+                <ThreadChipView
+                  chip={request.thread}
+                  onTip={props.onTip}
+                  onOpen={() =>
+                    openRef({ threadId: request.thread.threadId, title: request.thread.name })
+                  }
+                />
+              )}
+              {row.promised && <PromisedTag />}
+            </View>
           </View>
         </Pressable>
         {dismiss && (
@@ -171,49 +214,6 @@ function RowView(props: {
             {dismiss.error}
           </Text>
           <Button label={m(msg("Retry"))} compact onPress={dismiss.onDismiss} />
-        </View>
-      )}
-      {request && (
-        <View
-          layout={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          {request.state === "in_progress" && (
-            <EtaText
-              eta={agendaEtaDisplay(rawEta)}
-              {...(rawEta?.quote
-                ? {
-                    onPress: () =>
-                      openRef({ threadId: rawEta.quote!.threadId, title: request.title }),
-                  }
-                : {})}
-            />
-          )}
-          {request.state === "blocked" && (
-            <BlockedChipView
-              blockedOn={request.blockedOn}
-              onPress={() => {
-                const blocked = request.blockedOn;
-                openRef({
-                  threadId: blocked?.ref ?? blocked?.quote?.threadId ?? null,
-                  title: blocked?.label ?? null,
-                });
-              }}
-            />
-          )}
-          {!request.thread.startable && (
-            <ThreadChipView
-              chip={request.thread}
-              onTip={props.onTip}
-              onOpen={() =>
-                openRef({ threadId: request.thread.threadId, title: request.thread.name })
-              }
-            />
-          )}
         </View>
       )}
     </View>
@@ -316,6 +316,11 @@ export function AgendaScreen() {
   const { data, list, raw, order, scope, now, projectNames } = useAgendaList(
     current as ScopedThreadRef | null,
     menu.host,
+  );
+  const unavailableHost = agendaUnavailableHost(
+    data.unavailable,
+    list.scope,
+    current?.environmentId,
   );
   const orb = useAgendaOrb();
   const [scanning, setScanning] = useState(false);
@@ -505,11 +510,11 @@ export function AgendaScreen() {
             paddingHorizontal={12}
             onScroll={setOffset}
           >
-            {data.unavailable.map(({ environmentId, host }) => (
-              <Text key={environmentId} fontSize={13} color={theme.warningForeground}>
-                {m(msg`Unavailable: ${{ host }}`)}
+            {unavailableHost && (
+              <Text fontSize={13} color={theme.warningForeground}>
+                {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
               </Text>
-            ))}
+            )}
             {empty && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
                 {data.known && menu.known ? (

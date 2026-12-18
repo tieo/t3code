@@ -104,7 +104,7 @@ export function ThreadChip(props: {
       accessibilityRole="link"
       accessibilityLabel={hover}
       className={
-        props.plain ? "min-h-8 justify-center self-start" : "min-h-[48px] justify-center self-start"
+        props.plain ? "min-h-6 justify-center self-start" : "min-h-[48px] justify-center self-start"
       }
       onPress={() => props.onOpenThread(thread.threadId)}
     >
@@ -177,7 +177,7 @@ export function EtaChip(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      className={props.plain ? "min-h-8 justify-center" : "min-h-[48px] justify-center"}
+      className={props.plain ? "min-h-6 justify-center" : "min-h-[48px] justify-center"}
       onPress={props.onPress}
       accessibilityHint={text}
     >
@@ -226,7 +226,7 @@ export function BlockedChip(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      className={props.plain ? "min-h-8 justify-center" : "min-h-[48px] justify-center"}
+      className={props.plain ? "min-h-6 justify-center" : "min-h-[48px] justify-center"}
       onPress={props.onPress}
       accessibilityHint={props.label}
     >
@@ -390,7 +390,7 @@ export function AgendaRowView(
           onPress={props.onOpen}
           accessibilityHint={hover}
         >
-          <View className="flex-1 pb-1">
+          <View className="flex-1 pb-1.5">
             <View className="flex-row items-baseline gap-2">
               <Text
                 numberOfLines={1}
@@ -409,7 +409,7 @@ export function AgendaRowView(
                 {row.questionText}
               </Text>
             ) : null}
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-x-2 overflow-hidden">
               {props.project ? (
                 <Text numberOfLines={1} style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}>
                   {props.project}
@@ -426,8 +426,27 @@ export function AgendaRowView(
               {!row.available ? (
                 <Text style={{ color: colors.gold, fontSize: 12 }}>{gt`Unavailable`}</Text>
               ) : null}
+              {row.kind === "request" && chips.eta ? (
+                <EtaChip plain eta={chips.eta.display} now={props.now} onPress={props.onEta} />
+              ) : null}
+              {row.kind === "request" && chips.blocked ? (
+                <BlockedChip
+                  plain
+                  kind={chips.blocked.kind}
+                  label={chips.blocked.label}
+                  onPress={() => props.onBlocked(chips.blocked!.target)}
+                />
+              ) : null}
+              {row.kind === "request" && row.thread.state !== "none" ? (
+                <ThreadChip
+                  plain
+                  thread={row.thread}
+                  request={row}
+                  onOpenThread={props.onOpenThread}
+                />
+              ) : null}
+              {row.promised ? <PromisedTag /> : null}
             </View>
-            {row.promised ? <PromisedTag /> : null}
           </View>
         </Pressable>
         {dismiss ? (
@@ -453,24 +472,6 @@ export function AgendaRowView(
             {dismiss.error}
           </Text>
           <TextButton label={gt`Retry`} onPress={dismiss.onDismiss} />
-        </View>
-      ) : null}
-      {row.kind === "request" ? (
-        <View className="flex-row flex-wrap items-center gap-x-3 px-4">
-          {chips.eta ? (
-            <EtaChip plain eta={chips.eta.display} now={props.now} onPress={props.onEta} />
-          ) : null}
-          {chips.blocked ? (
-            <BlockedChip
-              plain
-              kind={chips.blocked.kind}
-              label={chips.blocked.label}
-              onPress={() => props.onBlocked(chips.blocked!.target)}
-            />
-          ) : null}
-          {row.thread.state === "none" ? null : (
-            <ThreadChip plain thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
-          )}
         </View>
       ) : null}
     </View>

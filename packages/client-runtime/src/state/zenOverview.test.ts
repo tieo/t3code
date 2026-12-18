@@ -14,7 +14,12 @@ import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createAgendaAtom, createCandidateSession, suggestionControls } from "./agenda.ts";
+import {
+  agendaUnavailableHost,
+  createAgendaAtom,
+  createCandidateSession,
+  suggestionControls,
+} from "./agenda.ts";
 import type { ClientInfoItem } from "./infoItems.ts";
 import {
   createZenOverviewDeriver,
@@ -1090,6 +1095,22 @@ it("Agenda identifies unavailable connections independently when their host labe
     "two",
   ]);
   registry.dispose();
+});
+
+it("agendaUnavailableHost deduplicates host labels, filters by scope, and joins distinct hosts", () => {
+  const one = EnvironmentId.make("one");
+  const two = EnvironmentId.make("two");
+  const three = EnvironmentId.make("three");
+  const entries = [
+    { environmentId: one, host: "nasx1" },
+    { environmentId: two, host: "nasx1" },
+    { environmentId: three, host: "pc0" },
+  ];
+  expect(agendaUnavailableHost(entries, "all", null)).toBe("nasx1, pc0");
+  expect(agendaUnavailableHost(entries.slice(0, 2), "all", null)).toBe("nasx1");
+  expect(agendaUnavailableHost(entries, "project", three)).toBe("pc0");
+  expect(agendaUnavailableHost(entries, "chat", EnvironmentId.make("other"))).toBeNull();
+  expect(agendaUnavailableHost([], "all", null)).toBeNull();
 });
 
 it("keeps live suggestion windows across native stack transitions and isolates equal peer refs", async () => {

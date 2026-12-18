@@ -23,6 +23,22 @@ function distinguish<T extends { title: string }>(items: readonly T[]) {
     return { ...item, title: item.title + " (" + index + ")" };
   });
 }
+export function agendaUnavailableHost(
+  unavailable: readonly { readonly environmentId: EnvironmentId; readonly host: string }[],
+  scope: string,
+  currentEnvironmentId: EnvironmentId | null | undefined,
+): string | null {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const { environmentId, host } of unavailable) {
+    if (scope !== "all" && currentEnvironmentId !== environmentId) continue;
+    if (!host || seen.has(host)) continue;
+    seen.add(host);
+    labels.push(host);
+  }
+  return labels.length > 0 ? labels.join(", ") : null;
+}
+
 export function agendaHosts(environments: readonly Host[]) {
   return distinguish(
     environments

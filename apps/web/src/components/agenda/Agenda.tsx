@@ -4,6 +4,7 @@ import {
   createAgendaAtom,
   agendaHosts,
   agendaCandidateScopes,
+  agendaUnavailableHost,
 } from "@t3tools/client-runtime/state/agenda";
 import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import {
@@ -170,6 +171,11 @@ function AgendaPanel({ current }: AgendaProps) {
     loaded: store.loaded,
     assistantBacklog: data.assistantBacklog,
   });
+  const unavailableHost = agendaUnavailableHost(
+    data.unavailable,
+    list.scope,
+    current?.environmentId,
+  );
   const raw = new Map<string, AgendaRowV3>(data.rows.map((row) => [row.key, row]));
   const flat = list.sections.flatMap((section) => section.rows);
   const queue = [
@@ -533,12 +539,11 @@ function AgendaPanel({ current }: AgendaProps) {
       {scanning && callEnvironment ? (
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
-      {data.unavailable.map(({ environmentId, host }) => (
-        <p
-          key={environmentId}
-          className="border-b px-3 py-1.5 text-xs text-muted-foreground"
-        >{gt`Unavailable: ${{ host }}`}</p>
-      ))}
+      {unavailableHost ? (
+        <p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
+          {gt`Unavailable: ${{ host: unavailableHost }}`}
+        </p>
+      ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {opened ? (
           <AgendaItemView

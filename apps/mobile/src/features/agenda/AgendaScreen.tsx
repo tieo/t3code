@@ -1,4 +1,5 @@
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
+import { agendaUnavailableHost } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaEtaDisplay,
   agendaBlockedTarget,
@@ -101,8 +102,10 @@ export function AgendaScreen() {
     return true;
   });
   const toggleCall = () => agendaCall.toggle(callHost);
-  const unavailable = data.unavailable.filter(
-    ({ environmentId }) => list.scope === "all" || current?.environmentId === environmentId,
+  const unavailableHost = agendaUnavailableHost(
+    data.unavailable,
+    list.scope,
+    current?.environmentId,
   );
 
   return (
@@ -181,11 +184,11 @@ export function AgendaScreen() {
       {scanning && callEnvironment ? (
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
-      {unavailable.map(({ environmentId, host: label }) => (
-        <Text key={environmentId} className="px-4 py-2" style={{ color: colors.gold }}>
-          {gt`Unavailable: ${{ host: label }}`}
+      {unavailableHost ? (
+        <Text className="px-4 py-2" style={{ color: colors.gold }}>
+          {gt`Unavailable: ${{ host: unavailableHost }}`}
         </Text>
-      ))}
+      ) : null}
       <AgendaTrack
         ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}
         blocks={list.track.blocks.length}

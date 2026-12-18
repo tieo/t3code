@@ -239,45 +239,60 @@ export function AgendaRow({
       ].filter(Boolean)
     : [];
   const context = [row.kind === "answer" ? row.questionText : null, ...sub].filter(Boolean);
+  const hasInlineMeta = status.length > 0 || row.promised;
   return (
     <li
       data-agenda-row={row.key}
       data-agenda-kind={row.kind}
       aria-current={current ? "true" : undefined}
       className={cn(
-        "border-b border-border/60 px-3",
+        "relative min-h-11 border-b border-border/60 px-3 py-1.5",
         !row.available && "opacity-60",
         current && "bg-accent/40",
       )}
     >
       <div className="flex items-start gap-1">
-        <button
-          type="button"
-          data-agenda-open=""
-          disabled={!row.available}
-          className="flex min-h-11 min-w-0 flex-1 flex-col gap-0.5 rounded py-1.5 text-left"
-          onClick={() => (row.kind === "answer" ? actions.openAnswer(row) : actions.open(row.key))}
-          onKeyDown={(event) => {
-            if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
-            event.preventDefault();
-            dismiss.onDismiss();
-          }}
-        >
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.subject}</span>
-            <time dateTime={row.at} className="shrink-0 text-xs text-muted-foreground">
-              {formatRelativeTimeLabel(row.at)}
-            </time>
-          </span>
-          {context.length > 0 ? (
-            <span
-              data-agenda-question={row.kind === "answer" && row.questionText ? "" : undefined}
-              className="block truncate text-xs text-muted-foreground"
-            >
-              {context.join(" · ")}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <button
+            type="button"
+            data-agenda-open=""
+            disabled={!row.available}
+            className="flex min-w-0 flex-col gap-0.5 rounded text-left after:absolute after:inset-0"
+            onClick={() =>
+              row.kind === "answer" ? actions.openAnswer(row) : actions.open(row.key)
+            }
+            onKeyDown={(event) => {
+              if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
+              event.preventDefault();
+              dismiss.onDismiss();
+            }}
+          >
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.subject}</span>
+              <time dateTime={row.at} className="shrink-0 text-xs text-muted-foreground">
+                {formatRelativeTimeLabel(row.at)}
+              </time>
             </span>
+          </button>
+          {context.length > 0 || hasInlineMeta ? (
+            <div className="flex min-w-0 items-center gap-x-2 overflow-hidden">
+              {context.length > 0 ? (
+                <span
+                  data-agenda-question={row.kind === "answer" && row.questionText ? "" : undefined}
+                  className="min-w-0 shrink truncate text-xs text-muted-foreground"
+                >
+                  {context.join(" · ")}
+                </span>
+              ) : null}
+              {hasInlineMeta ? (
+                <span className="relative z-10 inline-flex min-w-0 shrink items-center gap-x-2 overflow-hidden">
+                  {status}
+                  {row.promised ? <PromisedTag /> : null}
+                </span>
+              ) : null}
+            </div>
           ) : null}
-        </button>
+        </div>
         {dismiss ? (
           <Tip label={gt`Dismiss`}>
             <Button
@@ -287,7 +302,7 @@ export function AgendaRow({
               aria-label={gt`Dismiss`}
               aria-busy={dismiss.pending}
               disabled={dismiss.pending}
-              className="mt-1 shrink-0"
+              className="relative z-10 shrink-0"
               onClick={dismiss.onDismiss}
             >
               {dismiss.pending ? <Spinner tone="muted" className="size-4" /> : <XIcon />}
@@ -296,7 +311,7 @@ export function AgendaRow({
         ) : null}
       </div>
       {dismiss?.error ? (
-        <div role="alert" className="flex items-center gap-2 pb-2 text-xs">
+        <div role="alert" className="relative z-10 flex items-center gap-2 pt-1 text-xs">
           <span className="min-w-0 flex-1 text-destructive-foreground [overflow-wrap:anywhere]">
             {dismiss.error}
           </span>
@@ -304,12 +319,6 @@ export function AgendaRow({
             <RotateCcwIcon />
             {gt`Retry`}
           </Button>
-        </div>
-      ) : null}
-      {status.length > 0 || row.promised ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 pb-1.5">
-          {status}
-          {row.promised ? <PromisedTag /> : null}
         </div>
       ) : null}
     </li>

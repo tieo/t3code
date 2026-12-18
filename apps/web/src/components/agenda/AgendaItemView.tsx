@@ -12,11 +12,12 @@ import type {
   AnswerFlowEvent,
   AnswerFlowState,
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
-import type {
-  AgendaLineStatus,
-  AgendaQuote,
-  EnvironmentId,
-  ScopedThreadRef,
+import {
+  isWebUrl,
+  type AgendaLineStatus,
+  type AgendaQuote,
+  type EnvironmentId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -565,7 +566,7 @@ function ItemBody({
           <p className="text-sm whitespace-pre-wrap">{raw.context}</p>
         ) : null}
       </div>
-      {row.kind === "act" && row.url ? (
+      {row.kind === "act" && row.url && isWebUrl(row.url) ? (
         <div className="border-t p-2">
           <Button className="w-full" onClick={() => actions.openUrl(row.url!)}>
             <ExternalLinkIcon />
