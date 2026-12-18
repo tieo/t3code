@@ -14,7 +14,11 @@ import {
   changedInputCategories,
   compactStepOutput,
   dependentTests,
+  checkKinds,
   exportSpecifiers,
+  fitConcurrency,
+  MEMORY_HEADROOM,
+  memoryNeed,
   parseProcStatus,
   runSteps,
   splitTests,
@@ -177,6 +181,8 @@ function launcherFixture(files: Record<string, string> = {}) {
   for (const file of [
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
+    "scripts/lib/import-graph.ts",
+    "scripts/lib/memory-gate.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -282,6 +288,8 @@ function launcherFixture(files: Record<string, string> = {}) {
             TEMP: NodeOS.tmpdir(),
             RECORDS: records,
             FAIL_STEP: failStep,
+            // Fixture steps use no real memory; the gate has its own test.
+            T3_CHECK_AVAILABLE_MEMORY_GIB: "1000",
             ...extraEnv,
           },
         },
@@ -311,7 +319,7 @@ it("checks changed source paths through the Windows launcher", () => {
       "check",
       "--no-fmt",
       "--no-error-on-unmatched-pattern",
-      "packages/example",
+      project.source,
     ],
     cwd: project.root,
   });
@@ -348,7 +356,13 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   project.write("packages/web/src/env.ts", "export const env = () => 2;\n");
   let result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests", "packages/web/"]);
+  expect(testArgs()).toEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    expect.stringMatching(/^--maxWorkers=\d+$/),
+    "packages/web/",
+  ]);
   // Only the affected app's catalogs are checked, from that app.
   expect(project.calls().filter(({ args }) => args[1] === "gt")).toEqual([
     {
@@ -365,7 +379,12 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   project.write("packages/example/rootEnv.ts", "export const changed = 1;\n");
   result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  expect(testArgs()).toEqual(["test", "run", "--passWithNoTests"]);
+  expect(testArgs()).toEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    expect.stringMatching(/^--maxWorkers=\d+$/),
+  ]);
   expect(result.stdout).toContain("every suite ran: every test loads packages/example/rootEnv.ts");
 });
 
@@ -464,6 +483,98 @@ it("names changed cache categories", () => {
     "generated files",
     "declarations",
   ]);
+});
+
+it("refuses to start where the host has less memory than the run needs", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  // CI runners always run, so the gate is tried as on a developer host.
+  const low = { T3_CHECK_AVAILABLE_MEMORY_GIB: "0.5", CI: "" };
+  // A caller sizing a job learns the figure without running a step, whatever the host has.
+  const dry = project.run("", ["--print-memory"], low);
+  expect(dry.status, dry.stdout + dry.stderr).toBe(0);
+  expect(dry.stdout.trim().split("\n").at(-1)).toMatch(/^\d+$/);
+  expect(project.calls()).toEqual([]);
+
+  const refused = project.run("", [], low);
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toMatch(
+    /this run needs about \d+ GiB and this host has 0\.5 GiB available/,
+  );
+  expect(project.calls()).toEqual([]);
+
+  const forced = project.run("", ["--ignore-memory", "measuring the gate"], low);
+  expect(forced.status, forced.stdout + forced.stderr).toBe(0);
+  expect(forced.stdout).toContain("running anyway: measuring the gate");
+});
+
+it("sizes a run by its heaviest lone step or its largest side by side steps", () => {
+  const steps = [
+    { memoryKinds: ["check (apps/server)"], weight: 4 },
+    { memoryKinds: ["knip"] },
+    { memoryKinds: ["test"] },
+    { memoryKinds: ["i18n"] },
+  ];
+  // check 5 GiB alone; knip 4.5 + test 2.5 + i18n 1 side by side, plus 0.5 overhead.
+  expect(memoryNeed(steps, {}, 4) / 1024 ** 3).toBe(8.5);
+  // One slot: the largest single step.
+  expect(memoryNeed(steps, {}, 1) / 1024 ** 3).toBe(5.5);
+  // A measured peak replaces the default, the highest of the recent ones counting.
+  expect(
+    memoryNeed(steps, { "check (apps/server)": [1024 ** 3, 2 * 1024 ** 3] }, 1) / 1024 ** 3,
+  ).toBe(5);
+  // One check over web and a package loads both programs: unmeasured, web's 8 plus 0.5, and
+  // the combination's own measured peak once it has one, never web's alone.
+  const both = checkKinds(
+    [{ dir: "apps/web" }, { dir: "packages/shared" }],
+    ["packages/shared/src/b.ts", "apps/web/src/a.tsx", "apps/web"],
+  );
+  expect(both).toEqual(["check (apps/web + packages/shared)"]);
+  expect(memoryNeed([{ memoryKinds: both }], {}, 1) / 1024 ** 3).toBe(9);
+  expect(
+    memoryNeed(
+      [{ memoryKinds: both }],
+      { "check (apps/web)": [7 * 1024 ** 3], [both[0]!]: [8 * 1024 ** 3] },
+      1,
+    ) /
+      1024 ** 3,
+  ).toBe(8.5);
+  expect(checkKinds([{ dir: "apps/web" }], ["vite.config.ts"])).toEqual(["check (.)"]);
+});
+
+it("runs fewer steps side by side where less memory is given, within headroom", () => {
+  // A web change: lint alone, then the rest side by side.
+  const steps = (slots: number) => [
+    { memoryKinds: ["check (apps/web)"], weight: slots },
+    { memoryKinds: ["knip"] },
+    { memoryKinds: ["test (browser)"] },
+    { memoryKinds: ["i18n"] },
+    { memoryKinds: ["react compiler"] },
+  ];
+  const needAt = (slots: number) => memoryNeed(steps(slots), {}, slots);
+  for (const availableGiB of [12, 16, 32, 64]) {
+    const slots = fitConcurrency(24, availableGiB * 1024 ** 3, needAt);
+    expect(needAt(slots) * MEMORY_HEADROOM).toBeLessThanOrEqual(availableGiB * 1024 ** 3);
+  }
+  // The build host's batch slice admits 14 GB, so a check asks 12 GiB at most and still fits in it.
+  expect(needAt(fitConcurrency(24, 12 * 1024 ** 3, needAt)) * MEMORY_HEADROOM).toBeLessThanOrEqual(
+    12 * 1024 ** 3,
+  );
+  expect(fitConcurrency(24, 64 * 1024 ** 3, needAt)).toBeGreaterThan(
+    fitConcurrency(24, 12 * 1024 ** 3, needAt),
+  ); // Below even one slot's need, steps after the lone lint still run side by side as far as
+  // they stay within what that lint step takes.
+  const nodeTests = (slots: number) =>
+    memoryNeed(
+      steps(slots).map((step) =>
+        step.memoryKinds[0] === "test (browser)" ? { memoryKinds: ["test"] } : step,
+      ),
+      {},
+      slots,
+    );
+  const tight = fitConcurrency(24, 4 * 1024 ** 3, nodeTests);
+  expect(tight).toBeGreaterThan(1);
+  expect(nodeTests(tight)).toBe(nodeTests(1));
 });
 
 it("sums a step's memory over its whole process tree and nothing outside it", () => {

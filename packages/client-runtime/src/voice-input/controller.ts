@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import { reportClientError } from "../errorReporting.ts";
 import * as Schema from "effect/Schema";
 import { replaceTextRange } from "@t3tools/shared/composerTrigger";
 
@@ -108,6 +109,14 @@ export type VoiceInputControllerDependencies = {
   readonly deleteRecording: (uri: string) => void;
   /** Keep a recording whose transcription failed so the next start retries it without recording again. */
   readonly retryFailedRecording?: boolean;
+  /**
+   * Stores a finished recording outside this controller (a database, a file) until it is
+   * transcribed; `deleteRecording` ends that. Called before each transcription attempt, so a
+   * retry passes a uri it already keeps.
+   */
+  readonly keepRecording?: (uri: string, ownerKey: string) => void;
+  /** Takes over a retained recording of another draft, so starting this one never deletes it. */
+  readonly parkRecording?: (uri: string, ownerKey: string) => void;
   /**
    * Optional cleanup of the transcript before insertion. Returning null skips it for this
    * recording; a failure falls back to the raw transcript.
@@ -325,7 +334,8 @@ export class VoiceInputController {
   private retryRecording: {
     uri: string;
     ownerKey: string;
-    transcription: PreparedVoiceTranscription;
+    /** Null for a recording restored after a reload: the next start prepares one. */
+    transcription: PreparedVoiceTranscription | null;
   } | null = null;
 
   constructor(dependencies: VoiceInputControllerDependencies) {
@@ -382,18 +392,50 @@ export class VoiceInputController {
       this.transcriptionAbortController = abortController;
 
       if (this.retryRecording && this.retryRecording.ownerKey !== initiatingDraft.ownerKey) {
+        const parked = this.retryRecording;
         this.retryRecording = null;
+        if (this.dependencies.parkRecording) {
+          this.ownedRecordingUris.delete(parked.uri);
+          this.dependencies.parkRecording(parked.uri, parked.ownerKey);
+        }
         this.deleteOwnedRecordings();
       }
+      const transcriber = this.dependencies.getTranscriber();
       if (this.retryRecording) {
-        this.recordingUri = this.retryRecording.uri;
+        const retry = this.retryRecording;
+        if (!retry.transcription) {
+          if (!transcriber) {
+            this.setError(
+              this.text(msg("Voice transcription is not available.")),
+              "retry",
+              "unavailable",
+            );
+            return;
+          }
+          try {
+            retry.transcription = await runTranscriptionOperation(() =>
+              transcriber.prepare({ signal: abortController.signal }),
+            );
+          } catch (error) {
+            if (this.isCurrent(operationToken)) {
+              reportClientError({
+                kind: "voice-preparation-failed",
+                error,
+                tags: { kept: "true" },
+              });
+              this.setFailure(preparationFailure(error, this.resolve), "retry");
+            }
+            return;
+          }
+          if (!this.isCurrent(operationToken)) return;
+        }
+        this.recordingUri = retry.uri;
         this.capturedDraft = initiatingDraft;
-        this.transcription = this.retryRecording.transcription;
+        this.transcription = retry.transcription;
         this.retryRecording = null;
         await this.finishRecording(true, this.recordingUri);
         return;
       }
-      const transcriber = this.dependencies.getTranscriber();
       if (!transcriber) {
         this.setError(this.text(msg("Voice transcription is not available.")), null, "unavailable");
         return;
@@ -416,8 +458,10 @@ export class VoiceInputController {
           transcriber.prepare({ signal: abortController.signal }),
         );
       } catch (error) {
-        if (this.isCurrent(operationToken))
+        if (this.isCurrent(operationToken)) {
+          reportClientError({ kind: "voice-preparation-failed", error, tags: { kept: "false" } });
           this.setFailure(preparationFailure(error, this.resolve), "retry");
+        }
         return;
       }
       if (!this.isCurrent(operationToken)) return;
@@ -482,6 +526,34 @@ export class VoiceInputController {
     }
   }
 
+  private retainForRetry(
+    uri: string,
+    ownerKey: string,
+    transcription: PreparedVoiceTranscription | null,
+  ): void {
+    if (this.dependencies.retryFailedRecording)
+      this.retryRecording = { uri, ownerKey, transcription };
+  }
+
+  /** True while a recording whose transcription failed waits for the next start. */
+  get hasRetainedRecording(): boolean {
+    return this.retryRecording !== null;
+  }
+
+  /** The draft a retained recording belongs to, or null without one. */
+  get retainedOwnerKey(): string | null {
+    return this.retryRecording?.ownerKey ?? null;
+  }
+
+  /** Adopts a recording kept from an earlier page or session; the next start transcribes it. */
+  restoreRecording(uri: string, ownerKey: string): boolean {
+    if (this.retryRecording || (this.state.phase !== "idle" && this.state.phase !== "error"))
+      return false;
+    this.retryRecording = { uri, ownerKey, transcription: null };
+    this.ownedRecordingUris.add(uri);
+    return true;
+  }
+
   stop(): Promise<void> {
     if (this.state.phase !== "recording") return Promise.resolve();
     return this.finishRecording(false, null);
@@ -528,6 +600,13 @@ export class VoiceInputController {
         : code === undefined
           ? { message }
           : { message, code };
+    if (this.state.phase === "preparing" || this.state.phase === "recording")
+      reportClientError({
+        kind: "voice-recording-interrupted",
+        level: "warning",
+        error: new Error(failure.message),
+        tags: { phase: this.state.phase, code: failure.code ?? "none" },
+      });
     if (this.state.phase === "preparing") {
       this.invalidateOperation();
       this.setFailure(failure, "retry");
@@ -563,6 +642,13 @@ export class VoiceInputController {
 
   ownerChanged(): void {
     if (this.state.phase === "idle") return;
+    const retained = this.retryRecording;
+    if (this.state.phase === "error" && retained && this.dependencies.parkRecording) {
+      // A recording waiting for its retry is handed over, not dropped, so it can still land.
+      this.retryRecording = null;
+      this.ownedRecordingUris.delete(retained.uri);
+      this.dependencies.parkRecording(retained.uri, retained.ownerKey);
+    }
     this.cancel();
   }
 
@@ -597,6 +683,8 @@ export class VoiceInputController {
       await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
+      const owner = this.capturedDraft?.ownerKey;
+      if (this.recordingUri && owner) this.dependencies.keepRecording?.(this.recordingUri, owner);
       if (!this.isCurrent(operationToken)) return;
       const transcription = this.transcription;
       const recordingUri = this.recordingUri;
@@ -606,6 +694,11 @@ export class VoiceInputController {
         !this.transcriptionAbortController ||
         !this.capturedDraft
       ) {
+        reportClientError({
+          kind: "voice-finish-failed",
+          error: new Error("Recording ended without a transcription or audio"),
+        });
+        if (recordingUri && owner) this.retainForRetry(recordingUri, owner, null);
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
@@ -618,29 +711,38 @@ export class VoiceInputController {
       const capturedDraft = this.capturedDraft;
       let transcript: string;
       try {
-        const live = this.liveTranscription ? await this.liveTranscription : null;
-        if (live && "error" in live) throw live.error;
-        transcript =
-          live?.text ??
-          (await runTranscriptionOperation(() =>
-            transcription.streaming
-              ? transcription.streaming.finish({ signal })
-              : transcription.transcribe(recordingUri!, { signal }),
-          ));
+        try {
+          const live = this.liveTranscription ? await this.liveTranscription : null;
+          if (live && "error" in live) throw live.error;
+          transcript =
+            live?.text ??
+            (await runTranscriptionOperation(() =>
+              transcription.streaming
+                ? transcription.streaming.finish({ signal })
+                : transcription.transcribe(recordingUri!, { signal }),
+            ));
+        } catch (streamError) {
+          // A live stream rides its own socket; when it dies, the recording kept on this device
+          // is uploaded instead, so a dropped connection never costs the words.
+          const streamed = this.liveTranscription !== null || transcription.streaming !== undefined;
+          if (!streamed || !recordingUri || signal.aborted || !this.isCurrent(operationToken))
+            throw streamError;
+          reportClientError({ kind: "voice-stream-lost", level: "warning", error: streamError });
+          transcript = await runTranscriptionOperation(() =>
+            transcription.transcribe(recordingUri, { signal }),
+          );
+        }
       } catch (error) {
         if (this.isCurrent(operationToken)) {
-          if (
-            this.dependencies.retryFailedRecording &&
-            errorCode(error) !== "preparation-failed" &&
-            !this.liveTranscription &&
-            !transcription.streaming &&
-            recordingUri
-          ) {
-            this.retryRecording = {
-              uri: recordingUri,
-              ownerKey: capturedDraft.ownerKey,
-              transcription,
-            };
+          reportClientError({
+            kind: "voice-transcription-failed",
+            error,
+            tags: { kept: String(Boolean(this.dependencies.retryFailedRecording && recordingUri)) },
+          });
+          if (recordingUri) {
+            // A connection that never got ready is prepared again by the retry.
+            const prepared = errorCode(error) === "preparation-failed" ? null : transcription;
+            this.retainForRetry(recordingUri, capturedDraft.ownerKey, prepared);
           }
           this.setFailure(transcriptionFailure(error, this.resolve), "retry");
         }
@@ -689,6 +791,8 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
+        // The words exist but their draft is gone: keep the audio so a retry can still place them.
+        if (recordingUri) this.retainForRetry(recordingUri, capturedDraft.ownerKey, transcription);
         this.setError(
           this.text(
             msg("The draft changed while voice input was running. The transcript was not added."),
@@ -705,8 +809,12 @@ export class VoiceInputController {
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
-    } catch {
+    } catch (error) {
       if (this.isCurrent(operationToken)) {
+        reportClientError({ kind: "voice-finish-failed", error });
+        const uri = this.recordingUri;
+        const owner = this.capturedDraft?.ownerKey;
+        if (uri && owner) this.retainForRetry(uri, owner, null);
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",

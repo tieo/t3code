@@ -3884,6 +3884,41 @@ it.effect("pending model selection deferred for background work applies once wor
     assert.deepEqual(whileBusy.thread.modelSelection, modelSelection);
     assert.deepEqual(whileBusy.thread.pendingModelSelection, claudeSelection);
 
+    // A buffered provider continuation stays on the active provider and must keep pendingModelSelection.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("provider-continuation:pending-bg-work:wake"),
+      threadId,
+      messageId: MessageId.make("pending-bg-work:wake"),
+      text: "Background activity updated",
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "Background activity updated",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "provider",
+    });
+    const afterWake = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(afterWake.thread.modelSelection, modelSelection);
+    assert.deepEqual(afterWake.thread.pendingModelSelection, claudeSelection);
+    const wakeRun = afterWake.runs.at(-1)!;
+    assert.deepEqual(wakeRun.modelSelection, modelSelection);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("pending-bg-work:wake-done"),
+          type: "run.updated",
+          threadId,
+          runId: wakeRun.id,
+          occurredAt: now,
+          payload: { ...wakeRun, status: "completed", completedAt: now },
+        },
+      ],
+    });
+
     // Once background work finishes and provider-thread clears its roster, pending applies.
     const beforeSettle = yield* eventSink.latestSequence({ threadId });
     backgroundBusy = false;

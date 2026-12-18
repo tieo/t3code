@@ -300,6 +300,8 @@ class GlobalVoiceSession {
         await voice.setPreferredInput(preferred?.uid ?? "");
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
+      // A recording whose transcription failed stays on disk until the retry lands it.
+      retryFailedRecording: true,
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;

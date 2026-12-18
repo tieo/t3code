@@ -4986,6 +4986,7 @@
   "5d0073f8f89c6872": "Projekt-Thread starten",
   "5d012fd36123ffc3": "Angezeigt wird, was zuvor gelesen wurde.",
   "5d10a3131a8d5949": "Automatisierung",
+  "5d1717d6922f9725": "The voice connection closed.",
   "5d32a2f2dc3fa825": "Standard verwenden",
   "5d330bbc9723eef1": "Umgebung",
   "5d3da5cb08b16c80": ["Ausgabe konnte nicht geladen werden: ", ["error"]],
@@ -14148,7 +14149,6 @@
       }
     ]
   ],
-  "f821e2d5a7b9f13b": "Die Sprachverbindung wurde getrennt. Bitte nimm erneut auf.",
   "f82afa7fcd46d6f0": "Thread konnte nicht angeheftet werden",
   "f83fff3235bb65ae": ["Die Antwort ist nicht im Thread angekommen: ", ["reason"]],
   "f85063dff043ecce": ["Adresse ", ["url"], ". Browser-Steuerelemente anzeigen"],

@@ -52,6 +52,9 @@ import type {
 } from "./selectionTransition.ts";
 import type { LoadUserInstructions } from "./userInstructions.ts";
 
+/** Work-log title of an approval T3 answered itself because the thread runs in Full access. */
+export const FULL_ACCESS_ANSWER_TITLE = "Approved by Full access";
+
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
   folders: Schema.Array(

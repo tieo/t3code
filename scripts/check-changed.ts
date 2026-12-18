@@ -45,6 +45,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { availableMemory, memoryGate } from "./lib/memory-gate.ts";
+import {
+  dependentFiles,
+  tsconfigAliases,
+  type PathAlias,
+  type WorkspacePackage,
+} from "./lib/import-graph.ts";
 
 const GiB = 1024 ** 3;
 
@@ -53,9 +60,169 @@ const GiB = 1024 ** 3;
 export const defaultConcurrency = (cores: number, availableBytes: number) =>
   Math.max(1, Math.min(Math.floor(cores / 2), Math.floor(availableBytes / (6 * GiB))));
 
+// Headroom over the estimated need, for peaks the history has not seen yet.
+export const MEMORY_HEADROOM = 1.25;
+
+// The most parallel slots, one per two cores, whose need with headroom fits the memory available
+// or costs no more than one slot. Type-aware lint takes the same memory with one thread as with
+// twelve, so memory is spent by running fewer steps side by side, never by starving one, and the
+// steps after the lone lint run side by side within what it takes.
+export const fitConcurrency = (
+  cores: number,
+  availableBytes: number,
+  needAt: (slots: number) => number,
+) => {
+  const budget = Math.max(availableBytes, needAt(1) * MEMORY_HEADROOM);
+  for (let slots = Math.max(1, Math.floor(cores / 2)); slots > 1; slots--) {
+    if (needAt(slots) * MEMORY_HEADROOM <= budget) return slots;
+  }
+  return 1;
+};
+
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
 const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
+// The figure a caller sizing a job reads from --print-memory's last line; check:changed
+// itself takes about 1 GiB even when it runs no step.
+const printNeed = (bytes: number) =>
+  Console.log(String(Math.max(1, Math.ceil((bytes * MEMORY_HEADROOM) / GiB))));
+
+// Peak memory of a kind of step where this checkout has measured none yet, rounded up
+// from measured runs. Type-aware lint loads a package's whole program however few of its
+// files it checks, so a check counts per package: a few web files peaked at 6.4 GiB.
+const DEFAULT_STEP_PEAK_GIB: Readonly<Record<string, number>> = {
+  // A workspace-wide run peaked at 12.35 GiB, its lint alone at 12.0.
+  "check (workspace)": 12.5,
+  "check (apps/web)": 8,
+  "check (apps/server)": 5,
+  knip: 4.5,
+  test: 2.5,
+  // One browser test file peaked at 5.5 GiB.
+  "test (browser)": 6,
+  "test (whole suites)": 6,
+  i18n: 1,
+};
+const defaultPeakGiB = (kind: string) =>
+  DEFAULT_STEP_PEAK_GIB[kind] ??
+  (/^check \((?:apps|evals|scripts|fork)\b/.test(kind)
+    ? 5.5
+    : kind.startsWith("check (")
+      ? 2.5
+      : 0.5);
+// check:changed itself and the processes between it and each step.
+const RUN_OVERHEAD_BYTES = 0.5 * GiB;
+const PEAK_HISTORY = 5;
+
+// The history is the user's, not the checkout's: a fresh worktree or a build host's fresh copy
+// starts on the peaks other checkouts measured instead of the cautious defaults, which run a
+// web change's steps one after another. T3_CHECK_PEAKS_FILE moves it, for tests of the defaults.
+const peaksFile = Effect.fn("checkChanged.peaksFile")(function* () {
+  const path = yield* Path.Path;
+  const cacheHome = Option.getOrElse(yield* Config.option(Config.String("XDG_CACHE_HOME")), () =>
+    path.join(NodeOS.homedir(), ".cache"),
+  );
+  return Option.getOrElse(yield* Config.option(Config.String("T3_CHECK_PEAKS_FILE")), () =>
+    path.join(cacheHome, "t3code", "check-changed-peaks.json"),
+  );
+});
+
+// The memory kind of a check over these paths: one Oxlint run loads the program of every
+// package the paths fall in, where the paths may be the packages' folders themselves, so a
+// check over several packages is a kind of its own.
+export const checkKinds = (
+  packages: ReadonlyArray<{ readonly dir: string }>,
+  paths: ReadonlyArray<string>,
+) => {
+  const dirs = [
+    ...new Set(
+      paths.map((file) => {
+        const owner = packages
+          .filter((pkg) => file === pkg.dir || file.startsWith(`${pkg.dir}/`))
+          .sort((a, b) => b.dir.length - a.dir.length)[0];
+        return owner?.dir ?? ".";
+      }),
+    ),
+  ].sort();
+  return dirs.length === 0 ? [] : [`check (${dirs.join(" + ")})`];
+};
+
+// A check over several packages before it was measured: programs of one workspace share
+// most of their types, so it needs its largest package plus a little per further one. A
+// client-runtime change reaching web, mobile and desktop peaked at 9.3 GiB, web alone at 7.6.
+const PER_FURTHER_PACKAGE_BYTES = 0.5 * GiB;
+
+// The memory a run of these steps needs: a step that takes every slot runs alone, the
+// others up to one per slot side by side. Each kind counts at the highest of its recent
+// measured peaks, or its default before any.
+export const memoryNeed = (
+  steps: ReadonlyArray<{
+    readonly memoryKinds?: ReadonlyArray<string> | undefined;
+    readonly weight?: number | undefined;
+  }>,
+  peaks: Readonly<Record<string, ReadonlyArray<number>>>,
+  concurrency: number,
+) => {
+  const estimateKind = (kind: string): number => {
+    const measured = peaks[kind];
+    if (measured && measured.length > 0) return Math.max(...measured);
+    const parts = /^check \((.+)\)$/.exec(kind)?.[1]?.split(" + ") ?? [];
+    if (parts.length < 2) return defaultPeakGiB(kind) * GiB;
+    return (
+      Math.max(...parts.map((dir) => estimateKind(`check (${dir})`))) +
+      (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES
+    );
+  };
+  // A step that spans several kinds, such as one check over two packages, needs the most.
+  const estimate = (kinds: ReadonlyArray<string> | undefined) =>
+    Math.max(defaultPeakGiB("") * GiB, ...(kinds ?? []).map(estimateKind));
+  const alone = steps
+    .filter((step) => (step.weight ?? 1) >= concurrency)
+    .map((step) => estimate(step.memoryKinds));
+  const sideBySide = steps
+    .filter((step) => (step.weight ?? 1) < concurrency)
+    .map((step) => estimate(step.memoryKinds))
+    .sort((a, b) => b - a)
+    .slice(0, concurrency)
+    .reduce((sum, bytes) => sum + bytes, 0);
+  return Math.max(sideBySide, ...alone) + RUN_OVERHEAD_BYTES;
+};
+
+const PeakHistory = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Array(Schema.Number)),
+);
+const decodePeakHistory = Schema.decodeEffect(PeakHistory);
+const encodePeakHistory = Schema.encodeEffect(PeakHistory);
+
+// A missing or unreadable history means no measurements yet, so defaults apply.
+export const readPeaks = Effect.fn("checkChanged.readPeaks")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(yield* peaksFile()).pipe(
+    Effect.flatMap(decodePeakHistory),
+    Effect.orElseSucceed((): Readonly<Record<string, ReadonlyArray<number>>> => ({})),
+  );
+});
+
+// Adds measured peaks to each kind's recent history. Losing them only leaves the next run
+// on older figures or defaults, so a failed write is a warning.
+export const recordPeaks = Effect.fn("checkChanged.recordPeaks")(function* (
+  peaks: Readonly<Record<string, ReadonlyArray<number>>>,
+  measured: ReadonlyArray<{ readonly kind: string; readonly bytes: number }>,
+) {
+  if (measured.length === 0) return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const next: Record<string, ReadonlyArray<number>> = { ...peaks };
+  for (const { kind, bytes } of measured) {
+    next[kind] = [...(next[kind] ?? []), bytes].slice(-PEAK_HISTORY);
+  }
+  const file = yield* peaksFile();
+  yield* Effect.gen(function* () {
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}`;
+    yield* fs.writeFileString(temp, yield* encodePeakHistory(next));
+    yield* fs.rename(temp, file);
+  }).pipe(Effect.catch((error) => Console.warn(`  could not keep step peaks: ${String(error)}`)));
+});
 
 export interface ProcessEntry {
   readonly parent: number;
@@ -105,7 +272,7 @@ const readProcessTable = Effect.fn("checkChanged.readProcessTable")(function* ()
 // Samples the memory of each step's process tree and of the whole run, so the
 // summary can say how much memory a run of this change needs. Linux only: other
 // platforms report no figure rather than a guessed one.
-const makeMemoryMonitor = Effect.fn("checkChanged.makeMemoryMonitor")(function* (
+export const makeMemoryMonitor = Effect.fn("checkChanged.makeMemoryMonitor")(function* (
   platform: NodeJS.Platform,
 ) {
   const roots = new Map<number, number>();
@@ -224,6 +391,8 @@ export interface Step<R> {
   >;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
+  // Groups the step's measured peak memory with earlier runs of the same kind of step.
+  readonly memoryKinds?: ReadonlyArray<string>;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
 }
@@ -269,7 +438,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           }
         }
         const output = outcome === "FAIL" ? Option.getOrUndefined(result)?.output : undefined;
-        return { name: step.name, outcome, time, output };
+        return { name: step.name, outcome, time, output, peakBytes, memoryKinds: step.memoryKinds };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
       const limited = Effect.acquireUseRelease(
@@ -422,6 +591,11 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   }
   return closest;
 });
+
+// Files that change what the lint and type check report for files that do not import them.
+const CHECK_CONFIG_INPUT =
+  /(^|\/)(tsconfig[^/]*\.json|package\.json|vite\.config\.[cm]?ts|vitest\.config\.[cm]?ts)$|^oxlint-plugin-t3code\/|\.d\.[cm]?ts$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^patches\//;
+const AMBIENT_DECLARATION = /\bdeclare\s+(?:global\b|module\s+["'])/;
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
@@ -654,6 +828,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly skipTests: boolean;
   readonly skipReactCompiler: boolean;
   readonly resume: boolean;
+  readonly ignoreMemory: Option.Option<string>;
+  readonly printMemory: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -673,15 +849,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
 
   // macOS counts its file cache as used, so available memory there would
-  // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
+  // starve a large Mac. Elsewhere availableMemory() honors every cgroup limit above the run.
   const platform = yield* HostProcess.Platform;
-  const concurrency = Option.getOrElse(
-    yield* override("concurrency", input.concurrency, "CHECK_CHANGED_CONCURRENCY"),
-    () =>
-      defaultConcurrency(
-        NodeOS.availableParallelism(),
-        platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
-      ),
+  const concurrencyOverride = yield* override(
+    "concurrency",
+    input.concurrency,
+    "CHECK_CHANGED_CONCURRENCY",
   );
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
@@ -701,6 +874,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+    if (input.printMemory) yield* printNeed(0);
     return true;
   }
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
@@ -775,6 +949,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     yield* Console.log("Nothing changed since the last passing run.\n");
     for (const line of cached.value.summary) yield* Console.log(line);
     yield* Console.log("  cache: hit");
+    if (input.printMemory) yield* printNeed(0);
     return true;
   }
 
@@ -810,8 +985,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly outcome: Outcome;
     readonly time: string;
     readonly output?: string | undefined;
+    readonly peakBytes?: number | undefined;
+    readonly memoryKinds?: ReadonlyArray<string> | undefined;
   }> = [];
-  if (input.format) {
+  if (input.format && !input.printMemory) {
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
@@ -1004,21 +1181,76 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // The affected packages include dependents, so a change is checked against its callers too.
   // A change that affects every package checks the whole workspace, root files included.
   const affectedDirs = packages.filter((pkg) => affected.includes(pkg.name)).map((pkg) => pkg.dir);
-  const checkPaths =
-    affectedDirs.length === packages.length
-      ? []
-      : [
-          ...affectedDirs,
-          ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
-        ];
+  const wholeDirs = [
+    ...affectedDirs,
+    ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
+  ];
+  // Lint and type check read only the changed files and the files that import them, which
+  // is all a change can alter the results of. A change to what configures the check, or to
+  // declarations that reach files without an import, checks the affected packages whole.
+  const selectCheckPaths = Effect.fn("checkChanged.selectCheckPaths")(function* () {
+    if (affectedDirs.length === packages.length) {
+      return { paths: [] as Array<string>, why: "the change reaches every package" };
+    }
+    const configInput = files.find((file) => CHECK_CONFIG_INPUT.test(file));
+    if (configInput) return { paths: wholeDirs, why: `${configInput} configures the check` };
+    for (const file of code) {
+      if (AMBIENT_DECLARATION.test(yield* fs.readFileString(inRoot(file)))) {
+        return { paths: wholeDirs, why: `${file} declares global or module types` };
+      }
+    }
+    const listed = yield* gitLines(root, [
+      "ls-files",
+      "-co",
+      "--exclude-standard",
+      "--",
+      ...affectedDirs,
+    ]);
+    const existing = new Set([...listed, ...present]);
+    const sources = new Map<string, string>();
+    for (const file of existing) {
+      if (!CODE.test(file)) continue;
+      const text = yield* Effect.option(fs.readFileString(inRoot(file)));
+      if (Option.isSome(text)) sources.set(file, text.value);
+    }
+    const aliases: Array<PathAlias> = [];
+    for (const dir of affectedDirs) {
+      const tsconfig = yield* Effect.option(fs.readFileString(inRoot(`${dir}/tsconfig.json`)));
+      if (Option.isSome(tsconfig)) aliases.push(...tsconfigAliases(dir, tsconfig.value));
+    }
+    const manifests: Array<WorkspacePackage> = [];
+    for (const pkg of packages) {
+      const manifest = yield* decodeManifest(
+        yield* fs.readFileString(inRoot(`${pkg.dir}/package.json`)),
+      );
+      manifests.push({ name: pkg.name, dir: pkg.dir, exports: manifest.exports });
+    }
+    const reached = dependentFiles({
+      sources,
+      packages: manifests,
+      aliases,
+      exists: (file) => existing.has(file) || files.includes(file),
+      changed: files,
+    });
+    return {
+      paths: [...reached].filter((file) => CODE.test(file) && existing.has(file)).sort(),
+      why: undefined,
+    };
+  });
+  const checkSelection = yield* selectCheckPaths();
+  const checkPaths = checkSelection.paths;
+  const runCheck =
+    checkSelection.why !== undefined
+      ? code.length > 0 || affected.length > 0
+      : checkPaths.length > 0;
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
-  const steps: Array<Step<never>> = [
+  const planSteps = (concurrency: number): Array<Step<never>> => [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
-    ...(code.length > 0 || affected.length > 0
+    ...(runCheck
       ? [
           {
             // Lint rules, type errors and the Effect rules, which only this build of Oxlint has.
@@ -1032,14 +1264,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               ...checkPaths,
             ]),
             weight: concurrency,
+            memoryKinds:
+              checkPaths.length === 0 ? ["check (workspace)"] : checkKinds(packages, checkPaths),
           },
         ]
       : []),
-    ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
+    ...(runKnip ? [{ ...command("knip", ["run", "knip:check"]), memoryKinds: ["knip"] }] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    ...i18nApps.map((dir) => ({ name: `i18n (${dir})`, run: checkCatalogs(dir) })),
+    ...i18nApps.map((dir) => ({
+      name: `i18n (${dir})`,
+      run: checkCatalogs(dir),
+      memoryKinds: ["i18n"],
+    })),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
@@ -1047,9 +1285,24 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...((vitestTests.length > 0 || vitest.suites.size > 0) && !input.skipTests
       ? [
           {
-            ...command(vitestName, ["test", "run", "--passWithNoTests", ...vitest.filters]),
+            ...command(vitestName, [
+              "test",
+              "run",
+              "--passWithNoTests",
+              // Each worker holds a module graph, a browser worker a browser page too.
+              `--maxWorkers=${concurrency}`,
+              ...vitest.filters,
+            ]),
             // A whole suite starts as many workers as the machine has cores.
-            ...(vitest.suites.size > 0 ? { weight: concurrency } : {}),
+            ...(vitest.suites.size > 0
+              ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
+              : {
+                  memoryKinds: [
+                    vitest.filters.some((file) => /\.browser\.test\./.test(file))
+                      ? "test (browser)"
+                      : "test",
+                  ],
+                }),
             serial: true,
           },
         ]
@@ -1111,6 +1364,29 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       return result;
     }),
   });
+  const peaks = yield* readPeaks();
+  const available = yield* availableMemory(platform);
+  const cores = NodeOS.availableParallelism();
+  const concurrency = Option.getOrElse(concurrencyOverride, () =>
+    available === undefined
+      ? defaultConcurrency(cores, NodeOS.totalmem())
+      : fitConcurrency(cores, available, (slots) => memoryNeed(planSteps(slots), peaks, slots)),
+  );
+  if (input.printMemory) {
+    // Given one slot's need, fitConcurrency still runs every step that fits beside the others.
+    const need = memoryNeed(planSteps(1), peaks, 1);
+    yield* Console.log(`check:changed: ${formatGiB(need)} before headroom`);
+    yield* printNeed(need);
+    return true;
+  }
+  const steps = planSteps(concurrency);
+  yield* memoryGate({
+    command: "vp run check:changed",
+    // One slot is the least a run can take.
+    needBytes: memoryNeed(planSteps(1), peaks, 1),
+    platform,
+    ignoreReason: input.ignoreMemory,
+  });
   const results = [
     ...preResults,
     ...(yield* runSteps(input.resume ? steps.map(withCheckpoint) : steps, {
@@ -1120,6 +1396,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     })),
   ];
 
+  yield* recordPeaks(
+    peaks,
+    results.flatMap((result) =>
+      result.peakBytes === undefined
+        ? []
+        : (result.memoryKinds ?? []).map((kind) => ({ kind, bytes: result.peakBytes! })),
+    ),
+  );
   const summary = ["check:changed summary"];
   const logDir = inRoot("node_modules/.cache/check-changed/logs");
   for (const result of results) {
@@ -1146,10 +1430,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   const runPeak = memory.runPeak();
   if (runPeak !== undefined) {
-    // Rounded up with a spare GiB: the sample interval can miss a short spike.
+    // With headroom: the sample interval can miss a short spike.
     summary.push(
       `  peak memory ${formatGiB(runPeak)} with ${concurrency} parallel slots; ` +
-        `give a run of this change at least ${Math.ceil(runPeak / GiB) + 1} GiB`,
+        `give a run of this change at least ${Math.ceil((runPeak * MEMORY_HEADROOM) / GiB)} GiB`,
     );
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
@@ -1165,6 +1449,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "mobile native lint": outputs.mobile_native,
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
+  if (runCheck) {
+    summary.push(
+      checkSelection.why === undefined
+        ? `  check read ${checkPaths.length} files: the changed files and the files that import them`
+        : `  check read the affected packages whole: ${checkSelection.why}`,
+    );
+  }
   const wholeSuites = vitest.every
     ? [[".", vitest.suites.get(".")!] as const]
     : [...vitest.suites].sort(([a], [b]) => a.localeCompare(b));
@@ -1211,7 +1502,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Budget of parallel steps and test workers; also CHECK_CHANGED_CONCURRENCY. Defaults to the most, up to one per two cores, whose estimated memory with headroom fits what is available.",
       ),
       Flag.optional,
     ),
@@ -1246,6 +1537,18 @@ export const checkChangedCommand = Command.make(
         "Reuse completed checks from the same inputs after a failure or interruption.",
       ),
       Flag.withDefault(false),
+    ),
+    printMemory: Flag.Boolean("print-memory").pipe(
+      Flag.withDescription(
+        "Run nothing; end with a line holding only the GiB a run of this change needs, headroom included.",
+      ),
+      Flag.withDefault(false),
+    ),
+    ignoreMemory: Flag.String("ignore-memory").pipe(
+      Flag.withDescription(
+        "Run even where less memory is available than the run needs; give the reason.",
+      ),
+      Flag.optional,
     ),
   },
   (input) =>

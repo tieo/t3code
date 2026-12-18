@@ -194,28 +194,38 @@ vi.mock("./appleSpeech", () => ({
 }));
 vi.mock("./browserVoiceInput", () => ({
   createAppleSpeechVoiceInputPlatform: (
-    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
-  ) => mockPlatform("apple-speech", input),
+    input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">,
+  ) => mockPlatform(() => "apple-speech", input),
   createBrowserVoiceInputPlatform: (input: Parameters<typeof createBrowserVoiceInputPlatform>[0]) =>
-    mockPlatform(input.prepared.environmentId, input),
+    mockPlatform(() => input.getPrepared()?.environmentId ?? "unprepared", input),
 }));
 
 function mockPlatform(
-  environmentId: string,
-  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
+  readEnvironmentId: () => string,
+  input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "getPrepared">,
 ) {
-  mocks.platforms.push(environmentId);
+  // The session holds its platform before the connection arrives, so it is counted once used.
+  let used = false;
+  const use = () => {
+    const environmentId = readEnvironmentId();
+    if (!used) mocks.platforms.push(environmentId);
+    used = true;
+    return environmentId;
+  };
   return {
     recorder: {
-      uri: `blob:${environmentId}`,
+      get uri() {
+        return `blob:${readEnvironmentId()}`;
+      },
       prepareToRecordAsync: async () => {
-        mocks.microphoneRequests.push(environmentId);
+        mocks.microphoneRequests.push(use());
       },
       record() {},
       stop: async () => {},
     },
     transcriber: {
       prepare: async () => {
+        const environmentId = use();
         mocks.recordingOptions.push(input.getTranscriptionOptions());
         return {
           locale: "en",
@@ -675,13 +685,13 @@ it("delivers a queued submission for a persistent draft after switching owners",
   expect(mocks.storedDraft).toBe("dictated");
 });
 
-it("cancels a persistent recording immediately on owner switch when the stored draft is gone", async () => {
+it("transcribes a persistent recording on owner switch even when the stored draft is gone", async () => {
   setup({ destination: "env-a" });
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
   mocks.storedDraft = null;
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
-  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
-  expect(mocks.transcribeCalls).toEqual([]);
+  await vi.waitFor(() => expect(mocks.transcribeCalls).toEqual(["env-a"]));
+  expect(mocks.committed).not.toHaveBeenCalled();
 });
