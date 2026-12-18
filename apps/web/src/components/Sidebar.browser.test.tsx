@@ -584,8 +584,8 @@ describe("sidebar render isolation", () => {
 
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
     const beforeOpen = rowRenders();
-    await userEvent.click(screen.getByLabelText("Filter threads"));
-    const searchInput = page.getByPlaceholder("Filter hosts and projects...");
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
+    const searchInput = page.getByPlaceholder("Search projects...");
     await expect.element(searchInput).toBeVisible();
 
     await vi.waitFor(() => {
@@ -597,13 +597,13 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeOpen, "opening Projects menu re-rendered thread rows").toBe(0);
 
     const mountedOnOpen = document.querySelectorAll('[data-slot="combobox-item"]');
-    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("120");
+    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("122");
     expect(requestedMenuProjectCwds().size).toBeLessThan(mountedOnOpen.length);
 
     // Highlight an early option via keyboard before manually scrolling far away;
     // aria-activedescendant must keep resolving to that same mounted option.
     const searchInputEl = searchInput.element() as HTMLInputElement;
-    await userEvent.keyboard("{Home}");
+    await userEvent.keyboard("{ArrowDown}");
     let activeIdBeforeScroll = "";
     await vi.waitFor(() => {
       const activeId = searchInputEl.getAttribute("aria-activedescendant");
@@ -644,33 +644,37 @@ describe("sidebar render isolation", () => {
       ),
     ).toBe(false);
 
-    // Search stays isolated from thread rows and hides via Enter.
+    // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
+    const allProjectKeys = projects.map((item) => `local:${item.workspaceRoot}`);
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
+    await expect.element(page.getByText("project-095")).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
-    await userEvent.keyboard("{Enter}{Escape}");
-    await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual([
-      "local:/projects/project-095",
-    ]);
-
-    await userEvent.click(screen.getByLabelText("Filter threads: hiding project-095"));
-    const reopenedSearch = page.getByPlaceholder("Filter hosts and projects...");
-    await userEvent.type(reopenedSearch, "project-095");
-    // A hidden row stays listed, unchecked, so it can be shown again.
-    await expect
-      .element(page.getByRole("option", { name: /project-095/ }))
-      .toHaveAttribute("aria-selected", "false");
-    await userEvent.clear(reopenedSearch);
-
-    await userEvent.type(reopenedSearch, "project-096");
     await userEvent.keyboard("{Enter}");
+    await expect.element(searchInput).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual(
+      allProjectKeys.filter((key) => key !== "local:/projects/project-095"),
+    );
+
+    vi.mocked(projectFaviconUrlAtom).mockClear();
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
+    const reopenedSearch = page.getByPlaceholder("Search projects...");
+    await expect.element(page.getByText("project-095")).toBeVisible();
+    await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
+    expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
+
+    await userEvent.type(reopenedSearch, "project-001");
+    await expect.element(page.getByText("project-001")).toBeVisible();
+    await userEvent.clear(reopenedSearch);
+    await expect.element(page.getByText("project-095")).toBeVisible();
+
+    await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
-      expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual([
-        "local:/projects/project-095",
-        "local:/projects/project-096",
-      ]),
+      expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual(
+        allProjectKeys.filter(
+          (key) => key !== "local:/projects/project-095" && key !== "local:/projects/project-096",
+        ),
+      ),
     );
     await expect.element(reopenedSearch).toBeVisible();
   });
@@ -1001,9 +1005,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
+    const shelf = await mountedSidebarRow(screen.container, "shelf:settled");
     if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     const settledRows = () =>
       screen.container.querySelectorAll(
@@ -1761,6 +1763,10 @@ describe("sidebar thread project name", () => {
 describe("sidebar host filter", () => {
   it("narrows threads to the chosen hosts and keeps an unreachable host's threads unknown", async () => {
     using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     const server = EnvironmentId.make("studio");
     const laptop = EnvironmentId.make("laptop");
     const serverProject = { ...project("server-app"), environmentId: server };
@@ -1781,6 +1787,11 @@ describe("sidebar host filter", () => {
         title: "Orphan thread",
       }),
     ]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: laptop, label: "laptop" },
+      { environmentId: server, label: "studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     vi.mocked(useHostFilterOptions).mockReturnValue([
       { environmentId: laptop, label: "laptop", connectionState: "offline", isPinned: false },
       { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
@@ -1806,11 +1817,11 @@ describe("sidebar host filter", () => {
     expect(screen.getByText("Server thread").query()).toBeNull();
     expect(screen.getByText("No threads", { exact: false }).query()).toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: "Show all hosts" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects · laptop" }));
+    await page.getByRole("checkbox", { name: "All environments" }).click();
     await expect.element(screen.getByText("Server thread")).toBeVisible();
 
-    await userEvent.click(screen.getByLabelText("Filter threads"));
-    await userEvent.click(page.getByRole("option", { name: "studio", exact: false }));
+    await page.getByRole("checkbox", { name: "laptop" }).click();
     expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop]);
     await expect.element(screen.getByText("Server thread")).toBeVisible();
     await expect.element(screen.getByText("Orphan thread")).toBeVisible();
