@@ -90,7 +90,7 @@ has been disabled for this repository`. `fork/releaser/release.ts` then builds a
 publishes the same release from a machine with `gh` signed in:
 
 ```
-node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground]
+node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground] [--skip-android]
 ```
 
 For the relay connector, `node fork/releaser/release.ts --connector` lets
@@ -119,22 +119,28 @@ image changes. Pass `--keep-archive-on-host` to override a configured archive ho
 Whenever workspace suites run, the web suite's browser tests run in a third checkout
 as a `remote-run --quiet` job on the cores `heavy-queue` keeps for timing, since on a
 busy host's batch cores their clicks run past the test timeouts. The checks run the
-web unit tests and never record the web suite as passed. A fourth job builds
-both Android apps (`apps/mobile` and `apps/mobile-nitro`) for arm64-v8a and
-x86_64 on the build host itself with `fork/releaser/android.ts`, since the
-Android SDK and the signing key live there. It signs them with the fork key
-from `~/.config/t3-android-signing/` and stops when an APK carries any other
-certificate. Both apps' versionCode is the commit time in minutes,
-so each release installs over the one before. The APKs ship with the archive
-and are listed in its `SHA256SUMS`, together with `apks.json`, which names each
-APK's file, package, versionCode, ABIs and certificate for host pins. A finished
-Android build keeps a receipt beside its APKs for a day, and a rerun of the same
-commit reuses those APKs instead of building them again. The publisher
-requires every receipt, matches the commit and image, and verifies the archive
-checksum. The archive includes the resource monitor and fork tools and runs in
-an isolated smoke test before it is eligible for publication. That test serves a
-throwaway home and runs `t3 probe` against it on the replay agent, the same
-check hosts run after a deploy ([06_deploy-probe.md](../docs/operations/06_deploy-probe.md)).
+web unit tests and never record the web suite as passed. A fourth job builds both Android apps (`apps/mobile` and `apps/mobile-nitro`) for arm64-v8a and
+x86_64 on the build host itself with `fork/releaser/android.ts` (with Gradle's local build cache
+enabled), since the Android SDK and the signing key live there. It signs them with the fork key
+from `~/.config/t3-android-signing/` and stops when an APK carries any other certificate. Both
+apps' versionCode is the commit time in minutes, so each release installs over the one before. The
+Android job starts in parallel with the CLI build and checks, but does not block publication: the
+publisher creates the GitHub release with the CLI archive and `SHA256SUMS` (and emits
+`FORK_RELEASE_RESULT`) as soon as the prepublication gate and CLI smoke test pass. Once the Android
+build finishes, it uploads the signed APKs, `apks.json` (naming each APK's file, package,
+versionCode, ABIs and certificate for host pins), and the updated `SHA256SUMS` to that same release
+with `gh release upload --clobber`, then emits `FORK_RELEASE_ANDROID`; the CLI archive SHA-256 is
+unchanged. If the CLI gate fails first, the Android job is cancelled. Android builds are skipped
+automatically when no mobile inputs (including transitive workspace dependencies of both apps,
+lockfile, or `fork/releaser/android.ts`) changed since the last published ancestor release carrying
+`apks.json` and both APKs, or when `--skip-android` is passed. A finished Android build keeps a
+receipt beside its APKs for a day, and a rerun of the same commit reuses those APKs instead of
+building them again. The publisher requires every CLI receipt, matches the commit and image, and
+verifies the archive checksum. The archive build mounts a persistent Cargo target cache
+(`~/scratch/fork-release/cache/cargo-target`), stages the resource monitor and fork tools, and runs
+the isolated smoke test against the staged directory before compressing once. That test serves a
+throwaway home and runs `t3 probe` against it on the replay agent, the same check hosts run after a
+deploy ([06_deploy-probe.md](../docs/operations/06_deploy-probe.md)).
 
 | Profile          | Before publication                                                                                               | After publication                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |

@@ -54,8 +54,10 @@ const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire
 // Receipts of releases older than this are removed when a build starts.
 const RECEIPT_DAYS = 180;
 const {
+  androidInputsChanged,
   archiveFromReceipts,
   askCeiling,
+  latestAndroidReleaseBase,
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
@@ -93,40 +95,21 @@ function extractedRoot(scratch: string): string {
   return NodePath.join(scratch, root);
 }
 
-/** Adds tools/ to the archive upstream's build-cli-archive.ts wrote, which knows no fork files. */
-function addToolsToArchive(archive: string, repo: string): void {
-  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-"));
-  try {
-    run("tar", ["-xzpf", archive, "-C", scratch]);
-    const root = extractedRoot(scratch);
-    const dest = NodePath.join(root, "tools");
-    NodeFS.mkdirSync(dest);
-    for (const name of shippedTools(repo)) {
-      NodeFS.copyFileSync(NodePath.join(repo, "fork/tools", name), NodePath.join(dest, name));
-      NodeFS.chmodSync(NodePath.join(dest, name), 0o755);
-    }
-    run("tar", [
-      "--hard-dereference",
-      "--owner=0",
-      "--group=0",
-      "--numeric-owner",
-      "-czf",
-      archive,
-      "-C",
-      scratch,
-      NodePath.basename(root),
-    ]);
-  } finally {
-    NodeFS.rmSync(scratch, { recursive: true, force: true });
+/** Copies fork/tools into the staged archive root before smoking and compression. */
+function stageToolsIntoDir(root: string, repo: string): void {
+  const dest = NodePath.join(root, "tools");
+  NodeFS.mkdirSync(dest);
+  for (const name of shippedTools(repo)) {
+    NodeFS.copyFileSync(NodePath.join(repo, "fork/tools", name), NodePath.join(dest, name));
+    NodeFS.chmodSync(NodePath.join(dest, name), 0o755);
   }
 }
 
-/** Every tool is in the extracted archive and executable, and two of them run from it. */
-function smokeToolsInArchive(archive: string, repo: string): void {
+/** Every tool is in the staged directory and executable, and two of them run from it. */
+function smokeToolsInDir(root: string, repo: string): void {
   const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-smoke-"));
   try {
-    run("tar", ["-xzpf", archive, "-C", scratch]);
-    const tools = NodePath.join(extractedRoot(scratch), "tools");
+    const tools = NodePath.join(root, "tools");
     for (const name of shippedTools(repo)) {
       const file = NodePath.join(tools, name);
       if (!NodeFS.existsSync(file)) throw new Error(`tools smoke: ${name} is not in the archive`);
@@ -651,12 +634,11 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     "--target",
     "x86_64-unknown-linux-gnu",
   ]);
+  const cargoTargetDir =
+    process.env.CARGO_TARGET_DIR || NodePath.join(cwd, "native/resource-monitor/target");
   NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
   NodeFS.copyFileSync(
-    NodePath.join(
-      cwd,
-      "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor",
-    ),
+    NodePath.join(cargoTargetDir, "x86_64-unknown-linux-gnu/release/t3-resource-monitor"),
     NodePath.join(monitorDir, "linux-x64/t3-resource-monitor"),
   );
 
@@ -685,33 +667,52 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     { T3CODE_TELEMETRY_CHANNEL: "dev" },
   );
   NodeFS.rmSync(outDir, { recursive: true, force: true });
-  step("Build CLI archive", "node", [
-    "scripts/build-cli-archive.ts",
-    "--platform",
-    "linux",
-    "--arch",
-    "x64",
-    "--version",
-    version,
-    "--resource-monitor-dir",
-    monitorDir,
-    "--output-dir",
-    outDir,
-  ]);
-  const archives = NodeFS.readdirSync(outDir);
-  if (archives.length !== 1) throw new Error(`Expected one archive, found ${archives.join(", ")}`);
-  addToolsToArchive(NodePath.join(outDir, archives[0]!), cwd);
-  smokeToolsInArchive(NodePath.join(outDir, archives[0]!), cwd);
-  step("Smoke-test CLI archive", "node", [
-    "scripts/smoke-cli-archive.ts",
-    "--archive",
-    NodePath.join(outDir, archives[0]!),
-    "--expect-version",
-    version,
-  ]);
+  NodeFS.mkdirSync(outDir, { recursive: true });
+  const stageRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-cli-stage-"));
+  let archiveName: string;
+  try {
+    step("Stage CLI archive", "node", [
+      "scripts/build-cli-archive.ts",
+      "--platform",
+      "linux",
+      "--arch",
+      "x64",
+      "--version",
+      version,
+      "--resource-monitor-dir",
+      monitorDir,
+      "--stage-dir",
+      stageRoot,
+    ]);
+    const staged = extractedRoot(stageRoot);
+    const stem = NodePath.basename(staged);
+    stageToolsIntoDir(staged, cwd);
+    smokeToolsInDir(staged, cwd);
+    step("Smoke-test staged CLI archive", "node", [
+      "scripts/smoke-cli-archive.ts",
+      "--dir",
+      staged,
+      "--expect-version",
+      version,
+    ]);
+    archiveName = `${stem}.tar.gz`;
+    step("Compress CLI archive", "tar", [
+      "--hard-dereference",
+      "--owner=0",
+      "--group=0",
+      "--numeric-owner",
+      "-czf",
+      NodePath.join(outDir, archiveName),
+      "-C",
+      stageRoot,
+      stem,
+    ]);
+  } finally {
+    NodeFS.rmSync(stageRoot, { recursive: true, force: true });
+  }
   NodeFS.writeFileSync(
     NodePath.join(outDir, "SHA256SUMS"),
-    archives.map((name) => `${sha256(NodePath.join(outDir, name))}  ${name}\n`).join(""),
+    `${sha256(NodePath.join(outDir, archiveName))}  ${archiveName}\n`,
   );
 }
 
@@ -906,7 +907,7 @@ function build(values: Map<string, string | true>): void {
   if (requiredImage !== undefined && imageId !== requiredImage) {
     throw new Error("Archive worker image changed before the build");
   }
-  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
+  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git", "cargo-target"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
   // keep-id builds as this user like the runner's: root writes through file modes, so
@@ -946,6 +947,7 @@ function build(values: Map<string, string | true>): void {
       "--init",
       "--env",
       `HOME=${home}`,
+      ...(archiveOnly ? ["--env", "CARGO_TARGET_DIR=/opt/cargo/target"] : []),
       "--volume",
       `${root}:${root}`,
       "--volume",
@@ -957,6 +959,9 @@ function build(values: Map<string, string | true>): void {
       `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
       "--volume",
       `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
+      ...(archiveOnly
+        ? ["--volume", `${NodePath.join(cache, "cargo-target")}:/opt/cargo/target`]
+        : []),
       "--workdir",
       worktree,
       imageId,
@@ -1174,6 +1179,48 @@ function previousCliCheckBase(target: string): string {
         timeout: 10_000,
       }).status === 0,
   });
+}
+
+function findAndroidSkipReason(target: string): string | undefined {
+  const repoRoot = NodePath.resolve(HERE, "../..");
+  try {
+    const releases = JSON.parse(
+      read(
+        "gh",
+        ["api", `repos/${REPO}/releases?per_page=20`],
+        repoRoot,
+        { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        30_000,
+      ),
+    );
+    const prev: { tag: string; sha: string } | undefined = latestAndroidReleaseBase({
+      releases,
+      target,
+      isAncestor: (base: string, head: string) =>
+        NodeChildProcess.spawnSync("git", ["merge-base", "--is-ancestor", base, head], {
+          cwd: repoRoot,
+          stdio: "ignore",
+          timeout: 10_000,
+        }).status === 0,
+    });
+    if (!prev) return undefined;
+    const raw = NodeChildProcess.execFileSync(
+      "git",
+      ["diff", "--name-only", "--no-renames", "-z", prev.sha, target, "--"],
+      { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10_000 },
+    );
+    const changed = raw ? raw.split("\0").slice(0, -1) : [];
+    const ci = NodeModule.createRequire(import.meta.url)("../../.github/scripts/ci-changes.cjs");
+    const packages = ci.readWorkspace();
+    if (!androidInputsChanged(changed, packages)) {
+      return `no mobile inputs changed since ${prev.tag}`;
+    }
+  } catch (error) {
+    log(
+      `Could not check previous Android releases: ${error instanceof Error ? error.message : String(error)}. Building Android APKs.`,
+    );
+  }
+  return undefined;
 }
 
 // Set inside the release's own unit to the file its exit code goes to.
@@ -1420,6 +1467,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       ? mem
       : asks.checks;
   const dryRun = values.get("dry-run") === true;
+  if (values.has("skip-android") && values.get("skip-android") !== true) {
+    throw new Error("--skip-android takes no value");
+  }
   if (values.has("validate-only") && profile !== "safe") {
     throw new Error("Post-publication validation requires the safe profile");
   }
@@ -1444,6 +1494,15 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const browserElsewhere = profile !== "fast" || values.has("validate-only");
   const running = new Set<NodeChildProcess.ChildProcess>();
   let stopped: unknown;
+  const stopRunning = async (
+    error: unknown,
+    pending: ReadonlyArray<Promise<unknown>>,
+  ): Promise<never> => {
+    stopped = error;
+    for (const child of running) child.kill("SIGTERM");
+    await Promise.allSettled(pending);
+    throw error;
+  };
   // The first failing step ends the release: the others would only finish work nobody publishes.
   // remote-run stops its heavy-queue job when it gets SIGTERM.
   const allOrStop = async <T extends readonly unknown[]>(steps: {
@@ -1452,10 +1511,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     try {
       return (await Promise.all(steps)) as unknown as T;
     } catch (error) {
-      stopped = error;
-      for (const child of running) child.kill("SIGTERM");
-      await Promise.allSettled(steps);
-      throw error;
+      return await stopRunning(error, steps);
     }
   };
   const worker = async (
@@ -1661,42 +1717,45 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     }
     return { archiveHost: host, output: await worker("archive") };
   };
+  const androidSkipReason = values.has("skip-android")
+    ? "--skip-android"
+    : findAndroidSkipReason(sha);
+  if (androidSkipReason) log(`Skipping Android APKs (${androidSkipReason}).`);
   const checks = worker("checks");
-  const [checked, archived, , apks] = await allOrStop<
-    [
-      string,
-      Awaited<ReturnType<typeof buildArchive>>,
-      void,
-      Awaited<ReturnType<typeof androidApps>>,
-    ]
-  >([
+  const androidPromise = androidSkipReason ? undefined : androidApps();
+  // Suppress unhandled rejection if Android fails while the CLI gate is still running.
+  androidPromise?.catch(() => undefined);
+  const pendingAndroid = androidPromise ? [androidPromise] : [];
+  const gateSteps = [
     checks,
     buildArchive(),
     browserTests(async () => gateImage(await checks).imageId),
-    androidApps(),
-  ]);
-  const gate = gateImage(checked);
-  const readArchiveReceipt = (output: string): BuildResult => {
-    const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
-    if (!line) throw new Error("Release worker did not return an archive receipt");
-    return JSON.parse(line.slice(RESULT_PREFIX.length));
-  };
-  let { archiveHost } = archived;
-  let result = readArchiveReceipt(archived.output);
-  if (
-    archiveHost !== host &&
-    gate.sha === sha &&
-    result.sha === sha &&
-    gate.imageId !== result.imageId
-  ) {
-    log(`Release image changed on ${host}. Building the archive there.`);
-    archiveHost = host;
-    result = readArchiveReceipt(await worker("archive"));
-  }
-  const archiveName: string = archiveFromReceipts(sha, gate, result);
-
+  ] as const;
+  const [checked, archived] = await Promise.all(gateSteps).catch((error) =>
+    stopRunning(error, [...gateSteps, ...pendingAndroid]),
+  );
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+  let cliPublished = false;
   try {
+    const gate = gateImage(checked);
+    const readArchiveReceipt = (output: string): BuildResult => {
+      const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
+      if (!line) throw new Error("Release worker did not return an archive receipt");
+      return JSON.parse(line.slice(RESULT_PREFIX.length));
+    };
+    let { archiveHost } = archived;
+    let result = readArchiveReceipt(archived.output);
+    if (
+      archiveHost !== host &&
+      gate.sha === sha &&
+      result.sha === sha &&
+      gate.imageId !== result.imageId
+    ) {
+      log(`Release image changed on ${host}. Building the archive there.`);
+      archiveHost = host;
+      result = readArchiveReceipt(await worker("archive"));
+    }
+    const archiveName: string = archiveFromReceipts(sha, gate, result);
     run("scp", [
       "-q",
       ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
@@ -1713,61 +1772,127 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     ) {
       throw new Error(`${archiveName} does not match SHA256SUMS`);
     }
-    run("scp", [
-      "-q",
-      ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
-      `${local}/`,
-    ]);
-    for (const { name, sha256: expected } of apks.files) {
-      if (sha256(NodePath.join(local, name)) !== expected) {
-        throw new Error(`${name} does not match the checksum its build reported`);
-      }
-      NodeFS.appendFileSync(NodePath.join(local, "SHA256SUMS"), `${expected}  ${name}\n`);
-    }
-    const apkManifest = NodePath.join(local, "apks.json");
-    NodeFS.writeFileSync(apkManifest, `${JSON.stringify(apks.manifest, null, 2)}\n`);
-    NodeFS.appendFileSync(
-      NodePath.join(local, "SHA256SUMS"),
-      `${sha256(apkManifest)}  apks.json\n`,
-    );
-    log(
-      `Verified ${[...sums.map(([, n]) => n), ...apks.files.map(({ name }) => name)].join(", ")}`,
-    );
+    const archiveSha256 = sums[0][0];
+    log(`Verified ${archiveName}`);
     if (dryRun) {
-      log(`Dry run: ${result.tag} built in ${elapsed(start)}, not published`);
-      return;
-    }
-    run("gh", [
-      "release",
-      "create",
-      result.tag,
-      ...result.files.map((f) => NodePath.join(local, f)),
-      ...apks.files.map(({ name }) => NodePath.join(local, name)),
-      apkManifest,
-      "--repo",
-      REPO,
-      "--target",
-      result.sha,
-      "--title",
-      result.tag,
-      "--notes",
-      "",
-      "--latest",
-    ]);
-    log(`Published ${result.tag} in ${elapsed(start)}`);
-    if (profile === "fast" || (profile === "medium" && checked.includes("] Reusing "))) {
-      log("Starting separate full validation after publication.");
-      await release(
-        new Map<string, string | true>([
-          ...values,
-          ["rev", sha],
-          ["dry-run", true],
-          ["profile", "safe"],
-          ["validate-only", true],
-        ]),
-        values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
+      log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
+    } else {
+      run("gh", [
+        "release",
+        "create",
+        result.tag,
+        ...result.files.map((f) => NodePath.join(local, f)),
+        "--repo",
+        REPO,
+        "--target",
+        result.sha,
+        "--title",
+        result.tag,
+        "--notes",
+        "",
+        "--latest",
+      ]);
+      log(`Published ${result.tag} in ${elapsed(start)}`);
+      console.log(
+        RESULT_PREFIX +
+          JSON.stringify({
+            ...result,
+            archive: archiveName,
+            sha256: archiveSha256,
+            published: true,
+          }),
       );
     }
+    cliPublished = true;
+
+    const attachAndroid = async (): Promise<void> => {
+      if (!androidPromise) {
+        if (!dryRun) {
+          console.log(
+            ANDROID_PREFIX +
+              JSON.stringify({
+                tag: result.tag,
+                sha: result.sha,
+                skipped: true,
+                reason: androidSkipReason,
+              }),
+          );
+        }
+        return;
+      }
+      const apks = await androidPromise;
+      run("scp", [
+        "-q",
+        ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
+        `${local}/`,
+      ]);
+      for (const { name, sha256: expected } of apks.files) {
+        if (sha256(NodePath.join(local, name)) !== expected) {
+          throw new Error(`${name} does not match the checksum its build reported`);
+        }
+        NodeFS.appendFileSync(NodePath.join(local, "SHA256SUMS"), `${expected}  ${name}\n`);
+      }
+      const apkManifest = NodePath.join(local, "apks.json");
+      NodeFS.writeFileSync(apkManifest, `${JSON.stringify(apks.manifest, null, 2)}\n`);
+      NodeFS.appendFileSync(
+        NodePath.join(local, "SHA256SUMS"),
+        `${sha256(apkManifest)}  apks.json\n`,
+      );
+      log(`Verified ${apks.files.map(({ name }) => name).join(", ")}`);
+      if (dryRun) {
+        log(`Dry run: ${result.tag} Android apps verified in ${elapsed(start)}, not published`);
+        return;
+      }
+      run("gh", [
+        "release",
+        "upload",
+        result.tag,
+        ...apks.files.map(({ name }) => NodePath.join(local, name)),
+        apkManifest,
+        NodePath.join(local, "SHA256SUMS"),
+        "--clobber",
+        "--repo",
+        REPO,
+      ]);
+      log(`Attached Android APKs to ${result.tag} in ${elapsed(start)}`);
+      console.log(
+        ANDROID_PREFIX +
+          JSON.stringify({ tag: result.tag, sha: result.sha, files: apks.files, skipped: false }),
+      );
+    };
+
+    const followUps: Array<Promise<void>> = [attachAndroid()];
+    if (
+      !dryRun &&
+      (profile === "fast" || (profile === "medium" && checked.includes("] Reusing ")))
+    ) {
+      log("Starting separate full validation after publication.");
+      followUps.push(
+        release(
+          new Map<string, string | true>([
+            ...values,
+            ["rev", sha],
+            ["dry-run", true],
+            ["profile", "safe"],
+            ["validate-only", true],
+          ]),
+          values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
+        ),
+      );
+    }
+    const outcomes = await Promise.allSettled(followUps);
+    const errors = outcomes.flatMap((outcome) =>
+      outcome.status === "rejected" ? [outcome.reason] : [],
+    );
+    if (errors.length > 1) {
+      for (const error of errors.slice(1)) {
+        console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    if (errors.length > 0) throw errors[0];
+  } catch (error) {
+    if (!cliPublished) await stopRunning(error, pendingAndroid);
+    throw error;
   } finally {
     NodeFS.rmSync(local, { recursive: true, force: true });
   }
