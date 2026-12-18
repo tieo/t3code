@@ -234,3 +234,84 @@ test("a step asks a GiB less than its batch slice holds at most", () => {
   NodeAssert.equal(askCeiling("infinity"), Number.POSITIVE_INFINITY);
   NodeAssert.equal(askCeiling(""), Number.POSITIVE_INFINITY);
 });
+
+test("Android builds are skipped only when no mobile inputs or transitive workspace deps changed", () => {
+  const { androidInputsChanged } = selection;
+  NodeAssert.equal(androidInputsChanged([], packages), false);
+  NodeAssert.equal(
+    androidInputsChanged(
+      [
+        "apps/server/src/bin.ts",
+        "apps/web/src/App.tsx",
+        "fork/nix/release.nix",
+        "fork/tools/a.cjs",
+      ],
+      packages,
+    ),
+    false,
+  );
+  for (const path of [
+    "apps/mobile/src/App.tsx",
+    "apps/mobile-nitro/src/App.tsx",
+    "packages/client-runtime/src/index.ts",
+    "packages/contracts/src/index.ts",
+    "packages/shared/src/index.ts",
+    "packages/provider-core/src/index.ts",
+    "native/libghostty-vt/src/lib.rs",
+    "patches/foo.patch",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "package.json",
+    "fork/releaser/android.ts",
+  ]) {
+    NodeAssert.equal(androidInputsChanged([path], packages), true, path);
+  }
+  // Malformed or unknown path lists fail open and rebuild.
+  NodeAssert.equal(androidInputsChanged(null, packages), true);
+  NodeAssert.equal(androidInputsChanged(["apps/server/a\nb"], packages), true);
+});
+
+test("picks the newest published ancestor release carrying apks.json and both APKs", () => {
+  const { latestAndroidReleaseBase } = selection;
+  const target = "f".repeat(40);
+  const oldSha = "a".repeat(40);
+  const newSha = "b".repeat(40);
+  const noApkSha = "c".repeat(40);
+  const otherBranchSha = "d".repeat(40);
+  const makeRelease = (sha, publishedAt, assets, extra = {}) => ({
+    tag_name: `fork-v0.1.17-nightly.20261213.6171-${sha.slice(0, 7)}`,
+    draft: false,
+    target_commitish: sha,
+    published_at: publishedAt,
+    assets: assets.map((name) => ({ name })),
+    ...extra,
+  });
+  const fullAssets = [
+    "apks.json",
+    "SHA256SUMS",
+    "t3code-mobile-android-100.apk",
+    "t3code-nitro-android-100.apk",
+  ];
+  const ancestors = new Set([oldSha, newSha, noApkSha]);
+  const pick = (releases) =>
+    latestAndroidReleaseBase({ releases, target, isAncestor: (sha) => ancestors.has(sha) });
+
+  NodeAssert.deepEqual(
+    pick([
+      makeRelease(oldSha, "2026-12-13T10:00:00Z", fullAssets),
+      makeRelease(noApkSha, "2026-12-13T12:00:00Z", ["SHA256SUMS"]),
+      makeRelease(otherBranchSha, "2026-12-13T13:00:00Z", fullAssets),
+      makeRelease(newSha, "2026-12-13T11:00:00Z", fullAssets),
+    ]),
+    { tag: `fork-v0.1.17-nightly.20261213.6171-${newSha.slice(0, 7)}`, sha: newSha },
+  );
+  // Drafts, single-APK releases, and target-matching commits are ignored.
+  NodeAssert.equal(
+    pick([
+      makeRelease(newSha, "2026-12-13T11:00:00Z", fullAssets, { draft: true }),
+      makeRelease(oldSha, "2026-12-13T10:00:00Z", ["apks.json", "t3code-mobile-android-100.apk"]),
+      makeRelease(target, "2026-12-13T14:00:00Z", fullAssets),
+    ]),
+    undefined,
+  );
+});
