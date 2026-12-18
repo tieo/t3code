@@ -2,8 +2,6 @@ import * as Effect from "effect/Effect";
 
 let requested = false;
 
-export const isServerShutdownRequested = () => requested;
-
 export const markServerShutdownRequested = () => {
   requested = true;
 };
