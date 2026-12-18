@@ -1,16 +1,36 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CommandId,
   ProjectId,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
-import type * as ProjectionStore from "./ProjectionStore.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as PendingSettleScripts from "./PendingSettleScripts.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import { DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE } from "./usageLimitRecovery.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -441,4 +461,199 @@ describe("isSnoozed", () => {
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
   });
+});
+
+describe("delegated limit recovery sweep", () => {
+  const parentId = ThreadId.make("thread-parent");
+  const childId = ThreadId.make("thread-child");
+  const runId = RunId.make("run-failed");
+  const resetAt = DateTime.formatIso(at(60 * 60 * 1_000));
+
+  const delegatedCandidate = (
+    overrides: Partial<SettlementShell> = {},
+  ): ProjectionStore.ProjectionSettlementCandidate =>
+    shell({
+      id: childId,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      status: "failed",
+      latestRunId: runId,
+      latestRunCompletedAt: at(-60_000),
+      updatedAt: at(-60_000),
+      ...overrides,
+    });
+
+  const recoveryCandidate = (
+    overrides: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate> = {},
+  ): ProjectionStore.ProjectionLimitRecoveryCandidate => ({
+    id: childId,
+    status: "failed",
+    lastErrorClass: "usage_limit",
+    latestRunId: runId,
+    usageLimitResetAt: resetAt,
+    archivedAt: null,
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    latestRunCompletedAt: at(-60_000),
+    updatedAt: at(-60_000),
+    limitRecovery: null,
+    snoozedUntil: null,
+    delegate: true,
+    ...overrides,
+  });
+
+  const runInitialSweep = (options: {
+    readonly candidates: ReadonlyArray<ProjectionStore.ProjectionSettlementCandidate>;
+    readonly recoveries?: ReadonlyArray<ProjectionStore.ProjectionLimitRecoveryCandidate>;
+    readonly autoResumeLimitedThreads?: boolean;
+    readonly hasRunInterruptRequest?: boolean;
+    readonly dispatchError?: Orchestrator.OrchestratorDispatchError;
+  }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const warnings: Array<unknown> = [];
+        const readCandidates = yield* Deferred.make<void>();
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const layer = Layer.mergeAll(
+          Logger.layer([logger], { mergeWithExisting: false }),
+          NodeCrypto.layer,
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: options.autoResumeLimitedThreads ?? true,
+          }),
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.empty,
+            dispatch: (command: OrchestrationV2ServerCommand) =>
+              Effect.suspend(() => {
+                dispatched.push(command);
+                return options.dispatchError === undefined
+                  ? Effect.void
+                  : Effect.fail(options.dispatchError);
+              }),
+          } as unknown as Orchestrator.OrchestratorV2["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getSettlementCandidates: () =>
+              Deferred.succeed(readCandidates, undefined).pipe(Effect.as(options.candidates)),
+            getLimitRecoveryCandidates: () => Effect.succeed(options.recoveries ?? []),
+            hasRunInterruptRequest: () => Effect.succeed(options.hasRunInterruptRequest ?? false),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Layer.succeed(GitManager.GitManager, {} as unknown as GitManager.GitManager["Service"]),
+          Layer.succeed(PullRequestService.PullRequestService, {
+            subscribeMerges: Effect.succeed(Stream.empty),
+            subscribeRefreshes: Stream.empty,
+          } as unknown as PullRequestService.PullRequestService["Service"]),
+          Layer.succeed(
+            RepositoryIdentityResolver.RepositoryIdentityResolver,
+            {} as unknown as RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+          ),
+          Layer.succeed(TerminalManager.TerminalManager, {
+            hasActiveSubprocess: () => Effect.succeed(false),
+          } as unknown as TerminalManager.TerminalManager["Service"]),
+          Layer.succeed(
+            ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+            {} as unknown as ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"],
+          ),
+          Layer.succeed(PendingSettleScripts.PendingSettleScripts, {
+            has: () => false,
+            track: () => (effect) => effect,
+            unstarted: [],
+            enqueue: () => Effect.void,
+            settle: () => Effect.void,
+          }),
+        );
+        return yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.make;
+          yield* service.start();
+          yield* Deferred.await(readCandidates);
+          yield* service.drain;
+          return { dispatched, warnings };
+        }).pipe(Effect.provide(layer));
+      }),
+    );
+
+  it.effect("skips a delegated thread armed for usage-limit recovery without warning", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [
+          recoveryCandidate({
+            limitRecovery: { runId, resetAt, autoResume: true, snooze: false },
+          }),
+        ],
+      });
+      expect(result.dispatched).toEqual([]);
+      expect(result.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("skips pending auto-arm unless stopped or auto-resume is disabled", () =>
+    Effect.gen(function* () {
+      const pending = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [recoveryCandidate({ limitRecovery: null })],
+        autoResumeLimitedThreads: true,
+      });
+      expect(pending.dispatched).toEqual([]);
+      expect(pending.warnings).toEqual([]);
+
+      const stopped = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [recoveryCandidate({ limitRecovery: null })],
+        autoResumeLimitedThreads: true,
+        hasRunInterruptRequest: true,
+      });
+      expect(stopped.dispatched.map((command) => command.type)).toEqual(["thread.auto-settle"]);
+      expect(stopped.warnings).toEqual([]);
+
+      const disarmed = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [
+          recoveryCandidate({
+            limitRecovery: { runId, resetAt, autoResume: false, snooze: false },
+          }),
+        ],
+        autoResumeLimitedThreads: true,
+      });
+      expect(disarmed.dispatched.map((command) => command.type)).toEqual(["thread.auto-settle"]);
+      expect(disarmed.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("suppresses warning on a limit-recovery dispatch race, keeps other warnings", () =>
+    Effect.gen(function* () {
+      const raced = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [],
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-race"),
+          commandType: "thread.auto-settle",
+          cause: DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+        }),
+      });
+      expect(raced.dispatched).toHaveLength(1);
+      expect(raced.warnings).toEqual([]);
+
+      const unexpected = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [],
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-other"),
+          commandType: "thread.auto-settle",
+          cause: "The thread is waiting for a runtime request.",
+        }),
+      });
+      expect(unexpected.dispatched).toHaveLength(1);
+      expect(unexpected.warnings).toHaveLength(1);
+    }),
+  );
 });
