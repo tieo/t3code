@@ -31,7 +31,8 @@ import { useAgendaV3 } from "./useAgendaV3";
 import { useAnswerDismiss } from "./useAnswerDismiss";
 import { SymbolView } from "../../components/ui/AppSymbol";
 
-const INLINE_SCOPE_MIN_WIDTH = 400;
+// Back, orb, search and more take ~224 dp in the AppBar; keep the 3-segment pill below it on phones so "All projects" never clips.
+const INLINE_SCOPE_MIN_WIDTH = 560;
 
 /** The current chat is the Thread route this screen was pushed from, if there is one. */
 function useCurrentChat(): ScopedThreadRef | null {
