@@ -781,27 +781,21 @@ export function AgendaItemScreen() {
         menu={{
           title: m(msg("More")),
           items: [
-            { id: "later", title: m(msg("Later")), icon: "chevron.right", onPress: later },
-            ...(index > 0
-              ? [
-                  {
-                    id: "previous",
-                    title: m(msg("Previous")),
-                    icon: "chevron.up",
-                    onPress: () => step(-1),
-                  },
-                ]
-              : []),
-            ...(index >= 0 && index < order.length - 1
-              ? [
-                  {
-                    id: "next",
-                    title: m(msg("Next")),
-                    icon: "chevron.down",
-                    onPress: () => step(1),
-                  },
-                ]
-              : []),
+            {
+              id: "previous",
+              title: m(msg("Previous")),
+              icon: "chevron.left",
+              disabled: index <= 0,
+              onPress: () => step(-1),
+            },
+            {
+              id: "next",
+              title: m(msg("Next")),
+              icon: "chevron.right",
+              disabled: index < 0 || index >= order.length - 1,
+              onPress: () => step(1),
+            },
+            { id: "later", title: m(msg("Later")), icon: "clock", onPress: later },
             {
               id: "list",
               title: m(msg("Agenda")),

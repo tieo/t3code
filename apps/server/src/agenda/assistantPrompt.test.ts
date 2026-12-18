@@ -652,6 +652,40 @@ describe("Agenda assistant answers", () => {
     assert.deepStrictEqual(resolved.errors, []);
     assert.strictEqual(resolved.result?.requests.length, 0);
   });
+
+  it("forwards trimmed summary, context, and option description without requiring verbatim quotes", () => {
+    const base = ctx();
+    const messages = new Map(base.messages);
+    messages.set("m4", {
+      id: "msg-dec",
+      text: "Which deploy path? Option A or Option B?",
+      who: "agent",
+    });
+    const resolved = resolveAnswer(
+      {
+        pending: [
+          {
+            kind: "decide",
+            message: "m4",
+            quote: "Which deploy path?",
+            summary: "  Pick deploy path for tonight  ",
+            context: "  Release train is blocked until a path is chosen.  ",
+            options: [
+              { quote: "Option A", description: "  Canary first on host-a  " },
+              { quote: "Option B", description: "   " },
+            ],
+          },
+        ],
+      },
+      { ...base, messages },
+    );
+    assert.deepStrictEqual(resolved.errors, []);
+    const pending = resolved.result?.pending[0];
+    assert.strictEqual(pending?.summary, "Pick deploy path for tonight");
+    assert.strictEqual(pending?.context, "Release train is blocked until a path is chosen.");
+    assert.strictEqual(pending?.options?.[0]?.description, "Canary first on host-a");
+    assert.strictEqual(pending?.options?.[1]?.description, undefined);
+  });
 });
 
 // The cases of codeguard agenda-assistant/eval/match.test.mjs.

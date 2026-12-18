@@ -122,7 +122,11 @@ export function AgendaSuggestionsScreen({ route }: StaticScreenProps<AgendaSugge
               onPress={press}
             >
               {content}
-              {selected && <SymbolView name="checkmark" size={16} tintColor={colors.mint} />}
+              {selected && (
+                <View className="pr-4">
+                  <SymbolView name="checkmark" size={16} tintColor={colors.mint} />
+                </View>
+              )}
             </Pressable>
           ) : (
             <View className="flex-row">{content}</View>
