@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Linking, Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
@@ -42,7 +42,6 @@ import { AgendaTrack } from "./AgendaTrack";
 import { formatClock } from "./agendaModel";
 import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
-import { Linking } from "react-native";
 
 export type AgendaItemParams = {
   readonly key: string;
@@ -195,6 +194,7 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
         <AgendaActDetail
           key={view.key}
           row={view}
+          raw={raw}
           host={url && isWebUrl(url) ? new URL(url).host : null}
           onOpenHost={url && isWebUrl(url) ? () => void tryOpenExternalUrl(url) : null}
           {...base}
@@ -203,27 +203,29 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
     }
   }
 
+  const isAndroid = Platform.OS === "android";
+  const titleText = position ? `${position.index} / ${position.total}` : gt`Agenda`;
+
   return (
     <View className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
-        title={position ? `${position.index} / ${position.total}` : gt`Agenda`}
+        title={titleText}
         titleContent={
-          <View className="flex-row items-center gap-2">
-            <Text onPress={() => navigation.goBack()} style={{ color: colors.ink }}>
-              {position ? `${position.index} / ${position.total}` : gt`Agenda`}
-            </Text>
-            <AgendaScopeSegments
-              selected={list.scope}
-              segments={list.segments}
-              iconOnly
-              onSelect={select}
-            />
-          </View>
+          isAndroid ? (
+            <View className="min-w-0 flex-row items-center gap-2">
+              <Text textRole="title" numberOfLines={1} className="shrink-0 text-header-foreground">
+                {titleText}
+              </Text>
+              <AgendaScopeSegments
+                selected={list.scope}
+                segments={list.segments}
+                iconOnly
+                onSelect={select}
+              />
+            </View>
+          ) : undefined
         }
-        onBack={() => navigation.goBack()}
-        actions={
-          view ? [{ accessibilityLabel: gt`Later`, icon: "chevron.right", onPress: goLater }] : []
-        }
+        onBack={isAndroid ? undefined : () => navigation.goBack()}
         menus={[
           {
             title: gt`More`,
@@ -232,17 +234,27 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
               {
                 id: "previous",
                 title: gt`Previous`,
-                icon: "chevron.up",
+                icon: "chevron.left",
                 disabled: previous === null,
                 onPress: () => previous && setActiveKey(previous),
               },
               {
                 id: "next",
                 title: gt`Next`,
-                icon: "chevron.down",
+                icon: "chevron.right",
                 disabled: next === null,
                 onPress: () => next && setActiveKey(next),
               },
+              ...(view
+                ? [
+                    {
+                      id: "later",
+                      title: gt`Later`,
+                      icon: "clock" as const,
+                      onPress: goLater,
+                    },
+                  ]
+                : []),
               {
                 id: "list",
                 title: gt`List`,
@@ -253,6 +265,16 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
           },
         ]}
       />
+      {!isAndroid ? (
+        <View className="px-4 pt-1 pb-0.5">
+          <AgendaScopeSegments
+            selected={list.scope}
+            segments={list.segments}
+            iconOnly={false}
+            onSelect={select}
+          />
+        </View>
+      ) : null}
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <AgendaTrack
           ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}

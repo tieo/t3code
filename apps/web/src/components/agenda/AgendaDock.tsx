@@ -199,6 +199,11 @@ export function AgendaDock({
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm [overflow-wrap:anywhere]">{option.label}</span>
+                    {option.description ? (
+                      <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {option.description}
+                      </span>
+                    ) : null}
                     <Recommendation option={option} />
                   </span>
                   {desktop ? (
@@ -227,6 +232,11 @@ export function AgendaDock({
                 className="h-auto min-h-9 min-w-0 flex-1 flex-col whitespace-normal"
               >
                 <span className="[overflow-wrap:anywhere]">{option.label}</span>
+                {option.description ? (
+                  <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {option.description}
+                  </span>
+                ) : null}
                 <Recommendation option={option} />
               </Toggle>
             ))}

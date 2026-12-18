@@ -5,17 +5,32 @@ import { runOnJS } from "react-native-reanimated";
 export type AgendaSwipe = { readonly onNext: () => void; readonly onPrevious: () => void };
 
 /**
- * Swipe up on an item's heading for the next item, down for the previous one. Only the heading
- * listens: the context below it scrolls.
+ * Swipe left/up for the next item and right/down for the previous one. Scrollable card bodies pass
+ * `horizontalOnly` so vertical scrolling stays untouched.
  */
 export function AgendaSwipeNav(props: {
   readonly swipe: AgendaSwipe;
+  readonly horizontalOnly?: boolean;
   readonly children: ReactNode;
 }) {
   const next = useEffectEvent(() => props.swipe.onNext());
   const previous = useEffectEvent(() => props.swipe.onPrevious());
-  const [gesture] = useState(() =>
-    Gesture.Exclusive(
+  const horizontalOnly = props.horizontalOnly ?? false;
+  const [gesture] = useState(() => {
+    const left = Gesture.Fling()
+      .direction(Directions.LEFT)
+      .onEnd(() => {
+        runOnJS(next)();
+      });
+    const right = Gesture.Fling()
+      .direction(Directions.RIGHT)
+      .onEnd(() => {
+        runOnJS(previous)();
+      });
+    if (horizontalOnly) {
+      return Gesture.Exclusive(left, right);
+    }
+    return Gesture.Exclusive(
       Gesture.Fling()
         .direction(Directions.UP)
         .onEnd(() => {
@@ -26,7 +41,9 @@ export function AgendaSwipeNav(props: {
         .onEnd(() => {
           runOnJS(previous)();
         }),
-    ),
-  );
+      left,
+      right,
+    );
+  });
   return <GestureDetector gesture={gesture}>{props.children}</GestureDetector>;
 }

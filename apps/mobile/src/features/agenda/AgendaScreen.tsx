@@ -185,9 +185,18 @@ export function AgendaScreen() {
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
       {unavailableHost ? (
-        <Text className="px-4 py-2" style={{ color: colors.gold }}>
-          {gt`Unavailable: ${{ host: unavailableHost }}`}
-        </Text>
+        <Pressable
+          accessibilityRole="button"
+          className="mx-4 mt-1.5 mb-0.5 flex-row items-center gap-2 rounded-xl border px-3 py-2"
+          style={{ backgroundColor: colors.panel, borderColor: colors.line }}
+          onPress={() => navigation.navigate("Connections")}
+        >
+          <SymbolView name="wifi.slash" size={16} tintColor={colors.gold} />
+          <Text numberOfLines={1} className="flex-1" style={{ color: colors.ink, fontSize: 13 }}>
+            {gt`Unavailable: ${{ host: unavailableHost }}`}
+          </Text>
+          <SymbolView name="chevron.right" size={14} tintColor={colors.muted} />
+        </Pressable>
       ) : null}
       <AgendaTrack
         ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}
@@ -200,7 +209,7 @@ export function AgendaScreen() {
         scope={list.scope}
         now={now}
         litKey={list.track.ticks[0] ?? null}
-        footerSpace={insets.bottom + 96}
+        footerSpace={insets.bottom + (view !== "idle" || call.failure ? 168 : 96)}
         emptyLabel={list.scope === "chat" ? gt`This chat has no open items` : gt`Nothing needs you`}
         projectName={(row) =>
           row.projectId

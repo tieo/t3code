@@ -269,6 +269,51 @@ describe("agenda list", () => {
     expect(container.textContent).toContain("Nothing needs you");
     unmount();
   });
+
+  it("omits duplicate project and thread labels while keeping the request thread chip", () => {
+    const rows = [
+      row(1, {
+        kind: "decide",
+        section: "needs_you",
+        state: "needs_user",
+        options: ["a"],
+        title: "  DOTFILES ",
+        projectId: "p-dot",
+        text: "Decision one",
+      }),
+      row(2, {
+        kind: "request",
+        title: "l3code",
+        projectId: "p-l3",
+        text: "Request one",
+      }),
+      row(3, {
+        kind: "decide",
+        section: "needs_you",
+        state: "needs_user",
+        options: ["a"],
+        title: "distinct thread",
+        projectId: "p-dot",
+        text: "Decision two",
+      }),
+    ];
+    const onOpenThread = vi.fn();
+    const { container, unmount } = mount(
+      <AgendaListView
+        {...listProps(rows, {
+          onOpenThread,
+          projectName: (item) => (item.projectId === "p-dot" ? "dotfiles" : "l3code"),
+        })}
+      />,
+    );
+    const text = container.textContent ?? "";
+    expect(text.match(/dotfiles/gi)).toHaveLength(2);
+    expect(text).toContain("distinct thread");
+    expect(text.match(/l3code/gi)).toHaveLength(1);
+    press(button(container, /open l3code$/i));
+    expect(onOpenThread).toHaveBeenCalledWith("k2", "t2");
+    unmount();
+  });
 });
 
 describe("scope segments", () => {

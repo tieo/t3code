@@ -174,9 +174,10 @@ export const applyShadow = Effect.fnUntraced(function* (
   }
   for (const pending of result.pending) {
     yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
-        quote,options_json,about_item_id,decision_state,created_at)
+        quote,summary,context,options_json,about_item_id,decision_state,created_at)
       VALUES(${shadowId(pending.messageId, pending.start)},${pending.kind},${threadId},${pending.messageId},
         ${pending.start},${pending.end},${cut(pending.messageId, pending.start, pending.end)},
+        ${pending.summary ?? null},${pending.context ?? null},
         ${pending.options === undefined ? null : encodeOptions(pending.options)},${pending.about ?? null},'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
