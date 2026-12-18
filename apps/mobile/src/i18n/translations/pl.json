@@ -618,6 +618,7 @@
   "0c977be7a4dbb10b": "HTML",
   "0ca0aac1e87c7b75": "Czyste",
   "0cb6917f63a28a8c": "Dotknij i przytrzymaj, aby zobaczyć akcje multimedialne",
+  "0cbc5e6e10555c6d": "Spełnione",
   "0cc9f1ce3cd262ed": "Zamknij urządzenie",
   "0cd0953bc96d96f1": [
     "Linie ",
@@ -2117,6 +2118,7 @@
     ["product"],
     ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
   ],
+  "2658694e4e3791d5": "Odrzucone",
   "2658f051a485969e": [
     [
       "count",
@@ -2397,6 +2399,7 @@
   ],
   "2b79cc41a1d0bc6a": "Poczekaj, aż zadanie zakończy zapisywanie, przed wyjściem.",
   "2b7d3f3d55346760": "Pokaż klawiaturę",
+  "2b8b38ed96436bfb": "Częściowo odpowiedziane",
   "2b90e6673f2ebded": "Obraz w obrazie jest niedostępny.",
   "2b9745f9017f252d": "Przytrzymaj długo, aby skopiować identyfikator trace'a",
   "2b9c5e85ef930e1e": "Komentarz",
@@ -3218,6 +3221,7 @@
   "394673f8222519ae": "lub wklej klucz API",
   "394b8854a9fa8262": "Błędna dokumentacja",
   "39521aab44a1af98": "Przejrzyj pull requesta",
+  "3960c60b8c00b206": "Niezweryfikowane",
   "3961708dd5257576": "Usuń widok",
   "39727ba5f67a4a40": ["Wątek na ", ["label"]],
   "3972e190f347696f": "URL relaya musi być bezpiecznym bezwzględnym originem HTTPS.",
@@ -4610,9 +4614,11 @@
       }
     ]
   ],
+  "51ee23bd33d228f4": "Nie powodzi się",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Keychain. Zaloguj się raz w tej przeglądarce, a potem spróbuj ponownie.",
   "52057c74d550af7f": "Licencje open source",
   "5209de45d9f417c8": "Rozwiąż",
+  "5211a9f3936d938d": "Odłożone",
   "52149553c01146a9": ["Najpierw uruchom wątek ", ["provider"]],
   "521e5094ccf2b3e2": [
     [
@@ -10194,6 +10200,7 @@
       }
     ]
   ],
+  "a54b55d62882c6b9": "Obiecane przez agenta",
   "a56ad1edaf7b6799": "Nie ma plików.",
   "a589406d363b1dd7": "Ponów wczytywanie kolejnych pull requestów",
   "a59773556d560c4a": [
@@ -11760,6 +11767,7 @@
   "c2e01983b55f8e79": "konta dostawców",
   "c2e2e420465925fb": "Wszyscy",
   "c2e9b932ea44799a": "Wyjdź z obrazu w obrazie",
+  "c2f34568a8a598a6": "Zgłoszone jako wykonane",
   "c305b8ae86a6c84e": [
     "Segment ",
     ["index"],
@@ -13233,6 +13241,7 @@
     ]
   ],
   "d99c1065f27bc4be": "Spróbuj innej nazwy projektu lub ścieżki obszaru roboczego.",
+  "d9ae81c50ba5c351": "Częściowo odpowiedziane w innym wątku",
   "d9bd02973d2041d5": ["Resetuj ", ["date"], "."],
   "d9c09b63603efb6d": ["Gałąź bazowa: ", ["branch"]],
   "d9c969ed5c516772": "Inne przewodowe",
@@ -14310,6 +14319,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Pominięte",
   "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
   "e90eb1e1e6dc6210": "Przydzielone do Ciebie",
   "e91d7f236678f00d": ["Routing pull requestów ", ["environment"]],

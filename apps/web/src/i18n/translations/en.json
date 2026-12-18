@@ -1104,6 +1104,7 @@
   "0cb6a967590dccb3": ["Environment variable name ", ["number"]],
   "0cb7dcee8d3bfa94": "It waited more than a day.",
   "0cba1f5dd57f69fe": "I understand",
+  "0cbc5e6e10555c6d": "Met",
   "0cc7fef8947a1735": "Try reinstalling the capture helper, then check again.",
   "0cc9f1ce3cd262ed": "Close a device",
   "0cd107bb75be1dc8": "Reset to the device setting",
@@ -3268,6 +3269,7 @@
   "26510fdbb3f18bcb": "This thread has not loaded yet.",
   "26561a1523aa23d3": "Change appearance",
   "26562aa6a47c090c": "Show environments as",
+  "2658694e4e3791d5": "Rejected",
   "2658f051a485969e": [
     [
       "count",
@@ -3718,6 +3720,7 @@
   "2b820a4804d61410": "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
   "2b8428279389cdb2": "Could not connect environment",
   "2b8a379e9acdadd9": ["The Android SDK and Emulator are available on ", ["host"], "."],
+  "2b8b38ed96436bfb": "Partly answered",
   "2b93a48530141456": "Could not copy checkout command",
   "2b998f08a74ca924": "Stream failed.",
   "2b9999cdd82a2860": ["Use ", ["version"], " for full support."],
@@ -5076,6 +5079,7 @@
     ["title"],
     " requires a supporting environment. Connect or update an environment to continue."
   ],
+  "3960c60b8c00b206": "Unverified",
   "39616a09efe97827": "Standard",
   "3964633b4932f1f8": "Use both Shift keys, or record a different shortcut.",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
@@ -7563,12 +7567,14 @@
   "51dba0dc3fafe4af": "Organize a thread",
   "51e0f242bd644054": "Expanded video preview",
   "51ea846864fce77a": "Could not change WSL backend",
+  "51ee23bd33d228f4": "Failing",
   "51f059f59ea584f9": "hide tool calls commands edits searches work log activity quiet chat final answers only",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
   "5201b8c26ff58c79": "keyboard shortcuts hotkeys commands bindings json",
   "52057c74d550af7f": "Open source licenses",
   "5207923ffaa3ba45": ["Voice · ", ["provider"]],
   "520831ba9e62761f": "This repository has more people with access than are listed here. Ask for the rest on the host.",
+  "5211a9f3936d938d": "Deferred",
   "5211c9a084b5167e": "Increase Git fetch interval",
   "5212684812814585": [
     "Update the T3 Code desktop apps on ",
@@ -15308,6 +15314,7 @@
   "a54148101058f077": "No tasks match this environment and project selection.",
   "a5437760533707ed": "Could not open a fresh composer",
   "a54a9f0d562e75b2": "Recursive",
+  "a54b55d62882c6b9": "Promised by the agent",
   "a56008a20d8b5b26": "Load more comments",
   "a561dea696a57dbd": "T3 Code app for iPhone and Android",
   "a5660eb857f3a3e2": "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
@@ -18052,6 +18059,7 @@
   "c2e3c3c3b63ea680": "Open VSX took too long to respond.",
   "c2ed9fa66ed5d5c6": ["Couldn't get the path of \"", ["name"], "\""],
   "c2f0a1ca6aa41d1e": "Add a project from the sidebar to configure it here.",
+  "c2f34568a8a598a6": "Reported done",
   "c2f635b894a95b7a": "Step 1 of 2: open device",
   "c301d61dac5c8752": ["Opened in ", ["editor"]],
   "c3117cc485d775d5": "Watch an iOS Simulator or Android Emulator.",
@@ -20375,6 +20383,7 @@
   ],
   "d9a5354fa8141ace": "Device unavailable",
   "d9a71f3db685cb0e": "Refresh devices",
+  "d9ae81c50ba5c351": "Partly answered in another thread",
   "d9b307729a2ddeaf": "Machine name",
   "d9b33fc9ec6e71e5": "Add a theme",
   "d9bb5198dee0cfb9": "Hide whitespace changes",
@@ -21619,6 +21628,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Waived",
   "e8ff40bafb2c5f3f": "T3 Connect timed out. Try again.",
   "e902f208c4e6146f": "No Android virtual devices found. Create one in Android Studio's Device Manager, then refresh.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],

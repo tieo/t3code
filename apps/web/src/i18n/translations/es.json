@@ -1104,6 +1104,7 @@
   "0cb6a967590dccb3": ["Nombre de la variable de entorno ", ["number"]],
   "0cb7dcee8d3bfa94": "Esperó más de un día.",
   "0cba1f5dd57f69fe": "Entendido",
+  "0cbc5e6e10555c6d": "Cumplido",
   "0cc7fef8947a1735": "Prueba a reinstalar el asistente de captura y vuelve a comprobarlo.",
   "0cc9f1ce3cd262ed": "Cerrar un dispositivo",
   "0cd107bb75be1dc8": "Restablecer al ajuste del dispositivo",
@@ -3298,6 +3299,7 @@
   "26510fdbb3f18bcb": "Este hilo aún no se ha cargado.",
   "26561a1523aa23d3": "Cambiar apariencia",
   "26562aa6a47c090c": "Mostrar entornos como",
+  "2658694e4e3791d5": "Rechazado",
   "2658f051a485969e": [
     [
       "count",
@@ -3753,6 +3755,7 @@
   "2b820a4804d61410": "El host rechazó la fusión. Comprueba que tienes acceso de escritura, que las comprobaciones que exige han pasado y que la rama no tiene conflictos.",
   "2b8428279389cdb2": "No se pudo conectar el entorno",
   "2b8a379e9acdadd9": ["El SDK de Android y el emulador están disponibles en ", ["host"], "."],
+  "2b8b38ed96436bfb": "Respondido parcialmente",
   "2b93a48530141456": "No se pudo copiar el comando de checkout",
   "2b998f08a74ca924": "Falló la transmisión.",
   "2b9999cdd82a2860": ["Usa ", ["version"], " para tener compatibilidad completa."],
@@ -5132,6 +5135,7 @@
     ["title"],
     " requiere un entorno compatible. Conecta o actualiza un entorno para continuar."
   ],
+  "3960c60b8c00b206": "Sin verificar",
   "39616a09efe97827": "Estándar",
   "3964633b4932f1f8": "Usa ambas teclas Shift o graba otro atajo.",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
@@ -7641,12 +7645,14 @@
   "51dba0dc3fafe4af": "Organizar un hilo",
   "51e0f242bd644054": "Vista previa ampliada del vídeo",
   "51ea846864fce77a": "No se pudo cambiar el backend de WSL",
+  "51ee23bd33d228f4": "Fallando",
   "51f059f59ea584f9": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso solo respuestas finales",
   "5200d1e06ba2b6af": "No hay clave de cifrado en tu Llavero. Inicia sesión una vez en ese navegador y vuelve a intentarlo.",
   "5201b8c26ff58c79": "atajos de teclado teclas rápidas comandos combinaciones json",
   "52057c74d550af7f": "Licencias de código abierto",
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "520831ba9e62761f": "Este repositorio tiene más personas con acceso de las que aparecen aquí. Solicita al resto en el host.",
+  "5211a9f3936d938d": "Pospuesto",
   "5211c9a084b5167e": "Aumentar el intervalo de fetch de Git",
   "5212684812814585": [
     "¿Actualizar las apps de escritorio de T3 Code en ",
@@ -15493,6 +15499,7 @@
   "a54148101058f077": "Ninguna tarea coincide con este entorno y esta selección de proyectos.",
   "a5437760533707ed": "No se pudo abrir un cuadro de mensaje nuevo",
   "a54a9f0d562e75b2": "Recursivo",
+  "a54b55d62882c6b9": "Prometido por el agente",
   "a56008a20d8b5b26": "Cargar más comentarios",
   "a561dea696a57dbd": "App de T3 Code para iPhone y Android",
   "a5660eb857f3a3e2": "Cuando lo pides, los agentes te muestran un breve informe sobre T3 Code y lo envían al equipo de T3 si lo apruebas.",
@@ -18305,6 +18312,7 @@
   "c2e3c3c3b63ea680": "Open VSX tardó demasiado en responder.",
   "c2ed9fa66ed5d5c6": ["No se pudo obtener la ruta de \"", ["name"], "\""],
   "c2f0a1ca6aa41d1e": "Añade un proyecto desde la barra lateral para configurarlo aquí.",
+  "c2f34568a8a598a6": "Reportado como hecho",
   "c2f635b894a95b7a": "Paso 1 de 2: abrir el dispositivo",
   "c301d61dac5c8752": ["Abierto en ", ["editor"]],
   "c3117cc485d775d5": "Mira un simulador de iOS o un emulador de Android.",
@@ -20637,6 +20645,7 @@
   ],
   "d9a5354fa8141ace": "Dispositivo no disponible",
   "d9a71f3db685cb0e": "Actualizar dispositivos",
+  "d9ae81c50ba5c351": "Respondido parcialmente en otro hilo",
   "d9b307729a2ddeaf": "Nombre del equipo",
   "d9b33fc9ec6e71e5": "Añadir un tema",
   "d9bb5198dee0cfb9": "Ocultar cambios de espacios en blanco",
@@ -21896,6 +21905,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Omitido",
   "e8ff40bafb2c5f3f": "Se agotó el tiempo de espera de T3 Connect. Vuelve a intentarlo.",
   "e902f208c4e6146f": "No se encontraron dispositivos virtuales de Android. Crea uno en el Device Manager de Android Studio y actualiza.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],

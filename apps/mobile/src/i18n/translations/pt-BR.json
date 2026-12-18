@@ -613,6 +613,7 @@
   "0c977be7a4dbb10b": "HTML",
   "0ca0aac1e87c7b75": "Limpo",
   "0cb6917f63a28a8c": "Toque e segure para ver as ações de mídia",
+  "0cbc5e6e10555c6d": "Atendido",
   "0cc9f1ce3cd262ed": "Fechar um dispositivo",
   "0cd0953bc96d96f1": [
     "Linhas ",
@@ -2062,6 +2063,7 @@
     ["product"],
     ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."
   ],
+  "2658694e4e3791d5": "Rejeitado",
   "2658f051a485969e": [
     [
       "count",
@@ -2332,6 +2334,7 @@
   ],
   "2b79cc41a1d0bc6a": "Aguarde a tarefa terminar de salvar antes de sair.",
   "2b7d3f3d55346760": "Mostrar teclado",
+  "2b8b38ed96436bfb": "Parcialmente respondido",
   "2b90e6673f2ebded": "O picture-in-picture não está disponível.",
   "2b9745f9017f252d": "Mantenha pressionado para copiar o ID do trace",
   "2b9c5e85ef930e1e": "Comentário",
@@ -3106,6 +3109,7 @@
   "394673f8222519ae": "ou cole uma chave de API",
   "394b8854a9fa8262": "Documentação incorreta",
   "39521aab44a1af98": "Revisar um pull request",
+  "3960c60b8c00b206": "Não verificado",
   "3961708dd5257576": "Excluir visualização",
   "39727ba5f67a4a40": ["Thread em ", ["label"]],
   "3972e190f347696f": "A URL do relay precisa ser uma origem HTTPS absoluta e segura.",
@@ -4419,9 +4423,11 @@
       }
     ]
   ],
+  "51ee23bd33d228f4": "Falhando",
   "5200d1e06ba2b6af": "Não há chave de criptografia no seu Keychain. Entre nesse navegador uma vez e tente novamente.",
   "52057c74d550af7f": "Licenças de código aberto",
   "5209de45d9f417c8": "Resolver",
+  "5211a9f3936d938d": "Adiado",
   "52149553c01146a9": ["Inicie uma thread do ", ["provider"], " primeiro"],
   "521e5094ccf2b3e2": [
     [
@@ -9545,6 +9551,7 @@
       }
     ]
   ],
+  "a54b55d62882c6b9": "Prometido pelo agente",
   "a56ad1edaf7b6799": "Ele não tem arquivos.",
   "a589406d363b1dd7": "Tentar carregar mais pull requests novamente",
   "a59773556d560c4a": [
@@ -10993,6 +11000,7 @@
   "c2e01983b55f8e79": "contas de provedores",
   "c2e2e420465925fb": "Todos",
   "c2e9b932ea44799a": "Sair do picture-in-picture",
+  "c2f34568a8a598a6": "Relatado como concluído",
   "c305b8ae86a6c84e": [
     "Segmento ",
     ["index"],
@@ -12324,6 +12332,7 @@
     ]
   ],
   "d99c1065f27bc4be": "Tente outro nome de projeto ou caminho de workspace.",
+  "d9ae81c50ba5c351": "Parcialmente respondido em outra thread",
   "d9bd02973d2041d5": ["Redefinido em ", ["date"], "."],
   "d9c09b63603efb6d": ["Branch base: ", ["branch"]],
   "d9c969ed5c516772": "Outros com fio",
@@ -13269,6 +13278,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Dispensado",
   "e904762129dd1de6": ["Use no máximo ", ["max"], " caracteres."],
   "e90eb1e1e6dc6210": "Atribuídas a você",
   "e91d7f236678f00d": ["Roteamento de pull requests de ", ["environment"]],

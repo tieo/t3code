@@ -1119,6 +1119,7 @@
   "0cb6a967590dccb3": ["Nom de la variable d’environnement ", ["number"]],
   "0cb7dcee8d3bfa94": "Il a attendu plus d’un jour.",
   "0cba1f5dd57f69fe": "J’ai compris",
+  "0cbc5e6e10555c6d": "Satisfait",
   "0cc7fef8947a1735": "Essayez de réinstaller l’assistant de capture, puis vérifiez à nouveau.",
   "0cc9f1ce3cd262ed": "Fermer un appareil",
   "0cd107bb75be1dc8": "Revenir au paramètre de l’appareil",
@@ -3318,6 +3319,7 @@
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
   "26561a1523aa23d3": "Changer l’apparence",
   "26562aa6a47c090c": "Afficher les environnements en",
+  "2658694e4e3791d5": "Rejeté",
   "2658f051a485969e": [
     [
       "count",
@@ -3773,6 +3775,7 @@
   "2b820a4804d61410": "L’hôte a refusé la fusion. Vérifiez que vous avez l’accès en écriture, que les checks requis sont passés et que la branche n’est pas en conflit.",
   "2b8428279389cdb2": "Impossible de connecter l’environnement",
   "2b8a379e9acdadd9": ["Le SDK Android et l’émulateur sont disponibles sur ", ["host"], "."],
+  "2b8b38ed96436bfb": "Partiellement répondu",
   "2b93a48530141456": "Impossible de copier la commande de checkout",
   "2b998f08a74ca924": "Échec du flux.",
   "2b9999cdd82a2860": ["Utilisez ", ["version"], " pour une prise en charge complète."],
@@ -5153,6 +5156,7 @@
     ["title"],
     " nécessite un environnement compatible. Connectez ou mettez à jour un environnement pour continuer."
   ],
+  "3960c60b8c00b206": "Non vérifié",
   "39616a09efe97827": "Standard",
   "3964633b4932f1f8": "Utilisez les deux touches Shift, ou enregistrez un autre raccourci.",
   "39727ba5f67a4a40": ["Fil sur ", ["label"]],
@@ -7670,12 +7674,14 @@
   "51dba0dc3fafe4af": "Organiser un fil",
   "51e0f242bd644054": "Aperçu vidéo agrandi",
   "51ea846864fce77a": "Impossible de changer le backend WSL",
+  "51ee23bd33d228f4": "En échec",
   "51f059f59ea584f9": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse réponses finales uniquement",
   "5200d1e06ba2b6af": "Aucune clé de chiffrement dans votre Trousseau. Connectez-vous une fois à ce navigateur, puis réessayez.",
   "5201b8c26ff58c79": "raccourcis clavier touches commandes associations json",
   "52057c74d550af7f": "Licences open source",
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
   "520831ba9e62761f": "Ce dépôt a plus de personnes ayant accès que celles listées ici. Demandez les autres sur l’hôte.",
+  "5211a9f3936d938d": "Reporté",
   "5211c9a084b5167e": "Augmenter l’intervalle de fetch Git",
   "5212684812814585": [
     "Mettre à jour les apps desktop T3 Code sur ",
@@ -15552,6 +15558,7 @@
   "a54148101058f077": "Aucune tâche ne correspond à cet environnement et à ce projet.",
   "a5437760533707ed": "Impossible d’ouvrir une nouvelle zone de saisie",
   "a54a9f0d562e75b2": "Récursif",
+  "a54b55d62882c6b9": "Promis par l'agent",
   "a56008a20d8b5b26": "Charger plus de commentaires",
   "a561dea696a57dbd": "App T3 Code pour iPhone et Android",
   "a5660eb857f3a3e2": "À votre demande, les agents vous présentent un court rapport sur T3 Code et l'envoient à l'équipe T3 si vous l'approuvez.",
@@ -18364,6 +18371,7 @@
   "c2e3c3c3b63ea680": "Open VSX a mis trop de temps à répondre.",
   "c2ed9fa66ed5d5c6": ["Impossible d’obtenir le chemin de « ", ["name"], " »"],
   "c2f0a1ca6aa41d1e": "Ajoutez un projet depuis la barre latérale pour le configurer ici.",
+  "c2f34568a8a598a6": "Signalé comme terminé",
   "c2f635b894a95b7a": "Étape 1 sur 2 : ouvrir l’appareil",
   "c301d61dac5c8752": ["Ouvert dans ", ["editor"]],
   "c3117cc485d775d5": "Regardez un simulateur iOS ou un émulateur Android.",
@@ -20720,6 +20728,7 @@
   ],
   "d9a5354fa8141ace": "Appareil indisponible",
   "d9a71f3db685cb0e": "Actualiser les appareils",
+  "d9ae81c50ba5c351": "Partiellement répondu dans un autre fil",
   "d9b307729a2ddeaf": "Nom de la machine",
   "d9b33fc9ec6e71e5": "Ajouter un thème",
   "d9bb5198dee0cfb9": "Masquer les modifications d’espaces",
@@ -21988,6 +21997,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Dispensé",
   "e8ff40bafb2c5f3f": "T3 Connect a expiré. Réessayez.",
   "e902f208c4e6146f": "Aucun appareil virtuel Android trouvé. Créez-en un dans le Device Manager d’Android Studio, puis actualisez.",
   "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],

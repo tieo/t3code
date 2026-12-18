@@ -1163,6 +1163,7 @@
   "0cb6a967590dccb3": ["Nazwa zmiennej środowiskowej ", ["number"]],
   "0cb7dcee8d3bfa94": "Czekało dłużej niż dzień.",
   "0cba1f5dd57f69fe": "Rozumiem",
+  "0cbc5e6e10555c6d": "Spełnione",
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
   "0cc9f1ce3cd262ed": "Zamknij urządzenie",
   "0cd107bb75be1dc8": "Przywróć ustawienie urządzenia",
@@ -3477,6 +3478,7 @@
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "26561a1523aa23d3": "Zmień wygląd",
   "26562aa6a47c090c": "Pokazuj środowiska jako",
+  "2658694e4e3791d5": "Odrzucone",
   "2658f051a485969e": [
     [
       "count",
@@ -3949,6 +3951,7 @@
   "2b820a4804d61410": "Host odmówił scalenia. Sprawdź, czy masz dostęp do zapisu, czy wymagane przez niego sprawdzenia przeszły pomyślnie i czy gałąź nie powoduje konfliktów.",
   "2b8428279389cdb2": "Nie udało się połączyć środowiska",
   "2b8a379e9acdadd9": ["Zestaw SDK i emulator Android są dostępne na hoście ", ["host"], "."],
+  "2b8b38ed96436bfb": "Częściowo odpowiedziane",
   "2b93a48530141456": "Nie udało się skopiować polecenia checkout",
   "2b998f08a74ca924": "Strumień nie powiódł się.",
   "2b9999cdd82a2860": ["Użyj wersji ", ["version"], " dla pełnego wsparcia."],
@@ -5379,6 +5382,7 @@
     ["title"],
     " wymaga środowiska obsługującego. Połącz lub zaktualizuj środowisko, aby kontynuować."
   ],
+  "3960c60b8c00b206": "Niezweryfikowane",
   "39616a09efe97827": "Standardowe",
   "3964633b4932f1f8": "Użyj obu klawiszy Shift albo nagraj inny skrót.",
   "39727ba5f67a4a40": ["Wątek na ", ["label"]],
@@ -8101,12 +8105,14 @@
   "51dba0dc3fafe4af": "Zorganizuj wątek",
   "51e0f242bd644054": "Rozwinięty podgląd wideo",
   "51ea846864fce77a": "Nie udało się zmienić backendu WSL",
+  "51ee23bd33d228f4": "Nie powodzi się",
   "51f059f59ea584f9": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat tylko ostateczne odpowiedzi",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Pęku kluczy. Zaloguj się raz w tej przeglądarce, a następnie spróbuj ponownie.",
   "5201b8c26ff58c79": "skróty klawiszowe skróty komendy powiązania json",
   "52057c74d550af7f": "Licencje open source",
   "5207923ffaa3ba45": ["Głos · ", ["provider"]],
   "520831ba9e62761f": "To repozytorium ma więcej osób z dostępem niż wymieniono tutaj. O pozostałe poproś na hoście.",
+  "5211a9f3936d938d": "Odłożone",
   "5211c9a084b5167e": "Zwiększ interwał pobierania Gita",
   "5212684812814585": [
     "Zaktualizować aplikacje desktopowe T3 Code na ",
@@ -16462,6 +16468,7 @@
   "a54148101058f077": "Żadne zadania nie pasują do wybranego środowiska i projektu.",
   "a5437760533707ed": "Nie udało się otworzyć nowego kompozytora",
   "a54a9f0d562e75b2": "Rekurencyjnie",
+  "a54b55d62882c6b9": "Obiecane przez agenta",
   "a56008a20d8b5b26": "Wczytaj więcej komentarzy",
   "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
   "a5660eb857f3a3e2": "Gdy o to poprosisz, agenci pokazują Ci krótki raport o T3 Code i wysyłają go zespołowi T3, jeśli wyrazisz zgodę.",
@@ -19530,6 +19537,7 @@
   "c2e3c3c3b63ea680": "Open VSX zbyt długo nie odpowiadało.",
   "c2ed9fa66ed5d5c6": ["Nie udało się uzyskać ścieżki \\\"", ["name"], "\\\""],
   "c2f0a1ca6aa41d1e": "Dodaj projekt z panelu bocznego, aby tu go skonfigurować.",
+  "c2f34568a8a598a6": "Zgłoszone jako wykonane",
   "c2f635b894a95b7a": "Krok 1 z 2: otwórz urządzenie",
   "c301d61dac5c8752": ["Otwarto w ", ["editor"]],
   "c3117cc485d775d5": "Oglądaj symulator iOS lub emulator Android.",
@@ -22064,6 +22072,7 @@
   ],
   "d9a5354fa8141ace": "Urządzenie niedostępne",
   "d9a71f3db685cb0e": "Odśwież urządzenia",
+  "d9ae81c50ba5c351": "Częściowo odpowiedziane w innym wątku",
   "d9b307729a2ddeaf": "Nazwa komputera",
   "d9b33fc9ec6e71e5": "Dodaj motyw",
   "d9bb5198dee0cfb9": "Ukryj zmiany białych znaków",
@@ -23404,6 +23413,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Pominięte",
   "e8ff40bafb2c5f3f": "Upłynął limit czasu T3 Connect. Spróbuj ponownie.",
   "e902f208c4e6146f": "Nie znaleziono wirtualnych urządzeń Android. Utwórz je w Menedżerze urządzeń Android Studio, a następnie odśwież.",
   "e904762129dd1de6": ["Użyj maksymalnie ", ["max"], " znaków."],

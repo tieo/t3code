@@ -1095,6 +1095,7 @@
   "0cb6a967590dccb3": ["Namn på miljövariabel ", ["number"]],
   "0cb7dcee8d3bfa94": "Det väntade mer än en dag.",
   "0cba1f5dd57f69fe": "Jag förstår",
+  "0cbc5e6e10555c6d": "Uppfylld",
   "0cc7fef8947a1735": "Försök installera om fångsthjälpen och kontrollera sedan igen.",
   "0cc9f1ce3cd262ed": "Stäng en enhet",
   "0cd107bb75be1dc8": "Återställ till enhetens inställning",
@@ -3282,6 +3283,7 @@
   "26510fdbb3f18bcb": "Den här tråden har inte lästs in än.",
   "26561a1523aa23d3": "Ändra utseende",
   "26562aa6a47c090c": "Visa miljöer som",
+  "2658694e4e3791d5": "Avvisad",
   "2658f051a485969e": [
     [
       "count",
@@ -3741,6 +3743,7 @@
   "2b820a4804d61410": "Värden nekade mergen. Kontrollera att du har skrivåtkomst, att de kontroller som krävs har gått igenom och att grenen inte har konflikter.",
   "2b8428279389cdb2": "Kunde inte ansluta miljön",
   "2b8a379e9acdadd9": ["Android SDK och emulatorn är tillgängliga på ", ["host"], "."],
+  "2b8b38ed96436bfb": "Delvis besvarad",
   "2b93a48530141456": "Kunde inte kopiera utcheckningskommandot",
   "2b998f08a74ca924": "Strömmen misslyckades.",
   "2b9999cdd82a2860": ["Använd ", ["version"], " för fullt stöd."],
@@ -5104,6 +5107,7 @@
     ["title"],
     " kräver en miljö som stöder det. Anslut eller uppdatera en miljö för att fortsätta."
   ],
+  "3960c60b8c00b206": "Overifierad",
   "39616a09efe97827": "Standard",
   "3964633b4932f1f8": "Använd båda Shift-tangenterna eller spela in ett annat kortkommando.",
   "39727ba5f67a4a40": ["Tråd på ", ["label"]],
@@ -7589,12 +7593,14 @@
   "51dba0dc3fafe4af": "Organisera en tråd",
   "51e0f242bd644054": "Expanderad videoförhandsvisning",
   "51ea846864fce77a": "Kunde inte ändra WSL-backenden",
+  "51ee23bd33d228f4": "Misslyckas",
   "51f059f59ea584f9": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt bara slutliga svar",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
   "5201b8c26ff58c79": "kortkommandon snabbtangenter kommandon tangentbindningar json",
   "52057c74d550af7f": "Licenser för öppen källkod",
   "5207923ffaa3ba45": ["Röst · ", ["provider"]],
   "520831ba9e62761f": "Fler personer har åtkomst till det här repot än som listas här. Be om resten på värden.",
+  "5211a9f3936d938d": "Uppskjuten",
   "5211c9a084b5167e": "Öka intervall för Git fetch",
   "5212684812814585": [
     "Uppdatera T3 Code-skrivbordsapparna på ",
@@ -15391,6 +15397,7 @@
   "a54148101058f077": "Inga uppgifter matchar det här urvalet av miljö och projekt.",
   "a5437760533707ed": "Kunde inte öppna ett nytt inmatningsfält",
   "a54a9f0d562e75b2": "Rekursivt",
+  "a54b55d62882c6b9": "Utlovad av agenten",
   "a56008a20d8b5b26": "Läs in fler kommentarer",
   "a561dea696a57dbd": "T3 Code-appen för iPhone och Android",
   "a5660eb857f3a3e2": "När du ber om det visar agenter en kort rapport om T3 Code och skickar den till T3-teamet om du godkänner den.",
@@ -18162,6 +18169,7 @@
   "c2e3c3c3b63ea680": "Open VSX tog för lång tid att svara.",
   "c2ed9fa66ed5d5c6": ["Kunde inte hämta sökvägen till ”", ["name"], "”"],
   "c2f0a1ca6aa41d1e": "Lägg till ett projekt från sidofältet för att konfigurera det här.",
+  "c2f34568a8a598a6": "Rapporterad klar",
   "c2f635b894a95b7a": "Steg 1 av 2: öppna enhet",
   "c301d61dac5c8752": ["Öppnades i ", ["editor"]],
   "c3117cc485d775d5": "Titta på en iOS-simulator eller Android-emulator.",
@@ -20499,6 +20507,7 @@
   ],
   "d9a5354fa8141ace": "Enheten är inte tillgänglig",
   "d9a71f3db685cb0e": "Uppdatera enheter",
+  "d9ae81c50ba5c351": "Delvis besvarad i en annan tråd",
   "d9b307729a2ddeaf": "Datornamn",
   "d9b33fc9ec6e71e5": "Lägg till ett tema",
   "d9bb5198dee0cfb9": "Dölj ändringar av blanksteg",
@@ -21751,6 +21760,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Undantagen",
   "e8ff40bafb2c5f3f": "T3 Connect fick timeout. Försök igen.",
   "e902f208c4e6146f": "Inga virtuella Android-enheter hittades. Skapa en i Android Studios Device Manager och uppdatera sedan.",
   "e904762129dd1de6": ["Använd högst ", ["max"], " tecken."],

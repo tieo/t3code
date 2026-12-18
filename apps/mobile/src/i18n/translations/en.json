@@ -605,6 +605,7 @@
   "0c977be7a4dbb10b": "HTML",
   "0ca0aac1e87c7b75": "Clean",
   "0cb6917f63a28a8c": "Touch and hold for media actions",
+  "0cbc5e6e10555c6d": "Met",
   "0cc9f1ce3cd262ed": "Close a device",
   "0cd0953bc96d96f1": [
     "Lines ",
@@ -2020,6 +2021,7 @@
     ["product"],
     ". If this was not you, remove it in Settings → Access in T3 Code on each computer."
   ],
+  "2658694e4e3791d5": "Rejected",
   "2658f051a485969e": [
     [
       "count",
@@ -2286,6 +2288,7 @@
   ],
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
   "2b7d3f3d55346760": "Show keyboard",
+  "2b8b38ed96436bfb": "Partly answered",
   "2b90e6673f2ebded": "Picture in picture is unavailable.",
   "2b9745f9017f252d": "Long press to copy the trace ID",
   "2b9c5e85ef930e1e": "Comment",
@@ -3047,6 +3050,7 @@
   "394673f8222519ae": "or paste an API key",
   "394b8854a9fa8262": "Wrong docs",
   "39521aab44a1af98": "Review a pull request",
+  "3960c60b8c00b206": "Unverified",
   "3961708dd5257576": "Delete view",
   "39727ba5f67a4a40": ["Thread on ", ["label"]],
   "3972e190f347696f": "Relay URL must be a secure absolute HTTPS origin.",
@@ -4352,9 +4356,11 @@
       }
     ]
   ],
+  "51ee23bd33d228f4": "Failing",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
   "52057c74d550af7f": "Open source licenses",
   "5209de45d9f417c8": "Resolve",
+  "5211a9f3936d938d": "Deferred",
   "52149553c01146a9": ["Start a ", ["provider"], " thread first"],
   "521e5094ccf2b3e2": [
     [
@@ -9425,6 +9431,7 @@
       }
     ]
   ],
+  "a54b55d62882c6b9": "Promised by the agent",
   "a56ad1edaf7b6799": "It has no files.",
   "a589406d363b1dd7": "Retry loading more pull requests",
   "a59773556d560c4a": [
@@ -10828,6 +10835,7 @@
   "c2e01983b55f8e79": "provider accounts",
   "c2e2e420465925fb": "Everyone",
   "c2e9b932ea44799a": "Exit picture in picture",
+  "c2f34568a8a598a6": "Reported done",
   "c305b8ae86a6c84e": [
     "Segment ",
     ["index"],
@@ -12145,6 +12153,7 @@
     ]
   ],
   "d99c1065f27bc4be": "Try a different project name or workspace path.",
+  "d9ae81c50ba5c351": "Partly answered in another thread",
   "d9bd02973d2041d5": ["Reset ", ["date"], "."],
   "d9c09b63603efb6d": ["Base branch: ", ["branch"]],
   "d9c969ed5c516772": "Other wired",
@@ -13067,6 +13076,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Waived",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "e90eb1e1e6dc6210": "Assigned to you",
   "e91d7f236678f00d": [["environment"], " pull request routing"],

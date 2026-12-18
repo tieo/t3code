@@ -1107,6 +1107,7 @@
   "0cb6a967590dccb3": ["Name der Umgebungsvariable ", ["number"]],
   "0cb7dcee8d3bfa94": "Es hat länger als einen Tag gewartet.",
   "0cba1f5dd57f69fe": "Verstanden",
+  "0cbc5e6e10555c6d": "Erfüllt",
   "0cc7fef8947a1735": "Installiere das Aufnahme-Hilfsprogramm neu und prüfe dann erneut.",
   "0cc9f1ce3cd262ed": "Gerät schließen",
   "0cd107bb75be1dc8": "Auf die Geräteeinstellung zurücksetzen",
@@ -3297,6 +3298,7 @@
   "26510fdbb3f18bcb": "Dieser Thread wurde noch nicht geladen.",
   "26561a1523aa23d3": "Darstellung ändern",
   "26562aa6a47c090c": "Umgebungen anzeigen als",
+  "2658694e4e3791d5": "Abgelehnt",
   "2658f051a485969e": [
     [
       "count",
@@ -3752,6 +3754,7 @@
   "2b820a4804d61410": "Der Host hat den Merge abgelehnt. Prüfe, ob du Schreibzugriff hast, die erforderlichen Checks bestanden sind und der Branch keine Konflikte hat.",
   "2b8428279389cdb2": "Umgebung konnte nicht verbunden werden",
   "2b8a379e9acdadd9": ["Das Android SDK und der Emulator sind auf ", ["host"], " verfügbar."],
+  "2b8b38ed96436bfb": "Teilweise beantwortet",
   "2b93a48530141456": "Checkout-Befehl konnte nicht kopiert werden",
   "2b998f08a74ca924": "Stream fehlgeschlagen.",
   "2b9999cdd82a2860": ["Verwende ", ["version"], " für volle Unterstützung."],
@@ -5131,6 +5134,7 @@
     ["title"],
     " braucht eine passende Umgebung. Verbinde oder aktualisiere eine Umgebung, um fortzufahren."
   ],
+  "3960c60b8c00b206": "Ungeprüft",
   "39616a09efe97827": "Standard",
   "3964633b4932f1f8": "Verwende beide Shift-Tasten oder nimm ein anderes Tastenkürzel auf.",
   "39727ba5f67a4a40": ["Thread auf ", ["label"]],
@@ -7664,12 +7668,14 @@
   "51dba0dc3fafe4af": "Thread organisieren",
   "51e0f242bd644054": "Vergrößerte Videovorschau",
   "51ea846864fce77a": "WSL-Backend konnte nicht geändert werden",
+  "51ee23bd33d228f4": "Schlägt fehl",
   "51f059f59ea584f9": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat nur endgültige antworten",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
   "5201b8c26ff58c79": "tastenkürzel hotkeys befehle tastenzuweisungen json",
   "52057c74d550af7f": "Open-Source-Lizenzen",
   "5207923ffaa3ba45": ["Spracheingabe · ", ["provider"]],
   "520831ba9e62761f": "Dieses Repository hat mehr Personen mit Zugriff, als hier aufgelistet sind. Frage die übrigen auf dem Host an.",
+  "5211a9f3936d938d": "Zurückgestellt",
   "5211c9a084b5167e": "Git-Fetch-Intervall erhöhen",
   "5212684812814585": [
     "Die T3-Code-Desktop-Apps auf ",
@@ -15514,6 +15520,7 @@
   "a54148101058f077": "Keine Aufgaben für diese Umgebungs- und Projektauswahl.",
   "a5437760533707ed": "Ein neues Eingabefeld konnte nicht geöffnet werden",
   "a54a9f0d562e75b2": "Rekursiv",
+  "a54b55d62882c6b9": "Vom Agenten zugesagt",
   "a56008a20d8b5b26": "Weitere Kommentare laden",
   "a561dea696a57dbd": "T3-Code-App für iPhone und Android",
   "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
@@ -18340,6 +18347,7 @@
   "c2e3c3c3b63ea680": "Open VSX hat zu lange für eine Antwort gebraucht.",
   "c2ed9fa66ed5d5c6": ["Der Pfad von „", ["name"], "“ konnte nicht ermittelt werden"],
   "c2f0a1ca6aa41d1e": "Füge über die Seitenleiste ein Projekt hinzu, um es hier zu konfigurieren.",
+  "c2f34568a8a598a6": "Als erledigt gemeldet",
   "c2f635b894a95b7a": "Schritt 1 von 2: Gerät öffnen",
   "c301d61dac5c8752": ["In ", ["editor"], " geöffnet"],
   "c3117cc485d775d5": "Einen iOS-Simulator oder Android-Emulator ansehen.",
@@ -20707,6 +20715,7 @@
   ],
   "d9a5354fa8141ace": "Gerät nicht verfügbar",
   "d9a71f3db685cb0e": "Geräte aktualisieren",
+  "d9ae81c50ba5c351": "In einem anderen Thread teilweise beantwortet",
   "d9b307729a2ddeaf": "Rechnername",
   "d9b33fc9ec6e71e5": "Design hinzufügen",
   "d9bb5198dee0cfb9": "Leerzeichenänderungen ausblenden",
@@ -21974,6 +21983,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Verzichtet",
   "e8ff40bafb2c5f3f": "Zeitüberschreitung bei T3 Connect. Versuche es erneut.",
   "e902f208c4e6146f": "Keine virtuellen Android-Geräte gefunden. Erstelle eines im Geräte-Manager von Android Studio und aktualisiere dann.",
   "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],

@@ -610,6 +610,7 @@
   "0c977be7a4dbb10b": "HTML",
   "0ca0aac1e87c7b75": "Ren",
   "0cb6917f63a28a8c": "Tryck och håll för medieåtgärder",
+  "0cbc5e6e10555c6d": "Uppfylld",
   "0cc9f1ce3cd262ed": "Stäng en enhet",
   "0cd0953bc96d96f1": [
     "Rad ",
@@ -2038,6 +2039,7 @@
     ["product"],
     ". Om det inte var du, ta bort den under Inställningar → Åtkomst i T3 Code på varje dator."
   ],
+  "2658694e4e3791d5": "Avvisad",
   "2658f051a485969e": [
     [
       "count",
@@ -2308,6 +2310,7 @@
   ],
   "2b79cc41a1d0bc6a": "Vänta tills uppgiften har sparats innan du lämnar.",
   "2b7d3f3d55346760": "Visa tangentbordet",
+  "2b8b38ed96436bfb": "Delvis besvarad",
   "2b90e6673f2ebded": "Bild-i-bild är inte tillgängligt.",
   "2b9745f9017f252d": "Tryck länge för att kopiera spårnings-id:t",
   "2b9c5e85ef930e1e": "Kommentar",
@@ -3074,6 +3077,7 @@
   "394673f8222519ae": "eller klistra in en API-nyckel",
   "394b8854a9fa8262": "Fel i dokumentationen",
   "39521aab44a1af98": "Granska en pull request",
+  "3960c60b8c00b206": "Overifierad",
   "3961708dd5257576": "Ta bort vy",
   "39727ba5f67a4a40": ["Tråd på ", ["label"]],
   "3972e190f347696f": "Reläets URL måste vara ett säkert, absolut HTTPS-ursprung.",
@@ -4371,9 +4375,11 @@
       }
     ]
   ],
+  "51ee23bd33d228f4": "Misslyckas",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
   "52057c74d550af7f": "Licenser för öppen källkod",
   "5209de45d9f417c8": "Lös",
+  "5211a9f3936d938d": "Uppskjuten",
   "52149553c01146a9": ["Starta en ", ["provider"], "-tråd först"],
   "521e5094ccf2b3e2": [
     [
@@ -9471,6 +9477,7 @@
       }
     ]
   ],
+  "a54b55d62882c6b9": "Utlovad av agenten",
   "a56ad1edaf7b6799": "Den innehåller inga filer.",
   "a589406d363b1dd7": "Försök läsa in fler pull requests igen",
   "a59773556d560c4a": [
@@ -10906,6 +10913,7 @@
   "c2e01983b55f8e79": "leverantörskonton",
   "c2e2e420465925fb": "Alla personer",
   "c2e9b932ea44799a": "Avsluta bild-i-bild",
+  "c2f34568a8a598a6": "Rapporterad klar",
   "c305b8ae86a6c84e": [
     "Segment ",
     ["index"],
@@ -12223,6 +12231,7 @@
     ]
   ],
   "d99c1065f27bc4be": "Prova ett annat projektnamn eller en annan sökväg till arbetsytan.",
+  "d9ae81c50ba5c351": "Delvis besvarad i en annan tråd",
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "d9c09b63603efb6d": ["Basgren: ", ["branch"]],
   "d9c969ed5c516772": "Annan trådbunden",
@@ -13149,6 +13158,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Undantagen",
   "e904762129dd1de6": ["Använd högst ", ["max"], " tecken."],
   "e90eb1e1e6dc6210": "Tilldelade till dig",
   "e91d7f236678f00d": ["Routning av pull requests för ", ["environment"]],

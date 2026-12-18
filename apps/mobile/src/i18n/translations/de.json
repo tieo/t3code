@@ -613,6 +613,7 @@
   "0c977be7a4dbb10b": "HTML",
   "0ca0aac1e87c7b75": "Sauber",
   "0cb6917f63a28a8c": "Gedrückt halten für Medienaktionen",
+  "0cbc5e6e10555c6d": "Erfüllt",
   "0cc9f1ce3cd262ed": "Gerät schließen",
   "0cd0953bc96d96f1": [
     "Zeilen ",
@@ -2055,6 +2056,7 @@
     ["product"],
     " verbunden. Warst du das nicht, entferne es in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
   ],
+  "2658694e4e3791d5": "Abgelehnt",
   "2658f051a485969e": [
     [
       "count",
@@ -2324,6 +2326,7 @@
   ],
   "2b79cc41a1d0bc6a": "Warte, bis die Aufgabe gespeichert ist, bevor du die Ansicht verlässt.",
   "2b7d3f3d55346760": "Tastatur anzeigen",
+  "2b8b38ed96436bfb": "Teilweise beantwortet",
   "2b90e6673f2ebded": "Bild-in-Bild ist nicht verfügbar.",
   "2b9745f9017f252d": "Lange drücken, um die Trace-ID zu kopieren",
   "2b9c5e85ef930e1e": "Kommentar",
@@ -3101,6 +3104,7 @@
   "394673f8222519ae": "oder füge einen API-Schlüssel ein",
   "394b8854a9fa8262": "Falsche Dokumentation",
   "39521aab44a1af98": "Pull Request reviewen",
+  "3960c60b8c00b206": "Ungeprüft",
   "3961708dd5257576": "Ansicht löschen",
   "39727ba5f67a4a40": ["Thread auf ", ["label"]],
   "3972e190f347696f": "Die Relay-URL muss ein sicherer, absoluter HTTPS-Origin sein.",
@@ -4439,9 +4443,11 @@
       }
     ]
   ],
+  "51ee23bd33d228f4": "Schlägt fehl",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
   "52057c74d550af7f": "Open-Source-Lizenzen",
   "5209de45d9f417c8": "Als gelöst markieren",
+  "5211a9f3936d938d": "Zurückgestellt",
   "52149553c01146a9": ["Starte zuerst einen ", ["provider"], "-Thread"],
   "521e5094ccf2b3e2": [
     [
@@ -9554,6 +9560,7 @@
       }
     ]
   ],
+  "a54b55d62882c6b9": "Vom Agenten zugesagt",
   "a56ad1edaf7b6799": "Sie enthält keine Dateien.",
   "a589406d363b1dd7": "Laden weiterer Pull Requests wiederholen",
   "a59773556d560c4a": [
@@ -11016,6 +11023,7 @@
   "c2e01983b55f8e79": "anbieterkonten",
   "c2e2e420465925fb": "Alle Personen",
   "c2e9b932ea44799a": "Bild-in-Bild beenden",
+  "c2f34568a8a598a6": "Als erledigt gemeldet",
   "c305b8ae86a6c84e": [
     "Segment ",
     ["index"],
@@ -12361,6 +12369,7 @@
     ]
   ],
   "d99c1065f27bc4be": "Versuch einen anderen Projektnamen oder Arbeitsbereichspfad.",
+  "d9ae81c50ba5c351": "In einem anderen Thread teilweise beantwortet",
   "d9bd02973d2041d5": ["Wurde am ", ["date"], " zurückgesetzt."],
   "d9c09b63603efb6d": ["Basis-Branch: ", ["branch"]],
   "d9c969ed5c516772": "Sonstige kabelgebundene",
@@ -13307,6 +13316,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Verzichtet",
   "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
   "e90eb1e1e6dc6210": "Dir zugewiesen",
   "e91d7f236678f00d": ["Pull-Request-Routing für ", ["environment"]],
