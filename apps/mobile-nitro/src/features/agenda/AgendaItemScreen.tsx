@@ -691,13 +691,6 @@ function FollowUp(props: { readonly view: AgendaAnswerView }) {
   );
 }
 
-function makeSwipe() {
-  const pan = new PanGestureRecognizer();
-  pan.minimumNumberOfTouches = 1;
-  pan.maximumNumberOfTouches = 1;
-  return pan;
-}
-
 const lineColor = (theme: ReturnType<typeof useTheme>, tone: AgendaLineTone) =>
   tone === "success"
     ? theme.done
@@ -751,21 +744,35 @@ export function AgendaItemScreen() {
   };
   const rawRow = row ? raw.get(row.key) : undefined;
   // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
-  // One recognizer per view it is attached to.
-  const swipe = useMemo(() => [makeSwipe()], []);
-  const bodySwipe = useMemo(() => [makeSwipe()], []);
+  const stepperRef = useRef({ step });
   useEffect(() => {
-    const onPan: PanGestureRecognizer["onPan"] = (recognizer, view) => {
+    stepperRef.current = { step };
+  });
+  // One recognizer per view it is attached to; inline in useMemo so React Compiler sees a fresh instance.
+  const swipe = useMemo(() => {
+    const pan = new PanGestureRecognizer();
+    pan.minimumNumberOfTouches = 1;
+    pan.maximumNumberOfTouches = 1;
+    pan.onPan = (recognizer, view) => {
       if (recognizer.state !== GestureRecognizerState.Ended) return;
       const { x, y } = recognizer.translation(view);
       const direction = itemSwipe(x, y);
-      if (direction === null) return;
-      const next = order[index + (direction === "next" ? 1 : -1)];
-      if (next !== undefined) setOpenKey(next);
+      if (direction !== null) stepperRef.current.step(direction === "next" ? 1 : -1);
     };
-    swipe[0]!.onPan = onPan;
-    bodySwipe[0]!.onPan = onPan;
-  }, [bodySwipe, index, order, swipe]);
+    return [pan];
+  }, []);
+  const bodySwipe = useMemo(() => {
+    const pan = new PanGestureRecognizer();
+    pan.minimumNumberOfTouches = 1;
+    pan.maximumNumberOfTouches = 1;
+    pan.onPan = (recognizer, view) => {
+      if (recognizer.state !== GestureRecognizerState.Ended) return;
+      const { x, y } = recognizer.translation(view);
+      const direction = itemSwipe(x, y);
+      if (direction !== null) stepperRef.current.step(direction === "next" ? 1 : -1);
+    };
+    return [pan];
+  }, []);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
