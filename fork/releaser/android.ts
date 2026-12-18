@@ -90,6 +90,7 @@ function buildMobile(dir: string): string {
   NodeFS.writeFileSync(gradleFile, gradle);
   const gradleArgs = (heap: string) => [
     "--no-daemon",
+    "--build-cache",
     "--max-workers=1",
     `-Dorg.gradle.jvmargs=-Xmx${heap} -XX:MaxMetaspaceSize=768m -XX:ActiveProcessorCount=2`,
     "-Pkotlin.compiler.execution.strategy=in-process",
@@ -127,6 +128,7 @@ function buildNitro(dir: string): string {
   );
   run(android, "./gradlew", [
     "--no-daemon",
+    "--build-cache",
     "--max-workers=2",
     `-PnitroUIAbis=${ABIS.join(",")}`,
     ":app:assembleRelease",
