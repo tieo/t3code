@@ -6727,8 +6727,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             entry.instance_id === null ? [] : [ProviderInstanceId.make(entry.instance_id)],
           );
         const lastChange = yield* sql<{ readonly command_id: string | null }>`
-          SELECT command_id FROM orchestration_v2_events
-          WHERE thread_id = ${input.threadId}
+          -- V2 events live in orchestration_events at application_event_version 2.
+          SELECT command_id FROM orchestration_events
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+            AND stream_id = ${input.threadId}
             AND event_type IN ('thread.provider-switched', 'thread.model-selection-updated')
           ORDER BY sequence DESC
           LIMIT 1
@@ -6745,7 +6747,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           runtimeMode: thread.runtimeMode,
           movedByServer:
             lastCommandId.startsWith(SEAT_MOVE_COMMAND_PREFIX) ||
-            lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX),
+            lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX) ||
+            lastCommandId.startsWith(SEAT_FAILURE_COMMAND_PREFIX),
         } satisfies ProjectionSeatMoveContext;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

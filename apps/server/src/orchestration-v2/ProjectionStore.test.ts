@@ -9603,71 +9603,71 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       },
     ],
   ] as const)
-  it.effect(
-    `${name} makes its thread a recovery candidate, and keeps its seat off its picks`,
-    () =>
-      Effect.gen(function* () {
-        const store = yield* ProjectionStore.ProjectionStoreV2;
-        const threadId = yield* addRolledBackRecoveryCandidate(`seat-failure:${failure.class}`);
-        const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
-        const now = yield* DateTime.now;
-        yield* store.apply({
-          id: EventId.make(`event:seat-failure:${failure.class}:error`),
-          type: "turn-item.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make(`seat-failure:${failure.class}:error`),
+    it.effect(
+      `${name} makes its thread a recovery candidate, and keeps its seat off its picks`,
+      () =>
+        Effect.gen(function* () {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const threadId = yield* addRolledBackRecoveryCandidate(`seat-failure:${failure.class}`);
+          const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+          const now = yield* DateTime.now;
+          yield* store.apply({
+            id: EventId.make(`event:seat-failure:${failure.class}:error`),
+            type: "turn-item.updated",
             threadId,
-            runId: original.id,
-            nodeId: original.rootNodeId,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 2,
-            status: "failed" as const,
-            title: "Seat unavailable",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "error" as const,
-            failure,
-          },
-        });
-        yield* store.apply({
-          id: EventId.make(`event:seat-failure:${failure.class}:run`),
-          type: "run.updated",
-          threadId,
-          occurredAt: now,
-          payload: { ...original, status: "failed" as const, completedAt: now },
-        });
-        const options = { now, autoResume: false, snooze: false };
-        const found = (yield* store.getLimitRecoveryCandidates(options)).find(
-          (row) => row.id === threadId,
-        );
-        assert.strictEqual(found?.lastErrorClass, "seat_unavailable");
-        assert.strictEqual(found?.latestRunId, original.id);
-        const context = yield* store.getSeatMoveContext({ threadId, runId: original.id, now });
-        assert.deepStrictEqual(context?.deadInstances, [original.providerInstanceId]);
-        assert.deepStrictEqual(context?.threadInstances, [original.providerInstanceId]);
-        // An old failure says nothing about the seat now, yet the thread still waits to continue.
-        const later = DateTime.add(now, {
-          milliseconds: ProjectionStore.SEAT_FAILURE_WINDOW_MS + 1000,
-        });
-        assert.strictEqual(
-          (yield* store.getLimitRecoveryCandidates({ ...options, now: later })).find(
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`seat-failure:${failure.class}:error`),
+              threadId,
+              runId: original.id,
+              nodeId: original.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed" as const,
+              title: "Seat unavailable",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error" as const,
+              failure,
+            },
+          });
+          yield* store.apply({
+            id: EventId.make(`event:seat-failure:${failure.class}:run`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...original, status: "failed" as const, completedAt: now },
+          });
+          const options = { now, autoResume: false, snooze: false };
+          const found = (yield* store.getLimitRecoveryCandidates(options)).find(
             (row) => row.id === threadId,
-          )?.lastErrorClass,
-          "seat_unavailable",
-        );
-        assert.deepStrictEqual(
-          (yield* store.getSeatMoveContext({ threadId, runId: original.id, now: later }))
-            ?.deadInstances,
-          [],
-        );
-      }),
-  );
+          );
+          assert.strictEqual(found?.lastErrorClass, "seat_unavailable");
+          assert.strictEqual(found?.latestRunId, original.id);
+          const context = yield* store.getSeatMoveContext({ threadId, runId: original.id, now });
+          assert.deepStrictEqual(context?.deadInstances, [original.providerInstanceId]);
+          assert.deepStrictEqual(context?.threadInstances, [original.providerInstanceId]);
+          // An old failure says nothing about the seat now, yet the thread still waits to continue.
+          const later = DateTime.add(now, {
+            milliseconds: ProjectionStore.SEAT_FAILURE_WINDOW_MS + 1000,
+          });
+          assert.strictEqual(
+            (yield* store.getLimitRecoveryCandidates({ ...options, now: later })).find(
+              (row) => row.id === threadId,
+            )?.lastErrorClass,
+            "seat_unavailable",
+          );
+          assert.deepStrictEqual(
+            (yield* store.getSeatMoveContext({ threadId, runId: original.id, now: later }))
+              ?.deadInstances,
+            [],
+          );
+        }),
+    );
 
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
