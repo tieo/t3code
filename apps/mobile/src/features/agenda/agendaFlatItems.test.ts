@@ -44,9 +44,10 @@ describe("agenda list sections", () => {
     ]);
     expect(result.sections.map((s) => [s.id, s.total])).toEqual([
       ["needs", 1],
+      ["answers", 1],
+      ["follow", 0],
       ["works", 1],
       ["blocked", 1],
-      ["answers", 1],
     ]);
     expect(agendaFlatItems(result.sections).map((i) => i.type)).toEqual([
       "head",
@@ -59,20 +60,19 @@ describe("agenda list sections", () => {
       "row",
     ]);
     expect(result.track.ticks).toEqual(["k2"]);
-    expect(result.track.blocks).toEqual(["works", "blocked", "answers"]);
+    expect(result.track.blocks).toEqual(["answers", "works", "blocked"]);
   });
 
   it("stands Undo where the dismissed answer row was, keeping the answers head when none remain", () => {
     const answer = (index: number) =>
       row(index, { kind: "answer", section: "answers", state: undefined, answer: undefined });
     const both = list([answer(1), answer(2)]);
-    expect(
-      agendaFlatItems(both.sections, { after: both.sections[3]!.rows[0]!.key }).map((i) => i.key),
-    ).toEqual([
+    const answers = both.sections.find((s) => s.id === "answers")!;
+    expect(agendaFlatItems(both.sections, { after: answers.rows[0]!.key }).map((i) => i.key)).toEqual([
       "head:answers",
-      both.sections[3]!.rows[0]!.key,
+      answers.rows[0]!.key,
       "undo:answers",
-      both.sections[3]!.rows[1]!.key,
+      answers.rows[1]!.key,
     ]);
     expect(agendaFlatItems(list([]).sections, { after: null }).map((i) => i.key)).toEqual([
       "head:answers",
@@ -96,7 +96,7 @@ describe("agenda list sections", () => {
     const items = agendaFlatItems(first.sections);
     expect(items.filter((i) => i.type === "row")).toHaveLength(50);
     expect(items.at(-1)).toMatchObject({ type: "more", more: 250, loaded: 50 });
-    expect(first.sections[1]?.total).toBe(300);
+    expect(first.sections.find((s) => s.id === "works")?.total).toBe(300);
     const all = agendaListV3({
       rows,
       scope: "all",
@@ -118,7 +118,7 @@ describe("agenda list sections", () => {
         etaState: { at: null, status: "overdue", since: "2026-12-17T10:00:00.000Z", quote: null },
       }),
     ]);
-    const item = result.sections[2]?.rows[0];
+    const item = result.sections.find((s) => s.id === "follow")?.rows[0];
     expect(item).toMatchObject({
       kind: "request",
       blockedOn: { label: "Build" },

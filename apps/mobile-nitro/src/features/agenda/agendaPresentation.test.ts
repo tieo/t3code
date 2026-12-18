@@ -90,7 +90,7 @@ describe("agenda list sections", () => {
     expect(result.sections[0]!.total).toBe(125);
     expect(result.sections[0]!.rows).toHaveLength(50);
     expect(result.sections[0]!.more).toBe(75);
-    expect(result.sections[1]!.total).toBe(175);
+    expect(result.sections.find((s) => s.id === "works")!.total).toBe(175);
     expect(agendaTrackMarks(result.track, result.track.ticks[0] ?? null)).toHaveLength(125 + 1);
   });
 });
