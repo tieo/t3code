@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   type ProjectId,
   type ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderModel,
@@ -14,12 +15,18 @@ import {
 } from "@t3tools/contracts";
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
+export {
+  normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+};
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
@@ -32,6 +39,7 @@ export interface ProviderInstanceEntry {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly badgeIcon?: ProviderInstanceBadgeIcon | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
   readonly continuationGroupKey?: string | undefined;
@@ -99,6 +107,7 @@ export function deriveProviderInstanceEntries(
       driverKind,
       displayName: resolveProviderInstanceDisplayName(snapshot),
       accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+      badgeIcon: normalizeProviderBadgeIcon(snapshot.badgeIcon),
       ...(driverKind === "acpRegistry" && snapshot.iconUrl
         ? { acpRegistryIconUrl: snapshot.iconUrl }
         : {}),

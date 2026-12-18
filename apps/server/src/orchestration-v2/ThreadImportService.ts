@@ -3,6 +3,7 @@ import {
   EventId,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2LinkOrigin,
   type OrchestratorMcpThreadImportInput,
@@ -16,9 +17,9 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -87,6 +88,9 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        readonly messageAttachments?: ReadonlyArray<
+          OrchestrationV2ConversationMessage["attachments"]
+        >;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
@@ -118,13 +122,14 @@ const make = Effect.gen(function* () {
   const historyEvents = (
     threadId: ThreadId,
     messages: OrchestratorMcpThreadImportInput["messages"],
+    attachments: ReadonlyArray<OrchestrationV2ConversationMessage["attachments"]> | undefined,
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
         prefix: IMPORT_EVENT_PREFIX,
         threadId,
         index,
-        message,
+        message: { ...message, attachments: attachments?.[index] ?? [] },
       }),
     );
 
@@ -192,7 +197,7 @@ const make = Effect.gen(function* () {
                   occurredAt: now,
                   payload: thread,
                 },
-                ...historyEvents(threadId, input.messages),
+                ...historyEvents(threadId, input.messages, input.messageAttachments),
               ],
             })
             .pipe(

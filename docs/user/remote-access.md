@@ -104,11 +104,20 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Changing access**: The target machine decides the level. To raise or lower it without pairing again, open **Settings → Sharing & access** on the target and pick a level on the link's row under **Authorized clients** (or run `t3 auth session access <session-id> <level>` there; `t3 auth session list` shows the id). The link's next request uses the new level; the source machine's Linked environments list shows it.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+
+### Sync personal settings
+
+A Full access link sends personal settings to the other machine. Link both ways for edits in either direction. The latest edit wins for each setting. A list, including the model order or keyboard shortcuts, counts as one setting. If edits have identical timestamps, the higher environment ID wins.
+
+Desktop and locally served web clients use their local environment. Mobile and hosted web clients use the first enabled environment in their saved list. Theme choices, supported display and voice preferences, model choices and keyboard shortcuts follow you. Device fonts, microphones, paths, provider installations and seats stay local. Check **Settings → General → Display** for the last exchange with each linked environment.
+
+Set `personalSettingsSeedEnvironmentId` to the same trusted environment ID on each machine to accept its settings on the return trip. Only the seed supplies the default runtime mode and agent instructions. For an incoming link to supply these settings, link back to the seed first, then pair the incoming link again. Older links keep working for ordinary settings.
 
 ### Read a linked machine's threads
 
-Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
+Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). When this device cannot reach the linked machine itself, it connects through the machine that links to it, so a phone that reaches only one machine still shows every linked machine's threads. On the **Environments** map, a machine known only through a link offers **Add through** the machine that links to it. The first time, enter a pairing code from that machine (`t3 pair`); clients with permission to manage access and all the scopes of the forward then add it automatically. Removing it on one device keeps it off that device. The map and **Settings → Connections** show **Threads only** or **Limited access** on such a machine; click it, or **Get access** where an action needs more, and enter a new code from that machine to widen access in place. Remove it like any other environment. Files, images, and HTML renders stay on the remote machine until you connect directly.
 
 ### Continue a thread on another machine
 
@@ -142,7 +151,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
 
-- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
+- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). To change an existing client's scopes, pair it again with a fresh code: **Get access** on a limited environment, or **Add environment** with that machine's address, updates the saved environment instead of adding a second one.
 - **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 

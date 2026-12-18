@@ -9,6 +9,7 @@ import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
   isNetworkPath,
+  isWslSharePath,
   isWindowsAbsolutePath,
   isWindowsDrivePath,
   stripSlashPrefixedWindowsDrive,
@@ -514,6 +515,10 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
     }
     return destinationPath === labelPath || destinationPath.endsWith(`/${labelPath}`);
   };
+  if (/^file:/i.test(trimmed)) {
+    const file = parseMarkdownFileLink(trimmed);
+    return file !== null && matchesLabelPosition(file);
+  }
   const hashIndex = trimmed.lastIndexOf("#");
   if (hashIndex >= 0) {
     const path = trimmed.slice(0, hashIndex);
@@ -616,7 +621,10 @@ const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
   /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
 
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
-  const normalized = normalizeMarkdownLinkDestination(href);
+  const destination = normalizeMarkdownLinkDestination(href);
+  const normalized = /^\/\/wsl(?:\.localhost|\$)\//i.test(destination)
+    ? `file:${destination}`
+    : destination;
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
     return null;
   }
@@ -1205,6 +1213,19 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+export function extractMarkdownLinks(text: string): Array<{ href: string; label: string }> {
+  const links: Array<{ href: string; label: string; offset: number }> = [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  visitLinkTails(markdown, (href, from, _to, start, image) => {
+    if (image) {
+      while ((links.at(-1)?.offset ?? -Infinity) > start) links.pop();
+    }
+    if (href && !image)
+      links.push({ href, label: markdown.slice(start + 1, from - 1), offset: from });
+  });
+  return links.map(({ href, label }) => ({ href, label }));
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
@@ -1215,6 +1236,23 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     if (href) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
+}
+
+export function markdownLinkLabels(text: string): string {
+  if (!text.includes("](")) return text;
+  const markdown = normalizeLoneCarriageReturns(text);
+  const links: Array<{ start: number; end: number; label: string }> = [];
+  visitLinkTails(markdown, (_href, from, end, start, image) => {
+    while ((links.at(-1)?.start ?? -1) > start) links.pop();
+    links.push({ start, end, label: markdown.slice(start + (image ? 2 : 1), from - 1) });
+  });
+  let end = 0;
+  let result = "";
+  for (const link of links) {
+    result += markdown.slice(end, link.start) + link.label;
+    end = link.end;
+  }
+  return result + markdown.slice(end);
 }
 
 export function resolveMarkdownFileLinkTarget(
@@ -1256,8 +1294,10 @@ function resolveParsedFileLinkTarget(
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
     // Opening a network path makes Windows sign in to its host with the user's
-    // NTLM credentials, so only the project's own share becomes a file link.
-    return isNetworkPath(target.path) && workspaceRelativeFilePath(target.path, cwd) === null
+    // NTLM credentials. The file server resolves WSL links against its own distro.
+    return isNetworkPath(target.path) &&
+      !isWslSharePath(target.path) &&
+      workspaceRelativeFilePath(target.path, cwd) === null
       ? null
       : pathWithPosition;
   }

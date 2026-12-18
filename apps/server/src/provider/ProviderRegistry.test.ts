@@ -328,6 +328,7 @@ type TestClaudeCapabilities = {
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
   readonly apiProvider: string | undefined;
+  readonly rateLimitTier?: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ModelInfo>;
 };
@@ -451,6 +452,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
+      updateSettingsIf: () => Effect.die("Unexpected conditional settings update"),
       updateProviderInstance: (mutation, patch = {}) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(settingsRef);
@@ -872,6 +874,54 @@ it.layer(
           { cwd: "/plain", models: undefined, modelsPending: true },
         ],
       );
+    });
+
+    it("starts a workspace's own models on the server-wide default reasoning level", () => {
+      const provider = {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-03-25T00:00:00.000Z",
+        version: "1.0.0",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      } satisfies ServerProvider;
+      const workspaceModel = {
+        slug: "project-model",
+        name: "Project Model",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [
+                { id: "low", label: "Low", isDefault: true },
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
+              currentValue: "low",
+            },
+          ],
+        },
+      } satisfies ServerProvider["models"][number];
+      const result = ProviderRegistry.upsertProviderWorkspaceSnapshot(
+        provider,
+        "/project",
+        {
+          ...provider,
+          workspaceModels: [workspaceModel],
+        } satisfies ProviderWorkspaceSnapshot,
+        "high",
+      );
+      const descriptor =
+        result.workspaceSnapshots?.[0]?.models?.[0]?.capabilities?.optionDescriptors?.[0];
+      assert.equal(descriptor?.type === "select" ? descriptor.currentValue : undefined, "high");
     });
 
     it("stores workspace skills, commands and options without changing machine metadata", () => {
@@ -1974,6 +2024,24 @@ it.layer(
         models: [],
       } as const satisfies ServerProvider;
 
+      it("keeps an access denial a restart health check reports", () => {
+        const deniedProbe = {
+          ...restartProbe,
+          message: "Antigravity access unknown since the last refusal.",
+          accessRecovery: {
+            label: "Submit Appeal",
+            url: "https://antigravity.google.com/appeal",
+            deniedAt: "2026-09-04T00:00:00.000Z",
+            unknownSince: "2026-09-05T00:01:00.000Z",
+          },
+        } as const satisfies ServerProvider;
+        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, deniedProbe);
+        assert.equal(merged.status, "warning");
+        assert.equal(merged.message, deniedProbe.message);
+        assert.deepStrictEqual(merged.accessRecovery, deniedProbe.accessRecovery);
+        assert.deepStrictEqual(merged.auth, signedIn.auth);
+      });
+
       it("keeps the saved Google account through restart health checks", () => {
         const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, restartProbe);
         const { message: _uncheckedMessage, ...probeWithoutMessage } = restartProbe;
@@ -1988,6 +2056,14 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+        const withEmail = ProviderRegistry.mergeProviderSnapshot(signedIn, {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", email: "alice@example.com" },
+        });
+        assert.deepStrictEqual(withEmail.auth, {
+          ...signedIn.auth,
+          email: "alice@example.com",
+        });
       });
     });
 
@@ -3212,7 +3288,7 @@ it.layer(
           decodeServerSettings(
             deepMerge(encodedDefaultServerSettings, {
               providerInstances: {
-                ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+                ...disabledDefaultSlots("antigravity", "claudeAgent", "cursor", "grok", "opencode"),
                 [ProviderInstanceId.make("codex")]: {
                   driver: ProviderDriverKind.make("codex"),
                   enabled: true,
@@ -3315,7 +3391,7 @@ it.layer(
           );
           yield* serverSettings.updateSettings({
             providerInstances: {
-              ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+              ...disabledDefaultSlots("antigravity", "claudeAgent", "cursor", "grok", "opencode"),
               [ProviderInstanceId.make("codex")]: {
                 driver: ProviderDriverKind.make("codex"),
                 enabled: true,
@@ -3731,6 +3807,54 @@ it.layer(
           assert.strictEqual(status.status, "error");
           assert.strictEqual(status.auth.status, "unauthenticated");
           assert.strictEqual(status.auth.type, undefined);
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+    );
+
+    it.effect.each([
+      {
+        subscriptionType: "max",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+      {
+        subscriptionType: "max",
+        rateLimitTier: "default_claude_max_5x",
+        label: "Claude Max Subscription",
+      },
+      { subscriptionType: "max", rateLimitTier: undefined, label: "Claude Max Subscription" },
+      {
+        subscriptionType: "Claude Max",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+      {
+        subscriptionType: "Claude Max Subscription",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+    ])(
+      "names the Max plan by its rate limit tier: $subscriptionType $rateLimitTier",
+      ({ subscriptionType, rateLimitTier, label }) =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({
+              subscriptionType,
+              tokenSource: "claude.ai",
+              apiProvider: "firstParty",
+              rateLimitTier,
+            }),
+          );
+          assert.strictEqual(status.auth.type, subscriptionType);
+          assert.strictEqual(status.auth.label, label);
         }).pipe(
           Effect.provide(
             layerMockSpawner((args) => {

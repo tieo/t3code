@@ -176,20 +176,25 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
 }
 
 /**
- * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * A moved copy remains reachable by exact ID. Lists that already removed copies
+ * with a visible continuation can also match the remaining copies by title.
  */
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
+    readonly id?: string;
+    readonly title?: string;
     readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   },
->(threads: ReadonlyArray<T>): T[] {
+>(threads: ReadonlyArray<T>, visibleListQuery?: string, exactThreadId?: string): T[] {
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
-      thread.handoff?.state !== "departed" &&
+      (thread.handoff?.state !== "departed" ||
+        (exactThreadId !== undefined && thread.id === exactThreadId) ||
+        (visibleListQuery !== undefined &&
+          thread.title !== undefined &&
+          threadTitleMatchesQuery(thread.title, visibleListQuery))) &&
       thread.delegatedFrom == null &&
       isListedThreadLineage(thread.lineage),
   );

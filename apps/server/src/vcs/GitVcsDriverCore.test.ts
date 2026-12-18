@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AGENT_OOM_SCORE_ADJ } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { scrubReportText } from "@t3tools/shared/errorReporting";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
@@ -537,16 +538,29 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
       yield* fs.makeDirectory(statusCwd, { recursive: true });
 
-      for (let poll = 0; poll < 3; poll++) {
-        const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
-      }
+      const result = yield* TestClock.withLive(
+        driver.statusDetailsLocal(statusCwd).pipe(Effect.result),
+      );
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
       assert.isFalse(yield* fs.exists(runsPath));
       assert.isTrue(yield* fs.exists(lockPath));
 
-      yield* fs.remove(lockPath);
-      const status = yield* driver.statusDetailsLocal(statusCwd);
+      // Release the writer's lock after the first positive probe, before the next status read.
+      const reader = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (file) =>
+            fs
+              .exists(file)
+              .pipe(
+                Effect.tap((exists) =>
+                  exists && file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void,
+                ),
+              ),
+        }),
+      );
+      const status = yield* TestClock.withLive(reader.statusDetailsLocal(statusCwd));
       assert.isFalse(status.hasWorkingTreeChanges);
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
@@ -2584,6 +2598,25 @@ it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes",
     ),
   ),
 );
+
+it("keeps the background Git fetch detail and reason after redacting the checkout path", () => {
+  const checkout = "/workspace/projects/private checkout";
+  const detail = "Background Git fetch failed while updating remote-tracking refs.";
+  const error = new GitCommandError({
+    operation: "GitVcsDriver.fetchRemoteForStatus",
+    command: "git",
+    cwd: checkout,
+    detail,
+    reason: "authentication_failed",
+    exitCode: 128,
+  });
+
+  const report = scrubReportText(error.message);
+
+  assert.include(report, detail);
+  assert.include(report, "authentication_failed");
+  assert.notInclude(report, checkout);
+});
 
 describe("rejected git refs", () => {
   const remoteUrl = "https://user:token-123@git.example.invalid/org/secret-repo.git";
@@ -9689,7 +9722,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), mainHead);
           assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
 
-          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(17 * 1024 * 1024) : ""}\n`;
+          // Past git's 1 MB default output cap, so the marker check must read the file in full;
+          // git re-encodes a UTF-16 file on every step, so a larger one only adds time.
+          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(2 * 1024 * 1024) : ""}\n`;
           if (conflict) {
             const unresolved = yield* driver
               .commit(commitCwd, "Unresolved merge", "", { stage: {} })
@@ -10011,12 +10046,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* git(cwd, ["init"]);
+          const path = yield* Path.Path;
           yield* git(cwd, ["config", "user.email", "test@test.com"]);
           yield* git(cwd, ["config", "user.name", "Test"]);
           yield* writeTextFile(cwd, "initial.txt", "hello\n");
           yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
           const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
           yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
           const driver = yield* GitVcsDriver.GitVcsDriver;
 

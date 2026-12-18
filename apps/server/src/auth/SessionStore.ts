@@ -7,6 +7,11 @@ import {
   type AuthClientSession,
   type AuthEnvironmentScope,
   AuthWebSocketTicketUse,
+  AuthMcpClientSubject,
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
+  type AuthMcpClientAccess,
   RuntimeMode,
   type ServerAuthSessionMethod,
 } from "@t3tools/contracts";
@@ -63,8 +68,13 @@ export interface VerifiedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
+  /** An agent client's level as its row keeps it; absent for rows from before it was kept. */
+  readonly agentAccess?: AuthMcpClientAccess;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
+  /** The environment a peer link named when its owner approved it. */
+  readonly peerEnvironmentId?: string;
+  readonly verifiedPeer?: true;
 }
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
@@ -411,7 +421,10 @@ export class SessionStore extends Context.Service<
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
+      readonly agentAccess?: AuthMcpClientAccess;
       readonly peerLink?: boolean;
+      readonly peerEnvironmentId?: string;
+      readonly verifiedPeer?: true;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
@@ -438,6 +451,18 @@ export class SessionStore extends Context.Service<
     readonly verifyActive: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<void, SessionCredentialError>;
+    /**
+     * Changes a live agent session's access level and scopes, which its next request uses: the
+     * row, not its token, holds them. False when no live session changed.
+     */
+    readonly setAgentAccess: (
+      sessionId: AuthSessionId,
+      input: {
+        readonly access: AuthMcpClientAccess;
+        readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+        readonly onlyIfUnset: boolean;
+      },
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     /**
      * Moves a live session's expiry to `expiresAt` unless it is already within `step` of it, and
      * returns the expiry it now has. None when it is revoked, expired or missing.
@@ -507,6 +532,9 @@ const SessionClaims = Schema.Struct({
   rtc: Schema.optionalKey(RuntimeMode),
   /** Signed, so a client cannot shed its peer link's limits. */
   plk: Schema.optionalKey(Schema.Literal(1)),
+  /** Only a link checked against an outgoing pairing at approval can carry seed settings. */
+  pev: Schema.optionalKey(Schema.Literal(1)),
+  pen: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
   iat: Schema.Number,
@@ -559,6 +587,44 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
   };
 }
 
+/** The kept level, else what the scopes alone tell: the three levels between share one set. */
+function clientAgentAccess(row: {
+  readonly subject: string;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly agentAccess: AuthMcpClientAccess | null;
+}): Pick<AuthClientSession, "agentAccess"> {
+  if (row.subject !== AuthMcpClientSubject) return {};
+  if (row.agentAccess !== null) return { agentAccess: row.agentAccess };
+  if (!row.scopes.includes(AuthOrchestrationOperateScope)) return { agentAccess: "read-only" };
+  return {
+    agentAccess:
+      row.scopes.includes(AuthSettingsWriteScope) &&
+      row.scopes.includes(AuthSourceControlWriteScope)
+        ? "full-access"
+        : null,
+  };
+}
+
+/** The level an agent session runs at on /mcp when none is kept: its token's ceiling, else supervised. */
+const tokenAgentAccess = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  ceiling: RuntimeMode | undefined,
+): AuthMcpClientAccess =>
+  scopes.includes(AuthOrchestrationOperateScope) ? (ceiling ?? "approval-required") : "read-only";
+
+/** A kept level overrides the token's, which was fixed when it was issued. */
+const ceilingOf = (
+  kept: AuthMcpClientAccess | null,
+  claimed: RuntimeMode | undefined,
+): Pick<VerifiedSession, "runtimeModeCeiling" | "agentAccess"> =>
+  kept === null
+    ? claimed === undefined
+      ? {}
+      : { runtimeModeCeiling: claimed }
+    : kept === "read-only"
+      ? { agentAccess: kept }
+      : { agentAccess: kept, runtimeModeCeiling: kept };
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -580,9 +646,16 @@ const make = Effect.gen(function* () {
     instanceKey: serverConfig.stateDir,
     environmentId: yield* serverEnvironment.getEnvironmentId,
     development: serverConfig.devUrl !== undefined,
+    previousCookieName: serverConfig.previousSessionCookieName,
   } as const;
   const cookieName = resolveSessionCookieName(cookieInput);
   const legacyCookieName = resolveLegacySessionCookieName(cookieInput);
+  if (
+    serverConfig.previousSessionCookieName !== undefined &&
+    serverConfig.previousSessionCookieName !== legacyCookieName
+  ) {
+    yield* Effect.logWarning("Ignoring T3CODE_PREVIOUS_SESSION_COOKIE_NAME for this listener.");
+  }
   const devAuth = resolveReusableDevAuth(serverConfig);
   if (devAuth) {
     yield* authSessions
@@ -646,6 +719,7 @@ const make = Effect.gen(function* () {
         expiresAt: row.value.expiresAt,
         lastConnectedAt: row.value.lastConnectedAt,
         connected,
+        ...clientAgentAccess(row.value),
       }),
     );
   });
@@ -752,11 +826,20 @@ const make = Effect.gen(function* () {
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
+        ...(input?.peerLink && input.verifiedPeer ? { pev: 1 as const } : {}),
+        ...(input?.peerLink === true && input.peerEnvironmentId !== undefined
+          ? { pen: input.peerEnvironmentId }
+          : {}),
         ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
 
+      const agentAccess =
+        input?.agentAccess ??
+        (claims.sub === AuthMcpClientSubject
+          ? tokenAgentAccess(claims.scopes, input?.runtimeModeCeiling)
+          : undefined);
       const token = yield* signClaims(claims);
       const client = input?.client ?? createDefaultClientMetadata();
       const sessionRecord = {
@@ -775,6 +858,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(agentAccess ? { agentAccess } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -812,6 +896,11 @@ const make = Effect.gen(function* () {
           expiresAt: sessionExpiresAt,
           lastConnectedAt: null,
           connected: false,
+          ...clientAgentAccess({
+            subject: claims.sub,
+            scopes: claims.scopes,
+            agentAccess: agentAccess ?? null,
+          }),
         }),
       );
 
@@ -921,6 +1010,16 @@ const make = Effect.gen(function* () {
         });
       }
 
+      // A row from before levels were kept learns its level the first time it is used, whatever
+      // for: a session that only forwards browsers would otherwise never show one.
+      if (row.value.agentAccess === null && claims.sub === AuthMcpClientSubject) {
+        yield* setAgentAccess(claims.sid, {
+          access: tokenAgentAccess(row.value.scopes, claims.rtc),
+          scopes: row.value.scopes,
+          onlyIfUnset: true,
+        }).pipe(Effect.ignoreCause({ log: true }));
+      }
+
       return {
         sessionId: claims.sid,
         token,
@@ -930,8 +1029,10 @@ const make = Effect.gen(function* () {
         subject: claims.sub,
         scopes: row.value.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-        ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
+        ...ceilingOf(row.value.agentAccess, claims.rtc),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
+        ...(claims.plk === 1 && claims.pev === 1 ? { verifiedPeer: true as const } : {}),
+        ...(claims.plk === 1 && claims.pen !== undefined ? { peerEnvironmentId: claims.pen } : {}),
       } satisfies VerifiedSession;
     },
   );
@@ -1194,6 +1295,7 @@ const make = Effect.gen(function* () {
 
       return rows.map((row) =>
         toAuthClientSession({
+          ...clientAgentAccess(row),
           sessionId: row.sessionId,
           subject: row.subject,
           scopes: row.scopes,
@@ -1207,6 +1309,28 @@ const make = Effect.gen(function* () {
       );
     },
     Effect.mapError((cause) => new ActiveSessionsListError({ cause })),
+  );
+
+  const setAgentAccess: SessionStore["Service"]["setAgentAccess"] = Effect.fn(
+    "SessionStore.setAgentAccess",
+  )(
+    function* (sessionId, input) {
+      const changed = yield* authSessions.setAgentAccess({
+        sessionId,
+        scopes: input.scopes,
+        agentAccess: input.access,
+        onlyIfUnset: input.onlyIfUnset,
+      });
+      if (!changed) return false;
+      const session = yield* loadActiveSession(sessionId);
+      if (Option.isSome(session)) yield* emitUpsert(session.value);
+      return true;
+    },
+    (effect, sessionId) =>
+      Effect.mapError(
+        effect,
+        (cause) => new SessionCredentialVerificationError({ sessionId, cause }),
+      ),
   );
 
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
@@ -1374,6 +1498,7 @@ const make = Effect.gen(function* () {
     extend,
     verify,
     verifyActive,
+    setAgentAccess,
     issueWebSocketToken,
     verifyWebSocketToken,
     listActive,

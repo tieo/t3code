@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -431,7 +432,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               {provider.compatibilityAdvisory.message}
                             </Text>
                           ) : null}
-                          {provider.unavailableReason || provider.message ? (
+                          {provider.unknownSince !== undefined ? (
+                            <Text className="text-sm text-foreground-muted">
+                              {gt`Status unknown since ${{
+                                time: formatMessageTimestamp(provider.unknownSince),
+                              }}`}
+                            </Text>
+                          ) : provider.unavailableReason || provider.message ? (
                             <Text selectable className="text-sm text-foreground-muted">
                               {provider.unavailableReason ?? provider.message}
                             </Text>

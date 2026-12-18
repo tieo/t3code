@@ -1,4 +1,6 @@
 import {
+  DEFAULT_REASONING_LEVEL,
+  type DefaultReasoningLevel,
   defaultInstanceIdForDriver,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
@@ -27,13 +29,19 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  withDefaultReasoningLevel,
+  withDefaultReasoningLevelModels,
+} from "@t3tools/shared/reasoningDefault";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
+import { ProviderDriverError } from "./Errors.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -47,6 +55,7 @@ import {
   isCachedProviderCorrelated,
   orderProviderSnapshots,
   readProviderStatusCache,
+  restrictProviderModels,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -112,6 +121,7 @@ export class ProviderRegistry extends Context.Service<
       readonly fresh?: boolean;
       /** Skip providers whose scan finds only skills and commands. */
       readonly modelsOnly?: boolean;
+      readonly catalogOnly?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -236,15 +246,26 @@ export function upsertProviderWorkspaceSnapshot(
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
   fallbackCwd?: string,
+  /** The server-wide default reasoning level the workspace's own model lists start on. */
+  reasoningLevel: DefaultReasoningLevel = DEFAULT_REASONING_LEVEL,
 ): ServerProvider {
   // A scan of another directory has nothing a pending scan of this one may keep.
   const previousSnapshot = provider.workspaceSnapshots?.find(
     (snapshot) => snapshot.cwd === cwd && snapshot.fallbackCwd === fallbackCwd,
   );
-  const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
-  const models = scopedSnapshot.workspaceModelsPending
+  const scopedOptionDescriptors =
+    scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
+  const optionDescriptors =
+    scopedOptionDescriptors === undefined
+      ? undefined
+      : withDefaultReasoningLevel(scopedOptionDescriptors, reasoningLevel);
+  const scopedModels = scopedSnapshot.workspaceModelsPending
     ? previousSnapshot?.models
     : scopedSnapshot.workspaceModels;
+  const models =
+    scopedModels === undefined
+      ? undefined
+      : withDefaultReasoningLevelModels(scopedModels, reasoningLevel);
   const workspaceSnapshot = {
     cwd,
     ...(fallbackCwd === undefined ? {} : { fallbackCwd }),
@@ -408,11 +429,18 @@ const carrySavedAntigravityAccount = (
   ) {
     return undefined;
   }
+  // A refused or unprobed account is a real finding, not a sign-in glitch to smooth over.
   const status =
-    nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
+    nextProvider.installed &&
+    nextProvider.status === "warning" &&
+    nextProvider.accessRecovery === undefined
+      ? "ready"
+      : nextProvider.status;
   const auth = nextProvider.usageLimits
     ? { ...previousProvider.auth, email: nextProvider.auth.email }
-    : previousProvider.auth;
+    : nextProvider.auth.email !== undefined
+      ? { ...previousProvider.auth, email: nextProvider.auth.email }
+      : previousProvider.auth;
   return { auth, status };
 };
 
@@ -445,7 +473,10 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const models = restrictProviderModels(
+    mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models),
+    nextProvider.modelAllowlist,
+  );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
@@ -479,7 +510,24 @@ export const mergeProviderSnapshot = (
     )
       ? { modelsRetained: true }
       : {}),
-    ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+    ...(workspaceSnapshots === undefined
+      ? {}
+      : {
+          workspaceSnapshots:
+            nextProvider.modelAllowlist === undefined
+              ? workspaceSnapshots
+              : workspaceSnapshots.map((snapshot) =>
+                  snapshot.models === undefined
+                    ? snapshot
+                    : {
+                        ...snapshot,
+                        models: restrictProviderModels(
+                          snapshot.models,
+                          nextProvider.modelAllowlist,
+                        ),
+                      },
+                ),
+        }),
     ...(nextProvider.workspaceRescannedAt === undefined &&
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }
@@ -573,6 +621,14 @@ export const layer = Layer.effect(
     );
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
+    // Optional like ProviderSessionManager's read: a registry built without settings uses the built-in level.
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const defaultReasoningLevel = Option.isNone(serverSettings)
+      ? Effect.succeed(DEFAULT_REASONING_LEVEL)
+      : serverSettings.value.getSettings.pipe(
+          Effect.map((settings) => settings.defaultReasoningLevel),
+          Effect.orElseSucceed(() => DEFAULT_REASONING_LEVEL),
+        );
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -1273,7 +1329,8 @@ export const layer = Layer.effect(
               const previous = published.get(instance.instanceId);
               if (
                 previous?.displayName !== provider.displayName ||
-                previous?.accentColor !== provider.accentColor
+                previous?.accentColor !== provider.accentColor ||
+                previous?.badgeIcon !== provider.badgeIcon
               ) {
                 yield* syncProvider(provider);
               }
@@ -1342,15 +1399,22 @@ export const layer = Layer.effect(
       () => syncLiveSourcesAndContinue,
     ).pipe(Effect.forkScoped);
 
+    const isProviderDriverError = Schema.is(ProviderDriverError);
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
       cause: Cause.Cause<unknown>,
     ) {
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
-        cause: Cause.pretty(cause),
-      });
+      // A driver that cannot start (not installed, not signed in) is a state its provider card
+      // shows; only other failures are faults.
+      const driverStateOnly = cause.reasons.every(
+        (reason) => Cause.isFailReason(reason) && isProviderDriverError(reason.error),
+      );
+      yield* (driverStateOnly ? Effect.logWarning : Effect.logError)(
+        "provider registry refresh failed; preserving cached providers",
+        { cause: Cause.pretty(cause) },
+      );
       return yield* Ref.get(providersRef);
     });
 
@@ -1375,6 +1439,7 @@ export const layer = Layer.effect(
       readonly scanCwd?: string;
       readonly fresh?: boolean;
       readonly modelsOnly?: boolean;
+      readonly catalogOnly?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }
@@ -1424,7 +1489,9 @@ export const layer = Layer.effect(
           scannedFrom &&
           // A folder that is back is scanned at once; its fallback's TTL does not hold it off.
           (scannedFrom.fallbackCwd === undefined || scannedFrom.fallbackCwd === fallbackCwd) &&
-          !isProviderWorkspaceSnapshotPending(scannedFrom) &&
+          !(input.catalogOnly
+            ? scannedFrom.slashCommandsPending
+            : isProviderWorkspaceSnapshotPending(scannedFrom)) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
         return providers;
@@ -1453,52 +1520,57 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.zipWith(
+          snapshotForCwd(scanCwd, { catalogOnly: input.catalogOnly === true }),
+          (scanBase, scopedSnapshot) => ({ scanBase, scopedSnapshot }),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
             Effect.flatMap((currentInstance) => {
               if (currentInstance !== instance) return Ref.get(providersRef);
-              return updateProviders((currentProviders) => {
-                // Read ownership inside the update so a newer claim cannot race publication.
-                if (Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token) {
-                  return currentProviders;
-                }
-                return currentProviders.map((candidate) => {
+              return Effect.flatMap(defaultReasoningLevel, (reasoningLevel) =>
+                updateProviders((currentProviders) => {
+                  // Read ownership inside the update so a newer claim cannot race publication.
                   if (
-                    candidate.instanceId !== input.instanceId ||
-                    !Equal.equals(workspaceSnapshotOf(candidate), scanBase)
+                    Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token
                   ) {
-                    return candidate;
+                    return currentProviders;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(
-                    candidate,
-                    input.cwd,
-                    {
-                      ...scopedSnapshot,
-                      checkedAt: scannedAt,
-                      // Without driver command discovery, retain previous commands after failed health checks and retry.
-                      slashCommandsPending:
-                        scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
-                    },
-                    fallbackCwd,
-                  );
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
-                  const rescanned = workspaceSnapshotOf(scanned);
-                  const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
-                    !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
-                      Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
-                    )
-                    ? { ...scanned, workspaceRescannedAt: scannedAt }
-                    : scanned;
-                });
-              });
+                  return currentProviders.map((candidate) => {
+                    if (
+                      candidate.instanceId !== input.instanceId ||
+                      !Equal.equals(workspaceSnapshotOf(candidate), scanBase)
+                    ) {
+                      return candidate;
+                    }
+                    const scanned = upsertProviderWorkspaceSnapshot(
+                      candidate,
+                      input.cwd,
+                      {
+                        ...scopedSnapshot,
+                        checkedAt: scannedAt,
+                        // Without driver command discovery, retain previous commands after failed health checks and retry.
+                        slashCommandsPending:
+                          scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                      },
+                      fallbackCwd,
+                      reasoningLevel,
+                    );
+                    // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
+                    const rescanned = workspaceSnapshotOf(scanned);
+                    const held = heldBeforeWait ?? scanBase;
+                    return input.rescan &&
+                      !(
+                        Equal.equals(rescanned?.skills, held?.skills) &&
+                        Equal.equals(rescanned?.models, held?.models) &&
+                        Equal.equals(rescanned?.slashCommands, held?.slashCommands)
+                      )
+                      ? { ...scanned, workspaceRescannedAt: scannedAt }
+                      : scanned;
+                  });
+                }),
+              );
             }),
           ),
         ),

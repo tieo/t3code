@@ -133,7 +133,7 @@ describe("buildThreadActionItems", () => {
       "action:open-prs",
       "action:project",
     ]);
-    expect(labels("up")).toEqual(["Actions", "Threads"]);
+    expect(labels("up")).toEqual(["Threads", "Actions"]);
     expect(labels("pnpm up")).toEqual(["Threads"]);
   });
 
@@ -265,7 +265,7 @@ describe("buildThreadActionItems", () => {
   });
 
   it("excludes orphan remote delegates and departed handoff copies even outside delegatedUnderParent", () => {
-    const items = buildThreadActionItems({
+    const input = {
       threads: [
         makeThread({ id: ThreadId.make("listed"), title: "Deploy fix" }),
         makeThread({
@@ -278,7 +278,7 @@ describe("buildThreadActionItems", () => {
           },
         }),
         makeThread({
-          id: ThreadId.make("departed-copy"),
+          id: ThreadId.make("thread:import:0123456789abcdef0123456789abcdef"),
           title: "Deploy fix",
           handoff: {
             handoffId: "h-1",
@@ -288,13 +288,25 @@ describe("buildThreadActionItems", () => {
             threadId: ThreadId.make("continued"),
           },
         }),
-      ],
+      ] as const,
       projectByKey: new Map(),
       icon: null,
       runThread: async () => undefined,
-    });
-
+    };
+    const items = buildThreadActionItems(input);
     expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
+    const id = input.threads[2].id;
+    const search = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: buildThreadActionItems({ ...input, exactThreadId: query }),
+      }).flatMap((group) => group.items.map((item) => item.value));
+    expect(search(id)).toEqual([`thread:environment-local:${id}`]);
+    expect(search(id.slice(0, -1))).toEqual([]);
+    expect(search("Deploy fix")).toEqual(["thread:environment-local:listed"]);
   });
 
   it("strips home-directory prefixes from project search terms while preserving description", () => {

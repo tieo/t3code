@@ -49,7 +49,10 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import {
+  useClientSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+} from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -1420,6 +1423,7 @@ function AgentRow({
   readonly compact?: boolean;
 }) {
   const messages = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
@@ -1430,8 +1434,8 @@ function AgentRow({
         ? (provider.unavailableReason ??
           brokenMessage ??
           provider.message ??
-          getProviderSummary(provider, messages).headline)
-        : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+          getProviderSummary(provider, messages, timestampFormat).headline)
+        : (brokenMessage ?? getProviderSummary(provider, messages, timestampFormat).headline);
   return (
     <AgentRowLayout
       provider={provider}

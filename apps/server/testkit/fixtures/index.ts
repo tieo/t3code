@@ -1,4 +1,5 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 
 import { claudeBackgroundSubagentAfterRootInput } from "./claude_background_subagent_after_root/input.ts";
 import { assertClaudeBackgroundSubagentAfterRootOutput } from "./claude_background_subagent_after_root/output.ts";
@@ -1260,6 +1261,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: {
           instanceId: OPENCODE2_MODEL_SELECTION.instanceId,
           model: "openrouter/deepseek/deepseek-v4-flash",
+          options: [{ id: "variant", value: DEFAULT_VARIANT_CHOICE_ID }],
         },
         assertOutput: assertOpenCode2NestedBackgroundOutput,
       },
@@ -1316,6 +1318,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: {
           instanceId: OPENCODE2_MODEL_SELECTION.instanceId,
           model: "openrouter/deepseek/deepseek-v4-flash",
+          options: [{ id: "variant", value: DEFAULT_VARIANT_CHOICE_ID }],
         },
         assertOutput,
       },

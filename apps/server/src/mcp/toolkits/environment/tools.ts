@@ -4,9 +4,11 @@ import {
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
+  ModelChainEntry,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  ServerSettingChange,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
@@ -24,11 +26,17 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const ModelChainList = Schema.Array(ModelChainEntry).annotate({
+  description:
+    "Models in order, each a provider driver and model, served by any seat of that driver in `seatGroup` (or ungrouped seats without one), or only by `instanceId` when set. The first starts new threads; an imported session starts on the first with room. With `continueLimitedThreadsDownModelChain` on, a thread out of usage moves to the first model with room, above or below its own.",
+});
 const PreferenceFields = {
   environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
+  modelChain: ModelChainList,
+  continueLimitedThreadsDownModelChain: ServerSettings.fields.continueLimitedThreadsDownModelChain,
   backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
   sourceControlWritingStyle: Schema.Struct({
     mode: Schema.String,
@@ -86,15 +94,23 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
+    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears; `modelChain` replaces the whole list.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     environmentName: ServerSettingsPatch.fields.environmentName,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
+    modelChain: Schema.optionalKey(ModelChainList),
+    continueLimitedThreadsDownModelChain:
+      ServerSettingsPatch.fields.continueLimitedThreadsDownModelChain,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    setting: Schema.optionalKey(
+      ServerSettingChange.annotate({
+        description: "Any other setting, such as a provider instance field.",
+      }),
+    ),
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);

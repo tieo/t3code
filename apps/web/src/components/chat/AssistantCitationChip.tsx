@@ -243,7 +243,6 @@ export function AssistantCitationChip({
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
-  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
@@ -337,7 +336,7 @@ export function AssistantCitationChip({
       {composerSourceLink}
       {commentEditor ? (
         <Popover
-          open={commentEditor.open && !voiceSetupOpen}
+          open={commentEditor.open}
           onOpenChange={(open, eventDetails) => {
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
@@ -415,7 +414,6 @@ export function AssistantCitationChip({
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
-                onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

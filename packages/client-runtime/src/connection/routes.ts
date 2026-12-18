@@ -1,3 +1,4 @@
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
@@ -201,16 +202,38 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   relay: 5,
 };
 
+/**
+ * Whether the route reaches the environment at the path where another environment forwards it.
+ * Its credential is the forwarding environment's.
+ */
+export function isForwardedRoute(route: ConnectionRoute): boolean {
+  const url = routeHttpBaseUrl(route);
+  if (url === null) return false;
+  try {
+    return environmentBasePath(new URL(url).pathname) !== "/";
+  } catch {
+    return false;
+  }
+}
+
+// A forward passes through the forwarding environment, so the machine's own routes go first.
+const FORWARDED_ROUTE_RANK = ROUTE_KIND_RANK.ssh + 0.5;
+
+const routeOrder = (route: ConnectionRoute) => {
+  if (isForwardedRoute(route)) return { kind: "forwarded", rank: FORWARDED_ROUTE_RANK } as const;
+  const kind = connectionRouteKind(route);
+  return { kind, rank: ROUTE_KIND_RANK[kind] };
+};
+
 export function insertRoute(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
   { aheadOfSameKind = false }: { readonly aheadOfSameKind?: boolean } = {},
 ): ReadonlyArray<ConnectionRoute> {
-  const kind = connectionRouteKind(route);
-  const rank = ROUTE_KIND_RANK[kind];
+  const { kind, rank } = routeOrder(route);
   const index = routes.findIndex((existing) => {
-    const existingKind = connectionRouteKind(existing);
-    return ROUTE_KIND_RANK[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
+    const order = routeOrder(existing);
+    return order.rank > rank || (aheadOfSameKind && order.kind === kind);
   });
   return index === -1
     ? [...routes, route]
@@ -251,8 +274,57 @@ function routeAddressKey(route: ConnectionRoute): string | null {
 
 const T3_CONNECT_NAME = "T3 Connect";
 
-/** @public */
-export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
+function parseUrl(value: string | null): URL | null {
+  if (value === null) return null;
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Set when `route` reaches its environment through another one's `/peers/<environmentId>/`
+ * forward: `via` names the environment saved at that origin's root, or is null. The origin's host
+ * (often localhost, a tunnel's end) says nothing about the machine the route reaches.
+ */
+export function routeForwarder(
+  route: ConnectionRoute,
+  environments: ReadonlyArray<{ readonly label: string; readonly entry: ConnectionCatalogEntry }>,
+): { readonly via: string | null } | null {
+  const url = parseUrl(routeHttpBaseUrl(route));
+  if (url === null || environmentBasePath(url.pathname) === "/") return null;
+  const forwarder = environments.find(({ entry }) =>
+    connectionRoutes(entry).some((candidate) => {
+      const root = parseUrl(routeHttpBaseUrl(candidate));
+      return (
+        root !== null && root.origin === url.origin && environmentBasePath(root.pathname) === "/"
+      );
+    }),
+  );
+  return { via: forwarder?.label ?? null };
+}
+
+/**
+ * `via` is the environment forwarding the route, from `routeForwarder`: a forwarded route is
+ * named after it, or as forwarded when the client does not know it.
+ *
+ * @public
+ */
+export function connectionRouteLabelText(
+  route: ConnectionRoute,
+  resolve: M = mSource,
+  via: string | null = null,
+): string {
+  if (environmentBasePath(parseUrl(routeHttpBaseUrl(route))?.pathname ?? "/") !== "/") {
+    return via === null
+      ? resolve(
+          msg({
+            context: "network route reached through another environment that forwards it",
+          })`Forwarded`,
+        )
+      : resolve(msg`Through ${{ environment: via }}`);
+  }
   switch (connectionRouteKind(route)) {
     case "relay":
       return T3_CONNECT_NAME;
@@ -312,6 +384,9 @@ export function mergeLearnedRoutes(input: {
   if (active._tag !== "RelayConnectionTarget" && active._tag !== "BearerConnectionTarget") {
     return null;
   }
+  // A forwarded route's credential is the forwarding environment's, which no address of this
+  // environment's own may receive.
+  if (isForwardedRoute(input.activeRoute)) return null;
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
   const authorization =
     active._tag === "RelayConnectionTarget" ||

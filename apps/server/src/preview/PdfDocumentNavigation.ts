@@ -18,14 +18,20 @@ export const isPdfAssetUrl = (url: string) => {
  */
 export async function installPdfDocumentNavigation(
   cdp: CDPSession,
-  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+  {
+    handleAuthRequests,
+    localAssetPrefix,
+  }: {
+    readonly handleAuthRequests: boolean;
+    readonly localAssetPrefix?: string;
+  },
 ) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
   const interceptPdfs = nativeViewer.result?.value !== true;
-  if (!interceptPdfs && !handleAuthRequests) return;
+  if (!interceptPdfs && !handleAuthRequests && localAssetPrefix === undefined) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
   // client can embed its signed bytes while Back and Forward keep working.
@@ -33,6 +39,25 @@ export async function installPdfDocumentNavigation(
     const { requestId, request, frameId } = event;
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
+      if (
+        localAssetPrefix !== undefined &&
+        request.url.startsWith(localAssetPrefix) &&
+        (request.method === "GET" || request.method === "HEAD") &&
+        event.responseStatusCode === undefined &&
+        event.responseErrorReason === undefined
+      ) {
+        // Asset URLs carry their own grant. An empty Cookie also suppresses Chromium's cookie jar.
+        await cdp.send("Fetch.continueRequest", {
+          requestId,
+          headers: [
+            ...Object.entries(request.headers)
+              .filter(([name]) => name.toLowerCase() !== "cookie")
+              .map(([name, value]) => ({ name, value })),
+            { name: "Cookie", value: "" },
+          ],
+        });
+        return;
+      }
       if (
         !interceptPdfs ||
         request.method !== "GET" ||
@@ -75,7 +100,7 @@ export async function installPdfDocumentNavigation(
       });
     })().catch(() => proceed().catch(constVoid));
   });
-  // Only document navigations pause; the client's PDF fetch gets the original bytes.
+  // PDF response handling only pauses document navigations; assets omit cookies on the request.
   await cdp.send("Fetch.enable", {
     patterns: [
       ...(interceptPdfs
@@ -87,6 +112,9 @@ export async function installPdfDocumentNavigation(
             } as const,
           ]
         : []),
+      ...(localAssetPrefix === undefined
+        ? []
+        : [{ urlPattern: `${localAssetPrefix}*`, requestStage: "Request" } as const]),
       ...(handleAuthRequests
         ? [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" } as const]
         : []),

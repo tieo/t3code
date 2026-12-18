@@ -2,6 +2,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   cancelEnvironmentSpeechModelDownload,
+  ensureEnvironmentSpeechModel,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
@@ -36,9 +37,12 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { createEnvironmentTranscriber } from "../features/voice/environmentTranscriber.ts";
+import { speechInstallStore } from "../features/voice/speechInstall.ts";
 import {
+  readVoiceDestinationChosen,
   readVoiceGrant,
   type VoiceGrant,
+  writeVoiceDestinationChosen,
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
@@ -68,6 +72,19 @@ export const voiceGrantAtom = Atom.make((get) => {
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 }).pipe(Atom.withLabel("nitro:voice-grant"));
 
+const storedChosen = Atom.make(Effect.promise(readVoiceDestinationChosen)).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:voice-stored-chosen"),
+);
+const chosenFlag = Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel("nitro:voice-chosen"));
+// Loading or unreadable counts as chosen: the host default must never overwrite a real choice.
+const destinationChosenAtom = Atom.make(
+  (get) =>
+    get(chosenFlag) ||
+    get(voiceGrantAtom) !== null ||
+    AsyncResult.getOrElse(get(storedChosen), () => true),
+).pipe(Atom.withLabel("nitro:voice-destination-chosen"));
+
 let choiceRevision = 0;
 
 export type CloudVoiceDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
@@ -89,6 +106,7 @@ export async function chooseVoiceDestination(
   model?: CloudSpeechModelId,
 ): Promise<void> {
   choiceRevision++;
+  appAtomRegistry.set(chosenFlag, true);
   // A failed change must not leave the old destination armed in this session.
   appAtomRegistry.set(choice, null);
   const destination: VoiceTranscriptionDestination | null =
@@ -99,7 +117,18 @@ export async function chooseVoiceDestination(
         : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: randomUUID(), destination };
   await writeVoiceGrant(grant);
+  writeVoiceDestinationChosen();
   appAtomRegistry.set(choice, grant);
+}
+
+/**
+ * Until a destination is chosen, dictation goes to the host the composer's thread runs on, which is
+ * the person's own environment. Settings → Voice keeps on-device and every other destination.
+ */
+export async function adoptHostVoiceDestination(environmentId: EnvironmentId): Promise<void> {
+  if (appAtomRegistry.get(destinationChosenAtom)) return;
+  if (appAtomRegistry.get(voiceConnectionAtom(environmentId)) === null) return;
+  await chooseVoiceDestination(environmentId);
 }
 
 export function pendingCloudVoiceChoice(
@@ -222,19 +251,21 @@ function makeEnvironmentTranscriber(
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
       }
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      let status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported) {
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
       }
       if (status.state === "missing-model") {
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          ...translatableMessage(
-            msg(
-              "Install a transcription model for this environment in Settings → Voice, then try again.",
-            ),
-          ),
-        });
+        // Recording is already running; the transcript waits for the environment's own install.
+        try {
+          status = await runSpeech(
+            ensureEnvironmentSpeechModel(prepared, speechInstallStore.set),
+            signal,
+            canSend,
+          );
+        } finally {
+          speechInstallStore.set(null);
+        }
       }
       return status.languages
         ? effectiveSpeechLanguage(

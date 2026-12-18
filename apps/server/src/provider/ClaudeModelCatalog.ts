@@ -1,5 +1,6 @@
 import {
   type CustomModelSetting,
+  type DefaultReasoningLevel,
   type ModelCapabilities,
   type ModelSelection,
   ProviderDriverKind,
@@ -14,6 +15,10 @@ import {
   getProviderOptionDescriptors,
   readCustomModelEntries,
 } from "@t3tools/shared/model";
+import {
+  allowedReasoningEffort,
+  withDefaultReasoningLevelCapabilities,
+} from "@t3tools/shared/reasoningDefault";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
 import {
@@ -328,6 +333,22 @@ export function resolveClaudeReportedModelSlug(
   );
 }
 
+/** The catalog with every model's effort default moved to the server-wide default level. */
+export function withClaudeCatalogReasoningLevel(
+  catalog: ClaudeModelCatalog,
+  level: DefaultReasoningLevel,
+): ClaudeModelCatalog {
+  const models = catalog.models.map((entry) => {
+    const capabilities = withDefaultReasoningLevelCapabilities(entry.model.capabilities, level);
+    return capabilities === entry.model.capabilities
+      ? entry
+      : { ...entry, model: { ...entry.model, capabilities } };
+  });
+  return models.every((entry, index) => entry === catalog.models[index])
+    ? catalog
+    : { ...catalog, models };
+}
+
 export function getClaudeCatalogModelCapabilities(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,
@@ -572,7 +593,7 @@ export function resolveClaudeCatalogEffort(
   raw: string | null | undefined,
 ): string | undefined {
   if (!resolveClaudeCatalogModel(catalog, model)) {
-    const effort = raw?.trim();
+    const effort = allowedReasoningEffort("", raw?.trim());
     return effort && (CLAUDE_EFFORT_LEVELS as ReadonlyArray<string>).includes(effort)
       ? effort
       : undefined;

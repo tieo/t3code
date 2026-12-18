@@ -5,6 +5,11 @@ import {
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
+  isDarkThemeColor,
+  normalizeMobileThemeChoice,
+  parseMobileCustomThemes,
+  resolveMobileThemeAppearance,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -158,10 +163,16 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 }
 
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
-function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
+function buildTheme(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
+) {
   const baseVariables = getMobileThemeVariables(
     themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
     appearance,
+    null,
+    customThemes,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
   const resolved =
@@ -182,6 +193,8 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
+    /** The theme drawn, after a stored choice the library no longer holds fell back. */
+    themeId,
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
     clerkPage: clerk["--color-sheet-solid"],
@@ -256,16 +269,39 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
 
 export type Theme = ReturnType<typeof buildTheme>;
 
-const cache = new Map<string, Theme>();
+const NO_CUSTOM_THEMES: ReadonlyArray<MobileCustomTheme> = [];
+const caches = new WeakMap<ReadonlyArray<MobileCustomTheme>, Map<string, Theme>>();
 
-export function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): Theme {
+/**
+ * One object per theme and library, so a changed identity means a changed theme. A custom palette
+ * made for one appearance draws in that appearance whatever the device asks for.
+ */
+export function themeFor(
+  choice: ThemeId,
+  deviceAppearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<MobileCustomTheme> = NO_CUSTOM_THEMES,
+): Theme {
+  const themeId = normalizeMobileThemeChoice(choice, customThemes);
+  const appearance = resolveMobileThemeAppearance(themeId, deviceAppearance, customThemes);
+  let cache = caches.get(customThemes);
+  if (cache === undefined) {
+    cache = new Map();
+    caches.set(customThemes, cache);
+  }
   const key = `${themeId}:${appearance}`;
   let theme = cache.get(key);
   if (theme === undefined) {
-    theme = buildTheme(themeId, appearance);
+    theme = buildTheme(themeId, appearance, customThemes);
     cache.set(key, theme);
   }
   return theme;
+}
+
+/** The synced theme library as this phone holds it. */
+export function useCustomThemes(): ReadonlyArray<MobileCustomTheme> {
+  return parseMobileCustomThemes(
+    useAtomValue(preferencesAtom, (preferences) => preferences.customThemes),
+  );
 }
 
 const appearanceListeners = new Set<() => void>();
@@ -305,7 +341,7 @@ export function useTheme(): Theme {
   const themeId = useAtomValue(preferencesAtom, (preferences) =>
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
   );
-  return themeFor(themeId, appearance);
+  return themeFor(themeId, appearance, useCustomThemes());
 }
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */

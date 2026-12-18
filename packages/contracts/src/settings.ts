@@ -21,6 +21,7 @@ import {
   ForwardCompatibleOptional,
   OmittedWhenNull,
   ProjectId,
+  ThreadCompactWindowTokens,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -39,8 +40,10 @@ import {
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   CustomModelSetting,
+  DEFAULT_REASONING_LEVEL,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  DefaultReasoningLevel,
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
@@ -60,11 +63,13 @@ import {
 import {
   ProviderInstanceConfig,
   ProviderInstanceId,
+  ProviderInstanceMutation,
   ProviderDriverKind,
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  DEFAULT_SPEECH_MODEL_ID,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
@@ -114,6 +119,27 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
+
+export const MAX_LIMIT_WAIT_FOR_RESET_MINUTES = 24 * 60;
+/**
+ * One step of the model chain: a driver's model in a seat group, never one account, so a seat
+ * added to the group later serves it too. Where it is used, a seat of that group with room takes
+ * it; groups never take each other's threads.
+ */
+export const ModelChainEntry = Schema.Struct({
+  driver: ProviderDriverKind,
+  model: TrimmedNonEmptyString,
+  options: Schema.optionalKey(ProviderOptionSelections),
+  /** The group whose seats serve the entry; absent where seats have no group. */
+  seatGroup: Schema.optionalKey(TrimmedNonEmptyString),
+  /** A seat the entry is pinned to; only it serves the entry. */
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+});
+export type ModelChainEntry = typeof ModelChainEntry.Type;
+
+export const LimitWaitForResetMinutes = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: MAX_LIMIT_WAIT_FOR_RESET_MINUTES }),
+);
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
@@ -1151,6 +1177,29 @@ export const SourceControlWritingStyleSettings = Schema.Struct({
 });
 export type SourceControlWritingStyleSettings = typeof SourceControlWritingStyleSettings.Type;
 
+/** The Agenda assistant: off while `packPath` is empty, so behaviour stays as without it. */
+export const AgendaAssistantSettings = Schema.Struct({
+  /** Null follows textGenerationModelSelection. */
+  modelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  packPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The match step's pack; empty skips the step. */
+  matchPackPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Reads the history since this ISO time once, through the queue; empty reads only new messages. */
+  backfillSince: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  budgetUsdPerDay: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(2)),
+  ),
+  /** Threads read at once; each thread's passes still run in order. */
+  concurrency: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
+  ),
+  /** Asks the owning thread for an estimate when an item in progress has none or is overdue. */
+  askForEtas: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type AgendaAssistantSettings = typeof AgendaAssistantSettings.Type;
+
 const LegacySourceControlWritingStyle = TrimmedString.pipe(
   Schema.decodeTo(
     Schema.toType(SourceControlWritingStyleSettings),
@@ -1481,6 +1530,22 @@ export type CodexMcpToolApproval = typeof CodexMcpToolApproval.Type;
 export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string {
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
+/** Where the server proxies linked views: `/api/views/<token>/<path>` reaches `<upstream>/<path>`. */
+export const LINKED_VIEW_ROUTE_PREFIX = "/api/views";
+
+/**
+ * A page served by another service on this server's network, shown in T3 as a view of its own
+ * (a sidebar entry on web, a screen on mobile) and proxied through this server, so it works in
+ * every connection mode.
+ */
+export const LinkedView = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/)),
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(40)),
+  /** A Lucide icon name in kebab case, such as `shield-check`. */
+  icon: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+  upstream: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s]+$/)),
+});
+export type LinkedView = typeof LinkedView.Type;
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -1508,6 +1573,10 @@ export const ServerSettings = Schema.Struct({
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
     ),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Files read at each provider session start and added to every agent's instructions. */
+  agentInstructionFiles: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
@@ -1523,18 +1592,21 @@ export const ServerSettings = Schema.Struct({
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  linkedViews: Schema.Array(LinkedView).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
     ),
   ),
   speechModelId: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SPEECH_MODEL_ID)),
   ),
   speechAcceleration: SpeechAcceleration.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechModelUnloadTimeout: SpeechModelUnloadTimeout.pipe(
     Schema.withDecodingDefault(Effect.succeed("min_15")),
   ),
+  // A linked environment that transcribes this one's recordings, null for this machine.
+  speechHost: Schema.NullOr(EnvironmentId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // Vocabulary shared by everyone who dictates in a project; it lives with the project's environment.
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
@@ -1560,6 +1632,13 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * Models in order: the first starts new threads, the next take a thread whose model is out of
+   * usage. `defaultModelSelection` and `fallbackModelSelection` mirror its first two entries.
+   */
+  modelChain: Schema.Array(ModelChainEntry).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Built `modelChain` from the default and fallback models once. */
+  modelChainMigrated: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1594,9 +1673,25 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A thread stopped by a usage limit continues on another enabled seat of its driver with room. */
+  moveLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A thread stopped by a usage limit continues on the first model of `modelChain` with room. */
+  continueLimitedThreadsDownModelChain: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** A limited thread whose reset is this close waits on its own seat instead of moving; 0 never waits. */
+  limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
+    Schema.withDecodingDefault(Effect.succeed(60)),
+  ),
+  /** The compaction window `delegate_task` gives each new child; null keeps its provider's own. */
+  delegateCompactWindowTokens: Schema.NullOr(ThreadCompactWindowTokens).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
+  /** A question or approval wakes a snoozed thread before its time. Applies to snoozes made after a change. */
+  snoozeWakeOnRequest: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Clients hide threads with these tags while `hideTaggedThreads` is on. Bad entries drop alone, so a hand edit cannot reset settings. */
   hiddenThreadTags: Schema.Array(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -1616,6 +1711,15 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * The environment whose personal settings this one trusts: on first sync its values beat any
+   * never-synced value elsewhere, its replies are applied here, and only its own edits carry the
+   * keys that change what agents are told or allowed. Null keeps every exchange one-way: a machine
+   * that links here may write, and nothing this machine links to may.
+   */
+  personalSettingsSeedEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -1627,6 +1731,13 @@ export const ServerSettings = Schema.Struct({
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /**
+   * The reasoning level a model starts on when a thread's selection names none. A model that
+   * lacks it takes the nearest level it offers, ties going lower.
+   */
+  defaultReasoningLevel: DefaultReasoningLevel.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_REASONING_LEVEL)),
   ),
   /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1724,6 +1835,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   reviewGuideInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  agendaAssistant: AgendaAssistantSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2048,7 +2160,7 @@ const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new S
   ["codex", "claudeAgent"].map((instanceId) => ProviderInstanceId.make(instanceId)),
 );
 
-const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
+export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
 
 const defaultEnabledForDriver = (driver: ProviderDriverKind): boolean =>
@@ -2327,6 +2439,7 @@ export const ServerSettingsPatch = Schema.Struct({
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
+  agentInstructionFiles: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
@@ -2334,6 +2447,7 @@ export const ServerSettingsPatch = Schema.Struct({
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
+  linkedViews: Schema.optionalKey(Schema.Array(LinkedView)),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
       openai: Schema.optionalKey(SettingsSecretValue),
@@ -2345,6 +2459,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
+  speechHost: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
@@ -2361,6 +2476,8 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  /** Replaces the whole chain. */
+  modelChain: Schema.optionalKey(Schema.Array(ModelChainEntry)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(
@@ -2389,16 +2506,23 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  continueLimitedThreadsDownModelChain: Schema.optionalKey(Schema.Boolean),
+  limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
+  delegateCompactWindowTokens: Schema.optionalKey(Schema.NullOr(ThreadCompactWindowTokens)),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
+  snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
+  personalSettingsSeedEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
+  defaultReasoningLevel: Schema.optionalKey(DefaultReasoningLevel),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2433,6 +2557,19 @@ export const ServerSettingsPatch = Schema.Struct({
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
+  agendaAssistant: Schema.optionalKey(
+    Schema.Struct({
+      modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+      packPath: Schema.optionalKey(TrimmedString),
+      matchPackPath: Schema.optionalKey(TrimmedString),
+      backfillSince: Schema.optionalKey(TrimmedString),
+      budgetUsdPerDay: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+      concurrency: Schema.optionalKey(
+        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })),
+      ),
+      askForEtas: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),
@@ -2530,7 +2667,12 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    // A linked view makes this server fetch from an address on its network for every client.
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "linkedViews"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
@@ -2584,3 +2726,31 @@ export function requiredScopesForProjectMutation(
     ]),
   ];
 }
+
+/** A settings change as Settings sends it: a patch, and one provider instance created, changed or removed. */
+export const ServerSettingsUpdate = Schema.Struct({
+  patch: ClientServerSettingsPatch,
+  providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+});
+export type ServerSettingsUpdate = typeof ServerSettingsUpdate.Type;
+
+/** The scopes a caller needs for a settings change: the patch's, plus providers:manage for an instance change. */
+export function requiredScopesForServerSettingsUpdate(input: {
+  readonly patch: ServerSettingsPatch;
+  readonly providerInstanceMutation?: ProviderInstanceMutation | undefined;
+}): ReadonlyArray<AuthEnvironmentScope> {
+  const scopes = requiredScopesForServerSettingsPatch(input.patch);
+  if (input.providerInstanceMutation === undefined) return scopes;
+  return Object.values(input.patch).every((value) => value === undefined)
+    ? [AuthProvidersManageScope]
+    : [...new Set([...scopes, AuthProvidersManageScope])];
+}
+
+/** One setting changed by its dotted key, as `t3 settings set` and `t3_environment_preferences_update` take it. */
+export const ServerSettingChange = Schema.Struct({
+  key: TrimmedNonEmptyString.annotate({
+    description: "Dotted, e.g. `providerInstances.<id>.enabled`.",
+  }),
+  value: Schema.Json.annotate({ description: "`null` clears." }),
+});
+export type ServerSettingChange = typeof ServerSettingChange.Type;

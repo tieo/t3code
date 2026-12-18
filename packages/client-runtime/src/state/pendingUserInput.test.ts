@@ -160,3 +160,17 @@ describe("buildPendingUserInputAnswers", () => {
     ).toBeNull();
   });
 });
+
+it("keeps missing and malformed selections unanswered after a JSON round trip", () => {
+  const questions = ["path", "guide"].map((id) => ({
+    id,
+    options: [{ label: "Rear" }, { label: "Front" }],
+  }));
+  const drafts = JSON.parse(
+    JSON.stringify({
+      path: { selectedOptionValues: ["Rear"] },
+      guide: { selectedOptionValues: [undefined, 0, "missing"] },
+    }),
+  );
+  expect(buildPendingUserInputAnswers(questions, drafts)).toBeNull();
+});

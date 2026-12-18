@@ -193,7 +193,8 @@ describe("Spec: Provider turn startup", () => {
       name: "provider-turn-start-open-retry",
       providers: { codex: { scriptOpenSession: true } },
     });
-    const retryDelays = [100, 200, 400, 800].map(Duration.millis);
+    // A session that never opened waits out a provider outage (StartRetry.ts).
+    const retryDelays = [2_000, 10_000, 30_000, 30_000].map(Duration.millis);
     const openError = Story.fail(
       Provider.openSession,
       ({ driver, providerSessionId }) =>

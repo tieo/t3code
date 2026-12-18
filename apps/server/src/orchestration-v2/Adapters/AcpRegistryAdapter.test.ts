@@ -288,6 +288,7 @@ interface OpenRegistryHarnessOptions {
   readonly threadId?: ThreadId;
   readonly cwd?: string;
   readonly ensureThread?: boolean;
+  readonly initialNativeThreadId?: string;
 }
 
 const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
@@ -381,6 +382,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   const harness = yield* AdapterHarness.open(adapter, {
     threadId,
     providerSessionId: ProviderSessionId.make("session-acp-registry-test"),
+    ...(options.initialNativeThreadId === undefined
+      ? {}
+      : { initialNativeThreadId: options.initialNativeThreadId }),
     modelSelection,
     runtimeMode: options.runtimeMode ?? "approval-required",
     cwd,
@@ -506,6 +510,7 @@ describe("AcpRegistryAdapter", () => {
     const openPicks = Effect.fn("openPicks")(function* (input: {
       readonly agentId?: string;
       readonly customModels?: ReadonlyArray<string>;
+      readonly resume?: boolean;
       readonly runtime?: FakeAcpRuntimeOptions;
       readonly storedModel?: string;
       readonly storedModePick?: string;
@@ -525,6 +530,7 @@ describe("AcpRegistryAdapter", () => {
             customModels: input.customModels ?? [],
           },
           storedModel: input.storedModel ?? "default",
+          ...(input.resume ? { initialNativeThreadId: "agent-session" } : {}),
           ...(input.storedOptions !== undefined
             ? { storedOptions: input.storedOptions }
             : input.storedModePick !== undefined
@@ -537,7 +543,7 @@ describe("AcpRegistryAdapter", () => {
             sessionId: "agent-session",
             initializeResult: defaultAcpInitializeResult({
               protocolVersion: 1,
-              agentCapabilities: { loadSession: false },
+              agentCapabilities: { loadSession: input.resume ?? false },
               authMethods: [{ id: "test", name: "Test" }],
             }),
             onPrompt: () => Effect.succeed(END_TURN),
@@ -729,6 +735,36 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect(
+      "applies the live reasoning default on resume and after an open session changes controls",
+      () =>
+        Effect.gen(function* () {
+          let turn = 0;
+          const { controller } = yield* openPicks({
+            resume: true,
+            turnModels: ["default", "default"],
+            runtime: {
+              configOptions: [selectOpt("depth", "thought_level", "high", ["low", "medium", "high"])],
+              onPrompt: (_p, _o, ctrl) =>
+                ++turn === 1
+                  ? ctrl
+                      .emitSessionUpdate({
+                        sessionUpdate: "config_option_update",
+                        configOptions: [
+                          selectOpt("new-depth", "thought_level", "low", ["low", "medium", "high"]),
+                        ],
+                      })
+                      .pipe(Effect.as(END_TURN))
+                  : Effect.succeed(END_TURN),
+            },
+          });
+          assert.deepEqual(controller.configWrites(), [
+            { configId: "depth", value: "medium" },
+            { configId: "new-depth", value: "medium" },
+          ]);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
     it.effect(
       "writes the selected Copilot model and the shown effort when session/new reports defaults",
@@ -760,13 +796,13 @@ describe("AcpRegistryAdapter", () => {
                   "claude-sonnet-5.5",
                   "claude-haiku-4.5",
                 ]),
-                selectOpt("reasoning_effort", "thought_level", "medium", ["medium", "xhigh"]),
+                selectOpt("reasoning_effort", "thought_level", "xhigh", ["medium", "xhigh"]),
               ],
             },
           });
           assert.deepEqual(controller.configWrites(), [
             { configId: "model", value: "claude-sonnet-5.5" },
-            { configId: "reasoning_effort", value: "xhigh" },
+            { configId: "reasoning_effort", value: "medium" },
           ]);
         }).pipe(Effect.provide(layerTest)),
     );
@@ -1272,6 +1308,7 @@ describe("AcpRegistryAdapter", () => {
         [expectedUsage, expectedUsage],
       );
       assert.deepEqual(childThreads.at(-1)?.nativeMetadata, {
+        itemIdentityVersion: 2,
         title: "Child review",
         updatedAt: "2026-10-19T00:00:00Z",
       });

@@ -1,0 +1,187 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  deriveZenQueue,
+  readZenOpenItems,
+  type ZenItem,
+  type ZenOpenItem,
+  zenOpenItemFromWire,
+} from "@t3tools/client-runtime/state/zen-queue";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
+
+import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
+
+import { useHostScope } from "~/hooks/useHostScope";
+import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+
+const NO_OPEN_ITEMS: ReadonlyArray<ZenOpenItem> = [];
+const NO_ENVIRONMENTS: ReadonlyArray<EnvironmentId> = [];
+
+// Last requests each machine listed, kept across reconnects so its items stay on screen.
+let lastKnownOpenItems: ReadonlyMap<EnvironmentId, ReadonlyArray<ZenOpenItem>> = new Map();
+
+/**
+ * Open requests of every known machine, keyed by `id:1` for a connected machine and `id:0` for
+ * one that is not. A connected machine whose stream fails (as on a release without open requests)
+ * is unknown, never empty.
+ */
+const openItemsAtom = Atom.family((key: string) => {
+  let previous = { items: NO_OPEN_ITEMS, unknown: NO_ENVIRONMENTS };
+  return Atom.make((get) => {
+    const machines = key
+      .split("\n")
+      .filter(Boolean)
+      .map((entry) => {
+        const environmentId = entry.slice(0, entry.lastIndexOf(":")) as EnvironmentId;
+        const connected = entry.endsWith(":1");
+        if (!connected) return { environmentId, connected, result: { _tag: "waiting" as const } };
+        const result = get(serverEnvironment.openItemsLive({ environmentId, input: {} }));
+        return {
+          environmentId,
+          connected,
+          result: AsyncResult.isSuccess(result)
+            ? {
+                _tag: "loaded" as const,
+                items: result.value.items.map((item) => zenOpenItemFromWire(environmentId, item)),
+                complete: result.value.items.length >= result.value.total,
+              }
+            : AsyncResult.isFailure(result)
+              ? { _tag: "failed" as const }
+              : { _tag: "waiting" as const },
+        };
+      });
+    const next = readZenOpenItems({ machines, lastKnown: lastKnownOpenItems });
+    lastKnownOpenItems = next.lastKnown;
+    const sameItems =
+      next.items.length === previous.items.length &&
+      next.items.every((item, index) => {
+        const old = previous.items[index]!;
+        return (
+          old.itemId === item.itemId &&
+          old.lastProgressAt === item.lastProgressAt &&
+          old.waitUntil === item.waitUntil &&
+          old.waitingFor === item.waitingFor
+        );
+      });
+    const sameUnknown =
+      next.unknown.length === previous.unknown.length &&
+      next.unknown.every((id, index) => previous.unknown[index] === id);
+    if (sameItems && sameUnknown) return previous;
+    previous = {
+      items: sameItems ? previous.items : next.items.length === 0 ? NO_OPEN_ITEMS : next.items,
+      unknown: sameUnknown ? previous.unknown : next.unknown,
+    };
+    return previous;
+  });
+});
+
+// Snoozes end on the clock, so the queue is read again every half minute.
+const TICK_MS = 30_000;
+let nowIso = new Date().toISOString();
+const tickListeners = new Set<() => void>();
+let tickTimer: ReturnType<typeof setInterval> | undefined;
+function subscribeTick(listener: () => void) {
+  tickListeners.add(listener);
+  tickTimer ??= setInterval(() => {
+    nowIso = new Date().toISOString();
+    for (const notify of tickListeners) notify();
+  }, TICK_MS);
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0 && tickTimer !== undefined) {
+      clearInterval(tickTimer);
+      tickTimer = undefined;
+    }
+  };
+}
+
+/** Wall-clock time that moves on the queue's tick, so rendering stays pure. */
+export function useZenNow(): string {
+  return useSyncExternalStore(subscribeTick, () => nowIso);
+}
+
+type ZenConnection = "online" | "connecting" | "offline";
+
+export interface ZenQueueState {
+  /** Every item the server lists; Zen's machine leaves out those being closed here. */
+  readonly items: ReadonlyArray<ZenItem>;
+  readonly threads: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly projects: ReadonlyMap<string, EnvironmentProject>;
+  readonly connection: ZenConnection;
+  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  /** Connected machines whose open requests are not known, by name. */
+  readonly unknownMachines: ReadonlyArray<string>;
+}
+
+/** Open requests of every known machine, and the connected machines whose requests are unknown. */
+function useOpenRequests(): {
+  readonly items: ReadonlyArray<ZenOpenItem>;
+  readonly unknown: ReadonlyArray<EnvironmentId>;
+} {
+  const connectedIds = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
+  const connectedSet = new Set(connectedIds);
+  return useAtomValue(
+    openItemsAtom(
+      environments
+        .map(({ environmentId }) => `${environmentId}:${connectedSet.has(environmentId) ? 1 : 0}`)
+        .sort()
+        .join("\n"),
+    ),
+  );
+}
+
+export function useZenQueue(): ZenQueueState {
+  const shells = useVisibleThreadShells();
+  const projectList = useProjects();
+  const connectedIds = useConnectedEnvironmentIds();
+  const { environments: allEnvironments } = useEnvironments();
+  const hostScope = useHostScope();
+  // The sidebar's host filter narrows the queue too, so both show the same machines.
+  const environments = allEnvironments.filter((environment) =>
+    hostFilterAdmits(hostScope.shown, environment.environmentId),
+  );
+  const connectedSet = new Set(
+    connectedIds.filter((environmentId) => hostFilterAdmits(hostScope.shown, environmentId)),
+  );
+  const requests = useOpenRequests();
+  const open = {
+    items: requests.items.filter((item) => hostFilterAdmits(hostScope.shown, item.environmentId)),
+    unknown: requests.unknown.filter((id) => hostFilterAdmits(hostScope.shown, id)),
+  };
+  const now = useZenNow();
+  const scopedShells =
+    hostScope.shown === null
+      ? shells
+      : shells.filter((shell) => hostFilterAdmits(hostScope.shown, shell.environmentId));
+  const items = deriveZenQueue({ threads: scopedShells, openItems: open.items, now });
+  const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
+  const projects = new Map(
+    projectList.map((project) => [`${project.environmentId}:${project.id}`, project]),
+  );
+  const phases = environments.map((environment) => environment.connection.phase);
+  // One reachable machine is enough to work; an item on an unreachable one says so itself.
+  const connection: ZenConnection =
+    phases.length === 0 || phases.some((phase) => phase === "connected")
+      ? "online"
+      : phases.some((phase) => phase === "connecting" || phase === "reconnecting")
+        ? "connecting"
+        : "offline";
+  return {
+    items,
+    threads,
+    projects,
+    connection,
+    connectedEnvironmentIds: connectedSet,
+    unknownMachines: open.unknown.map(
+      (id) => environments.find((environment) => environment.environmentId === id)?.label ?? id,
+    ),
+  };
+}

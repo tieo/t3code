@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -140,14 +141,29 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
-const retryWithBackoff =
+// A failure that repeats unchanged is said once at warning level and then at debug, so a host
+// that can never hold an inhibitor does not report the same warning on every retry.
+export const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
-      Effect.retry(backoff),
-    );
+    Effect.gen(function* () {
+      const lastFailure = yield* Ref.make<string | undefined>(undefined);
+      return yield* effect.pipe(
+        Effect.tapCause((cause) =>
+          Effect.gen(function* () {
+            const kind = String(Cause.squash(cause));
+            const repeated = (yield* Ref.getAndSet(lastFailure, kind)) === kind;
+            yield* repeated
+              ? Effect.logDebug(message, { cause })
+              : Effect.logWarning(message, { cause });
+          }),
+        ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the supervisor retries with capped backoff until interrupted.
+        Effect.retry(backoff),
+      );
+    });
+
+export const isInhibitorDenied = (stderr: string) => /access denied/i.test(stderr);
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
@@ -268,7 +284,11 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   ).pipe(
     Stream.mapEffect(() => hasWork),
     // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-    Stream.tapCause((cause) => Effect.logWarning("keep-awake event stream failed", { cause })),
+    Stream.tapCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.void
+        : Effect.logWarning("keep-awake event stream failed", { cause }),
+    ),
     Stream.retry(backoff),
   );
 });
@@ -303,6 +323,8 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
+    // A host that denies the inhibitor denies it every time, so the process stops asking.
+    const denied = yield* Ref.make(false);
     const holdSubprocess = Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
@@ -334,10 +356,17 @@ export const layer = Layer.effectDiscard(
         Effect.forkScoped,
       );
       const exitCode = yield* child.exitCode;
-      return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
-      });
+      const output = (yield* Fiber.join(stderr)).trim();
+      if (isInhibitorDenied(output)) {
+        yield* Ref.set(denied, true);
+        return yield* Effect.logInfo(
+          "keep-awake sleep inhibitor denied by the host; not retrying",
+          {
+            stderr: output,
+          },
+        );
+      }
+      return yield* new KeepAwakeInhibitorExited({ exitCode: Number(exitCode), stderr: output });
     }).pipe(Effect.scoped);
     const holdOnce = Effect.gen(function* () {
       if (platform === "win32") {
@@ -346,7 +375,8 @@ export const layer = Layer.effectDiscard(
       }
       return yield* holdSubprocess;
     });
-    const hold = holdOnce.pipe(
+    const hold = Ref.get(denied).pipe(
+      Effect.flatMap((isDenied) => (isDenied ? Effect.void : holdOnce)),
       retryWithBackoff("keep-awake sleep inhibitor stopped"),
       Effect.ignore,
     );

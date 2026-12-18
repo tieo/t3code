@@ -1,3 +1,7 @@
+import {
+  modelPickerAccessNotices,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
@@ -18,11 +22,9 @@ import {
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import {
-  modelFavoriteChanges,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
+import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -49,6 +51,7 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -66,10 +69,12 @@ import {
 } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
@@ -131,13 +136,14 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
+  const resolvedThreadSelection = shell
+    ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+        defaultNewThreadModel(config, project),
+      )
+    : null;
   const selection: ModelSelection | null =
     settings.modelSelection ??
-    (shell
-      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
-        )
-      : null) ??
+    resolvedThreadSelection ??
     (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
@@ -146,6 +152,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
     projectId,
     options,
     selection,
+    unstartedModelBasis:
+      shell && !settings.modelSelection && resolvedThreadSelection !== shell.modelSelection
+        ? shell.modelSelection
+        : null,
     current,
     runtimeMode:
       settings.runtimeMode ??
@@ -198,6 +208,9 @@ type MainRowMap = {
   };
   empty: {
     readonly message: string;
+  };
+  accessNotice: ReturnType<typeof modelPickerAccessNotices>[number] & {
+    readonly environmentId: EnvironmentId | null;
   };
   options: {
     readonly signature: string;
@@ -303,6 +316,11 @@ function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
+  const usageBadge = modelUsageBadge(
+    props.option.usage,
+    (resetsAt) => formatMessageTimestamp(resetsAt),
+    m,
+  );
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
       <View
@@ -372,6 +390,24 @@ function ModelRowView(props: MainRowMap["model"]) {
             >
               <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                 {m(msg({ context: "badge on an older model" })`Legacy`)}
+              </Text>
+            </View>
+          ) : null}
+          {usageBadge ? (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+              <Icon
+                name={
+                  usageBadge.tone === "limited" ? "exclamationmark.circle" : "questionmark.circle"
+                }
+                size={12}
+                color={usageBadge.tone === "limited" ? theme.warningForeground : theme.secondary}
+              />
+              <Text
+                fontSize={11}
+                fontWeight="medium"
+                color={usageBadge.tone === "limited" ? theme.warningForeground : theme.secondary}
+              >
+                {usageBadge.label}
               </Text>
             </View>
           ) : null}
@@ -613,11 +649,84 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   );
 }
 
+function AccessNoticeView({
+  environmentId,
+  instanceId,
+  name,
+  message,
+  recovery,
+  access,
+}: MainRowMap["accessNotice"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const showLinkError = () => alert(m(msg("Could not open link")), recovery.url);
+  const [appealPending, setAppealPending] = useState(false);
+  const formatTime = (iso: string) =>
+    new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  return (
+    <View
+      layout={{ margin: 8, padding: 12, gap: 4 }}
+      style={{ background: theme.groupedCard, cornerRadius: 12 }}
+    >
+      <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
+        {name}
+      </Text>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={access.state === "unknown" ? theme.secondary : theme.danger}
+      >
+        {access.state === "unknown"
+          ? m(msg`Access unknown since ${{ time: formatTime(access.since) }}`)
+          : access.lastSeen === undefined
+            ? m(msg("Access refused"))
+            : m(msg`Access refused, last seen ${{ time: formatTime(access.lastSeen) }}`)}
+      </Text>
+      {message ? (
+        <Text fontSize={13} color={theme.secondary}>
+          {message}
+        </Text>
+      ) : null}
+      <Pressable
+        layout={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          alignSelf: "flex-start",
+        }}
+        // Disables the view while pending, so the press is ignored and TalkBack reads it as disabled.
+        isUserInteractionEnabled={!appealPending}
+        onPress={() => {
+          void t3Platform()
+            .openURL(recovery.url)
+            .then((opened) => {
+              if (!opened) showLinkError();
+            }, showLinkError);
+          if (environmentId === null) return;
+          // The recheck joins any probe already running, so the press stays pending until it answers.
+          setAppealPending(true);
+          void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+            environmentId,
+            input: { instanceId },
+          }).finally(() => setAppealPending(false));
+        }}
+      >
+        {appealPending ? <ActivityIndicator layout={{ width: 16, height: 16 }} /> : null}
+        <Text fontSize={14} color={appealPending ? theme.secondary : theme.primary}>
+          {recovery.label}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
   legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
+  accessNotice: ({ item }) => <AccessNoticeView {...item.data} />,
   options: () => <ListOptionsView />,
 };
 
@@ -665,13 +774,29 @@ function ModelPickerContent() {
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
-  // A favorite saved under an alias sits on its catalog row.
+  const stars = pickerFavorites(config?.settings, providers, favorites);
   const favoriteKeys = new Set(
-    favorites.map(
-      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
-    ),
+    options
+      .filter((option) =>
+        stars.has({ provider: option.selection.instanceId, model: option.selection.model }),
+      )
+      .map((option) => option.key),
   );
-  const groups = groupByProvider(options);
+  const notices = modelPickerAccessNotices(
+    config,
+    draftTarget ? draftTarget.projectId : threadPicks.projectId,
+  );
+  const modelGroups = groupByProvider(options);
+  const groups = [
+    ...modelGroups,
+    ...notices
+      .filter((notice) => !modelGroups.some((group) => group.providerKey === notice.instanceId))
+      .map((notice) => ({
+        providerKey: notice.instanceId,
+        providerLabel: notice.name,
+        driver: notice.driver,
+      })),
+  ];
   const validRailChoice =
     railChoice !== null &&
     (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
@@ -757,9 +882,7 @@ function ModelPickerContent() {
           environmentId: target.environmentId,
           input: {
             patch: {
-              setModelFavorites: modelFavoriteChanges(
-                providers,
-                favorites,
+              setModelFavorites: stars.changes(
                 { provider: option.selection.instanceId, model: option.selection.model },
                 !favoriteKeys.has(option.key),
               ),
@@ -812,6 +935,10 @@ function ModelPickerContent() {
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
+            left.data.option.usage.state === right.data.option.usage.state &&
+            (left.data.option.usage.state !== "full" ||
+              (right.data.option.usage.state === "full" &&
+                left.data.option.usage.resetsAt === right.data.option.usage.resetsAt)) &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
             left.data.showProvider === right.data.showProvider,
@@ -819,6 +946,14 @@ function ModelPickerContent() {
             left.data.providerKey === right.data.providerKey &&
             left.data.expanded === right.data.expanded,
           empty: (left, right) => left.data.message === right.data.message,
+          accessNotice: (left, right) =>
+            left.data.name === right.data.name &&
+            left.data.message === right.data.message &&
+            left.data.recovery.deniedAt === right.data.recovery.deniedAt &&
+            left.data.recovery.unknownSince === right.data.recovery.unknownSince &&
+            left.data.environmentId === right.data.environmentId &&
+            left.data.recovery.label === right.data.recovery.label &&
+            left.data.recovery.url === right.data.recovery.url,
           options: (left, right) => left.data.signature === right.data.signature,
         },
       }),
@@ -886,6 +1021,11 @@ function ModelPickerContent() {
         readonly data: MainRowMap["legacyToggle"];
       }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
+    | {
+        readonly type: "accessNotice";
+        readonly key: string;
+        readonly data: MainRowMap["accessNotice"];
+      }
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
 
@@ -915,7 +1055,20 @@ function ModelPickerContent() {
     }
   }
 
-  if (visible.length === 0 && !hasFoldedModels) {
+  const shownNotices = notices.filter((notice) =>
+    searching
+      ? notice.name.toLowerCase().includes(query.trim().toLowerCase())
+      : notice.instanceId === rail,
+  );
+  for (const notice of shownNotices) {
+    mainItems.push({
+      type: "accessNotice",
+      key: `access:${notice.instanceId}`,
+      data: { ...notice, environmentId: target?.environmentId ?? null },
+    });
+  }
+
+  if (visible.length === 0 && !hasFoldedModels && shownNotices.length === 0) {
     mainItems.push({
       type: "empty",
       key: "empty",

@@ -58,6 +58,7 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  "src/features/zen-overview/ZenRowControls.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
@@ -70,6 +71,68 @@ const babel: {
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
+
+const shim = (name: string) =>
+  NodeURL.fileURLToPath(new URL(`./src/test-support/native-dom/${name}`, import.meta.url));
+const nativeDomAliases = [
+  { find: /^react-native$/, replacement: shim("reactNative.tsx") },
+  { find: /^react-native-gesture-handler$/, replacement: shim("gestureHandler.tsx") },
+  {
+    find: /^react-native-gesture-handler\/ReanimatedSwipeable$/,
+    replacement: shim("reanimatedSwipeable.tsx"),
+  },
+  { find: /^react-native-reanimated$/, replacement: shim("reanimated.tsx") },
+  { find: /^react-native-keyboard-controller$/, replacement: shim("keyboardController.tsx") },
+  { find: /^@legendapp\/list\/react-native$/, replacement: shim("legendList.tsx") },
+  { find: /^.*\/components\/ui\/AppSymbol$/, replacement: shim("appSymbol.tsx") },
+  { find: /^.*\/components\/ui\/AppText$/, replacement: shim("appText.tsx") },
+  {
+    find: /^.*\/components\/ui\/AppActivityIndicator$/,
+    replacement: shim("appActivityIndicator.tsx"),
+  },
+  { find: /^.*\/components\/ui\/EmptyState$/, replacement: shim("emptyState.tsx") },
+  { find: /^.*\/zen-overview\/ZenStyle$/, replacement: shim("zenStyle.ts") },
+  { find: /^.*\/i18n\/formattingLocale$/, replacement: shim("formattingLocale.ts") },
+  { find: /^.*\/threads\/HtmlRenderWebView$/, replacement: shim("htmlRenderWebView.tsx") },
+  { find: /^.*\/native\/NativeScrollViewMarker$/, replacement: shim("nativeScrollView.tsx") },
+];
+
+const releaseReactCompiler = {
+  name: `mobile-release-react-compiler-${testPlatform}`,
+  enforce: "pre" as const,
+  async transform(code: string, id: string) {
+    if (
+      !normalizePath(id).startsWith(sourceRoot) ||
+      !/\.tsx?$/.test(id) ||
+      /\.test\.tsx?$/.test(id)
+    ) {
+      return;
+    }
+    const result = await babel.transformAsync(code, {
+      ...babelConfig,
+      presets: babelConfig.presets.map(([name, options]: [string, object]) => [
+        require.resolve(name),
+        // Vite runs in Node; inline Babel helpers instead of Metro runtime imports.
+        { ...options, enableBabelRuntime: false },
+      ]),
+      filename: id,
+      babelrc: false,
+      configFile: false,
+      sourceMaps: true,
+      caller: {
+        name: "metro",
+        bundler: "metro",
+        platform: testPlatform,
+        isDev: false,
+        isServer: false,
+        isNodeModule: false,
+        supportsStaticESM: true,
+        supportsReactCompiler: true,
+      },
+    });
+    if (result?.code) return { code: result.code, map: result.map };
+  },
+};
 
 export default defineConfig({
   resolve: {
@@ -85,7 +148,7 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["**/*.test.{ts,tsx,mjs}"],
-          exclude: ["**/node_modules/**", ...reactTests],
+          exclude: ["**/node_modules/**", "**/*.dom.test.tsx", ...reactTests],
           setupFiles: [
             "./src/i18n/testing.ts",
             "../../packages/shared/src/testing/longTempDir.ts",
@@ -96,44 +159,7 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [
-          {
-            name: `mobile-release-react-compiler-${testPlatform}`,
-            enforce: "pre",
-            async transform(code, id) {
-              if (
-                !normalizePath(id).startsWith(sourceRoot) ||
-                !/\.tsx?$/.test(id) ||
-                /\.test\.tsx?$/.test(id)
-              ) {
-                return;
-              }
-              const result = await babel.transformAsync(code, {
-                ...babelConfig,
-                presets: babelConfig.presets.map(([name, options]: [string, object]) => [
-                  require.resolve(name),
-                  // Vite runs in Node; inline Babel helpers instead of Metro runtime imports.
-                  { ...options, enableBabelRuntime: false },
-                ]),
-                filename: id,
-                babelrc: false,
-                configFile: false,
-                sourceMaps: true,
-                caller: {
-                  name: "metro",
-                  bundler: "metro",
-                  platform: testPlatform,
-                  isDev: false,
-                  isServer: false,
-                  isNodeModule: false,
-                  supportsStaticESM: true,
-                  supportsReactCompiler: true,
-                },
-              });
-              if (result?.code) return { code: result.code, map: result.map };
-            },
-          },
-        ],
+        plugins: [releaseReactCompiler],
         test: {
           name: "react",
           include: reactTests,
@@ -141,6 +167,23 @@ export default defineConfig({
           environment: "jsdom",
           setupFiles: [
             "./src/i18n/testing.ts",
+            "../../packages/shared/src/testing/providerEnv.ts",
+            "../../packages/shared/src/testing/gitEnv.ts",
+          ],
+        },
+      },
+      {
+        extends: true,
+        plugins: [releaseReactCompiler],
+        resolve: {
+          // Native modules become small DOM stand-ins, so a screen's own components render in jsdom without vi.mock.
+          alias: nativeDomAliases,
+        },
+        test: {
+          name: "native-dom",
+          include: ["src/**/*.dom.test.tsx"],
+          environment: "jsdom",
+          setupFiles: [
             "../../packages/shared/src/testing/providerEnv.ts",
             "../../packages/shared/src/testing/gitEnv.ts",
           ],

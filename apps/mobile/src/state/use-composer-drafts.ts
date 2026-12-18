@@ -27,14 +27,17 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import * as Option from "effect/Option";
-import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { type AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { type ComposerModelPickBasis, restoredComposerModelPickBasis } from "@t3tools/shared/model";
+import {
+  type ComposerModelPickEntry,
+  subscribeComposerModelPickReconciliation,
+} from "@t3tools/client-runtime/state/composer-model-pick";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
@@ -509,6 +512,8 @@ export interface ComposerDraft {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
+  /** The thread's model when `modelSelection` was picked; the pick lapses once that changes. */
+  readonly modelPickBasis?: ComposerModelPickBasis;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
@@ -552,6 +557,7 @@ export interface ComposerDraftWorkspaceSelection {
 export type ComposerDraftSettingsUpdate = Pick<
   ComposerDraft,
   | "modelSelection"
+  | "modelPickBasis"
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
@@ -587,6 +593,9 @@ const ComposerDraftSchema = Schema.Struct({
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
+  modelPickBasis: Schema.optional(
+    Schema.Struct({ pick: ModelSelectionSchema, thread: ModelSelectionSchema }),
+  ),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -845,7 +854,7 @@ export function decodePersistedComposerState(value: unknown): {
               draft.runtimeMode === undefined &&
               draft.interactionMode === undefined &&
               draft.workspaceSelection === undefined
-              ? { ...draft, modelSelection: undefined }
+              ? { ...draft, modelSelection: undefined, modelPickBasis: undefined }
               : draft,
             now,
           ),
@@ -853,7 +862,13 @@ export function decodePersistedComposerState(value: unknown): {
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
         // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        .filter(([key]) => !isQueuedEditDraftKey(key))
+        .map(([key, draft]) => [
+          key,
+          draft.modelSelection && !draft.modelPickBasis
+            ? { ...draft, modelPickBasis: restoredComposerModelPickBasis(draft.modelSelection) }
+            : draft,
+        ]),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -1721,6 +1736,10 @@ export function updateComposerDraftSettings(
     const draft = {
       ...normalizeDraft(current[draftKey]),
       ...settings,
+      // A new pick is anchored to the thread's model when the reconciliation next sees it.
+      ...("modelSelection" in settings && !("modelPickBasis" in settings)
+        ? { modelPickBasis: undefined }
+        : {}),
     };
     return withComposerDraft(current, draftKey, draft);
   });
@@ -1735,8 +1754,7 @@ export function releaseComposerDraftModelSelection(
     const existing = current[draftKey];
     // A newer pick, even of the same model, is still waiting for its own reply.
     if (existing?.modelSelection !== modelSelection) return current;
-    const { modelSelection: _modelSelection, ...draft } = existing;
-    return withComposerDraft(current, draftKey, draft);
+    return withComposerDraft(current, draftKey, withoutModelPick(existing));
   });
 }
 
@@ -1747,6 +1765,11 @@ export function setFreshSessionPending(draftKey: string, pending: boolean): void
 
 export function isFreshSessionPending(draftKey: string): boolean {
   return getComposerDraftSnapshot(draftKey).freshContext === true;
+}
+
+function withoutModelPick(draft: ComposerDraft): ComposerDraft {
+  const { modelSelection: _modelSelection, modelPickBasis: _modelPickBasis, ...rest } = draft;
+  return rest;
 }
 
 export function subscribeComposerDraftModelReconciliation(input: {
@@ -1762,52 +1785,38 @@ export function subscribeComposerDraftModelReconciliation(input: {
   const unsubscribeDrafts = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) =>
     input.registry.set(draftsAtom, drafts),
   );
-  const threadKeysAtom = Atom.map(input.threadRefsAtom, lazyScopedThreadKeySet);
-  const matchesAtom = Atom.make((get) => {
-    const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerDraft]> = [];
+  const entriesAtom = Atom.make((get) => {
+    const entries: Array<ComposerModelPickEntry<ComposerDraft>> = [];
     for (const [key, draft] of Object.entries(get(draftsAtom))) {
       if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
       const ref = parseScopedThreadKey(key);
-      if (!ref || !threadKeys.has(key)) continue;
-      const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(draft.modelSelection, thread.modelSelection))
-        continue;
-      // The pick can match an old model while an earlier pick in flight still replaces it.
-      if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
-      // Status and selection must come from the same emission; derived atoms can update apart.
-      const shell = AsyncResult.getOrElse(get(input.shellStateAtom(ref.environmentId)), () => null);
-      if (shell?.status !== "live") continue;
-      const authoritativeThread = Option.getOrNull(shell.snapshot)?.threads.find(
-        (candidate) => candidate.id === ref.threadId,
-      );
-      if (
-        authoritativeThread &&
-        draftModelPickMatchesThread(draft.modelSelection, authoritativeThread.modelSelection)
-      ) {
-        matches.push([key, draft]);
-      }
+      if (!ref) continue;
+      entries.push({ key, ref, draft, pick: draft.modelSelection, basis: draft.modelPickBasis });
     }
-    return matches;
+    return entries;
   });
-  const unsubscribeMatches = input.registry.subscribe(
-    matchesAtom,
-    (matches) => {
-      if (matches.length === 0) return;
+  const unsubscribeChanges = subscribeComposerModelPickReconciliation({
+    ...input,
+    entriesAtom,
+    apply: (changes) => {
       updateComposerDrafts((current) => {
         let next = current;
-        for (const [key, matchedDraft] of matches) {
-          if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
-          next = withComposerDraft(next, key, draft);
+        for (const { entry, change } of changes) {
+          if (next[entry.key] !== entry.draft) continue;
+          next = withComposerDraft(
+            next,
+            entry.key,
+            change._tag === "record"
+              ? { ...entry.draft, modelPickBasis: change.basis }
+              : withoutModelPick(entry.draft),
+          );
         }
         return next;
       });
     },
-    { immediate: true },
-  );
+  });
   return () => {
-    unsubscribeMatches();
+    unsubscribeChanges();
     unsubscribeDrafts();
   };
 }
@@ -1856,13 +1865,16 @@ export function clearComposerDraftContentState(
     importedShareIds: _importedShareIds,
     context: _context,
     modelSelection,
+    modelPickBasis,
     workspaceSelection,
     project: _project,
     ...retained
   } = existing;
   const draft = {
     ...retained,
-    ...(options?.clearModelSelection || modelSelection === undefined ? {} : { modelSelection }),
+    ...(options?.clearModelSelection || modelSelection === undefined
+      ? {}
+      : { modelSelection, ...(modelPickBasis ? { modelPickBasis } : {}) }),
     ...(options?.clearWorkspaceSelection || workspaceSelection === undefined
       ? {}
       : { workspaceSelection }),
@@ -2048,12 +2060,7 @@ export function undoComposerDraftMergeState(
       .map((attachment) => attachment.id),
   );
   const undoSetting = <
-    K extends
-      | "modelSelection"
-      | "runtimeMode"
-      | "interactionMode"
-      | "freshContext"
-      | "workspaceSelection",
+    K extends "runtimeMode" | "interactionMode" | "freshContext" | "workspaceSelection",
   >(
     key: K,
   ): ComposerDraft[K] => (existing[key] === merged[key] ? snapshot[key] : existing[key]);
@@ -2070,7 +2077,10 @@ export function undoComposerDraftMergeState(
     attachments: existing.attachments.filter(
       (attachment) => !insertedAttachmentIds.has(attachment.id),
     ),
-    modelSelection: undoSetting("modelSelection"),
+    // The basis belongs to its pick, so it comes back with it.
+    ...(existing.modelSelection === merged.modelSelection
+      ? { modelSelection: snapshot.modelSelection, modelPickBasis: snapshot.modelPickBasis }
+      : { modelSelection: existing.modelSelection, modelPickBasis: existing.modelPickBasis }),
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
@@ -2346,7 +2356,7 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
+  "modelSelection" | "modelPickBasis" | "runtimeMode" | "interactionMode" | "freshContext"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2354,6 +2364,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     const draft = get(composerDraftAtom(draftKey));
     return {
       modelSelection: draft.modelSelection,
+      modelPickBasis: draft.modelPickBasis,
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
@@ -2362,6 +2373,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     Atom.withEquality(
       (a: ComposerDraftSettings, b: ComposerDraftSettings) =>
         a.modelSelection === b.modelSelection &&
+        a.modelPickBasis === b.modelPickBasis &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
         a.freshContext === b.freshContext,

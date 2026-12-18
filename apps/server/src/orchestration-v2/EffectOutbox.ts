@@ -144,6 +144,15 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("run.start-failure.report"),
+    runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("queue.failure-retry"),
+    failedRunId: RunId,
+  }),
+  Schema.Struct({ type: Schema.Literal("queue.job-results-start") }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -159,6 +168,9 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "run.start-failure.report",
+  "queue.failure-retry",
+  "queue.job-results-start",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -501,6 +513,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                -- A queue retry rechecks the hold when it runs, and a job results start
+                -- rechecks the queue. A pending timer must not delay a provider wake or an
+                -- explicit start that can supersede it.
+                AND active.effect_type NOT IN ('queue.failure-retry', 'queue.job-results-start')
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`

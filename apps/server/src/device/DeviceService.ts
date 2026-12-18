@@ -1034,16 +1034,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             booting,
           ],
         }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
-          Effect.ensuring(
-            publish((current) => ({
-              ...current,
-              bootingDevices: (current.bootingDevices ?? []).filter(
-                (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
-              ),
-            })),
-          ),
-        );
+        const bootedId = yield* ready.devices
+          .boot(device, { ...context, threadId: input.threadId })
+          .pipe(
+            Effect.ensuring(
+              publish((current) => ({
+                ...current,
+                bootingDevices: (current.bootingDevices ?? []).filter(
+                  (entry) => entry.hostId !== booting.hostId || entry.id !== booting.id,
+                ),
+              })),
+            ),
+          );
         state = yield* refresh(ready);
         const bootedPlatform = device.platform;
         const status = state.hostStatuses[host.id];

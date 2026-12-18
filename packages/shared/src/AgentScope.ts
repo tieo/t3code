@@ -59,6 +59,30 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+  /**
+   * Scopes a stopping server left running because they still held an agent's detached
+   * background work, with whether their work is known to have ended.
+   */
+  readonly handedOver: Effect.Effect<ReadonlyArray<HandedOverScope>>;
+  /** Forgets a handed-over scope, stopping what it still runs when `stop` is set. */
+  readonly settleHandedOver: (unit: string, stop: boolean) => Effect.Effect<void>;
+  /**
+   * Whether this server took over a background task by the agent's task id, settled or not, so a
+   * resumed agent's report that the task stopped with its old process can be told apart.
+   */
+  readonly ownsHandedOverTask: (taskId: string) => Effect.Effect<boolean>;
+}
+
+export interface HandedOverScope {
+  readonly unit: string;
+  readonly threadId: string;
+  /** Only a state read that shows the scope gone or empty; a failed read leaves it false. */
+  readonly ended: boolean;
+  /** The background commands and the files their output goes to, as read when handed over. */
+  readonly processes: ReadonlyArray<{
+    readonly command: string;
+    readonly outputPath: string | undefined;
+  }>;
 }
 
 export function trackAgentProcess(
@@ -106,6 +130,9 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     kill: () => Effect.succeed(false),
     controlGroups: Effect.undefined,
     clear: () => Effect.void,
+    handedOver: Effect.succeed([]),
+    settleHandedOver: () => Effect.void,
+    ownsHandedOverTask: () => Effect.succeed(false),
   }),
 });
 

@@ -300,6 +300,32 @@ export function McpConsent({
             <span className="text-muted-foreground">· name set by the app</span>
           </T>
         </dd>
+        {details.linkingEnvironment ? (
+          <>
+            <dt className="text-muted-foreground">
+              <T context="the environment asking to link">Environment</T>
+            </dt>
+            <dd className="min-w-0 break-words">
+              {details.linkingEnvironment.knownAs === null ? (
+                <T>
+                  <Var>{details.linkingEnvironment.environmentId}</Var>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · named by the environment, not linked from here
+                  </span>
+                </T>
+              ) : (
+                <T>
+                  <Var>{details.linkingEnvironment.knownAs}</Var>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · <Var>{details.linkingEnvironment.environmentId}</Var>
+                  </span>
+                </T>
+              )}
+            </dd>
+          </>
+        ) : null}
         <dt className="text-muted-foreground">
           <T>Access goes to</T>
         </dt>

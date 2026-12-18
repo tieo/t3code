@@ -656,7 +656,18 @@ describe("auth session revoke", () => {
           yield* captureStdout(
             runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
           ),
-        ) as ReadonlyArray<{ readonly sessionId: string }>;
+        ) as ReadonlyArray<{
+          readonly sessionId: string;
+          readonly subject: string;
+          readonly client: { readonly label?: string };
+        }>;
+        // Reaching a recorded server signs the CLI in with a session it keeps for the next
+        // command. It is a credential like any other, so it is listed under its own label.
+        const cliOwn = listed.filter((session) => session.client.label === "t3 cli");
+        assert.deepEqual(
+          cliOwn.map((session) => session.subject),
+          recorded ? ["cli"] : [],
+        );
 
         assert.deepEqual(
           requests,
@@ -669,12 +680,53 @@ describe("auth session revoke", () => {
         } else {
           assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
         }
-        // The stub server revokes nothing, and the CLI's own session is gone either way.
+        // The stub server revokes nothing.
         assert.deepEqual(
-          listed.map((session) => session.sessionId),
+          listed.filter((session) => !cliOwn.includes(session)).map((session) => session.sessionId),
           outcome === "revoked locally" ? [] : [issued.sessionId],
         );
       }).pipe(Effect.scoped),
+    ),
+  );
+});
+
+describe("auth commands that change nothing", () => {
+  it.effect.each([
+    { label: "session revoke", args: ["session", "revoke", "no-such-session"] },
+    { label: "session access", args: ["session", "access", "no-such-session", "read-only"] },
+    { label: "pairing revoke", args: ["pairing", "revoke", "no-such-pairing"] },
+  ] as const)("$label of an unknown id fails", ({ args }) =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-no-match-"));
+        const exit = yield* runCli(["auth", ...args, "--base-dir", baseDir]).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(
+          Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty),
+          "AuthCommandNoMatchError",
+        );
+      }),
+    ),
+  );
+
+  it.effect("prints no listener warning for a CLI run that inherits the old cookie name", () =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-cookie-env-"));
+        yield* runCli(["auth", "session", "list", "--base-dir", baseDir]).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { T3CODE_PREVIOUS_SESSION_COOKIE_NAME: "t3_session_previous" },
+              }),
+            ),
+          ),
+        );
+        const printed = [...(yield* TestConsole.logLines), ...(yield* TestConsole.errorLines)];
+        assert.isFalse(
+          printed.some((line) => String(line).includes("T3CODE_PREVIOUS_SESSION_COOKIE_NAME")),
+        );
+      }),
     ),
   );
 });

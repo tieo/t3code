@@ -8,9 +8,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { EMULATOR_UNIT_LAUNCHER, emulatorUnitStopArgs } from "./emulatorUnits.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+const hostPath = process.env.PATH;
 
 // Installed JDKs at these fixed paths would win over the fixtures, so the Java cases run without them.
 const hostFreeEnvironment = remoteDeviceEnvironment
@@ -302,4 +304,62 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
       }
     });
   }),
+it.effect(
+  "starts the emulator in a unit the stop pattern finds, under the PID the hub spawned",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      yield* Effect.promise(async () => {
+        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-emulator-unit-"));
+        try {
+          const sdk = NodePath.join(root, "sdk");
+          const owners = NodePath.join(root, "owners");
+          const launcher = NodePath.join(root, "launcher/emulator/emulator");
+          await executable(launcher, EMULATOR_UNIT_LAUNCHER);
+          await NodeFSP.mkdir(owners);
+          await NodeFSP.writeFile(NodePath.join(owners, "Pixel 9"), "thread-1");
+          // The fake systemd-run reports what it was given, then execs the command after `--` like the real one.
+          await executable(
+            NodePath.join(root, "bin/systemd-run"),
+            'echo "pid=$$"; for a; do shift; [ "$a" = -- ] && break; echo "arg=$a"; done; exec "$@"',
+          );
+          await executable(
+            NodePath.join(sdk, "emulator/emulator"),
+            'echo "pid=$$ home=$ANDROID_HOME owners=${T3_EMULATOR_OWNERS-unset}"; for a; do echo "emu=$a"; done',
+          );
+          const { stdout } = await exec(
+            "sh",
+            ["-c", 'echo "pid=$$"; exec "$0" "$@"', launcher, "-avd", "Pixel 9", "-port", "5556"],
+            {
+              env: {
+                ...process.env,
+                PATH: `${NodePath.join(root, "bin")}:${hostPath}`,
+                T3_ANDROID_HOME: sdk,
+                T3_EMULATOR_OWNERS: owners,
+              },
+            },
+          );
+          const lines = stdout.trim().split("\n");
+          expect(
+            new Set(lines.filter((line) => line.startsWith("pid=")).map((l) => l.split(" ")[0]))
+              .size,
+          ).toBe(1);
+          expect(lines).toContain("arg=--unit=t3-emulator-Pixel_9-5556");
+          expect(lines).toContain(
+            "arg=--description=T3 emulator Pixel 9 (emulator-5556) for thread thread-1",
+          );
+          expect(lines).toContainEqual(expect.stringMatching(/ home=.*\/sdk owners=unset$/));
+          expect(lines.filter((line) => line.startsWith("emu="))).toEqual([
+            "emu=-avd",
+            "emu=Pixel 9",
+            "emu=-port",
+            "emu=5556",
+          ]);
+          const pattern = emulatorUnitStopArgs("emulator-5556")?.at(-1) ?? "";
+          expect(NodePath.matchesGlob("t3-emulator-Pixel_9-5556.scope", pattern)).toBe(true);
+        } finally {
+          await NodeFSP.rm(root, { recursive: true, force: true });
+        }
+      });
+    }),
 );

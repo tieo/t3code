@@ -31,6 +31,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import { restrictProviderModels } from "./providerStatusCache.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -77,6 +78,8 @@ const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boole
 const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
+  badgeIcon: _badgeIcon,
+  seatGroup: _seatGroup,
   usageAccess: _usageAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
@@ -102,7 +105,8 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
 }
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
-// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
+// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too. Drivers never
+// see the badge icon, so it is always stamped here.
 const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
@@ -120,6 +124,18 @@ const withLivePresentation = (
       const stamped = value || (key === "displayName" ? defaultSnapshotDisplayName : undefined);
       if (stamped) next[key] = stamped;
       else delete next[key];
+    }
+    if (current.badgeIcon) next.badgeIcon = current.badgeIcon;
+    else delete next.badgeIcon;
+    if (current.modelAllowlist !== undefined) {
+      next.modelAllowlist = current.modelAllowlist;
+      next.models = restrictProviderModels(snapshot.models, current.modelAllowlist);
+      if (snapshot.updateRequiredModels !== undefined) {
+        next.updateRequiredModels = restrictProviderModels(
+          snapshot.updateRequiredModels,
+          current.modelAllowlist,
+        );
+      }
     }
     return next;
   };
@@ -139,7 +155,22 @@ const withLivePresentation = (
       streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
     },
     ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(restamp)) }
+      ? {
+          snapshotForCwd: (cwd, options) =>
+            snapshotForCwd(cwd, options).pipe(
+              Effect.map((snapshot) => ({
+                ...restamp(snapshot),
+                ...(snapshot.workspaceModels === undefined
+                  ? {}
+                  : {
+                      workspaceModels: restrictProviderModels(
+                        snapshot.workspaceModels,
+                        current.modelAllowlist,
+                      ),
+                    }),
+              })),
+            ),
+        }
       : {}),
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
@@ -318,6 +349,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: blocked,
       }),
     };
@@ -331,6 +363,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName ?? PROVIDER_DISPLAY_NAMES[entry.driver],
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason:
           entry.driver === "grok"
             ? "The legacy Grok Build ACP integration was retired. You can read existing threads and start new work with Grok Build."
@@ -356,6 +389,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: `Invalid config for instance '${rawInstanceId}': ${detail}`,
       }),
     };
@@ -371,6 +405,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: "Reading secrets…",
       }),
     };
@@ -394,6 +429,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: `Could not read ${unreadable.join(", ")} from its secret provider. Unlock it, then refresh.`,
       }),
     };
@@ -431,6 +467,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
       }),
     };
@@ -618,10 +655,9 @@ const makeReconcile = <R>(input: {
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
               // The user changed access, so read now instead of waiting out a provider's interval.
-              yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
-                Effect.ignore,
-                Effect.forkIn(existing.scope),
-              );
+              yield* (
+                snapshot.refreshUsage?.({ fresh: true, accessChanged: true }) ?? snapshot.refresh
+              ).pipe(Effect.ignore, Effect.forkIn(existing.scope));
             }
           }
           continue;

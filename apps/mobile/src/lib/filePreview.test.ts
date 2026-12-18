@@ -57,6 +57,7 @@ const audio = vi.hoisted(() => ({
   navigate: vi.fn(),
   query: vi.fn(),
 }));
+vi.mock("../features/threads/SessionMessageEditor", () => ({ SessionMessageEditor: () => null }));
 vi.mock("../features/read-aloud/ReadAloudButton", () => ({
   ReadAloudButton: () => null,
   useReadAloudHighlight: () => null,

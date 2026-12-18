@@ -14,6 +14,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -295,6 +296,24 @@ private constructor(
     }
   }
 
+  // A split-button icon segment draws no count, so a badged action overlays a pill on its corner.
+  private fun buildBadgePill(context: Context, badge: String): TextView =
+    TextView(context).apply {
+      text = badge
+      setTextColor(Color.BLACK)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      gravity = Gravity.CENTER
+      maxLines = 1
+      minWidth = dp(context, 16f)
+      setPadding(dp(context, 4f), 0, dp(context, 4f), 0)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(context, 8f).toFloat()
+        setColor(BADGE_COLOR)
+      }
+    }
+
   private fun dp(context: Context, value: Float): Int =
     (value * context.resources.displayMetrics.density).roundToInt()
 
@@ -530,12 +549,18 @@ private constructor(
     AndroidNavigationChrome.setSearchActive(false)
   }
 
+  private fun groupLedByAll(group: String): Boolean =
+    filters.firstOrNull { it.group == group }?.id?.endsWith(":all") == true
+
   private fun isFilterCustomized(): Boolean {
     if (filters.isEmpty()) return false
     val firstByGroup = HashSet<String>()
     for (filter in filters) {
       val isFirstInGroup = firstByGroup.add(filter.group)
-      if (!isFirstInGroup && filter.on) return true
+      // A group led by an "all" row is filtered once that row is off; any other group is exclusive,
+      // filtered once a row other than its first is on.
+      if (isFirstInGroup && filter.id.endsWith(":all") && !filter.on) return true
+      if (!isFirstInGroup && filter.on && !groupLedByAll(filter.group)) return true
     }
     return false
   }
@@ -640,7 +665,10 @@ private constructor(
       append(filterCustomized).append('|')
       filters.forEach { append(it.id).append(':').append(it.on).append(',') }
       append('|')
-      actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(',') }
+      actions.forEach {
+        append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(':')
+        append(it.badge ?: "").append(',')
+      }
       append('|')
       menuItems.forEach {
         append(it.id).append(':').append(it.title).append(':').append(it.subtitle ?: "").append(':')
@@ -674,7 +702,22 @@ private constructor(
         }
       }
       val icon = actionIconName(action.systemImage)?.let { tintedIcon(context, it, iconTint) }
-      if (icon != null) group.addIcon(icon, action.title, onPress) else group.addText(action.title, onPress)
+      val badge = action.badge
+      if (icon != null) {
+        val segment = group.addIcon(icon, action.title, onPress)
+        if (!badge.isNullOrEmpty() && segment is FrameLayout) {
+          segment.addView(
+            buildBadgePill(context, badge),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(context, 16f), Gravity.TOP or Gravity.END)
+              .apply {
+                topMargin = dp(context, 2f)
+                marginEnd = dp(context, 2f)
+              },
+          )
+        }
+      } else {
+        group.addText(action.title, onPress)
+      }
     }
     leading.forEach(::addAction)
     if (filters.isNotEmpty()) {
@@ -739,6 +782,8 @@ private constructor(
     "arrow.triangle.branch" -> "ic_t3_git_branch"
     "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
     "exclamationmark.triangle" -> "ic_t3_warning"
+    "square.grid.2x2" -> "ic_t3_grid"
+    "play.fill" -> "ic_t3_play"
     else -> null
   }
 
@@ -770,6 +815,8 @@ private constructor(
     private const val ID_GROUP = 1001
     // One open search per toolbar, which several screens' items can share.
     private val searchByToolbar = WeakHashMap<Toolbar, ToolbarSearch>()
+    // The warning amber the app's own badges use, so the count reads the same on every header.
+    private val BADGE_COLOR = Color.rgb(0xF5, 0x9E, 0x0B)
     // NavigationBar.tsx's id for a menu's own header button; its rows are `<that id>:<row id>`.
     private const val BUTTON_MENU_PREFIX = "__menu__:"
 

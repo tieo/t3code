@@ -35,6 +35,8 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  DEFAULT_REASONING_LEVEL,
+  type DefaultReasoningLevel,
   type MessageId,
   type ModelSelection,
   type PlanId,
@@ -72,10 +74,21 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
+import {
+  formatUserInstructions,
+  OPENCODE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
@@ -326,6 +339,8 @@ interface ThreadState {
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
+  /** The user's instruction files, read on the thread's first turn in this session. */
+  userInstructions: string | undefined;
 }
 
 type TurnTerminal =
@@ -735,10 +750,22 @@ const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterError);
 const modelRef = (
   selection: ProviderAdapter.ProviderAdapterTurnInput["modelSelection"],
   listedVariants: ReadonlySet<string> | undefined,
+  defaultLevel: DefaultReasoningLevel,
 ) => {
   const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(selection.model);
   if (parsed === null) return undefined;
-  const selected = OpenCodeRuntime.openCodeVariant(selection);
+  // A selection that names no variant starts on the listed variant nearest the default level;
+  // choosing "Default" in the picker names one and keeps OpenCode's own.
+  const selected = selection.options?.some(
+    (option) => option.id === "variant" && !isLowReasoning(option.value),
+  )
+    ? OpenCodeRuntime.openCodeVariant(selection)
+    : listedVariants === undefined
+      ? undefined
+      : nearestReasoningOption(
+          [...listedVariants].map((id) => ({ id, label: id })),
+          defaultLevel,
+        )?.id;
   const variant =
     selected === undefined || listedVariants === undefined || listedVariants.has(selected)
       ? selected
@@ -818,6 +845,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
@@ -869,14 +899,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const trimmed = normalized.replace(/\/+$/, "");
       return trimmed.length === 0 ? "/" : trimmed;
     };
+    const reportContextPrefix = prefixLogger
+      ? makeContextPrefixReporter(prefixLogger, {
+          driver,
+          instanceId,
+          providerSessionId: input.providerSessionId,
+        })
+      : undefined;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model));
+    const listedModelRef = (
+      selection: ModelSelection,
+      cwd: string | null | undefined,
+      defaultLevel: DefaultReasoningLevel,
+    ) =>
+      modelRef(
+        selection,
+        modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model),
+        defaultLevel,
+      );
+    const currentDefaultLevel =
+      input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL);
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -1034,6 +1081,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      userInstructions: undefined,
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -4975,7 +5023,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
-      const instructions = [
+      state.userInstructions ??=
+        input.userInstructions === undefined
+          ? ""
+          : formatUserInstructions(
+              yield* input.userInstructions(
+                { cwd: turnInput.runtimePolicy.cwd, ...OPENCODE_INSTRUCTION_SOURCES },
+                turnInput.threadId,
+              ),
+            );
+      const runtimeParts = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
@@ -4991,9 +5048,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
+      ].filter((part): part is string => part !== undefined && part.length > 0);
+      const appliedRules = state.userInstructions === "" ? [] : [state.userInstructions];
+      const instructions = [...runtimeParts, ...appliedRules].join("\n\n");
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),
@@ -5001,6 +5058,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           value: instructions,
         });
         state.instructions = instructions;
+      }
+      if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
+        yield* reportContextPrefix(turnInput, "fresh-session", {
+          runtimeInstructions: observeContextPrefixComponent(runtimeParts),
+          appliedRuleFiles: observeContextPrefixComponent(appliedRules),
+        });
       }
     });
 
@@ -5393,7 +5456,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;
-      return yield* client.session
+      yield* client.session
         .prompt({
           sessionID,
           id,
@@ -5404,12 +5467,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
         })
         .pipe(Effect.asVoid);
+      if (turnInput.reportReasoningDispatch !== undefined) {
+        yield* turnInput.reportReasoningDispatch({ resolved: state.model?.variant });
+      }
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
+      ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
       get providerSession() {
         return session;
       },
@@ -5437,7 +5504,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
           yield* readModelsOnce(threadInput.runtimePolicy.cwd);
-          const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
+          const model = listedModelRef(
+            threadInput.modelSelection,
+            threadInput.runtimePolicy.cwd,
+            yield* currentDefaultLevel,
+          );
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5618,7 +5689,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              const model = listedModelRef(turnInput.modelSelection, turnInput.runtimePolicy.cwd);
+              const model = listedModelRef(
+                turnInput.modelSelection,
+                turnInput.runtimePolicy.cwd,
+                yield* currentDefaultLevel,
+              );
               if (model === undefined) {
                 yield* begin;
                 return yield* finishTurn(state, {

@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   type AntigravitySettings,
+  type ServerProviderModel,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -31,6 +32,10 @@ import {
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
+import {
+  findAntigravityVerification,
+  type AntigravityVerification,
+} from "./antigravityVerification.ts";
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
@@ -57,6 +62,7 @@ const UsageOutput = Schema.Struct({
       groups: Schema.Array(
         Schema.Struct({
           name: Schema.optional(Schema.String),
+          description: Schema.optional(Schema.String),
           buckets: Schema.optional(Schema.Array(UsageBucket)),
         }),
       ),
@@ -76,22 +82,71 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
-/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
-function antigravityUsageOutputToLimits(
-  stdout: string,
-  checkedAt: string,
+type UsageModel = Pick<ServerProviderModel, "slug" | "name">;
+
+/** A usage read with the display names of the models each window meters, by window id. */
+export interface AntigravityUsageRead {
+  readonly limits: ServerProviderUsageLimits;
+  readonly modelNames: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** Google refused the read until the account verifies itself. */
+  readonly verification?: AntigravityVerification;
+  readonly cliEmail?: string | undefined;
+}
+
+/** A group description lists its models' display names: "Models within this group: A, B". */
+function groupModelNames(description: string | undefined): ReadonlyArray<string> {
+  const separator = description?.indexOf(":") ?? -1;
+  if (description === undefined || separator < 0) return [];
+  return description
+    .slice(separator + 1)
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name.length > 0);
+}
+
+/**
+ * Names the models each window meters among `models`, which the picker lists with a variant
+ * suffix such as "Gemini 4 Neon (High)". A window none of whose names matches a known model
+ * keeps no modelIds, so it binds every model.
+ */
+export function withAntigravityModelIds(
+  read: AntigravityUsageRead,
+  models: ReadonlyArray<UsageModel>,
 ): ServerProviderUsageLimits {
+  if (read.limits.windows.length === 0) return read.limits;
+  const windows = read.limits.windows.map((window) => {
+    const { modelIds: _previous, ...rest } = window;
+    const listed = read.modelNames[window.id] ?? [];
+    const slugs = models.flatMap((model) => {
+      const name = model.name.trim().toLowerCase();
+      return listed.some((entry) => name === entry || name.startsWith(`${entry} (`))
+        ? [model.slug]
+        : [];
+    });
+    return slugs.length > 0 ? { ...rest, modelIds: slugs } : rest;
+  });
+  return { ...read.limits, windows };
+}
+
+/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+function antigravityUsageOutputToLimits(stdout: string, checkedAt: string): AntigravityUsageRead {
   const decoded = decodeUsageOutput(stdout.trim());
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
-    return makeUnavailableUsageLimits({
-      checkedAt,
-      reason: "probeFailed",
-      message: FAILED_MESSAGE,
-    });
+    const verification = findAntigravityVerification(stdout);
+    if (verification !== undefined) return verificationRead(checkedAt, verification);
+    return unread(
+      makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: FAILED_MESSAGE,
+      }),
+    );
   }
   const windows: ServerProviderUsageWindow[] = [];
+  const modelNames: Record<string, ReadonlyArray<string>> = {};
   for (const group of decoded.value.command.data.groups) {
     const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
+    const names = groupModelNames(group.description);
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
@@ -120,16 +175,40 @@ function antigravityUsageOutputToLimits(
         ...(resetsAt ? { resetsAt } : {}),
         ...(window ? { windowDurationMins: window.mins } : {}),
       });
+      if (names.length > 0) modelNames[bucket.id] = names;
     }
   }
   return windows.length > 0
-    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
-    : makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Antigravity did not return usable quota information.",
-      });
+    ? {
+        limits: {
+          checkedAt,
+          windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
+        },
+        modelNames,
+      }
+    : unread(
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Antigravity did not return usable quota information.",
+        }),
+      );
 }
+
+const verificationRead = (
+  checkedAt: string,
+  verification: AntigravityVerification,
+): AntigravityUsageRead => ({
+  ...unread(
+    makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: verification.message }),
+  ),
+  verification,
+});
+
+const unread = (limits: ServerProviderUsageLimits): AntigravityUsageRead => ({
+  limits,
+  modelNames: {},
+});
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
@@ -243,7 +322,6 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-
     // The CLI used a private copy. A session may have replaced the original while it ran,
     // even when neither credential carries an email.
     if (
@@ -254,8 +332,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return yield* Effect.fail("credentialChanged" as const);
     }
     if (Number(exitCode) === 0) {
-      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
+      const parsed = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      if (!parsed.limits.windows.length) return parsed;
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
       const log = yield* collectUint8StreamText({
@@ -266,8 +344,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
         )?.[1] ?? stored.email;
       lastRead = { token, fingerprint: stored.fingerprint, email };
-      return { ...limits, cliEmail: email };
+      return { ...parsed, cliEmail: email };
     }
+    const verification = findAntigravityVerification(`${stdout.text}\n${stderr.text}`);
+    if (verification !== undefined) return verificationRead(checkedAt, verification);
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
@@ -284,8 +364,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
+    const output = (stderr.text.trim() || stdout.text.trim()).slice(0, 500);
     return yield* Effect.logWarning("Antigravity usage read failed.", {
       exitCode: Number(exitCode),
+      ...(output === "" ? {} : { output }),
     }).pipe(
       Effect.as(
         makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
@@ -307,6 +389,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           }),
         ),
       ),
+      Effect.map((result) => ("modelNames" in result ? result : unread(result))),
     ),
     // A health check can detect a profile switch before the next quota read.
     accountEmail: Effect.gen(function* () {

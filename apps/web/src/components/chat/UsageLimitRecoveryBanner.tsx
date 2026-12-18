@@ -8,7 +8,10 @@ import {
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  limitRecoveryTone,
+} from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -34,6 +37,8 @@ type RecoveryProps = {
   requestPending: boolean;
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
+  /** When the server continues this run by itself on the first seat that frees. */
+  continuesAt?: string | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
@@ -79,7 +84,8 @@ export function useUsageLimitRecoveryBannerItem(
 ): ComposerBannerStackItem | null {
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
-  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
+  const displayAt =
+    props === null ? null : (props.continuesAt ?? limitRecoveryScheduleState(props).displayAt);
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
   if (props === null) return null;
@@ -91,7 +97,11 @@ function usageLimitRecoveryBannerItem(
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
+  const schedule = limitRecoveryScheduleState(props);
+  const { canSchedule } = schedule;
+  // A continuation the server planned is a resume of its own, on the seat that frees first.
+  const resumes = schedule.resumes || props.continuesAt != null;
+  const displayAt = props.continuesAt ?? schedule.displayAt;
   const resetAtMs = parseEpochMs(resetAt);
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
@@ -116,13 +126,17 @@ function usageLimitRecoveryBannerItem(
             ? resolve(msg`Reset ${{ time: formattedTime }}`)
             : resolve(msg`Resets ${{ time: formattedTime }}`)
         : resolve(msg("Reset time unavailable; retry manually"));
+  const variant = limitRecoveryTone(resumesUpcoming) === "quiet" ? "default" : "warning";
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
-      variant: "warning",
+      variant,
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title:
+        props.continuesAt != null
+          ? resolve(msg("Every seat is out of usage"))
+          : resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };
@@ -130,7 +144,7 @@ function usageLimitRecoveryBannerItem(
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
   return {
     id: `usage-limit-recovery:${runId}`,
-    variant: "warning",
+    variant,
     group: "environment",
     icon: <OpenAI aria-hidden="true" />,
     title: resolve(msg("ChatGPT usage limit reached")),
@@ -157,7 +171,14 @@ function usageLimitRecoveryBannerItem(
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  continuesAt,
+  onChange,
+}: RecoveryProps) {
   const m = useMessages();
   const gt = useGT();
   const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | null>(null);
@@ -204,15 +225,18 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
-        {pendingAction === "resume"
-          ? gt`Saving...`
-          : scheduled
-            ? gt`Cancel auto-resume`
-            : resetPassed
-              ? gt`Resume now`
-              : gt`Resume at reset`}
-      </InlineButton>
+      {/* A thread the server continues by itself needs no resume of its own. */}
+      {continuesAt == null ? (
+        <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
+          {pendingAction === "resume"
+            ? gt`Saving...`
+            : scheduled
+              ? gt`Cancel auto-resume`
+              : resetPassed
+                ? gt`Resume now`
+                : gt`Resume at reset`}
+        </InlineButton>
+      ) : null}
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}

@@ -44,6 +44,7 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
+import { asSpeechRequest, speechAudioSeconds } from "./speechRequestLog.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
@@ -881,28 +882,34 @@ export const layer = Layer.effect(
             : corrected
         ).trim();
       },
-      (effect, provider) =>
-        effect.pipe(
-          Effect.timeoutOrElse({
-            duration: "2 minutes",
-            orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
-          }),
-          Effect.filterOrElse(
-            (result) => typeof result === "string",
-            ({ rejected, reason }) =>
-              rejected.text.pipe(
-                Effect.timeout("2 seconds"),
-                Effect.orElseSucceed(() => ""),
-                Effect.flatMap((body) =>
-                  Effect.fail(
-                    new CloudSpeechError({
-                      provider,
-                      reason,
-                      cause: new Error(`HTTP ${rejected.status}: ${body.slice(0, 2000)}`),
-                    }),
+      (effect, provider, pcm) =>
+        asSpeechRequest(
+          "transcribe",
+          "cloud",
+          speechAudioSeconds(pcm.byteLength, "float32"),
+        )(() =>
+          effect.pipe(
+            Effect.timeoutOrElse({
+              duration: "2 minutes",
+              orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
+            }),
+            Effect.filterOrElse(
+              (result) => typeof result === "string",
+              ({ rejected, reason }) =>
+                rejected.text.pipe(
+                  Effect.timeout("2 seconds"),
+                  Effect.orElseSucceed(() => ""),
+                  Effect.flatMap((body) =>
+                    Effect.fail(
+                      new CloudSpeechError({
+                        provider,
+                        reason,
+                        cause: new Error(`HTTP ${rejected.status}: ${body.slice(0, 2000)}`),
+                      }),
+                    ),
                   ),
                 ),
-              ),
+            ),
           ),
         ),
     );

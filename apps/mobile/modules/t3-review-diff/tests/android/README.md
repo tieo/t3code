@@ -12,6 +12,16 @@ Gradle 9.4.1. To use another installed Gradle or a wrapper, set
 location, so it also works from other directories. Gradle test options are
 forwarded, for example `--tests '*ReviewDiffViewportTest' --rerun-tasks`.
 
+For Nitro text input, install workspace dependencies with `vp i`, then run
+`apps/mobile/modules/t3-review-diff/tests/run-android.sh -Pnitro --tests '*NitroPixelsTest'`.
+Omit the test filter to run both suites. The compiler reads the installed
+renderer and generated text range sources directly. The diff view uses the
+React Android version declared in the mobile package.
+
+Robolectric native graphics checks that the diff paints and that replacing a
+draft changes the pixels, preserves the caret and clears cleanly. Keep an
+emulator smoke test for native startup, keyboard events and app integration.
+
 This standalone JVM build registers the viewport and geometry regressions and the
 module's existing `android/src/test` layout suite with Gradle's `test` task. It
 compiles the module's actual Android view, drawing, and layout sources. Pinned Maven dependencies supply Kotlin, Robolectric, Android API 35,

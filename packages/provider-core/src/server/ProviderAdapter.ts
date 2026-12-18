@@ -1,9 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
 
+import type { ReasoningDispatchReport } from "./reasoningDispatch.ts";
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
+  type DefaultReasoningLevel,
   ChatAttachment,
   CheckpointId,
   MessageId,
@@ -44,6 +46,7 @@ import {
 import * as Context from "effect/Context";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -52,6 +55,10 @@ import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
+import type { LoadUserInstructions } from "./userInstructions.ts";
+
+/** Work-log title of an approval T3 answered itself because the thread runs in Full access. */
+export const FULL_ACCESS_ANSWER_TITLE = "Approved by Full access";
 
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
@@ -299,6 +306,11 @@ export const ProviderAdapterEvent = Schema.Union([
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
+    /**
+     * The provider process ended before it read any part of this turn and streamed nothing for
+     * it, so T3 may start the same request again. Set only where the protocol proves it.
+     */
+    startFailed: Schema.optional(Schema.Literal(true)),
     /** Child turns outlive root failure and report their own terminals; otherwise open children settle. */
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
@@ -324,6 +336,10 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     requiresSignIn: Schema.optional(Schema.Literal(true)),
+    /** The provider refused the session because the account is out of usage. */
+    usageLimit: Schema.optional(
+      Schema.Struct({ message: Schema.String, resetAt: Schema.NullOr(Schema.String) }),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -631,6 +647,13 @@ export interface ProviderAdapterOpenSessionInput {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
+  /**
+   * The server-wide level a thread without an explicit reasoning level starts on, read live.
+   * Absent reads as the built-in default.
+   */
+  readonly defaultReasoningLevel?: Effect.Effect<DefaultReasoningLevel>;
+  /** The user's instruction files; the adapter calls it when it starts a native session. */
+  readonly userInstructions?: LoadUserInstructions;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
@@ -656,6 +679,8 @@ export interface ProviderAdapterTurnInput {
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;
+  /** The issued MCP credential's opaque identifier, pinned to this turn for receipt joins. */
+  readonly receiptCorrelationId?: string;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -663,6 +688,7 @@ export interface ProviderAdapterTurnInput {
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
+  readonly reportReasoningDispatch?: ReasoningDispatchReport;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
@@ -866,6 +892,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
   readonly providerSession: OrchestrationV2ProviderSession;
+  /** Adapter records the submitted prefix when the native request boundary is visible. */
+  readonly recordsContextPrefix?: "fresh" | "compaction" | "all";
   /** False keeps conversations alive when the provider cannot restore them after a restart. */
   readonly canResumeAfterRestart?: boolean;
   /** How long an idle session stays open, when the provider does useful work while idle. */
@@ -880,6 +908,12 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * True once the program that started this session has been replaced on disk (an update). The
+   * manager reopens an idle session that reports it, so the next run starts the new program;
+   * a session with a run in flight finishes on the old one.
+   */
+  readonly executableReplaced?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
@@ -1079,6 +1113,20 @@ export interface ViewedIdlePolicy {
   readonly invalidated: Effect.Effect<void>;
 }
 
+/** Whether a message reached the provider's session, read from the provider's own history. */
+export type ProviderAdapterV2MessageDelivery = "delivered" | "notDelivered" | "unknown";
+
+export interface ProviderAdapterV2MessageDeliveryInput {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  /** The running turn a steer was offered to. */
+  readonly providerTurnId: ProviderTurnId | null;
+  /** The run attempt whose turn a prompt started. */
+  readonly attemptId: RunAttemptId | null;
+  readonly messageId: MessageId;
+  /** When T3 took the message; history written before it cannot hold it. */
+  readonly sentAt: DateTime.Utc;
+}
+
 export class ProviderAdapter extends Context.Service<
   ProviderAdapter,
   {
@@ -1120,6 +1168,14 @@ export class ProviderAdapter extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * Reads the provider's own history for whether a message offered to a session that a server
+     * restart cut off reached the agent. Answers only from an exact id match, never from text.
+     * Absent when the provider keeps no history T3 can match, which counts as unknown.
+     */
+    readonly messageDelivery?: (
+      input: ProviderAdapterV2MessageDeliveryInput,
+    ) => Effect.Effect<ProviderAdapterV2MessageDelivery>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;

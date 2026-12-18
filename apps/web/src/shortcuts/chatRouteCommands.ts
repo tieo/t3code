@@ -21,15 +21,12 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import {
-  pickableProjectGroups,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   buildSidebarProjectSnapshots,
-  resolveSidebarProjectScopeKeys,
+  resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
@@ -155,14 +152,14 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
-        const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
-          useUiStateStore.getState();
-        const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
+        const uiState = useUiStateStore.getState();
+        const excludedEnvironmentIds = new Set(uiState.sidebarExcludedEnvironmentIds);
         const groups = readProjectGroups(excludedEnvironmentIds);
         const settings = getClientSettings();
-        const scopeKeys = resolveSidebarProjectScopeKeys({
+        const { shownProjectGroups } = resolveSidebarProjectScope({
           groups,
-          keys: sidebarProjectScopeKeys,
+          hidden: uiState.sidebarHiddenProjectKeys,
+          toMigrate: uiState.sidebarProjectScopeKeysToMigrate,
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
@@ -175,7 +172,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
               ? visibleGroups
               : settings.boringSidebarEnabled
                 ? []
-                : visibleGroups.filter((group) => scopeKeys.includes(group.projectKey)),
+                : (shownProjectGroups ?? []),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {

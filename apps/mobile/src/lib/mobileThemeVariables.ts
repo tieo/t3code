@@ -5,8 +5,9 @@ import {
   getMobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
-  type MobileThemeId,
+  type MobileThemeChoice,
   type MobileThemeVariables,
 } from "./mobileTheme";
 
@@ -43,22 +44,24 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 }
 
 export function getMobileThemeRuntimeVariables(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
   platform: string,
+  customThemes: ReadonlyArray<MobileCustomTheme> = [],
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform, customThemes));
 }
 
 function platformThemeVariables(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
   platform: string,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
 ): MobileThemeVariables {
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance);
+    : getMobileThemeVariables(themeId, appearance, null, customThemes);
   const frame = themeColorWithAlpha(
     variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,

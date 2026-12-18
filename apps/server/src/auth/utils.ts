@@ -50,11 +50,19 @@ export function resolveSessionCookieName(input: {
 
 export function resolveLegacySessionCookieName(input: {
   readonly mode: "web" | "desktop";
+  readonly port: number;
   readonly host: string | undefined;
   readonly development: boolean;
+  readonly previousCookieName?: string | undefined;
 }): string | undefined {
-  return input.mode === "web" && !input.development && isRemoteReachableHost(input.host)
-    ? SESSION_COOKIE_NAME
+  if (input.mode !== "web" || input.development) return undefined;
+  if (isRemoteReachableHost(input.host)) return SESSION_COOKIE_NAME;
+
+  const prefix = `${SESSION_COOKIE_NAME}_${input.port}_`;
+  const previous = input.previousCookieName;
+  // Loopback cookies include the port and state directory hash. A moved instance can read one old name.
+  return previous?.startsWith(prefix) && /^[a-f0-9]{12}$/.test(previous.slice(prefix.length))
+    ? previous
     : undefined;
 }
 

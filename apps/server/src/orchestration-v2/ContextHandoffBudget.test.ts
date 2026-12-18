@@ -614,6 +614,52 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
+  it.effect("keeps an old edited item through both selections or refuses before injection", () =>
+    Effect.gen(function* () {
+      const edit = {
+        ...message("edited", "assistant", "界".repeat(600)),
+        requiredForEdit: true as const,
+      };
+      const recent = Array.from({ length: 100 }, (_, i) =>
+        message("recent-" + i, "assistant", "r".repeat(1_000)),
+      );
+      const selected = selectHistory({
+        messages: [messages[0]!, edit, ...recent],
+        coverage: "runs 1-100",
+        budget: 16_000,
+      });
+      assert.include(selected.messages, edit);
+      const durable = decodeHandoff({
+        ...handoff,
+        history: {
+          ...handoff.history!,
+          messages: selected.messages,
+          omittedItems: selected.omittedItems,
+          omittedItemIds: selected.omittedItemIds,
+        },
+      });
+      const stale = {
+        ...handoff,
+        history: { ...handoff.history!, messages: [message("edited", "assistant", "stale")] },
+      };
+      const input = {
+        handoffs: [stale, durable],
+        providerThread,
+        alreadyDeliveredItemIds: new Set<string>(),
+        persist: () => Effect.void,
+      };
+      const result = yield* deliverContextHandoffs({ ...input, budget: 4_000 });
+      assert.notInclude(result.context, "stale");
+      assert.include(result.context, edit.text);
+      const refused = yield* deliverContextHandoffs({
+        ...input,
+        budget: 2_000,
+        inject: () => Effect.die("lost the edit"),
+      }).pipe(Effect.flip);
+      assert.equal(refused._tag, "ContextHandoffBudgetError");
+    }),
+  );
+
   it.effect.each([{ native: true, label: "injected" }])(
     "records omitted recovery coverage separately from $label text",
     ({ native }) =>

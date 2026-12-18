@@ -27,6 +27,8 @@ export class AcpMcpBridgeError extends Schema.TaggedError<AcpMcpBridgeError>()(
     cause: Schema.optional(Schema.Defect()),
     /** The JSON-RPC error the server answered with, when it answered. */
     rpcError: Schema.optional(JsonRpcError),
+    /** The HTTP status the endpoint refused the request with. */
+    status: Schema.optional(Schema.Number),
   },
 ) {}
 
@@ -126,6 +128,7 @@ export interface McpToolSessionOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly clientName: string;
+  readonly headers?: Readonly<Record<string, string>>;
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -152,6 +155,7 @@ export const mcpToolSession = (
   const headers = () => ({
     accept: "application/json, text/event-stream",
     authorization: options.authorization,
+    ...options.headers,
     ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
     ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
   });
@@ -174,6 +178,7 @@ export const mcpToolSession = (
       yield* discardResponseBody(response);
       return yield* new AcpMcpBridgeError({
         message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+        status: response.status,
       });
     }
     const payloads: Array<unknown> = [];

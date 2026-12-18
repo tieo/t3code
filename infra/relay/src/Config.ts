@@ -40,6 +40,14 @@ export const legacyTunnelGraceMinutesConfig = Config.option(
   ),
 );
 
+/** Raises the managed tunnel cap for every account without its own override; unset keeps the default. */
+export const managedTunnelLimitConfig = Config.option(
+  Config.schema(
+    Schema.NumberFromString.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThan(0))),
+    "RELAY_MANAGED_TUNNEL_LIMIT",
+  ),
+);
+
 export interface ApnsCredentials {
   readonly teamId: string;
   readonly keyId: string;

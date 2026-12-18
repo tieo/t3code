@@ -30,6 +30,7 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -603,7 +604,7 @@ const launchesThread = McpToolAccess.startsThreads(
         (projectDefaults
           ? resolveNewThreadModelSelection({
               defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelection: projectDefaults.fallbackModelSelection,
+              modelChain: projectDefaults.modelChain,
               providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
               ),
@@ -989,6 +990,54 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         type: "project.delete",
         commandId: yield* newCommandId(),
       }).pipe(Effect.mapError(projectFailure));
+    }),
+  ),
+  t3_project_import_sessions: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const importer = yield* AgentSessionImporter.AgentSessionImporter;
+      const includeOlder = input.includeOlder === true ? { includeOlder: true } : {};
+      const top = input.top === undefined ? {} : { top: input.top };
+      if (input.projectId === undefined) {
+        if (input.workspaceRoot === undefined || input.dryRun !== true) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Name `projectId`, or `workspaceRoot` with `dryRun`.",
+          });
+        }
+        return yield* importer
+          .countFolderSessions({ workspaceRoot: input.workspaceRoot, ...includeOlder, ...top })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+          );
+      }
+      return yield* importer
+        .importRecentAgentThreads({
+          projectId: input.projectId,
+          ...includeOlder,
+          ...top,
+          ...(input.folders === undefined ? {} : { folders: input.folders }),
+          ...(input.dryRun === true ? { dryRun: true } : {}),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          ),
+        );
+    }),
+  ),
+  t3_project_scan_sessions: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const importer = yield* AgentSessionImporter.AgentSessionImporter;
+      return yield* importer.scan.pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
     }),
   ),
   t3_project_clone: McpToolAccess.writesEnvironment(

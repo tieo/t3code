@@ -11,6 +11,14 @@
       "types": "./src/modelShortName.ts",
       "import": "./src/modelShortName.ts"
     },
+    "./server/defaultReasoningLevel": {
+      "types": "./src/server/defaultReasoningLevel.ts",
+      "import": "./src/server/defaultReasoningLevel.ts"
+    },
+    "./server/ToolCallPolicy": {
+      "types": "./src/server/ToolCallPolicy.ts",
+      "import": "./src/server/ToolCallPolicy.ts"
+    },
     "./server/adapterDriver": {
       "types": "./src/server/adapterDriver.ts",
       "import": "./src/server/adapterDriver.ts"
@@ -31,9 +39,17 @@
       "types": "./src/server/auth.ts",
       "import": "./src/server/auth.ts"
     },
+    "./server/historyTail": {
+      "types": "./src/server/historyTail.ts",
+      "import": "./src/server/historyTail.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
+    },
+    "./server/contextPrefixEvidence": {
+      "types": "./src/server/contextPrefixEvidence.ts",
+      "import": "./src/server/contextPrefixEvidence.ts"
     },
     "./server/driver": {
       "types": "./src/server/driver.ts",
@@ -95,6 +111,10 @@
       "types": "./src/server/ModelCatalog.ts",
       "import": "./src/server/ModelCatalog.ts"
     },
+    "./server/hookText": {
+      "types": "./src/server/hookText.ts",
+      "import": "./src/server/hookText.ts"
+    },
     "./server/nativeProtocolLogging": {
       "types": "./src/server/nativeProtocolLogging.ts",
       "import": "./src/server/nativeProtocolLogging.ts"
@@ -127,6 +147,10 @@
       "types": "./src/server/ProviderContinuationRequests.ts",
       "import": "./src/server/ProviderContinuationRequests.ts"
     },
+    "./server/reasoningDispatch": {
+      "types": "./src/server/reasoningDispatch.ts",
+      "import": "./src/server/reasoningDispatch.ts"
+    },
     "./server/ProviderEventLoggers": {
       "types": "./src/server/ProviderEventLoggers.ts",
       "import": "./src/server/ProviderEventLoggers.ts"
@@ -146,6 +170,10 @@
     "./server/runtimeInstructions": {
       "types": "./src/server/runtimeInstructions.ts",
       "import": "./src/server/runtimeInstructions.ts"
+    },
+    "./server/userInstructions": {
+      "types": "./src/server/userInstructions.ts",
+      "import": "./src/server/userInstructions.ts"
     },
     "./server/selectionTransition": {
       "types": "./src/server/selectionTransition.ts",

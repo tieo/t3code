@@ -15,6 +15,10 @@ let scored;
 let revision;
 let texts;
 let heardAudio;
+let livePreview;
+let previewAt;
+let previewCost;
+let previewEnded;
 const warnVad = () =>
   console.warn(
     "Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.",
@@ -32,6 +36,7 @@ const newAudio = (filterSilence) =>
     nativeStreaming,
     longForm: model.supports("long_form"),
     maxAudioMs: model.capabilities.maxAudioMs,
+    livePreview,
   });
 const openAsr = async () => {
   if (nativeStreaming) {
@@ -55,6 +60,10 @@ const begin = async (message, live) => {
   resetAsr();
   options = message.options;
   nativeStreaming = live && model.capabilities.supportsStreaming;
+  livePreview = live && !nativeStreaming;
+  previewAt = 0;
+  previewCost = 0;
+  previewEnded = 0;
   texts = [];
   scored = revision = 0;
   heardAudio = false;
@@ -73,6 +82,15 @@ const begin = async (message, live) => {
   }
   audio = newAudio(useVad && message.filterSilence);
   await openAsr();
+};
+const runOffline = async (pcm) => {
+  // model.transcribe would open its session with the library's default thread count.
+  const offline = model.createSession(threads);
+  try {
+    return await offline.run(pcm, options);
+  } finally {
+    offline.dispose();
+  }
 };
 const transcribe = async (pcm) => {
   try {
@@ -109,6 +127,23 @@ const decode = async (final) => {
     } else {
       await transcribe(pcm);
       preview = { committed: texts.join(" ").trim(), tentative: "" };
+    }
+  }
+  // A batch model shows words while recording by decoding the uncommitted tail again. It spends
+  // at most a third of the wall clock on it, so a slow host previews less often and audio that
+  // queued up meanwhile, such as the rest of a recording after Finish, is not held back.
+  if (livePreview && !final) {
+    const tail = audio.pending();
+    if (tail.length >= 8000 && audio.samples() - previewAt >= 16000 &&
+        Date.now() - previewEnded >= previewCost * 2) {
+      const started = Date.now();
+      try {
+        const result = await runOffline(tail);
+        preview = { committed: texts.join(" ").trim(), tentative: result.text.trim() };
+      } catch {}
+      previewEnded = Date.now();
+      previewCost = previewEnded - started;
+      previewAt = audio.samples();
     }
   }
   return preview;
@@ -169,7 +204,10 @@ process.on("message", async (message) => {
         message.path,
         device ? { device } : { backend: message.acceleration },
       );
-      threads = { nThreads: message.nThreads };
+      // With the model on a GPU the CPU threads mostly wait on it, spinning: two of them used under
+      // a third of the CPU of twelve and previewed four times as often, at the same transcript.
+      threads = { nThreads: model.device?.deviceType === "gpu"
+        ? Math.min(message.nThreads, 2) : message.nThreads };
       // A smaller window finalizes sooner but costs several times the compute, which only a
       // dedicated GPU absorbs; CPUs and integrated GPUs keep the model's own window.
       const buffered = { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 };

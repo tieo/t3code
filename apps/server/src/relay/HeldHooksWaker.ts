@@ -29,7 +29,7 @@ export const layer = Layer.effectDiscard(
         pending ? Effect.logInfo("T3 Connect is delivering held webhook requests") : Effect.void,
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning("Could not ask T3 Connect to deliver held webhook requests", { cause }),
+        Effect.logError("Could not ask T3 Connect to deliver held webhook requests", { cause }),
       ),
     );
     yield* runtime.tunnelConnected.pipe(

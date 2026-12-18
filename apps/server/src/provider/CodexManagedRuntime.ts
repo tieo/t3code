@@ -18,6 +18,7 @@ export interface CodexEffectiveRuntime {
   readonly config: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly revision: string;
+  readonly currentExecutablePath?: Effect.Effect<string | null>;
 }
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
@@ -137,6 +138,11 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
       }),
       environment,
       revision: profileKey,
+      // Resolve without acquiring another lease or refreshing the session's credentials.
+      currentExecutablePath: installation.resolve().pipe(
+        Effect.map((current) => current.executablePath),
+        Effect.orElseSucceed(() => null),
+      ),
     } satisfies CodexEffectiveRuntime;
   });
   return { auth, resolve, installation, homePath, homeLayout };

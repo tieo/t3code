@@ -27,12 +27,18 @@ const environmentId = EnvironmentId.make("environment-v2");
 describe("V2 client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
+    // Each step reuses the previous step's values, so a label is formatted twice per step.
+    let previousShown = workingDurationShownMs(-1_250);
+    let previousLabel = formatWorkingDurationLabel(-1_250);
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
       const shown = workingDurationShownMs(ms);
-      expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
-      const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
-      expect(shown !== workingDurationShownMs(ms - 250)).toBe(labelChanged);
+      const label = formatWorkingDurationLabel(ms);
+      expect(formatWorkingDurationLabel(shown)).toBe(label);
+      const labelChanged = label !== previousLabel;
+      expect(shown !== previousShown).toBe(labelChanged);
       if (labelChanged) changes++;
+      previousShown = shown;
+      previousLabel = label;
     }
     // Each second up to 59s, then each minute up to 2h 0m.
     expect(changes).toBe(59 + 120);

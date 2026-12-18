@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
-  MOBILE_THEME_OPTIONS,
+  mobileThemeOptions,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
@@ -43,7 +44,7 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
+import { type Theme, themeFor, useCustomThemes, useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
@@ -66,7 +67,7 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   { value: "showAll", label: msg("Show all") },
   { value: "hideSuccessful", label: msg("Hide successful") },
   { value: "hideAll", label: msg("Hide all") },
-  { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
+  { value: "zen", label: msg("Final answers only") },
 ];
 
 interface FontChoice<Id extends string> {
@@ -181,6 +182,7 @@ function ModeCard(props: {
   readonly themeIds: { readonly light: ThemeId; readonly dark: ThemeId };
 }) {
   const theme = useTheme();
+  const customThemes = useCustomThemes();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
   return (
@@ -204,7 +206,7 @@ function ModeCard(props: {
           {panes.map((appearance) => (
             <PreviewPane
               key={appearance}
-              tokens={themeFor(props.themeIds[appearance], appearance)}
+              tokens={themeFor(props.themeIds[appearance], appearance, customThemes)}
             />
           ))}
         </View>
@@ -228,18 +230,20 @@ function orbGradient(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
 ) {
   const system =
     themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
+  const customKey = customThemes.length === 0 ? "" : JSON.stringify(customThemes.find((t) => t.id === themeId));
   const key =
     system === null
-      ? `${themeId}:${appearance}`
+      ? `${themeId}:${appearance}:${customKey}`
       : `${themeId}:${appearance}:${system.surface}:${system.tertiary}:${system.primary}`;
   let stops = orbGradients.get(key);
   if (stops === undefined) {
     const colors =
       system === null
-        ? getMobileThemePreviewColors(themeId, appearance)
+        ? getMobileThemePreviewColors(themeId, appearance, customThemes)
         : { canvas: system.surface, accent: system.primary, messageAction: system.tertiary };
     stops = [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction];
     orbGradients.set(key, stops);
@@ -256,7 +260,12 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes);
+  const stops = orbGradient(
+    props.themeId,
+    props.appearance,
+    props.systemPalettes,
+    useCustomThemes(),
+  );
   return (
     <Pressable
       onPress={props.onPress}
@@ -576,7 +585,8 @@ export function AppearanceScreen() {
   const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
-  const availableThemes = MOBILE_THEME_OPTIONS.filter(
+  const customThemes = useCustomThemes();
+  const availableThemes = mobileThemeOptions(customThemes).filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
   const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { missingStandardScopes } from "@t3tools/client-runtime/access-repair";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
@@ -19,6 +20,25 @@ import { appAtomRegistry } from "./atom-registry";
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 
 const EMPTY_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>());
+
+const NO_SCOPES: ReadonlyArray<AuthEnvironmentScope> = [];
+
+/**
+ * The standard client permissions this app's session on the environment lacks. Empty until the
+ * host has answered, so nothing offers to widen a session that may already be full.
+ */
+export function useMissingStandardScopes(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<AuthEnvironmentScope> {
+  const result = useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+  );
+  if (result._tag !== "Success" || !result.value.authenticated) return NO_SCOPES;
+  const missing = missingStandardScopes(result.value);
+  return missing.length === 0 ? NO_SCOPES : missing;
+}
 
 /** This client's own session on the environment, or null until the host has said. */
 export function useEnvironmentSessionId(environmentId: EnvironmentId | null): string | null {

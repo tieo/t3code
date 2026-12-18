@@ -1,0 +1,355 @@
+{
+  "changes": [
+    {
+      "id": "palette-threads-first",
+      "summary": "Command palette lists threads above actions, empty and while searching",
+      "terms": ["command palette recent threads", "palette threads first", "recent threads mod+e"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/26961"]
+    },
+    {
+      "id": "cli-thread-environment",
+      "summary": "t3 thread send/list/show --environment <linked env> over the peer link",
+      "terms": [
+        "t3 thread environment flag",
+        "cli linked environment",
+        "thread send remote environment"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "turn-end-check",
+      "summary": "A turn that ends announcing work the agent could start gets one push to start it, for every provider",
+      "terms": [
+        "auto continue turn",
+        "announced work stop",
+        "keep agent working",
+        "turn end check"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "export-turns",
+      "summary": "t3 export turns prints every provider's completed turns, tool calls and token usage as JSON lines with a cursor",
+      "terms": ["export turns", "usage export cli", "token usage export", "transcript export"],
+      "upstream": []
+    },
+    {
+      "id": "snooze-holds",
+      "summary": "A snoozed thread stays snoozed when agents, other sessions or alerts message it; only the user's own message or the timer ends it",
+      "terms": ["snooze ends agent message", "snoozed thread wakes", "snooze another agent"],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/44933",
+        "https://github.com/pingdotgg/t3code/discussions/18017"
+      ]
+    },
+    {
+      "id": "web-push",
+      "summary": "The server pushes thread alerts (input needed, run finished or failed) straight to subscribed browsers over Web Push with its own VAPID key, without a relay or account",
+      "terms": ["web push", "service worker notifications", "pwa push notifications", "vapid"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/6308"]
+    },
+    {
+      "id": "android-server-push",
+      "summary": "The Android app receives its servers' own Web Push alerts through a UnifiedPush distributor such as ntfy, per environment in Settings > Notifications, without T3 Connect or Google services; tapping one opens the thread",
+      "terms": [
+        "unifiedpush",
+        "ntfy push",
+        "android push without connect",
+        "self-hosted push android"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "providers-readout",
+      "summary": "t3 providers [--json] [--watch] and GET /api/providers print each provider instance's auth status, account email (or why it is unknown, via emailUnavailable) and usage limits; --watch long-polls one JSON line per change",
+      "terms": [
+        "providers cli json",
+        "provider account email",
+        "usage limits cli",
+        "providers readout"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "pi-usage-limits",
+      "summary": "Pi model errors naming an account limit (Codex usage limit, ChatGPT plan limit with its reset) fail the turn as usage_limit; the snapshot names the ChatGPT account from Pi's auth.json",
+      "terms": [
+        "pi usage limit",
+        "pi usage_limit",
+        "pi chatgpt usage limit",
+        "provider-pi usage limit"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/33283",
+        "https://github.com/pingdotgg/t3code/issues/33247"
+      ]
+    },
+    {
+      "id": "fx-usage-limits",
+      "summary": "Port of upstream #48314 (fx limits in Usage) plus one fork change: a $0 gateway budget reports zeroSpendCap with no window, since fx spends Token Pass apart from the member budget. Drop the port commit at the rebase that brings the upstream merge; keep the $0 budget change if upstream still draws it as a full window",
+      "terms": ["fx usage limits", "fx usage --json", "fx token pass", "fx credits"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/48314"]
+    },
+    {
+      "id": "fx-parked-out-of-credits",
+      "summary": "An fx turn fx parks on an exhausted account (modelResponseRecovery need_user quota or daily_limit) is cancelled and fails as usage_limit, through a parkedTurnFailure hook on ACP flavors",
+      "terms": ["fx out of credits", "fx usage_limit", "modelResponseRecovery", "fx daily limit"],
+      "upstream": []
+    },
+    {
+      "id": "kiro-usage-limits",
+      "summary": "Kiro's monthly usage limit error fails the turn as usage_limit; Kiro credits are read from kiro-cli /usage on a user's limits refresh",
+      "terms": ["kiro monthly usage limit", "kiro usage limits", "kiro credits", "kiro-cli usage"],
+      "upstream": []
+    },
+    {
+      "id": "acp-guard-refusal-reason",
+      "summary": "ACP agents hear a tool call guard's reason in a prompt that carries the refused turn on, and the thread shows it as a notice",
+      "terms": [
+        "permission rejected reason ACP",
+        "request_permission reject feedback",
+        "PreToolUse ACP",
+        "acp tool call guard"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "refuse-hidden-thread-message",
+      "summary": "A message or answer to an archived or deleted thread is refused instead of starting or queueing a turn on the hidden thread; server and provider deliveries to it settle without work",
+      "terms": [
+        "message.dispatch archived thread",
+        "message.dispatch deleted thread",
+        "send to archived thread",
+        "send to deleted thread",
+        "answer on archived thread",
+        "turn on hidden thread"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/41220",
+        "https://github.com/pingdotgg/t3code/pull/41240"
+      ]
+    },
+    {
+      "id": "antigravity-steer-read-at-next-step",
+      "summary": "An Antigravity steer counts as read once agy's next model step starts, also after a tool-only step with no reply text, so a stop or restart no longer re-queues and holds a steer the agent already read; adopts upstream PR 49642",
+      "terms": [
+        "antigravity steer pending",
+        "deferred prompt steer",
+        "steer stuck pending",
+        "completedPreSteerReply",
+        "steer usage_update tool_call",
+        "promptSteerBoundary"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/49642",
+        "https://github.com/pingdotgg/t3code/pull/50998",
+        "https://github.com/pingdotgg/t3code/pull/51003",
+        "https://github.com/pingdotgg/t3code/issues/48620",
+        "https://github.com/pingdotgg/t3code/issues/49383"
+      ]
+    },
+    {
+      "id": "self-hosted-ghe-pr-without-checkout",
+      "summary": "Recognize hyphenated self-hosted GitHub/GitLab enterprise subdomains and allow reading PRs on hosts that already have local server credentials even when the project has no checkout on that host",
+      "terms": [
+        "hyphenated github enterprise host",
+        "isGitHubHost",
+        "hasConfiguredHost",
+        "self-hosted PR without checkout",
+        "provider-unsupported enterprise host"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "web-linked-views-all-environments",
+      "summary": "Show and open linked views from any connected environment on web and desktop, not only the primary environment, matching mobile",
+      "terms": [
+        "linkedViews multi-environment web",
+        "SidebarChrome linkedViews",
+        "LinkedViewPage environmentId",
+        "primaryServerSettingsAtom linkedViews"
+      ],
+      "upstream": []
+    },
+    {
+      "id": "queue-hold-reasons",
+      "summary": "A held queued run records why it is held (queueHoldReason: restart, stop, failure, usage limit) and since when (queueHeldAt); restart resume, the provider-failure retry and the usage-limit release read it, and threads with held user messages never auto-settle",
+      "terms": ["queueHoldReason", "queueHeldAt", "held queue", "paused queue"],
+      "upstream": []
+    },
+    {
+      "id": "interrupt-errors",
+      "summary": "A reconnect that interrupts a queued send no longer hands it back with Effect interrupt text",
+      "terms": [
+        "all fibers interrupted without error",
+        "queued send interrupted reconnect",
+        "attachment upload interrupted"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51615"]
+    },
+    {
+      "id": "queued-runs-follow-limited-seat",
+      "summary": "Queued runs pinned to a limited provider instance follow the thread when it leaves that instance",
+      "terms": [
+        "queued run limited instance",
+        "pinned queued run switches thread back",
+        "usage limit queued runs"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51616"]
+    },
+    {
+      "id": "composer-follows-seat-move",
+      "summary": "A sent model pick carries the thread model it was picked over, and the server applies it only while the thread is still on that model, so a usage-limit seat move, another client or an agent changing the model since wins and the run follows the thread (recorded on the run); the composer drops such a pick, and the model picker marks a model whose instance's usage readings show no room, on web, desktop and both mobile clients",
+      "terms": [
+        "stale composer model pick",
+        "modelPickBasis",
+        "pick switches thread back",
+        "ignoredModelPick",
+        "seat move composer",
+        "model picker usage limit",
+        "limited seat"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51617"]
+    },
+    {
+      "id": "restart-hold-autosend",
+      "summary": "Messages a server restart held go out once the provider history says whether they arrived (Claude by attempt or turn derived uuids, Codex by client id); one the agent got is not resent and its cut turn continues; usage limit holds keep waiting on the seat; a queue held after a provider failure retries after 1, 5 and 15 minutes",
+      "terms": [
+        "restart held queue",
+        "messages held after restart",
+        "steer delivered after restart"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51618"]
+    },
+    {
+      "id": "limited-thread-fallback",
+      "summary": "An ordered cross-provider model list generalising upstream's default and fallback models (#26164, new threads only), migrated losslessly both ways; a separate default-off setting moves a thread that hits its usage limit to the next entry with room; personal/work seat groups are a fork layer on top, an entry without a group being the upstream form",
+      "terms": [
+        "usage limit fallback model",
+        "limited thread fallback",
+        "automatic provider switch usage limit",
+        "modelChain",
+        "ordered fallback models"
+      ],
+      "upstream": {
+        "plan": "comment on #48846 with the settled design (ordered list on top of #26164, migration, default-off running-thread move) once merged and the recorded switch works",
+        "issue": "https://github.com/pingdotgg/t3code/discussions/48846"
+      }
+    },
+    {
+      "id": "thread-send-mode-next",
+      "summary": "t3_thread_send / t3 thread send --mode next --wake-after: the message waits for the next turn instead of waking an idle thread",
+      "terms": ["thread send mode next", "wake after minutes", "send without waking thread"],
+      "upstream": ["https://github.com/pingdotgg/t3code/discussions/51619"]
+    },
+    {
+      "id": "nix-flake",
+      "summary": "fork/flake.nix: the release server, relay connector, t3-send and settings tools as packages, with NixOS and home-manager modules",
+      "terms": ["nix flake", "nixos module", "home-manager module", "flake packages"],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/15278",
+        "https://github.com/pingdotgg/t3code/pull/12561",
+        "https://github.com/pingdotgg/t3code/pull/16212"
+      ]
+    },
+    {
+      "id": "wsl-windows-agent-sessions",
+      "summary": "Session import in WSL reads the sessions Claude Code and Codex for Windows keep in the Windows profile, and their Windows cwds",
+      "terms": [
+        "wsl session import",
+        "claude.exe sessions wsl",
+        "windows profile .claude",
+        "import windows sessions"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/50574"]
+    },
+    {
+      "id": "thread-read-run-filter",
+      "summary": "t3_thread_read takes runId and returns that run's newest items, so the t3 CLI reads a run's reply or error without paging the thread's whole history",
+      "terms": [
+        "thread read run filter",
+        "t3_thread_read runId",
+        "cli thread show slow",
+        "read run result"
+      ],
+      "upstream": [],
+      "eval": "pending: mcp-tool-use, waiting for subscription-backed API access through the CLIProxyAPI bridge on build-host"
+    },
+    {
+      "id": "trace-retention",
+      "summary": "Rotated server trace files are gzipped and kept for a day or more within a fixed disk budget",
+      "terms": ["trace file rotation gzip", "trace retention", "compress rotated logs"],
+      "upstream": []
+    },
+    {
+      "id": "restart-hold-autosend",
+      "summary": "After a server restart, a steer the cut run left unconfirmed is checked against the provider's own history (Claude transcript by derived prompt uuid, Codex rollout by client id): one the agent got is marked delivered, any other is queued again, and messages only the restart held are sent in order once nothing it resumes is pending",
+      "terms": [
+        "restart held queue",
+        "queueHoldReason restart",
+        "unread steer restart",
+        "steer delivered before restart",
+        "messageDelivery adapter",
+        "queue held after restart"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/19233",
+        "https://github.com/pingdotgg/t3code/pull/21473"
+      ]
+    },
+    {
+      "id": "sidebar-host-filter",
+      "summary": "One sidebar filter for hosts and projects (multi-select, chips, unreachable hosts shown as unknown); palette, Zen and new-thread targets follow it; host list shared with mobile",
+      "terms": [
+        "environment filter sidebar",
+        "filter by host",
+        "filter by machine",
+        "sidebar environment filter",
+        "hide offline environments"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/25069",
+        "https://github.com/pingdotgg/t3code/pull/8530",
+        "https://github.com/pingdotgg/t3code/discussions/6955"
+      ]
+    },
+    {
+      "id": "sidebar-virtual-list",
+      "summary": "Sidebar thread list virtualized with LegendList: only rows near the viewport mount; drag sorts mounted rows with auto-scroll, row motion and the shift guard key by list key, Home/End scroll the list to its edge first",
+      "terms": [
+        "virtualize sidebar",
+        "sidebar virtual list",
+        "LegendList sidebar",
+        "sidebar DOM nodes",
+        "many threads sidebar slow"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/10136"]
+    },
+    {
+      "id": "queued-send-removed-instance",
+      "summary": "A send that names no model falls back to the thread's selection when the queued run ahead of it names a removed provider instance",
+      "terms": [
+        "queued run removed provider instance",
+        "No orchestration provider adapter is registered",
+        "queue tail model selection"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/58616"]
+    },
+    {
+      "id": "thread-show-reads-from-end",
+      "summary": "t3 thread show and send --wait read a run's result newest first instead of paging the whole thread",
+      "terms": [
+        "thread show slow long thread",
+        "thread send wait reads whole thread",
+        "latestRunError"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/58625"]
+    },
+    {
+      "id": "speech-feed-before-release",
+      "summary": "A dropped dictation socket interrupts the in-flight feed before the speech stream is released; upstream #39267 carries the same fix, tested there",
+      "terms": ["speech socket disconnect inference released", "runSpeechSocket scoped"],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/39267"]
+    }
+  ]
+}

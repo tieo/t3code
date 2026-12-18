@@ -28,8 +28,13 @@ export interface PersistedUiState {
   projectOrderCwds?: string[];
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
+  /** Projects the sidebar shows, saved before the filter kept hidden projects instead. */
   sidebarProjectScopeKeys?: string[];
   sidebarExcludedEnvironmentIds?: string[];
+  sidebarHiddenProjectKeys?: string[];
+  /** Hosts the sidebar shows, saved before the filter kept hidden hosts instead. */
+  sidebarHostScopeIds?: string[];
+  sidebarHiddenHostIds?: string[];
   pullRequestMergeMethod?: string;
 }
 
@@ -38,6 +43,12 @@ export interface UiProjectState {
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
   sidebarExcludedEnvironmentIds: EnvironmentId[];
+  sidebarHiddenProjectKeys: string[];
+  /** A saved choice of projects to show, turned into hidden projects once the projects load. */
+  sidebarProjectScopeKeysToMigrate: string[];
+  sidebarHiddenHostIds: string[];
+  /** A saved choice of hosts to show, turned into hidden hosts once the known hosts load. */
+  sidebarHostScopeIdsToMigrate: string[];
 }
 
 export interface UiThreadState {
@@ -60,6 +71,10 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
+  sidebarHiddenProjectKeys: [],
+  sidebarProjectScopeKeysToMigrate: [],
+  sidebarHiddenHostIds: [],
+  sidebarHostScopeIdsToMigrate: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -151,6 +166,16 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
+    sidebarHiddenProjectKeys: sanitizeStringArray(parsed.sidebarHiddenProjectKeys),
+    sidebarProjectScopeKeysToMigrate:
+      parsed.sidebarHiddenProjectKeys === undefined
+        ? sanitizeStringArray(parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey])
+        : [],
+    sidebarHiddenHostIds: sanitizeStringArray(parsed.sidebarHiddenHostIds),
+    sidebarHostScopeIdsToMigrate:
+      parsed.sidebarHiddenHostIds === undefined
+        ? sanitizeStringArray(parsed.sidebarHostScopeIds)
+        : [],
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -199,13 +224,16 @@ export function persistState(state: UiState): boolean {
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
-        sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+        sidebarHiddenProjectKeys: state.sidebarHiddenProjectKeys,
+        // Kept until migrated, so a reload before the projects load loses nothing.
+        sidebarProjectScopeKeys:
+          state.sidebarProjectScopeKeysToMigrate.length > 0
+            ? state.sidebarProjectScopeKeysToMigrate
+            : state.sidebarProjectScopeKeys,
         sidebarExcludedEnvironmentIds: state.sidebarExcludedEnvironmentIds,
-        // Older clients read only this field.
-        sidebarProjectScopeKey:
-          state.sidebarProjectScopeKeys.length === 1
-            ? (state.sidebarProjectScopeKeys[0] ?? null)
-            : null,
+        sidebarHiddenHostIds: state.sidebarHiddenHostIds,
+        // Kept until migrated, so a reload before the hosts load loses nothing.
+        sidebarHostScopeIds: state.sidebarHostScopeIdsToMigrate,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
@@ -278,17 +306,35 @@ function setDefaultAdvertisedEndpointKey(state: UiState, key: string | null): Ui
   };
 }
 
-function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string[]): UiState {
+function setSidebarHiddenProjectKeys(state: UiState, projectKeys: readonly string[]): UiState {
   const nextKeys = sanitizeStringArray(projectKeys);
   if (
-    nextKeys.length === state.sidebarProjectScopeKeys.length &&
-    nextKeys.every((key, index) => key === state.sidebarProjectScopeKeys[index])
+    state.sidebarProjectScopeKeysToMigrate.length === 0 &&
+    nextKeys.length === state.sidebarHiddenProjectKeys.length &&
+    nextKeys.every((key, index) => key === state.sidebarHiddenProjectKeys[index])
+  ) {
+    return state;
+  }
+  return { ...state, sidebarHiddenProjectKeys: nextKeys, sidebarProjectScopeKeysToMigrate: [] };
+}
+
+function setSidebarHiddenHostIds(state: UiState, environmentIds: readonly string[]): UiState {
+  const nextIds = sanitizeStringArray(environmentIds);
+  const nextExcluded = nextIds.filter(isEnvironmentId);
+  if (
+    state.sidebarHostScopeIdsToMigrate.length === 0 &&
+    nextIds.length === state.sidebarHiddenHostIds.length &&
+    nextIds.every((id, index) => id === state.sidebarHiddenHostIds[index]) &&
+    nextExcluded.length === state.sidebarExcludedEnvironmentIds.length &&
+    nextExcluded.every((id, index) => id === state.sidebarExcludedEnvironmentIds[index])
   ) {
     return state;
   }
   return {
     ...state,
-    sidebarProjectScopeKeys: nextKeys,
+    sidebarHiddenHostIds: nextIds,
+    sidebarExcludedEnvironmentIds: nextExcluded,
+    sidebarHostScopeIdsToMigrate: [],
   };
 }
 
@@ -369,7 +415,8 @@ interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
-  setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarHiddenProjectKeys: (projectKeys: readonly string[]) => void;
+  setSidebarHiddenHostIds: (environmentIds: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
@@ -424,8 +471,10 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
-  setSidebarProjectScopeKeys: (projectKeys) =>
-    set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarHiddenProjectKeys: (projectKeys) =>
+    set((state) => setSidebarHiddenProjectKeys(state, projectKeys)),
+  setSidebarHiddenHostIds: (environmentIds) =>
+    set((state) => setSidebarHiddenHostIds(state, environmentIds)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
@@ -447,6 +496,18 @@ useUiStateStore.subscribe((state, previous) => {
   }
   if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
     pendingPreferences.sidebarProjectScopeKeys = state.sidebarProjectScopeKeys;
+  }
+  if (state.sidebarHiddenProjectKeys !== previous.sidebarHiddenProjectKeys) {
+    pendingPreferences.sidebarHiddenProjectKeys = state.sidebarHiddenProjectKeys;
+  }
+  if (state.sidebarProjectScopeKeysToMigrate !== previous.sidebarProjectScopeKeysToMigrate) {
+    pendingPreferences.sidebarProjectScopeKeysToMigrate = state.sidebarProjectScopeKeysToMigrate;
+  }
+  if (state.sidebarHiddenHostIds !== previous.sidebarHiddenHostIds) {
+    pendingPreferences.sidebarHiddenHostIds = state.sidebarHiddenHostIds;
+  }
+  if (state.sidebarHostScopeIdsToMigrate !== previous.sidebarHostScopeIdsToMigrate) {
+    pendingPreferences.sidebarHostScopeIdsToMigrate = state.sidebarHostScopeIdsToMigrate;
   }
   if (state.defaultAdvertisedEndpointKey !== previous.defaultAdvertisedEndpointKey) {
     pendingPreferences.defaultAdvertisedEndpointKey = state.defaultAdvertisedEndpointKey;

@@ -672,6 +672,7 @@ function withRateLimitBackoff(
     ...(api.readsPublicHostWithoutCheckout === undefined
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
+    ...(api.hasConfiguredHost === undefined ? {} : { hasConfiguredHost: api.hasConfiguredHost }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
     getViewer:
       options?.viewerAllowsPause === true
@@ -1430,9 +1431,21 @@ const make = Effect.gen(function* () {
             if (route === undefined) {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
-                const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
-                if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
-                  const selected = yield* projects.getShell(ref.projectId).pipe(
+                const publicApi =
+                  publicHost === undefined ? null : yield* registry.get(publicHost.kind);
+                const recognized =
+                  publicHost === undefined
+                    ? sourceControlDefinitions.recognizeRemote(`https://${host}`)
+                    : null;
+                const recognizedKind =
+                  recognized !== null && recognized.kind !== "unknown"
+                    ? recognized.kind
+                    : undefined;
+                const resolveWithoutCheckout = (
+                  kind: SourceControlProviderKind,
+                  providerApi: PullRequestProviderApi,
+                ) =>
+                  projects.getShell(ref.projectId).pipe(
                     Effect.mapError(
                       (cause) =>
                         new PullRequestOperationError({
@@ -1441,20 +1454,41 @@ const make = Effect.gen(function* () {
                           cause,
                         }),
                     ),
+                    Effect.map(
+                      Option.map((selected) => ({
+                        cursorKey: listCursorKey(host, repository),
+                        project: selected,
+                        api: withRateLimitBackoff(providerApi, host, rateLimits),
+                        kind,
+                        repository,
+                        host,
+                        remote: sourceControlDefinitions.repositoryKeyFromRemote(
+                          `https://${host}/${repository}`,
+                        ),
+                        repositoryKey: null,
+                      })),
+                    ),
                   );
-                  if (Option.isSome(selected)) {
-                    return yield* withCredentialScope({
-                      cursorKey: listCursorKey(host, repository),
-                      project: selected.value,
-                      api: withRateLimitBackoff(api, host, rateLimits),
-                      kind: publicHost.kind,
-                      repository,
-                      host,
-                      remote: sourceControlDefinitions.repositoryKeyFromRemote(
-                        `https://${host}/${repository}`,
-                      ),
-                      repositoryKey: null,
-                    });
+                if (publicHost !== undefined && publicApi?.readsPublicHostWithoutCheckout) {
+                  const direct = yield* resolveWithoutCheckout(publicHost.kind, publicApi);
+                  if (Option.isSome(direct)) return yield* withCredentialScope(direct.value);
+                }
+                if (publicHost === undefined) {
+                  const candidateKinds =
+                    recognizedKind !== undefined ? [recognizedKind] : registry.kinds;
+                  for (const kind of candidateKinds) {
+                    const candidateApi = yield* registry.get(kind);
+                    if (
+                      candidateApi === null ||
+                      candidateApi.hasConfiguredHost === undefined ||
+                      candidateApi.servesHost?.(host) === false
+                    ) {
+                      continue;
+                    }
+                    if (yield* candidateApi.hasConfiguredHost(host)) {
+                      const direct = yield* resolveWithoutCheckout(kind, candidateApi);
+                      if (Option.isSome(direct)) return yield* withCredentialScope(direct.value);
+                    }
                   }
                 }
                 const owner =
@@ -1471,6 +1505,20 @@ const make = Effect.gen(function* () {
                       ? { reason: "repository-without-project", host }
                       : { reason: "repository-without-project", repository },
                   );
+                }
+                if (recognizedKind !== undefined) {
+                  const recognizedApi = yield* registry.get(recognizedKind);
+                  if (
+                    recognizedApi !== null &&
+                    recognizedApi.readsPublicHostWithoutCheckout &&
+                    recognizedApi.servesHost?.(host) !== false
+                  ) {
+                    return yield* new PullRequestUnavailableError({
+                      reason: "cli-unauthenticated",
+                      provider: recognizedKind,
+                      requirement: `No credential for ${host} on this server. Sign in for ${host} or add a project checked out from it.`,
+                    });
+                  }
                 }
                 return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
               });

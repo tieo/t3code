@@ -23,6 +23,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import { agentApprovalAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
@@ -89,6 +90,23 @@ export const layerWithLinkState = <E = never>(
       const oauth = yield* McpOAuth.McpOAuth;
       const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+      const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+      const knownPeer = Effect.fn("McpOAuth.knownPeer")(function* (claimed: string | undefined) {
+        if (
+          !claimed ||
+          Option.isNone(peerLinks) ||
+          claimed === (yield* serverEnvironment.getEnvironmentId)
+        )
+          return null;
+        return yield* peerLinks.value.names.pipe(
+          Effect.map((links) => links.find((link) => link.environmentId === claimed)?.label ?? null),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not verify the linking environment.", { error }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+      });
       const hostedAppUrl = yield* agentApprovalAppUrlConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
       );
@@ -181,8 +199,13 @@ export const layerWithLinkState = <E = never>(
             const urls = yield* requestUrls;
             const session = yield* oauth.approvingSession(request, resolved);
             yield* noStore;
+            const claimed = resolved.client.peerEnvironmentId;
+            const knownAs = yield* knownPeer(claimed);
             return {
               clientName: resolved.client.name,
+              ...(claimed === undefined
+                ? {}
+                : { linkingEnvironment: { environmentId: claimed, knownAs } }),
               redirectHost: new URL(resolved.redirectUri).host,
               environmentHost: new URL(urls.issuer).host,
               ...(oauth.runtimeModeCeiling === undefined
@@ -206,7 +229,11 @@ export const layerWithLinkState = <E = never>(
             yield* noStore;
             const { decision } = payload;
             if (decision._tag === "deny") return { redirectTo: oauth.deny(resolved) };
-            return yield* oauth.approve({ request, authorization: resolved, decision }).pipe(
+            const verified = (yield* knownPeer(resolved.client.peerEnvironmentId)) !== null;
+            const authorization = verified
+              ? { ...resolved, client: { ...resolved.client, verifiedPeer: true as const } }
+              : resolved;
+            return yield* oauth.approve({ request, authorization, decision }).pipe(
               Effect.map((redirectTo) => ({ redirectTo })),
               Effect.mapError((error) => new AuthMcpApprovalError({ message: error.message })),
             );

@@ -199,6 +199,8 @@ export const CodexDriver: ProviderDriver<
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
@@ -561,6 +563,8 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      // The home that holds the sign-in; a shadow home only overlays it.
+      homePath: homeLayout.sharedHomePath,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

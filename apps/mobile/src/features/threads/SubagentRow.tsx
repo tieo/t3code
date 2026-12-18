@@ -220,6 +220,7 @@ export function SubagentProviderMark(props: {
       size={props.size}
       displayName={resolveProviderInstanceDisplayName(provider)}
       accentColor={provider.accentColor}
+      badgeIcon={provider.badgeIcon}
       showBadge
     />
   ) : driver === undefined ? (

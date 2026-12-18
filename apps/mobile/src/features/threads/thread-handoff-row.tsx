@@ -15,6 +15,8 @@ import {
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  ModelSelection,
+  OrchestrationV2FullPick,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
   ProviderInstanceId,
@@ -117,6 +119,39 @@ export function ThreadModelSwitchNote(props: {
   const label = resolveModelSwitchLabel(props.modelSwitch, providers);
   if (label === null) return null;
   return <Text className="mt-1 pr-0.5 text-right text-xs text-foreground-muted">{label}</Text>;
+}
+
+/**
+ * A turn that went to a model of the list with room because the picked one was out of usage, or
+ * an imported session's first turn that started on the list instead of its recorded model.
+ */
+export function ThreadFullPickDivider(props: {
+  environmentId: EnvironmentId;
+  fullPick: OrchestrationV2FullPick;
+  iconColor: ColorValue;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return (
+      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
+      model?.name ??
+      selection.model
+    );
+  };
+  return (
+    <ThreadContextDivider
+      icon="gauge.with.needle"
+      label={
+        props.fullPick.reason === "model_list"
+          ? gt`Started on ${{ ranOn: name(props.fullPick.to) }} from the model list · recorded on ${{ picked: name(props.fullPick.from) }}`
+          : gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`
+      }
+      iconColor={props.iconColor}
+    />
+  );
 }
 
 export function ThreadHandoffRow(props: {
@@ -239,6 +274,7 @@ function HandoffEndpoint(props: {
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeIcon={provider.badgeIcon}
           showBadge
           surfaceColor={props.surfaceColor}
         />

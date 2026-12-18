@@ -31,9 +31,9 @@ import {
   hasNotificationSound,
   playNotificationSound,
   setNotificationBadge,
-  threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
@@ -522,14 +522,20 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      hidden: useUiStateStore.getState().sidebarHiddenProjectKeys,
+      toMigrate: useUiStateStore.getState().sidebarProjectScopeKeysToMigrate,
       settings,
     });
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+    if (
+      state.sidebarHiddenProjectKeys !== previous.sidebarHiddenProjectKeys ||
+      state.sidebarProjectScopeKeysToMigrate !== previous.sidebarProjectScopeKeysToMigrate
+    ) {
+      syncProjectScope();
+    }
   });
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),

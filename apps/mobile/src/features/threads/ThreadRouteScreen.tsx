@@ -126,7 +126,18 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
+import {
+  ThreadSyncSheet,
+  ThreadSyncTitle,
+  useThreadSyncPresentation,
+  useThreadSyncText,
+} from "./ThreadSyncSteps";
+import { syncDetailsOpenFor } from "./syncDetailsOpen";
+import {
+  threadErrorText,
+  type EnvironmentThreadState,
+  type ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -693,31 +704,91 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle" | "titleContent"> & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    readonly sync: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly state: EnvironmentThreadState;
+      /** A status that outranks the sync steps, such as a device waiting for approval. */
+      readonly overridden: boolean;
+    };
   },
 ) {
   const m = useMessages();
+  const gt = useGT();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const {
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    sync,
+    ...headerProps
+  } = props;
+  const [syncDetailsFor, setSyncDetailsFor] = useState<string | null>(null);
+  const syncThreadKey = scopedThreadKey(sync.environmentId, sync.threadId);
+  const retrySync = useAtomCommand(threadEnvironment.retrySync, { reportFailure: false });
+  const measured = useThreadSyncPresentation(sync.environmentId, sync.state);
+  // The delayed label keeps a quick sync from flashing the steps.
+  const presentation = statusLabel === null || sync.overridden ? null : measured;
+  const syncText = useThreadSyncText(presentation);
+  const detailsFor = syncDetailsOpenFor(syncDetailsFor, syncThreadKey, presentation !== null);
+  if (detailsFor !== syncDetailsFor) setSyncDetailsFor(detailsFor);
   const projectTitle = project
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
     : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+    syncText ??
+    statusLabel ??
+    [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return (
-    <ThreadHeader
-      {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
-    />
+    <>
+      <ThreadHeader
+        {...headerProps}
+        subtitle={subtitle}
+        subtitleAccent={syncText === null && statusLabel !== null && statusAccent}
+        // The native iOS header takes only a text subtitle, so the details open from a button.
+        syncAction={
+          Platform.OS === "ios" && presentation !== null
+            ? {
+                accessibilityLabel: gt`Sync details`,
+                icon: "arrow.clockwise",
+                onPress: () => setSyncDetailsFor(syncThreadKey),
+              }
+            : undefined
+        }
+        titleContent={
+          presentation === null ? undefined : (
+            <ThreadSyncTitle
+              title={headerProps.title}
+              presentation={presentation}
+              onPress={() => setSyncDetailsFor(syncThreadKey)}
+            />
+          )
+        }
+      />
+      {detailsFor !== null && presentation !== null ? (
+        <ThreadSyncSheet
+          presentation={presentation}
+          onClose={() => setSyncDetailsFor(null)}
+          onRetry={() => {
+            setSyncDetailsFor(null);
+            void retrySync({
+              environmentId: sync.environmentId,
+              input: { threadId: sync.threadId },
+            });
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -1137,7 +1208,8 @@ function ThreadRouteContent(
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
+      modelSelection: composer.pickedModelSelection,
+      modelPickBasis: composer.pickedModelPickBasis,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
       setRuntimeMode: setThreadRuntimeMode,
@@ -1634,6 +1706,12 @@ function ThreadRouteContent(
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
+              sync={{
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+                state: selectedThreadDetailState,
+                overridden: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+              }}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}

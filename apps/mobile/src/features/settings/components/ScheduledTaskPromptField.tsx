@@ -11,6 +11,7 @@ import {
 } from "../../voice-input/ComposerDictationControl";
 import type { useVoiceInputController } from "../../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress } from "../../voice-input/speechInstall";
 
 const FIRST_LINE_HEIGHT = 24;
 
@@ -25,7 +26,8 @@ export function ScheduledTaskPromptField(props: {
   const gt = useGT();
   const m = useMessages();
   const voice = props.voiceInput;
-  const presentation = resolveVoiceComposerPresentation(voice.state, m);
+  const speechInstall = useSpeechInstallProgress();
+  const presentation = resolveVoiceComposerPresentation(voice.state, m, speechInstall);
   const phase = voice.state.phase;
   // The bars cover an empty prompt from the start of recording until the transcript lands. A
   // prompt that already had text stays readable, and its level floats above it instead.

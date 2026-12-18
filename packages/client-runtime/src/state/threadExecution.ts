@@ -1,3 +1,4 @@
+import { REASONING_EFFORT_OPTION_IDS as BASE_REASONING_EFFORT_OPTION_IDS } from "@t3tools/shared/reasoningDefault";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -43,7 +44,10 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  unsentManualContinuationSource,
+  usageLimitRefusedContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -332,16 +336,10 @@ export function deriveReportedModelSelection(projection: ThreadStructure): Model
   return providerThread?.nativeMetadata?.modelSelection ?? null;
 }
 
-export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
-  "reasoningEffort",
-  "effort",
-  "reasoning",
-  "variant",
-  "reasoning_effort",
-  "thinking_level",
-  "thought_level",
-  "thinking",
-];
+export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> =
+  BASE_REASONING_EFFORT_OPTION_IDS.includes("thinking")
+    ? BASE_REASONING_EFFORT_OPTION_IDS
+    : [...BASE_REASONING_EFFORT_OPTION_IDS, "thinking"];
 
 export function formatModelSelectionEffort(
   selection: ModelSelection,
@@ -473,10 +471,14 @@ export function deriveResumableRunId(
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
+  // Without native resume the server can only resend a message the provider never received or a
+  // usage limit refused.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
-    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined &&
+    usageLimitRefusedContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined
   ) {
     return null;
   }
@@ -679,6 +681,11 @@ export function withoutUsageLimitNoticeRows<
       item.type === "assistant_message" &&
       PROVIDER_LIMIT_NOTICE.test(item.text.trim()));
   return rows.some(hidden) ? rows.filter((row) => !hidden(row)) : rows;
+}
+
+/** A limit that resumes by itself is drawn quiet; one that needs the user keeps the warning colour. */
+export function limitRecoveryTone(resumesByItself: boolean): "quiet" | "warning" {
+  return resumesByItself ? "quiet" : "warning";
 }
 
 /** Whether a usage-limit recovery holds the thread's snooze, so its notice offers Wake now. */

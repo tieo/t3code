@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelChainEntry,
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -18,11 +19,17 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  importedSessionStartSelection,
+  limitedSendSelection,
+  modelUsageState,
+  seatModelRoom,
+  usageReadingsShowFull,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  isUsageLimitFailureText,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -58,7 +65,7 @@ describe("new thread model fallback", () => {
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
     usageLimits: {
-      checkedAt: "2026-09-03T11:00:00.000Z",
+      checkedAt: "2026-09-03T11:55:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
     },
   });
@@ -69,8 +76,18 @@ describe("new thread model fallback", () => {
 
   const defaults = {
     defaultSelection: selection,
-    fallbackSelection: fallback,
+    modelChain: [
+      { ...selection, driver: ProviderDriverKind.make("codex") },
+      { ...fallback, driver: ProviderDriverKind.make("claudeAgent") },
+    ],
     providers: [limited, available],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [selection.instanceId]: { driver: ProviderDriverKind.make("codex") },
+        [fallback.instanceId]: { driver: available.driver },
+      },
+    },
     now,
   };
   it.each([
@@ -146,6 +163,25 @@ describe("new thread model fallback", () => {
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });
+
+  it("never moves a thread to a seat that would clamp its runtime mode", () => {
+    const clamps = {
+      ...available,
+      supportedRuntimeModes: ["approval-required", "full-access"] as const,
+    };
+    const resolve = (runtimeMode: "auto-accept-edits" | "approval-required" | undefined) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [
+          limited,
+          { ...clamps, supportedRuntimeModes: [...clamps.supportedRuntimeModes] },
+        ],
+        ...(runtimeMode === undefined ? {} : { runtimeMode }),
+      }).selection;
+    expect(resolve("auto-accept-edits")).toEqual(selection);
+    expect(resolve("approval-required")).toEqual(fallback);
+    expect(resolve(undefined)).toEqual(fallback);
+  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
@@ -170,6 +206,31 @@ describe("new thread model fallback", () => {
     ["antigravity", ["gemini-5h"], "antigravity-default", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
+    [
+      "fx",
+      ["gateway_token_pass"],
+      "gateway:anthropic/claude-opus-5-5",
+      false,
+      undefined,
+      undefined,
+    ],
+    ["fx", ["gateway_budget"], "gateway:anthropic/claude-opus-5-5", true, undefined, undefined],
+    ["fx", ["gateway_budget"], "codex:gpt-5.5", false, undefined, undefined],
+    ["fx", ["codex_codex_primary"], "codex:gpt-5.5", true, undefined, undefined],
+    ["fx", ["codex_codex_cloud_tasks_primary"], "codex:gpt-5.5", false, undefined, undefined],
+    ["fx", ["codex_code_review_primary"], "codex:gpt-5.5", false, undefined, undefined],
+    [
+      "fx",
+      ["codex_codex_primary"],
+      "gateway:anthropic/claude-opus-5-5",
+      false,
+      undefined,
+      undefined,
+    ],
+    ["fx", ["grok_allowance"], "grok:grok-4.7", true, undefined, undefined],
+    ["fx", ["grok_grok_build"], "grok:grok-4.7", true, undefined, undefined],
+    ["fx", ["grok_chat"], "grok:grok-4.7", false, undefined, undefined],
+    ["fx", ["grok_allowance"], "default", false, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
     [
@@ -203,7 +264,7 @@ describe("new thread model fallback", () => {
                 },
               ],
               usageLimits: {
-                checkedAt: limited.checkedAt,
+                checkedAt: limited.usageLimits!.checkedAt,
                 windows: ids.map((id) => ({
                   ...window,
                   id,
@@ -219,6 +280,433 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("a message to a thread whose model reads full", () => {
+  const replay = ProviderDriverKind.make("acpRegistry");
+  const current = { instanceId: ProviderInstanceId.make("replay"), model: "usage-limit" };
+  const seat = (usedPercent: number | null) =>
+    provider({
+      instanceId: current.instanceId,
+      driver: replay,
+      models: ["usage-limit", "showcase"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+      ...(usedPercent === null
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:55:00.000Z",
+              windows: [
+                { ...window, id: "limit", usedPercent, modelIds: ["usage-limit"] },
+                { ...window, id: "room", usedPercent: 10, modelIds: ["showcase"] },
+              ],
+            },
+          }),
+    });
+  const send = (overrides: Partial<Parameters<typeof limitedSendSelection>[0]> = {}) =>
+    limitedSendSelection({
+      current,
+      requested: current,
+      modelChain: [
+        { driver: replay, model: "usage-limit", seatGroup: "personal" },
+        { driver: replay, model: "showcase", seatGroup: "personal" },
+      ],
+      providers: [seat(100)],
+      now,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        continueLimitedThreadsDownModelChain: true,
+        providerInstances: { [current.instanceId]: { driver: replay, seatGroup: "personal" } },
+      },
+      projectId: null,
+      ...overrides,
+    });
+
+  it("goes to the next entry with room", () => {
+    expect(send()).toEqual({ instanceId: current.instanceId, model: "showcase" });
+    expect(send({ requested: undefined })).toEqual({
+      instanceId: current.instanceId,
+      model: "showcase",
+    });
+  });
+
+  it("keeps today's send with the setting off, an explicit other pick, or readings that cannot tell", () => {
+    expect(
+      send({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [current.instanceId]: { driver: replay, seatGroup: "personal" } },
+        },
+      }),
+    ).toBeNull();
+    expect(send({ requested: { instanceId: current.instanceId, model: "other" } })).toBeNull();
+    expect(send({ providers: [seat(null)] })).toBeNull();
+    expect(send({ providers: [seat(40)] })).toBeNull();
+  });
+});
+
+describe("the user's model list, with Gemini on Antigravity last", () => {
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const codex = ProviderDriverKind.make("codex");
+  const modelChain = [
+    { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+    { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+    { driver: codex, model: "gpt-sol", seatGroup: "personal" },
+    { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+  ];
+  const seat = (
+    instanceId: string,
+    driver: ProviderDriverKind,
+    usedPercent: number | null,
+    models: ReadonlyArray<string>,
+  ) =>
+    provider({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      ...(usedPercent === null
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:55:00.000Z",
+              windows: [{ ...window, usedPercent }],
+            },
+          }),
+    });
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    continueLimitedThreadsDownModelChain: true,
+    providerInstances: {
+      claudeAgent: { driver: claudeAgent, seatGroup: "personal" },
+      "seat-b": { driver: claudeAgent, seatGroup: "personal" },
+      "claude-work": { driver: claudeAgent, seatGroup: "work" },
+      antigravity: { driver: antigravity, seatGroup: "personal" },
+      codex: { driver: codex, seatGroup: "personal" },
+    },
+  };
+  const agyFull = seat("antigravity", antigravity, 100, ["claude-opus", "gemini-neon"]);
+  const onGemini = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-neon" };
+
+  it("moves a send on the last, full entry up to the first entry with room", () => {
+    expect(
+      limitedSendSelection({
+        current: onGemini,
+        requested: undefined,
+        modelChain,
+        providers: [
+          agyFull,
+          seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+          seat("seat-b", claudeAgent, 30, ["claude-opus"]),
+          seat("claude-work", claudeAgent, 0, ["claude-opus"]),
+          seat("codex", codex, 10, ["gpt-sol"]),
+        ],
+        now,
+        settings,
+        projectId: null,
+      }),
+    ).toEqual({ instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" });
+  });
+
+  it("never sends back to a model the thread hit its limit on whose readings went stale", () => {
+    // Full on Claude, moved to Gemini, now full there too; Claude's readings are old.
+    const staleClaude = {
+      ...seat("claudeAgent", claudeAgent, 10, ["claude-opus"]),
+      usageLimits: {
+        checkedAt: "2026-09-03T10:00:00.000Z",
+        windows: [{ ...window, usedPercent: 10 }],
+      },
+    };
+    const send = (providers: ReadonlyArray<ServerProvider>) =>
+      limitedSendSelection({
+        current: onGemini,
+        requested: undefined,
+        modelChain,
+        providers,
+        now,
+        settings,
+        projectId: null,
+        limited: [
+          { instanceId: "claudeAgent", model: "claude-opus", resetAt: "2026-09-03T18:00:00.000Z" },
+        ],
+      });
+    expect(send([agyFull, staleClaude])).toBeNull();
+    expect(send([agyFull, staleClaude, seat("codex", codex, 40, ["gpt-sol"])])).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-sol",
+    });
+  });
+
+  const start = (providers: ReadonlyArray<ServerProvider>, chain = modelChain) =>
+    importedSessionStartSelection({
+      own: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },
+      modelChain: chain,
+      providers,
+      now,
+      settings,
+      projectId: null,
+    });
+
+  it("starts an imported session on the first entry with room, skipping full ones", () => {
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("seat-b", claudeAgent, 30, ["claude-opus"]),
+        seat("codex", codex, 10, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" });
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("codex", codex, 10, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("codex"), model: "gpt-sol" });
+  });
+
+  it("starts an imported session on a seat that cannot tell only when none shows room", () => {
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, null, ["claude-opus"]),
+        seat("codex", codex, 100, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" });
+  });
+
+  it("starts an imported session on its own seat when the list decides nothing", () => {
+    const own = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+    expect(start([agyFull], [])).toEqual(own);
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("codex", codex, 100, ["gpt-sol"]),
+      ]),
+    ).toEqual(own);
+  });
+});
+
+describe("new thread model chain", () => {
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const seat = (
+    instanceId: string,
+    driver: ProviderDriverKind,
+    usedPercent: number | null,
+    models: ReadonlyArray<string>,
+  ) =>
+    provider({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      ...(usedPercent === null
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:55:00.000Z",
+              windows: [{ ...window, usedPercent }],
+            },
+          }),
+    });
+  const chain = [
+    { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+    { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+    { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+  ];
+  const settings = (groups: Record<string, string>) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: Object.fromEntries(
+      Object.entries(groups).map(([instanceId, seatGroup]) => [
+        instanceId,
+        {
+          driver: instanceId.startsWith("agy") ? antigravity : claudeAgent,
+          enabled: true,
+          seatGroup,
+        },
+      ]),
+    ),
+  });
+  const start = (
+    providers: ReadonlyArray<ServerProvider>,
+    groups: Record<string, string> | undefined,
+    modelChain: ReadonlyArray<ModelChainEntry> = chain,
+  ) =>
+    resolveNewThreadModelSelection({
+      defaultSelection: { instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" },
+      modelChain,
+      providers,
+      ...(groups === undefined ? {} : { settings: settings(groups) }),
+      now,
+    }).selection;
+  const personal = {
+    "agy-a": "personal",
+    "agy-b": "personal",
+    "claude-a": "personal",
+    "claude-b": "personal",
+    "claude-work": "work",
+  };
+
+  it("starts on the same model on another seat of the default's group first", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("agy-b", antigravity, 20, ["gemini-neon", "claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" });
+  });
+
+  it("skips full entries and crosses providers to the seat with the most room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("claude-a", claudeAgent, 90, ["claude-opus"]),
+          seat("claude-b", claudeAgent, 30, ["claude-opus"]),
+          seat("claude-work", claudeAgent, 0, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" });
+  });
+
+  it("never starts on a seat that cannot run, whatever its readings say", () => {
+    // Antigravity refusing a disabled account (status error, unavailable) while
+    // its quota reads still show room.
+    const refused = {
+      status: "error" as const,
+      availability: "unavailable" as const,
+      unavailableReason: "Antigravity access is disabled for this account.",
+    };
+    expect(
+      start(
+        [
+          { ...seat("agy-a", antigravity, 10, ["gemini-neon", "claude-opus"]), ...refused },
+          { ...seat("agy-b", antigravity, 10, ["gemini-neon", "claude-opus"]), status: "error" },
+          seat("claude-a", claudeAgent, 100, ["claude-opus"]),
+          seat("claude-b", claudeAgent, 95, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" });
+  });
+
+  it("keeps the default when every seat of its group is full", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("claude-a", claudeAgent, 100, ["claude-opus"]),
+          seat("claude-work", claudeAgent, 0, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
+  });
+  it("takes a later entry whose readings show room before a seat whose readings are stale", () => {
+    const stale = seat("agy-b", antigravity, 20, ["gemini-neon", "claude-opus"]);
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          {
+            ...stale,
+            usageLimits: { ...stale.usageLimits!, checkedAt: "2026-09-03T11:00:00.000Z" },
+          },
+          seat("claude-a", claudeAgent, 50, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("takes a seat whose readings cannot tell once no seat shows room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("claude-a", claudeAgent, null, ["claude-opus"]),
+          seat("claude-b", claudeAgent, 100, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("starts the first entry on the seat of its group with the most room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 60, ["gemini-neon"]),
+          seat("agy-b", antigravity, 10, ["gemini-neon"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" });
+  });
+
+  it("starts the first entry on a seat added to its group after the list was saved", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon"]),
+          seat("agy-new", antigravity, 0, ["gemini-neon"]),
+        ],
+        { ...personal, "agy-new": "personal" },
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-new"), model: "gemini-neon" });
+  });
+
+  it("starts the first entry on a seat whose readings show room before one that cannot tell", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, null, ["gemini-neon"]),
+          seat("agy-b", antigravity, 20, ["gemini-neon"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" });
+  });
+
+  it("keeps a first entry pinned to its seat there while that seat has room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 60, ["gemini-neon"]),
+          seat("agy-b", antigravity, 10, ["gemini-neon"]),
+        ],
+        personal,
+        [
+          {
+            driver: antigravity,
+            model: "gemini-neon",
+            instanceId: ProviderInstanceId.make("agy-a"),
+          },
+        ],
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
+  });
+
+  it("stays on the default without settings, where no seat's group is known", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("agy-b", antigravity, 20, ["gemini-neon", "claude-opus"]),
+        ],
+        undefined,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
+  });
 });
 
 describe("pace", () => {
@@ -823,6 +1311,44 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("weights pooled Claude sessions by the plan label the server reports", () => {
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [
+                  ["ultra", "Claude Ultra Subscription", 100],
+                  ["pro", "Claude Pro Subscription", 0],
+                ].map(([id, label, usedPercent]) =>
+                  provider({
+                    driver: claude,
+                    instanceId: ProviderInstanceId.make(String(id)),
+                    auth: {
+                      status: "authenticated",
+                      email: `${id}@example.com`,
+                      label: String(label),
+                    },
+                    usageLimits: {
+                      checkedAt,
+                      windows: [{ ...window, usedPercent: Number(usedPercent) }],
+                    },
+                  }),
+                ),
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    // Ultra 20x holds 20 of the pool's 21 capacity parts.
+    expect(pool?.windows[0]?.remainingPercent).toBe(5);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
@@ -1320,4 +1846,172 @@ describe("sameUsageLimitCommandCoverage", () => {
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
   });
+});
+
+describe("isUsageLimitFailureText", () => {
+  it.each([
+    [
+      "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 12th, 2026 3:42 PM.",
+      true,
+    ],
+    ["Claude AI usage limit reached|1765400400", true],
+    ["5-hour limit reached \u2219 resets 3pm", true],
+    ["You've hit your session limit \u00b7 resets 3pm", true],
+    ["Rate limit exceeded, retry after 20s", true],
+    ["The output did not match the schema.", false],
+    ["Codex CLI exited with code 1.", false],
+  ])("%j is a usage limit: %s", (text, expected) => {
+    expect(isUsageLimitFailureText(text)).toBe(expected);
+  });
+});
+
+describe("one model's usage state", () => {
+  const antigravity = provider({
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      { slug: "gemini-neon", name: "Gemini", isCustom: false, capabilities: null },
+      { slug: "claude-opus", name: "Claude", isCustom: false, capabilities: null },
+    ],
+    usageLimits: {
+      checkedAt: "2026-09-03T11:55:00.000Z",
+      windows: [
+        { ...window, id: "gemini-weekly", usedPercent: 100, resetsAt: "2026-09-07T00:34:00.000Z" },
+        { ...window, id: "3p-weekly", usedPercent: 30, resetsAt: "2026-09-07T00:34:00.000Z" },
+      ],
+    },
+  });
+
+  it("names the reset of a full model, and room for a model of another bucket", () => {
+    expect(modelUsageState(antigravity, "gemini-neon", now)).toEqual({
+      state: "full",
+      resetsAt: "2026-09-07T00:34:00.000Z",
+    });
+    expect(modelUsageState(antigravity, "claude-opus", now)).toEqual({ state: "room" });
+  });
+
+  it("reads a Claude model's room from its own bucket when no window names its models", () => {
+    const live = {
+      ...antigravity,
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [
+          { ...window, id: "3p-weekly", usedPercent: 78.5, resetsAt: "2026-09-08T16:26:41.000Z" },
+          {
+            ...window,
+            id: "gemini-weekly",
+            usedPercent: 100,
+            resetsAt: "2026-09-07T00:34:56.000Z",
+          },
+        ],
+      },
+    };
+    expect(
+      modelUsageState({ ...live, availability: "unavailable" }, "claude-opus-5-5", now),
+    ).toEqual({ state: "unknown" });
+    expect(seatModelRoom(live, "claude-opus-5-5", now)).toEqual({
+      _tag: "room",
+      percentLeft: 21.5,
+    });
+    expect(modelUsageState(live, "gemini-4-neon", now)).toEqual({
+      state: "full",
+      resetsAt: "2026-09-07T00:34:56.000Z",
+    });
+  });
+
+  it("says unknown for readings too old to tell, never full or room", () => {
+    const stale = {
+      ...antigravity,
+      usageLimits: { ...antigravity.usageLimits!, checkedAt: "2026-09-03T10:00:00.000Z" },
+    };
+    expect(modelUsageState(stale, "gemini-neon", now)).toEqual({ state: "unknown" });
+    expect(modelUsageState(provider({}), "gpt-sol", now)).toEqual({ state: "unknown" });
+  });
+});
+
+it("applies the same pool, alias and freshness rules to picker badges and seat moves", () => {
+  const seat = provider({
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini",
+        aliases: ["default"],
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    usageLimits: {
+      checkedAt: "2026-09-03T12:00:00.000Z",
+      windows: [
+        {
+          ...window,
+          id: "gemini-5h",
+          usedPercent: 100,
+          resetsAt: "2026-09-03T12:00:01.000Z",
+        },
+        { ...window, id: "3p-weekly", usedPercent: 100 },
+      ],
+    },
+  });
+  expect(usageReadingsShowFull(seat, "default", now)).toBe(true);
+  expect(usageReadingsShowFull(seat, "default", now + 1000)).toBe(false);
+  expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 1000)).toBe(true);
+  expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 3600000)).toBe(false);
+});
+
+it("keeps Gemini available when only the Antigravity third party week is full", () => {
+  const checkedAt = "2026-12-14T12:14:46.616Z";
+  const at = Date.parse(checkedAt);
+  const windows = [
+    {
+      id: "gemini-5h",
+      kind: "session",
+      label: "Gemini Models · 5-hour",
+      usedPercent: 0,
+      resetsAt: "2026-12-14T17:14:48.000Z",
+      windowDurationMins: 300,
+    },
+    {
+      id: "gemini-weekly",
+      kind: "weekly",
+      label: "Gemini Models · Weekly",
+      usedPercent: 0.05061626434326172,
+      resetsAt: "2026-12-21T00:34:56.000Z",
+      windowDurationMins: 10080,
+    },
+    {
+      id: "3p-5h",
+      kind: "session",
+      label: "Claude and GPT models · 5-hour",
+      usedPercent: 0,
+      windowDurationMins: 300,
+    },
+    {
+      id: "3p-weekly",
+      kind: "weekly",
+      label: "Claude and GPT models · Weekly",
+      usedPercent: 100,
+      resetsAt: "2026-12-15T16:26:41.000Z",
+      windowDurationMins: 10080,
+    },
+  ] as const;
+  const seat = (includeThirdParty: boolean) =>
+    provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: includeThirdParty
+          ? windows
+          : windows.filter((entry) => !entry.id.startsWith("3p-")),
+      },
+    });
+  expect(usageReadingsShowFull(seat(false), "gemini-4-neon", at)).toBe(false);
+  expect(usageReadingsShowFull(seat(true), "gemini-4-neon", at)).toBe(false);
+  expect(usageReadingsShowFull(seat(true), "claude-opus-5-5", at)).toBe(true);
+  expect(usageReadingsShowFull(seat(false), "claude-opus-5-5", at)).toBe(false);
 });

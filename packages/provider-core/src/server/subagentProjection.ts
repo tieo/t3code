@@ -20,7 +20,11 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  jobHoldsCompletion,
+  type ThreadJobHold,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -70,6 +74,7 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     group: _group,
+    importedModelSelection: _imported,
     ...inherited
   } = input.parentThread;
   return {
@@ -428,6 +433,58 @@ export function subagentHoldsCompletion(
   );
 }
 
+/** Work the child started that wakes it again when it ends. */
+function childWorkPending(child: {
+  readonly subagents: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+  >;
+  readonly providerThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >;
+  readonly jobs?: ReadonlyArray<Pick<ThreadJobHold, "running" | "wake">>;
+}): boolean {
+  return (
+    child.subagents.some(subagentHoldsCompletion) ||
+    child.providerThreads.some((thread) =>
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
+    ) ||
+    (child.jobs ?? []).some(jobHoldsCompletion)
+  );
+}
+
+/**
+ * Whether a delegated task's parent hears of it now. A turn that ended with work of the child's
+ * own pending (a subagent, awaited background work, a T3 job) reports nothing: that work wakes
+ * the child, whose next turn reports. A failed or stopped turn reports at once.
+ */
+function delegatedTaskWorkState(child: {
+  /** A run executes, or a held message the user wrote is the child's next work. */
+  readonly working: boolean;
+  readonly resultRun: Pick<OrchestrationV2Run, "status"> | undefined;
+  readonly pendingWork: boolean;
+}): "working" | "waiting_for_children" | "result_available" {
+  if (child.working || child.resultRun === undefined) return "working";
+  return child.pendingWork && child.resultRun.status === "completed"
+    ? "waiting_for_children"
+    : "result_available";
+}
+
+/**
+ * A job that ended during or after the task's result run and could not wake the child: the
+ * child never read its outcome, so the result it reported is not the task's.
+ */
+export function jobWakeLost(
+  jobs: ReadonlyArray<ThreadJobHold>,
+  resultRun: Pick<OrchestrationV2Run, "startedAt" | "completedAt">,
+): ThreadJobHold | undefined {
+  const from = resultRun.startedAt ?? resultRun.completedAt;
+  if (from === null) return undefined;
+  const fromMs = DateTime.toEpochMillis(from);
+  return jobs.find(
+    (job) => job.wake === "failed" && job.endedAtMs !== null && job.endedAtMs >= fromMs,
+  );
+}
+
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
  * continued its wait and is its work, not an acknowledgement after its report. A cancel keeps
@@ -445,6 +502,7 @@ export function delegatedTaskProgress(
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
+    readonly jobs?: ReadonlyArray<Pick<ThreadJobHold, "running" | "wake">>;
   },
   options?: { readonly unsettled?: boolean },
 ) {
@@ -470,21 +528,15 @@ export function delegatedTaskProgress(
     ),
   );
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
-  const children =
-    projection.subagents.some(subagentHoldsCompletion) ||
-    projection.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
-    );
   const resultRun = workRuns
     .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
-    state:
-      active || awaitsUserRun || resultRun === undefined
-        ? ("working" as const)
-        : children
-          ? ("waiting_for_children" as const)
-          : ("result_available" as const),
+    state: delegatedTaskWorkState({
+      working: active || awaitsUserRun,
+      resultRun,
+      pendingWork: childWorkPending(projection),
+    }),
     resultRun,
     /** Working only because of a held message the user wrote, which a cancel does not wait for. */
     onlyAwaitsUserRun: awaitsUserRun && !active && resultRun !== undefined,

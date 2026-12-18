@@ -20,6 +20,9 @@ describe("isMarkdownFileLinkLabel", () => {
   it.each([
     ["validates the input", "/repo/src/example.ts:12", false],
     ["example.ts:12", "/repo/src/example.ts:12", true],
+    ["file:///tmp/direction-a.html", "file:///tmp/direction-a.html", true],
+    ["file:///tmp/one%20two.html", "/tmp/one two.html", true],
+    ["file:///tmp/other.html", "/tmp/direction-a.html", false],
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
   });
@@ -261,6 +264,19 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("/Users/julius/project/src/main.ts#L42C7")).toBe(
       "/Users/julius/project/src/main.ts:42:7",
     );
+  });
+
+  it("resolves the WSL citation to a file on the thread source", () => {
+    const href = "//wsl.localhost/Ubuntu-24.04/home/user/project/analysis-history-and-diff.html";
+    expect(resolveMarkdownFileLinkTarget(href, "/home/user/project")).toBe(
+      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\project\\analysis-history-and-diff.html",
+    );
+    expect(
+      resolveMarkdownFileLinkTarget(
+        "//example.test/Ubuntu-24.04/report.html",
+        "/home/user/project",
+      ),
+    ).toBeNull();
   });
 
   it("links a network path only inside the project's share", () => {

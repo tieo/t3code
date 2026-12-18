@@ -58,6 +58,7 @@ import {
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
+import { scrubFeedback } from "@t3tools/shared/scrubFeedback";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -66,6 +67,7 @@ import {
   scheduledResponseContext,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { workspaceAssistantInstructions } from "../../apps/server/src/orchestration-v2/workspaceAssistant.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -76,7 +78,6 @@ import {
   FeedbackNotRequestedError,
   resolveFeedbackSubject,
 } from "../../apps/server/src/feedback/FeedbackReport.ts";
-import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
@@ -425,6 +426,7 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
+    workspaceAssistant: Schema.optional(Schema.Boolean),
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
@@ -1339,7 +1341,12 @@ export const buildMessages = (sample: Sample) => {
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
-    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    [
+      testCase.setup.workspaceAssistant ? workspaceAssistantInstructions : "",
+      sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     userText,
   );
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
@@ -3473,6 +3480,7 @@ const Flags = Schema.Struct({
   ]),
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
+  "ordinary-context": Schema.Boolean,
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
@@ -3515,6 +3523,7 @@ const main = Effect.gen(function* () {
       "user-instructions": { ...string, default: "drop" },
       // `raw` runs without T3's PR, CI and issue tools, to compare against the CLIs.
       arm: { ...string, default: "tools" },
+      "ordinary-context": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -3598,6 +3607,7 @@ const main = Effect.gen(function* () {
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,
+          ...(flags["ordinary-context"] ? { workspaceAssistant: false } : {}),
           priorTurns,
         },
       };
@@ -3742,6 +3752,9 @@ const main = Effect.gen(function* () {
       kind,
       pattern,
       role: testCase.setup.role,
+      ...(testCase.setup.workspaceAssistant === undefined
+        ? {}
+        : { context: testCase.setup.workspaceAssistant ? "assistant" : "ordinary" }),
       arm: flags.arm,
       shellModel: config.shellModel,
     };

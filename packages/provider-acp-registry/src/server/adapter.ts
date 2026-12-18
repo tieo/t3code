@@ -53,6 +53,11 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
+  claudeCodeInstructionSources,
+  OPENCODE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
@@ -118,7 +123,26 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
   );
 }
 
+/** ACP has no usage-limit error; an agent may mark one with T3's own `data` key and its reset. */
+const AcpUsageLimitErrorData = Schema.Struct({
+  "t3code/usageLimit": Schema.Struct({ resetAt: Schema.optionalKey(Schema.String) }),
+});
+const usageLimitErrorData = Schema.decodeUnknownOption(AcpUsageLimitErrorData);
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  const usageLimit = isAcpRequestError(cause)
+    ? Option.getOrUndefined(usageLimitErrorData(cause.data))
+    : undefined;
+  if (isAcpRequestError(cause) && usageLimit !== undefined) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: "usage_limit",
+      retryable: true,
+      resetAt: usageLimit["t3code/usageLimit"].resetAt ?? null,
+    });
+  }
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
@@ -300,6 +324,17 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
     ...(isClaude
       ? {
+          nativeInstructionSources: claudeCodeInstructionSources(
+            options.environment.CLAUDE_CONFIG_DIR ?? "~/.claude",
+          ),
+        }
+      : isOpenCode
+        ? { nativeInstructionSources: OPENCODE_INSTRUCTION_SOURCES }
+        : isAntigravityCli
+          ? { nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES }
+          : {}),
+    ...(isClaude
+      ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,
           isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
         }
@@ -359,28 +394,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                           rewriteDevinSkillMentions(
                             text,
                             new Set(skills.map((skill) => skill.name)),
-                          ),
-                      }),
-                    ),
-                  ),
-              }
-            : {}),
-          // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
                           ),
                       }),
                     ),

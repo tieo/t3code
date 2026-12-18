@@ -54,12 +54,14 @@ import {
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -455,6 +457,27 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     turnInputFor,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
+});
+
+describe("acpRegistryPromptFailure", () => {
+  it("reads an agent's usage-limit error with its reset, and leaves other errors provider errors", () => {
+    const limited = acpRegistryPromptFailure(
+      "local",
+      new EffectAcpErrors.AcpRequestError({
+        code: -32000,
+        errorMessage: "You have reached your usage limit.",
+        data: { "t3code/usageLimit": { resetAt: "2026-10-19T13:00:00.000Z" } },
+      }),
+    );
+    assert.equal(limited.class, "usage_limit");
+    assert.equal(limited.resetAt, "2026-10-19T13:00:00.000Z");
+    assert.equal(limited.message, "You have reached your usage limit.");
+    const other = acpRegistryPromptFailure(
+      "local",
+      new EffectAcpErrors.AcpRequestError({ code: -32000, errorMessage: "boom", data: {} }),
+    );
+    assert.equal(other.class, "provider_error");
+  });
 });
 
 describe("acpPerTurnPromptUsage", () => {
@@ -3714,6 +3737,76 @@ describe("AcpAdapter", () => {
       yield* TestClock.adjust("1 minute");
       assert.equal((yield* t2.awaitTerminal()).status, "completed");
       assert.equal(promptCalls, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // fx parks a turn on an account out of credits and answers its prompt only after a cancel,
+  // which the runtime reads on the same stdin reader that delivered the parking update.
+  it.effect("fails a turn the agent parks on an exhausted account as a usage limit", () =>
+    Effect.gen(function* () {
+      const cancelled = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        flavor: {
+          parkedTurnFailure: (notification) =>
+            notification.update.sessionUpdate === "session_info_update" &&
+            notification.update._meta?.["parked"] === "quota"
+              ? makeProviderFailure({ class: "usage_limit", message: "Out of credits" })
+              : undefined,
+        },
+        runtime: {
+          onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("parkedTurn.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "session_info_update",
+              _meta: { parked: "quota" },
+            });
+            yield* Deferred.await(cancelled);
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+      });
+      const t1 = yield* acp.thread.turn("turn 1");
+      assert.equal(t1.terminal.status, "failed");
+      assert.equal(t1.terminal.failure?.class, "usage_limit");
+      assert.equal(t1.terminal.failure?.message, "Out of credits");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("tells the agent why a tool call guard refused its call", () =>
+    Effect.gen(function* () {
+      const reason = "Commit with git commit -F <file>; this guard reads no heredoc.";
+      const prompts: Array<string> = [];
+      const acp = yield* openInactivityHarness({
+        runtimeMode: "full-access",
+        runtime: {
+          onPrompt: Effect.fn("toolCallGuard.onPrompt")(function* (payload, _o, ctrl) {
+            prompts.push(promptText(payload));
+            yield* ctrl.requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: {
+                toolCallId: `tool-call-${prompts.length}`,
+                title: "Run cmd",
+                kind: "execute",
+              },
+              options: [
+                { optionId: "allow-once", name: "Allow", kind: "allow_once" },
+                { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      }).pipe(
+        Effect.provideService(ToolCallPolicy, {
+          enabled: true,
+          check: () => Effect.succeed({ allow: false, reason }),
+        }),
+      );
+      const t1 = yield* acp.thread.turn("turn 1");
+      assert.equal(t1.terminal.status, "completed");
+      assert.include(prompts.slice(1).join("\n"), reason);
+      // A model that retries every refused call still ends its turn.
+      assert.lengthOf(prompts, 4);
     }).pipe(Effect.provide(layerTest)),
   );
 

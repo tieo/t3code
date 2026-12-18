@@ -892,6 +892,30 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
+  it("opens a WSL citation in the file panel on a trusted click", async () => {
+    setup();
+    using openTab = vi.spyOn(window, "open").mockImplementation(() => null);
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText(
+      "[Analysis history](//wsl.localhost/Ubuntu-24.04/home/user/project/analysis-history-and-diff.html)",
+      { cwd: "/home/user/project", threadRef },
+    );
+
+    const link = screen.container.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe(
+      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\project\\analysis-history-and-diff.html",
+    );
+    await userEvent.click(link);
+    await vi.waitFor(() =>
+      expect(openFile).toHaveBeenCalledExactlyOnceWith(
+        threadRef,
+        "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\project\\analysis-history-and-diff.html",
+        undefined,
+      ),
+    );
+    expect(openTab).not.toHaveBeenCalled();
+  });
+
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };

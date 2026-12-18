@@ -230,6 +230,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
+  /** The thread model the sender saw when it picked `modelSelection`; see `message.dispatch`. */
+  readonly modelPickBasis?: ModelSelection;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -252,6 +254,8 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  readonly resendAfterSocketLoss?: boolean;
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
@@ -259,6 +263,8 @@ export interface RespondToThreadUserInputInput extends ThreadCommandInput {
   readonly answers: ProviderUserInputAnswers;
   readonly modelSelection?: ModelSelection;
   readonly attachmentsByQuestionId?: import("@t3tools/contracts").UserInputAttachments;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  readonly resendAfterSocketLoss?: boolean;
 }
 
 export interface DismissThreadUserInputInput extends ThreadCommandInput {
@@ -317,6 +323,8 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
+  /** The thread model the editor saw when it picked `modelSelection`; see `queued-run.edit`. */
+  readonly modelPickBasis?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
   /**
@@ -409,11 +417,22 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 });
 export { resendAfterSocketLoss };
 
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+/**
+ * A send the user waits on: it fails when the host never confirms it, and a socket lost before
+ * the reply resends it under its same command id, which the server replays from its receipt.
+ */
+const dispatchConfirmed = Effect.fn("EnvironmentCommands.dispatchConfirmed")(function* (
+  command: OrchestrationV2Command,
   resend: boolean,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const host = supervisor.target.label;
+  const unconfirmed =
+    command.type !== "runtime-request.respond"
+      ? msg`${{ host }} did not confirm the message within 60 seconds.`
+      : command.decision !== undefined
+        ? msg`${{ host }} did not confirm the decision within 60 seconds.`
+        : msg`${{ host }} did not confirm the answer within 60 seconds.`;
   const attempt = dispatch(command).pipe(
     Effect.timeoutOrElse({
       duration: MESSAGE_DISPATCH_TIMEOUT,
@@ -422,9 +441,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
             outcomeUnknown: true,
-            ...translatableMessage(
-              msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
-            ),
+            ...translatableMessage(unconfirmed),
           }),
         ),
     }),
@@ -968,7 +985,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
 
   const requestedMode = input.dispatchMode ?? "auto";
   if (requestedMode === "start") {
-    return yield* dispatchMessage(
+    return yield* dispatchConfirmed(
       {
         type: "message.dispatch",
         commandId,
@@ -991,7 +1008,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           : { idleCompaction: input.message.idleCompaction }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.modelSelection === undefined
+          ? {}
+          : {
+              modelSelection: input.modelSelection,
+              ...(input.modelPickBasis === undefined
+                ? {}
+                : { modelPickBasis: input.modelPickBasis }),
+            }),
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1006,7 +1030,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     requestedMode === "queue"
       ? ({ type: "queue_after_active" } as const)
       : ({ type: "start_immediately" } as const);
-  return yield* dispatchMessage(
+  return yield* dispatchConfirmed(
     {
       type: "message.dispatch",
       commandId,
@@ -1021,7 +1045,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { idleCompaction: input.message.idleCompaction }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.modelSelection === undefined
+        ? {}
+        : {
+            modelSelection: input.modelSelection,
+            ...(input.modelPickBasis === undefined ? {} : { modelPickBasis: input.modelPickBasis }),
+          }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1135,30 +1164,36 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
 
 export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToThreadApproval")(
   function* (input: RespondToThreadApprovalInput) {
-    return yield* dispatch({
-      type: "runtime-request.respond",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      requestId: input.requestId,
-      decision: input.decision,
-      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-    });
+    return yield* dispatchConfirmed(
+      {
+        type: "runtime-request.respond",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        requestId: input.requestId,
+        decision: input.decision,
+        ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+      },
+      input.resendAfterSocketLoss ?? true,
+    );
   },
 );
 
 export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondToThreadUserInput")(
   function* (input: RespondToThreadUserInputInput) {
-    return yield* dispatch({
-      type: "runtime-request.respond",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      requestId: input.requestId,
-      answers: input.answers,
-      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.attachmentsByQuestionId === undefined
-        ? {}
-        : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
-    });
+    return yield* dispatchConfirmed(
+      {
+        type: "runtime-request.respond",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        requestId: input.requestId,
+        answers: input.answers,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.attachmentsByQuestionId === undefined
+          ? {}
+          : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
+      },
+      input.resendAfterSocketLoss ?? true,
+    );
   },
 );
 
@@ -1302,6 +1337,18 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
   );
 });
 
+export const stopThreadQueueRetry = Effect.fn("EnvironmentCommands.stopThreadQueueRetry")(
+  function* (input: ThreadCommandInput) {
+    return yield* resendAfterSocketLoss(
+      dispatch({
+        type: "queue.retry.cancel",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+      }),
+    );
+  },
+);
+
 export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun")(function* (
   input: PromoteQueuedRunInput,
 ) {
@@ -1363,7 +1410,12 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     threadId: input.threadId,
     runId: input.runId,
     text: input.text,
-    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+    ...(input.modelSelection
+      ? {
+          modelSelection: input.modelSelection,
+          ...(input.modelPickBasis ? { modelPickBasis: input.modelPickBasis } : {}),
+        }
+      : {}),
     ...(attachments === undefined ? {} : { attachments }),
     ...(input.edit?.context && attachments
       ? {

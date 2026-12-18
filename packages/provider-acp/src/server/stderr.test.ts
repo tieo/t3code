@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 
 describe("AcpStderr", () => {
+  it("keeps the last 64 KiB of stderr", () => {
+    const tail = appendAcpStderrTail("a".repeat(40_000), `${"b".repeat(40_000)}end`);
+
+    expect(tail).toHaveLength(65_536);
+    expect(tail.endsWith("bend")).toBe(true);
+  });
+
   it("redacts home paths, pairing URLs, and tokens from stderr excerpts", () => {
     const excerpt = sanitizeAcpStderrExcerpt(
       [
@@ -62,5 +69,35 @@ describe("AcpStderr", () => {
     );
 
     expect(excerpt).toBe("anthropic=[redacted]\nopenai=[redacted]");
+  });
+
+  it("redacts Google, AWS and labelled secrets in plain and JSON forms", () => {
+    const lines = [
+      "auth ya29.a0AfB_byC-SomeAccessTokenValue_123",
+      "maps AIzaSyA1234567890abcdefghijklmnopqrstuv",
+      "aws AKIAIOSFODNN7EXAMPLE",
+      "GET /cb?code=x&access_token=plainAccessValue&state=s",
+      "refresh_token: plainRefreshValue",
+      '{"refresh_token":"jsonRefreshValue","expires_in":3599,"api_key": "jsonApiKeyValue"}',
+      "password=hunter2hunter2",
+      "client secret Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0",
+    ];
+    const excerpt = sanitizeAcpStderrExcerpt(lines.join("\n"), "/Users/ada", {});
+
+    for (const secret of [
+      "SomeAccessTokenValue",
+      "AIzaSyA1234567890",
+      "AKIAIOSFODNN7EXAMPLE",
+      "plainAccessValue",
+      "plainRefreshValue",
+      "jsonRefreshValue",
+      "jsonApiKeyValue",
+      "hunter2hunter2",
+      "Zm9vYmFyYmF6cXV4",
+    ]) {
+      expect(excerpt).not.toContain(secret);
+    }
+    expect(excerpt).toContain('"expires_in":3599');
+    expect(excerpt).toContain("state=s");
   });
 });

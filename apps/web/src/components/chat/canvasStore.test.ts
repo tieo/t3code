@@ -164,6 +164,21 @@ describe("chat canvas model", () => {
     });
   });
 
+  it("leaves the full canvas for editing while details stay available in the popover", () => {
+    for (const width of [412, 960, 1400]) {
+      const model = resolveChatCanvasModel({
+        measurements: measurements(width),
+        detailsCardMeasurement: null,
+        threadRef: null,
+        preview: null,
+        detailsCardInlineOpen: true,
+      });
+      expect(model.detailsCardMode).toBe("popover");
+      expect(model.detailsCardPlacement).toBeNull();
+      expect(model.preferredDetailsCard).toBeNull();
+    }
+  });
+
   it("keeps state identity when a measurement repeats", () => {
     const store = createChatCanvasStore();
     store.getState().setMeasurements(measurements(1400), false);

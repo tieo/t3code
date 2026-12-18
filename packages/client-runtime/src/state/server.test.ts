@@ -31,6 +31,7 @@ import {
   serverUpdateStateAtom,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
+  withReadingsUnknownWhileDisconnected,
 } from "./server.ts";
 import {
   recordFetchedWorkspaceSnapshot,
@@ -504,5 +505,52 @@ describe("usage summary revision deduplication", () => {
     expect(hydrateUsageSummary(missingRevisionReply, baseWithoutRevision)).toBe(
       missingRevisionReply,
     );
+  });
+});
+describe("provider readings while disconnected", () => {
+  it("marks provider readings and accessRecovery unknown while disconnected", () => {
+    const config = {
+      ...CONFIG,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          enabled: true,
+          availability: "unavailable",
+          checkedAt: "2026-12-17T19:00:00.000Z",
+          accessRecovery: {
+            label: "Submit Appeal",
+            url: "https://antigravity.google.com/appeal",
+            deniedAt: "2026-12-17T19:00:00.000Z",
+          },
+          skills: [],
+        },
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          enabled: false,
+          status: "disabled",
+          checkedAt: "2026-12-17T19:05:00.000Z",
+          skills: [],
+        },
+      ],
+    } as unknown as ServerConfig;
+
+    expect(withReadingsUnknownWhileDisconnected(config, null)).toBe(config);
+
+    const disconnectedAt = Date.parse("2026-12-17T20:30:00.000Z");
+    const disconnected = withReadingsUnknownWhileDisconnected(config, disconnectedAt);
+    expect(disconnected.providers[0]?.accessRecovery).toMatchObject({
+      deniedAt: "2026-12-17T19:00:00.000Z",
+      unknownSince: "2026-12-17T20:30:00.000Z",
+    });
+    expect(disconnected.providers.map((provider) => provider.unknownSince)).toEqual([
+      "2026-12-17T20:30:00.000Z",
+      "2026-12-17T20:30:00.000Z",
+    ]);
+
+    const neverConnected = withReadingsUnknownWhileDisconnected(config, undefined);
+    expect(neverConnected.providers.map((provider) => provider.unknownSince)).toEqual([
+      "2026-12-17T19:00:00.000Z",
+      "2026-12-17T19:05:00.000Z",
+    ]);
   });
 });

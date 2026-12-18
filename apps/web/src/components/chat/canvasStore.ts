@@ -166,14 +166,17 @@ export function resolveChatCanvasModel({
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
   // The preview avoids where an open inline card would sit, whether or not a
   // preview overlap has pushed the card itself into popover mode.
-  const preferredDetailsCard = resolveThreadDetailsCardLayout({
-    container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: null,
-    topInset: detailsCardTopInset,
-  });
+  const preferredDetailsCard =
+    threadRef === null
+      ? null
+      : resolveThreadDetailsCardLayout({
+          container,
+          narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+          width: measurements.detailsCardWidth,
+          lane,
+          frame: null,
+          topInset: detailsCardTopInset,
+        });
   const measuredHeight =
     threadRef !== null &&
     detailsCardMeasurement !== null &&
@@ -230,15 +233,18 @@ export function resolveChatCanvasModel({
       : null);
   const openLayout =
     detailsCardInlineOpen || !openCard || !preview ? layout : resolveLayout(openCard);
-  const detailsCardPlacement = resolveThreadDetailsCardLayout({
-    container,
-    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-    width: measurements.detailsCardWidth,
-    lane,
-    frame: openLayout.frame,
-    overlapsDetailsCard: openLayout.overlapsDetailsCard,
-    topInset: detailsCardTopInset,
-  });
+  const detailsCardPlacement =
+    threadRef === null
+      ? null
+      : resolveThreadDetailsCardLayout({
+          container,
+          narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+          width: measurements.detailsCardWidth,
+          lane,
+          frame: openLayout.frame,
+          overlapsDetailsCard: openLayout.overlapsDetailsCard,
+          topInset: detailsCardTopInset,
+        });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,

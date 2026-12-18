@@ -432,12 +432,23 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       return story(
         Story.runningTurn(t1, "still working on codex"),
 
-        // Switching while a run is active is rejected rather than corrupting the live session.
+        // Switching while a run is active waits as the thread's pending selection, so the live run keeps its provider.
         Story.when(Thread.switchProvider(t1, claudeModel)),
-        Story.rejected("OrchestratorProviderSelectionBusyError"),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(p.thread.pendingModelSelection, claudeModel);
+          assert.deepEqual(p.thread.modelSelection, codexModel);
+          assert.deepEqual(p.runs[0]?.modelSelection, codexModel);
+        }),
 
+        // Once the run settles, the waiting selection takes over and the Codex session unloads.
         Story.emit(Provider.turnCompleted(t1)),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
         Story.runs(t1, ["completed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(p.thread.modelSelection, claudeModel);
+          assert.isUndefined(p.thread.pendingModelSelection);
+        }),
       );
     },
   );

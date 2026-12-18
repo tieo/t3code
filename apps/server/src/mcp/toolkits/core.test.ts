@@ -12,20 +12,27 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -39,6 +46,10 @@ import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as PeerForwarding from "../../peer/PeerForwarding.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
@@ -1127,7 +1138,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       { attachmentId },
       { ...scope, requestNamespace: "mcp-core-session-2" },
     );
-    expect(discarded.isError).toBe(false);
+    expect(discarded).toMatchObject({ isError: false });
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
@@ -1293,3 +1304,510 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     ),
   );
 });
+
+it.effect("attachment tools route to a linked environment and rewrite upload URLs", () => {
+  const remoteEnv = EnvironmentId.make("env-remote");
+  const forwardedCalls: Array<{
+    readonly name: string;
+    readonly environmentId: EnvironmentId;
+    readonly params: unknown;
+  }> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (
+      name: string,
+      args: Record<string, unknown>,
+      invocation: McpInvocationContext.McpInvocationScope,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const preparedWithOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: "https://hub.example" },
+    );
+    expect(preparedWithOrigin).toMatchObject({ isError: false });
+    expect(preparedWithOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "https://hub.example/peers/env-remote/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const preparedWithoutOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: undefined },
+    );
+    expect(preparedWithoutOrigin).toMatchObject({ isError: false });
+    expect(preparedWithoutOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const sent = yield* call(
+      "t3_thread_send_attachments",
+      {
+        environmentId: remoteEnv,
+        threadId: ThreadId.make("remote-thread"),
+        clientRequestId: "retry-key-1",
+        attachments: [
+          {
+            type: "image",
+            id: "pending-remote-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+          },
+        ],
+      },
+      scope,
+    );
+    expect(sent).toMatchObject({ isError: false });
+
+    const discarded = yield* call(
+      "t3_attachment_discard",
+      { environmentId: remoteEnv, attachmentId: "pending-remote-1" },
+      scope,
+    );
+    expect(discarded).toMatchObject({ isError: false });
+
+    expect(forwardedCalls.map((entry) => [entry.name, entry.environmentId])).toEqual([
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_thread_send_attachments", remoteEnv],
+      ["t3_attachment_discard", remoteEnv],
+    ]);
+    expect(forwardedCalls[2]?.params).toMatchObject({ clientRequestId: "retry-key-1" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(PeerForwarding.PeerForwarding)({
+            call: (_scope, tool, environmentId, params) => {
+              forwardedCalls.push({ name: tool.name, environmentId, params });
+              if (tool.name === "t3_attachment_prepare_upload") {
+                return Effect.succeed({
+                  attachmentId: "pending-remote-1",
+                  relativeUrl: "/api/attachments/upload/tok.sig",
+                  uploadUrl: "http://127.0.0.1:9999/api/attachments/upload/tok.sig",
+                  expiresAt: 1797595200000,
+                } as never);
+              }
+              if (tool.name === "t3_thread_send_attachments") {
+                return Effect.succeed({
+                  threadId: ThreadId.make("remote-thread"),
+                  messageId: MessageId.make("msg-1"),
+                  runId: RunId.make("run-1"),
+                  status: "queued",
+                } as never);
+              }
+              return Effect.succeed({} as never);
+            },
+          }),
+        ),
+        Layer.provide(AssetSigner.layer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+            prefix: "t3-mcp-attachment-",
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "t3_thread_configure queues pending modelSelection on busy threads including itself and applies before the next run",
+  () => {
+    const codexId = ProviderInstanceId.make("codex");
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const grokId = ProviderInstanceId.make("grok");
+    const codexPick = { instanceId: codexId, model: "gpt-5.4" };
+    const claudePick = { instanceId: claudeId, model: "claude-opus-5-5" };
+    const grokPick = { instanceId: grokId, model: "grok-4.7" };
+    const makeStubAdapter = (instanceId: ProviderInstanceId, driver: string) =>
+      ({
+        instanceId,
+        driver: ProviderDriverKind.make(driver),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("No provider process needed"),
+      }) as ProviderAdapter.ProviderAdapter["Service"];
+    const adapterRegistryLayer = ProviderAdapterRegistry.layerFromAdapters([
+      makeStubAdapter(codexId, "codex"),
+      makeStubAdapter(claudeId, "claudeAgent"),
+      makeStubAdapter(grokId, "grok"),
+    ]);
+    const providerRegistryLayer = ProviderRegistryMock.layer([
+      {
+        instanceId: codexId,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+      {
+        instanceId: claudeId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+      {
+        instanceId: grokId,
+        driver: ProviderDriverKind.make("grok"),
+        displayName: "Grok",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+    ]);
+    const threadProjectId = ProjectId.make("project:mcp-pending-configure");
+    const coreDeps = Layer.merge(
+      providerRegistryLayer,
+      McpToolkitSupport.makeMcpTestBaseLayer({
+        adapterRegistry: adapterRegistryLayer,
+        providerRegistry: providerRegistryLayer,
+        prefix: "t3-mcp-pending-configure-",
+        name: "mcp-pending-configure",
+        environmentDescriptor: {
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        },
+      }),
+    );
+    const fullLayer = Layer.mergeAll(
+      McpHttpServer.layerThreadToolkit,
+      McpHttpServer.layerOrchestratorToolkit,
+    ).pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer), Layer.provideMerge(coreDeps));
+
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+
+      const seedActive = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const sessionId = ProviderSessionId.make(`session:${id}`);
+          const providerThreadId = ProviderThreadId.make(`provider-thread:${id}`);
+          const runId = RunId.make(`run:${id}:1`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: id,
+            projectId: threadProjectId,
+            title: `Thread ${id}`,
+            modelSelection: codexPick,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* projections.apply({
+            id: EventId.make(`${id}:session`),
+            type: "provider-session.attached",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              id: sessionId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: codexId,
+              status: "ready",
+              cwd: "/repo",
+              model: codexPick.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          });
+          yield* projections.apply({
+            id: EventId.make(`${id}:provider-thread`),
+            type: "provider-thread.updated",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: codexId,
+              providerSessionId: sessionId,
+              appThreadId: id,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: ProviderDriverKind.make("codex"),
+                nativeId: `native:${id}`,
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          const run: OrchestrationV2Run = {
+            id: runId,
+            threadId: id,
+            ordinal: 1,
+            providerInstanceId: codexId,
+            modelSelection: codexPick,
+            providerThreadId,
+            userMessageId: MessageId.make(`msg:${id}:1`),
+            rootNodeId: NodeId.make(`node:${id}:1`),
+            activeAttemptId: RunAttemptId.make(`attempt:${id}:1`),
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          yield* projections.apply({
+            id: EventId.make(`${id}:run`),
+            type: "run.created",
+            threadId: id,
+            occurredAt: now,
+            payload: run,
+          });
+          return run;
+        });
+
+      const callAs = (
+        invocation: McpInvocationContext.McpInvocationScope,
+        name: string,
+        args: Record<string, unknown>,
+      ) =>
+        server
+          .callTool({ name, arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      const busyThreadId = ThreadId.make("thread:mcp-busy-target");
+      const selfThreadId = ThreadId.make("thread:mcp-busy-self");
+      const busyRun = yield* seedActive(busyThreadId);
+      const selfRun = yield* seedActive(selfThreadId);
+
+      // 1) Configure another thread with an active run -> returns pending, read shows pending,
+      //    second configure replaces pending, completing run applies it before the next run starts.
+      const first = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+        modelSelection: claudePick,
+      });
+      expect(first.isError).toBe(false);
+      expect(first.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+        message:
+          "Model selection is pending while the thread is busy and will apply before the next turn.",
+      });
+
+      const cfgRead = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+      });
+      expect(cfgRead.isError).toBe(false);
+      expect(cfgRead.structuredContent).toMatchObject({
+        threadId: busyThreadId,
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+      });
+
+      const threadRead = yield* callAs(clientScope("full-access"), "t3_thread_read", {
+        threadId: busyThreadId,
+      });
+      expect(threadRead.isError).toBe(false);
+      const decodedRead = yield* decodeThreadReadResult(threadRead.structuredContent);
+      expect(decodedRead.thread.pendingModelSelection).toEqual(claudePick);
+
+      // Second configure replaces pending selection.
+      const replaced = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+        modelSelection: grokPick,
+      });
+      expect(replaced.isError).toBe(false);
+      expect(replaced.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: grokPick,
+      });
+
+      // Completing run 1 switches the thread to grokPick before the next run starts.
+      const beforeBusyComplete = yield* eventSink.latestSequence({ threadId: busyThreadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("mcp-busy-target:complete"),
+            type: "run.updated",
+            threadId: busyThreadId,
+            runId: busyRun.id,
+            providerInstanceId: codexId,
+            occurredAt: now,
+            payload: { ...busyRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({
+          threadId: busyThreadId,
+          afterSequence: beforeBusyComplete,
+          eventType: "thread.provider-switched",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.provider-switched" &&
+              event.payload.providerInstanceId === grokId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const nextMsgId = MessageId.make("msg:mcp-busy-target:2");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("mcp-busy-target:next"),
+        threadId: busyThreadId,
+        messageId: nextMsgId,
+        text: "Next turn",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const nextRun = (yield* projections.getThreadProjection(busyThreadId)).runs.find(
+        (candidate) => candidate.userMessageId === nextMsgId,
+      );
+      expect(nextRun?.modelSelection).toEqual(grokPick);
+
+      // 2) Thread calling t3_thread_configure on itself (omitting threadId) during its own turn.
+      const selfScope: McpInvocationContext.McpInvocationScope = {
+        ...scope,
+        thread: {
+          threadId: selfThreadId,
+          providerSessionId: ProviderSessionId.make(`session:${selfThreadId}`),
+          providerInstanceId: codexId,
+        },
+      };
+      const selfCfg = yield* callAs(selfScope, "t3_thread_configure", {
+        modelSelection: claudePick,
+      });
+      expect(selfCfg.isError).toBe(false);
+      expect(selfCfg.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+      });
+
+      // Configure equal to current clears pending.
+      const cleared = yield* callAs(selfScope, "t3_thread_configure", {
+        modelSelection: codexPick,
+      });
+      expect(cleared.isError).toBe(false);
+      expect(cleared.structuredContent).toMatchObject({
+        status: "applied",
+        modelSelection: codexPick,
+        pendingModelSelection: null,
+        message: "Pending model selection cleared; keeping current selection.",
+      });
+
+      // Set pending again on self, then end turn and verify next run uses claudePick.
+      yield* callAs(selfScope, "t3_thread_configure", { modelSelection: claudePick });
+      const beforeSelfComplete = yield* eventSink.latestSequence({ threadId: selfThreadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("mcp-busy-self:complete"),
+            type: "run.updated",
+            threadId: selfThreadId,
+            runId: selfRun.id,
+            providerInstanceId: codexId,
+            occurredAt: now,
+            payload: { ...selfRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({
+          threadId: selfThreadId,
+          afterSequence: beforeSelfComplete,
+          eventType: "thread.provider-switched",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.provider-switched" &&
+              event.payload.providerInstanceId === claudeId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const selfNextMsgId = MessageId.make("msg:mcp-busy-self:2");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("mcp-busy-self:next"),
+        threadId: selfThreadId,
+        messageId: selfNextMsgId,
+        text: "Continue on Claude",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const selfNextRun = (yield* projections.getThreadProjection(selfThreadId)).runs.find(
+        (candidate) => candidate.userMessageId === selfNextMsgId,
+      );
+      expect(selfNextRun?.modelSelection).toEqual(claudePick);
+    }).pipe(Effect.provide(fullLayer));
+  },
+);

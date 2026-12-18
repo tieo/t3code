@@ -363,3 +363,17 @@ describe("extractKeybindingOverrides", () => {
     expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
   });
 });
+
+describe("Zen defaults", () => {
+  it.each([
+    ["<", "Comma", "zen.overview"],
+    [">", "Period", "zen.toggle"],
+  ])("mod+shift with %s (%s) runs only %s", (key, code, command) => {
+    const event = { key, code, metaKey: false, ctrlKey: true, shiftKey: true, altKey: false };
+    expect(
+      DEFAULT_RESOLVED_KEYBINDINGS.filter((rule) =>
+        matchesKeybindingShortcut(event, rule.shortcut, "Linux x86_64"),
+      ).map((rule) => rule.command),
+    ).toEqual([command]);
+  });
+});

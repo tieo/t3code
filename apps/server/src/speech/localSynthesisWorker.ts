@@ -188,6 +188,7 @@ export async function loadLocalSynthesisModel(options: WorkerOptions) {
   const worker = startWorker(options);
   const loaded = await worker.load("load");
   return {
+    pid: worker.child.pid,
     backend: loaded.backend ?? "unknown",
     languages: Array.isArray(loaded.languages)
       ? loaded.languages.filter((language): language is string => typeof language === "string")

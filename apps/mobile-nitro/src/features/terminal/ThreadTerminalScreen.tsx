@@ -33,7 +33,7 @@ import {
   normalizeTerminalFontSize,
   TERMINAL_FONT_SIZE_STEP,
 } from "../../state/preferences.logic.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
@@ -52,7 +52,7 @@ import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { useCustomThemes, useTheme } from "../../ui/theme.ts";
 import {
   type PendingTerminalLaunch,
   takePendingTerminalLaunch,
@@ -242,11 +242,8 @@ function ThreadTerminal(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const appearance = theme.appearance;
   const typography = useAppearanceTypography();
-  const activeThemeId = useAtomValue(preferencesAtom, (p) =>
-    appearance === "dark" ? p.darkThemeId : p.lightThemeId,
-  );
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
+  const terminalTheme = getMobileTerminalTheme(theme.themeId, appearance, useCustomThemes());
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));

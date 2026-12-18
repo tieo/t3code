@@ -459,9 +459,11 @@ function projectedWorkEntry(
         toolData: item,
       };
     case "system_notice":
+      // A titled notice reads as its title, with the message as the line beneath it.
       return {
         ...common,
-        label: item.message,
+        label: item.title?.trim() || item.message,
+        ...(item.title?.trim() ? { detail: item.message } : {}),
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
@@ -598,7 +600,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "checkpoint") continue;
+    if (item.type === "checkpoint" || item.type === "hook_text") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&

@@ -1,4 +1,5 @@
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
@@ -8,6 +9,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
+  DEFAULT_REASONING_LEVEL,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -60,7 +62,13 @@ import {
   mcpToolPresentation,
   STREAMED_TOOL_JSON_SCAN_LIMIT,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
+import {
+  formatUserInstructions,
+  PI_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
+import { PI_TOOL_CALL_CHECK_TITLE, piToolCallCheck } from "./toolCallCheck.ts";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -102,7 +110,13 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
-import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
+import { PI_STANDARD_SERVICE_TIER, piDefaultThinkingLevel } from "./modelCapabilities.ts";
+import { piModelErrorFailure } from "./account.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -433,6 +447,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -454,6 +472,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
     openSession: Effect.fn("PiAdapter.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
+      const reportContextPrefix = prefixLogger
+        ? makeContextPrefixReporter(prefixLogger, {
+            driver: PI_PROVIDER,
+            instanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+          })
+        : undefined;
       if (input.runtimePolicy.interactionMode === "plan")
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
@@ -486,6 +511,39 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const file = recordString(stateData, "sessionFile");
         return file === undefined ? undefined : path.resolve(cwd, file);
       };
+      const launchFlags = new Set(resolvedLaunchArgs.args);
+      // Pi takes them from a file, since an environment variable this large fails on Windows.
+      const userInstructions =
+        input.userInstructions === undefined
+          ? ""
+          : formatUserInstructions(
+              yield* input.userInstructions({
+                cwd,
+                // --no-context-files stops Pi's own AGENTS.md lookup, so none of them count.
+                ...(launchFlags.has("--no-context-files") || launchFlags.has("-nc")
+                  ? { globalFiles: [], projectFileNames: [] }
+                  : PI_INSTRUCTION_SOURCES),
+                ...(launchFlags.has("--no-extensions") || launchFlags.has("-ne")
+                  ? {
+                      deliveryBlocked:
+                        "Pi runs with --no-extensions, which leaves out T3 Code's extension",
+                    }
+                  : {}),
+              }),
+            );
+      const userInstructionsPath =
+        userInstructions === ""
+          ? undefined
+          : yield* provideCacheFs(
+              Effect.gen(function* () {
+                const directory = yield* fileSystem.makeTempDirectoryScoped({
+                  directory: host.paths.providerStatusCacheDir,
+                });
+                const file = `${directory.replace(/\\/g, "/")}/user-instructions.md`;
+                yield* fileSystem.writeFileString(file, userInstructions);
+                return file;
+              }).pipe(Effect.provideService(Scope.Scope, scope)),
+            );
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -522,6 +580,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            toolGuards: toolCallPolicy?.enabled === true,
+            userInstructionsPath,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -1294,11 +1354,30 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           compaction.startedAt,
           completedAt,
         );
+        const base = baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt);
+        if (status === "completed" && reportContextPrefix !== undefined) {
+          yield* reportContextPrefix(
+            turn.turnInput,
+            "after-compaction",
+            details.summary === undefined
+              ? {}
+              : { compactionContext: observeContextPrefixComponent([details.summary], "reported") },
+            {
+              compactionItemId: base.id,
+              ...(details.afterTokenCount === undefined
+                ? {}
+                : {
+                    reportedContextTokens: details.afterTokenCount,
+                    reportedContextTokenKind: "provider-estimate",
+                  }),
+            },
+          );
+        }
         yield* emit({
           type: "turn_item.updated",
           driver: PI_PROVIDER,
           turnItem: {
-            ...baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt),
+            ...base,
             status,
             title: compactionTitle(status),
             completedAt,
@@ -1979,6 +2058,42 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         );
       });
 
+      // Answers with the refusal, or an empty value to let the call run. A check that cannot be
+      // read lets the call run, as a guard that fails does.
+      const answerToolCallCheck = Effect.fn("PiAdapter.answerToolCallCheck")(
+        function* (nativeRequestId: string, payload: string | undefined) {
+          const call = payload === undefined ? undefined : decodeToolCall(payload);
+          const verdict =
+            call === undefined || toolCallPolicy === undefined
+              ? ({ allow: true } as const)
+              : yield* toolCallPolicy.check(
+                  piToolCallCheck(call, {
+                    threadId: input.threadId,
+                    provider: options.instanceId,
+                    sessionId:
+                      threadState?.providerThread.nativeThreadRef?.nativeId ??
+                      input.providerSessionId,
+                    cwd: input.runtimePolicy.cwd ?? undefined,
+                  }),
+                );
+          if (call === undefined) {
+            yield* Effect.logWarning("pi.tool-call-check-unreadable", { payload });
+          } else if (!verdict.allow) {
+            yield* Effect.logInfo("pi.tool-call-guard-refused", {
+              toolCallId: call.toolCallId,
+              reason: verdict.reason,
+            });
+          }
+          yield* connection.send({
+            type: "extension_ui_response",
+            id: nativeRequestId,
+            value: verdict.allow ? "" : verdict.reason,
+          });
+        },
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      );
+
       const handleExtensionUiRequest = Effect.fnUntraced(function* (event: PiRpcRecord) {
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
@@ -2011,6 +2126,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         if (nativeRequestId === undefined) return;
+        if (method === "input" && recordString(event, "title") === PI_TOOL_CALL_CHECK_TITLE) {
+          yield* answerToolCallCheck(nativeRequestId, recordString(event, "placeholder"));
+          return;
+        }
         // The extension's follow-up input has an empty placeholder; its multi-select input does not.
         const inputTitle =
           method === "input" && event["placeholder"] === ""
@@ -2686,10 +2805,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               }
             }
             if (stopReason === "error" && turn.failure === null) {
-              turn.failure = makeProviderFailure({
-                message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
-                class: "provider_error",
-              });
+              turn.failure = piModelErrorFailure(
+                recordString(message, "errorMessage") ?? "Pi reported a model error.",
+                yield* DateTime.now,
+              );
             }
             addMessageUsage(turn, recordField(message, "usage"));
             // Some providers stream zero usage and report it only on the finished message, whose
@@ -2833,11 +2952,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.failure = null;
               return;
             }
-            const failure = makeProviderFailure({
-              message: recordString(event, "finalError") ?? "Pi auto-retry failed.",
-              class: "provider_error",
-              retryable: false,
-            });
+            const failure = piModelErrorFailure(
+              recordString(event, "finalError") ?? "Pi auto-retry failed.",
+              emittedAt,
+              false,
+            );
             const attempt = Math.max(1, Math.trunc(recordNumber(event, "attempt") ?? 1));
             const current = turn.activeProviderRetry;
             const providerRetry = {
@@ -4034,7 +4153,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       );
 
       const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
-        const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+        const selectedThinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+        const thinking = isLowReasoning(selectedThinking) ? undefined : selectedThinking;
         // pi.setModel and /preset can change the model without an RPC event.
         // Confirm cached selections against Pi before skipping them.
         const modelCached =
@@ -4068,6 +4188,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           if (
             thinking === undefined &&
             baselineThinking !== null &&
+            !isLowReasoning(baselineThinking) &&
             appliedThinking !== baselineThinking
           ) {
             yield* request({ type: "set_thinking_level", level: baselineThinking });
@@ -4100,13 +4221,29 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             providerSession: sessionEntity,
           });
         }
+        // A thread without a level starts on the server-wide default; an inherited model keeps Pi's own.
+        const effectiveThinking =
+          thinking ??
+          (modelSelection.model === PI_INHERIT_MODEL_SLUG
+            ? isLowReasoning(baselineThinking) || isLowReasoning(selectedThinking)
+              ? DEFAULT_REASONING_LEVEL
+              : undefined
+            : piDefaultThinkingLevel(
+                Array.isArray(discoveredModels)
+                  ? discoveredModels.find(
+                      (candidate) =>
+                        findReportedPiModel(modelSelection.model, [candidate]) !== undefined,
+                    )
+                  : undefined,
+                yield* input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL),
+              ));
         if (
-          thinking !== undefined &&
-          thinking !== appliedThinking &&
-          PI_THINKING_LEVELS.has(thinking)
+          effectiveThinking !== undefined &&
+          effectiveThinking !== appliedThinking &&
+          PI_THINKING_LEVELS.has(effectiveThinking)
         ) {
-          yield* request({ type: "set_thinking_level", level: thinking });
-          appliedThinking = thinking;
+          yield* request({ type: "set_thinking_level", level: effectiveThinking });
+          appliedThinking = effectiveThinking;
         }
         const requestedTier = getModelSelectionStringOptionValue(modelSelection, "serviceTier");
         const serviceTier =
@@ -4178,6 +4315,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         instanceId: options.instanceId,
         driver: PI_PROVIDER,
         providerSessionId: input.providerSessionId,
+        ...(reportContextPrefix === undefined
+          ? {}
+          : { recordsContextPrefix: "compaction" as const }),
         get providerSession() {
           return sessionEntity;
         },
@@ -4455,6 +4595,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               if (pendingAck === null) break;
               // The native event pump needs the permit to consume the actual ACK.
               yield* Deferred.await(pendingAck);
+            }
+            if (payload !== null && turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({
+                resolved: appliedThinking ?? undefined,
+              });
             }
             // Pi acks `prompt` only after slash-command expansion completes,
             // and extension commands may block on user dialogs indefinitely.
@@ -5246,6 +5391,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 });
 
 const decodeSessionLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const PiToolCall = Schema.Struct({
+  toolName: Schema.String,
+  toolCallId: Schema.optional(Schema.String),
+  input: Schema.Unknown,
+});
+const decodeToolCallOption = Schema.decodeOption(Schema.fromJsonString(PiToolCall));
+const decodeToolCall = (payload: string) => Option.getOrUndefined(decodeToolCallOption(payload));
 
 interface PiSessionEntry {
   readonly parentId: string | null;

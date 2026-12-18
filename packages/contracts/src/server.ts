@@ -24,6 +24,7 @@ import {
   KeybindingWhen,
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
+import { GoogleAccountVerificationUrl } from "./googleAccount.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
@@ -79,6 +80,8 @@ export const ServerProviderAuth = Schema.Struct({
   type: Schema.optional(TrimmedNonEmptyString),
   label: Schema.optional(TrimmedNonEmptyString),
   email: Schema.optional(TrimmedNonEmptyString),
+  /** Set instead of `email` when the provider keeps no account email T3 can read, saying so. */
+  emailUnavailable: Schema.optional(TrimmedNonEmptyString),
   action: Schema.optional(AcpRegistryUrlAuthAction),
   canLogout: Schema.optional(Schema.Boolean),
   subscriptionSharing: Schema.optional(Schema.Boolean),
@@ -291,6 +294,7 @@ export const ServerProvider = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  badgeIcon: Schema.optional(TrimmedNonEmptyString),
   // Validate driver-supplied remote icons against the driver's trusted origin.
   iconUrl: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
   badgeLabel: Schema.optional(TrimmedNonEmptyString),
@@ -333,8 +337,28 @@ export const ServerProvider = Schema.Struct({
   status: ServerProviderState,
   auth: ServerProviderAuth,
   checkedAt: IsoDateTime,
+  /**
+   * Set by clients, never by servers, while the environment is not connected: every other field
+   * is the last reading from before then.
+   */
+  unknownSince: Schema.optionalKey(IsoDateTime),
   message: Schema.optional(TrimmedNonEmptyString),
   availability: Schema.optional(ServerProviderAvailability),
+  accessRecovery: Schema.optionalKey(
+    Schema.Struct({
+      /** `verification`: the account is refused until it verifies itself; otherwise an appeal. */
+      kind: Schema.optionalKey(Schema.Literal("verification")),
+      label: TrimmedNonEmptyString,
+      url: Schema.Union([
+        Schema.Literal("https://antigravity.google.com/appeal"),
+        GoogleAccountVerificationUrl,
+      ]),
+      /** When the provider last refused the account; absent from servers that did not record it. */
+      deniedAt: Schema.optionalKey(IsoDateTime),
+      /** Set while rechecks since the last refusal could not tell whether access is back. */
+      unknownSince: Schema.optionalKey(IsoDateTime),
+    }),
+  ),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   models: Schema.Array(ServerProviderModel),
   // Pickers group `models` under these, in order, by `subProvider`.
@@ -343,6 +367,7 @@ export const ServerProvider = Schema.Struct({
   modelsRetained: Schema.optionalKey(Schema.Boolean),
   // Set by a ready check whose `models` may lack some the provider still offers, so they are kept.
   modelsIncomplete: Schema.optionalKey(Schema.Boolean),
+  modelAllowlist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   // Kept apart from `models` so clients that predate it never offer them.
   updateRequiredModels: Schema.optionalKey(Schema.Array(ServerProviderUpdateRequiredModel)),
   slashCommands: Schema.Array(ServerProviderSlashCommand).pipe(
@@ -761,6 +786,14 @@ export const isProviderCheckoutInvestigationCapable = (snapshot: ServerProvider)
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
 
+export const ServerErrorReporting = Schema.Struct({
+  dsn: TrimmedNonEmptyString,
+  sampleRate: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  /** Older servers omit it. */
+  environment: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerErrorReporting = typeof ServerErrorReporting.Type;
+
 export const ServerObservability = Schema.Struct({
   logsDirectoryPath: TrimmedNonEmptyString,
   localTracingEnabled: Schema.Boolean,
@@ -785,6 +818,11 @@ export const ServerObservability = Schema.Struct({
   ),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Where this client reports its unexpected failures (a Sentry-protocol DSN). Absent when the
+   * server has none, and for sessions that may not read diagnostics.
+   */
+  errorReporting: Schema.optionalKey(ServerErrorReporting),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
@@ -1142,6 +1180,7 @@ export const ServerConfig = Schema.Struct({
    * `getThreadFamily` and `getWorktreeThreadIds` serve the rows it leaves out.
    */
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
+  workspaceAssistant: Schema.optionalKey(Schema.Boolean),
   threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave older settled threads out of snapshots (`omitOlderSettled`), and

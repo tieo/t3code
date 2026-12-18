@@ -168,7 +168,8 @@ function observeInbox(
 export function useThreadList(input: {
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
-  readonly environmentId: EnvironmentId | null;
+  /** The hosts the list shows; null shows every host. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs: LayoutInput["projectRefs"];
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
@@ -275,12 +276,12 @@ export function useThreadList(input: {
     () =>
       resolveOlderSettledScopes({
         environmentIds:
-          input.environmentId === null
+          input.environmentIds === null
             ? [...input.settlementEnvironmentIds]
-            : [input.environmentId],
+            : [...input.environmentIds],
         projectRefs: input.projectRefs,
       }),
-    [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
+    [input.environmentIds, input.projectRefs, input.settlementEnvironmentIds],
   );
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
@@ -294,7 +295,8 @@ export function useThreadList(input: {
       buildThreadListItems({
         pendingOrder: input.pendingOrder,
         threads: threads.filter((thread) => thread.archivedAt === null),
-        environmentId: input.environmentId,
+        environmentId: null,
+        environmentIds: input.environmentIds,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
@@ -332,7 +334,7 @@ export function useThreadList(input: {
     [
       input.pendingOrder,
       threads,
-      input.environmentId,
+      input.environmentIds,
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
@@ -370,14 +372,15 @@ export function useThreadList(input: {
     const searchQuery = foldSearchText(input.searchQuery.trim());
     return input.pendingTasks.filter(
       (pendingTask) =>
-        (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
+        (input.environmentIds === null ||
+          input.environmentIds.includes(pendingTask.environmentId)) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(
             scopedProjectKey(pendingTask.environmentId, pendingTask.projectId),
           )) &&
         (searchQuery.length === 0 || foldSearchText(pendingTask.title).includes(searchQuery)),
     );
-  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentIds]);
   const visibleReorderMask = visibleReorderSupportMask(
     layout.items,
     input.pinReorderEnvironmentIds,
@@ -437,26 +440,31 @@ export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly filterScope: HomeProjectScope | null;
+  /** The project scopes the project filter shows; null shows every project. */
+  readonly filterScopes: ReadonlyArray<HomeProjectScope> | null;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
 }) {
-  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const { enabled, projectScopes, threads, filterScopes, collapsedKeys, selectedThreadKey } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
-    const scopes = filterScope !== null ? [filterScope] : projectScopes;
+    const scopes = filterScopes ?? projectScopes;
     return new Map(scopes.map((scope) => [scope.key, scope] as const));
-  }, [enabled, projectScopes, filterScope]);
+  }, [enabled, projectScopes, filterScopes]);
   const projectFolders = useMemo((): ThreadListProjectFolders | null => {
     if (!enabled) return null;
-    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
+    const scopes = buildBoringProjectFolderScopes({
+      projectScopes: filterScopes ?? projectScopes,
+      threads,
+      filterScope: null,
+    });
     return {
-      groups: toProjectFolderGroups(scopes, filterScope !== null),
+      groups: toProjectFolderGroups(scopes, filterScopes !== null),
       collapsedKeys,
       showAllKeys,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, projectScopes, threads, filterScopes, collapsedKeys, showAllKeys]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

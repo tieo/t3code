@@ -43,6 +43,29 @@ describe("createInboxReturnTracker", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
   });
+  it("keeps disconnected rows visible without counting cached runs as current work", () => {
+    const tracker = createInboxReturnTracker();
+    const remote = ["a", "b", "c", "d"].map((id) => thread(id, true));
+    const local = { ...thread("a", true), environmentId: EnvironmentId.make("local") };
+    tracker.observe([...remote, local]);
+    for (const connectionPhase of ["reconnecting", "offline", "error", "connecting"] as const) {
+      const cached = remote.map((item) => ({ ...item, connectionPhase }));
+      const snapshot = tracker.observe([...cached, local]);
+      expect(cached.filter(isThreadWorking)).toHaveLength(0);
+      expect(cached.filter(snapshot.isWorking)).toHaveLength(0);
+      expect(cached.filter(tracker.isWorking)).toHaveLength(0);
+      expect(snapshot.isWorking(local)).toBe(true);
+      expect(snapshot.returnedAt(cached[0]!)).toBeUndefined();
+      vi.advanceTimersByTime(120_000);
+    }
+    const refreshed = [thread("a", false), thread("b", false), ...remote.slice(2)];
+    tracker.observe([...refreshed, local]);
+    vi.advanceTimersByTime(2_000);
+    const current = tracker.observe([...refreshed, local]);
+    expect(refreshed.filter(current.isWorking)).toEqual(remote.slice(2));
+    expect(current.returnedAt(refreshed[0]!)).toBeDefined();
+    expect(current.returnedAt(refreshed[2]!)).toBeUndefined();
+  });
   it("stamps a thread when it stops working, but never on the first observation", () => {
     const tracker = createInboxReturnTracker();
     const first = tracker.observe([thread("a", true), thread("b", false)]);
@@ -261,5 +284,29 @@ describe("resolveThreadListStatus", () => {
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
     ).toBe("waiting");
+  });
+
+  it("shows a usage limit only while the thread still picks the instance that ran out", () => {
+    const limited = {
+      ...idle,
+      runtime: {
+        ...runtime,
+        status: "failed" as const,
+        lastError: "limit",
+        lastErrorClass: "usage_limit" as const,
+      },
+    };
+    expect(
+      resolveThreadListStatus({
+        ...limited,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      }),
+    ).toBe("limited");
+    expect(
+      resolveThreadListStatus({
+        ...limited,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex-personal"), model: "gpt-5" },
+      }),
+    ).toBe("ready");
   });
 });

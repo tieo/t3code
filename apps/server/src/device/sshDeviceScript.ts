@@ -1,6 +1,7 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { rawAsset } from "../rawAsset.ts";
+import { EMULATOR_UNIT_LAUNCHER, EMULATOR_UNIT_PROBE } from "./emulatorUnits.ts";
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
@@ -31,6 +32,8 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const emulatorUnitLauncher = ${JSON.stringify(EMULATOR_UNIT_LAUNCHER)};
+const emulatorUnitProbe = ${JSON.stringify(EMULATOR_UNIT_PROBE)};
 ` +
   deviceToolMaintenanceScript +
   sshDeviceSource;

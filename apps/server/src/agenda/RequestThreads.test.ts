@@ -1,0 +1,210 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { assistantAgendaRows } from "./assistantAgenda.ts";
+import { startRequestThread } from "./RequestThreads.ts";
+import { installAgendaSchema } from "./Schema.ts";
+
+const asker = "thread-asker";
+const project = ProjectId.make("project-1");
+const provider = ProviderInstanceId.make("codex");
+const at = "2026-12-17T10:00:00.000Z";
+
+const setup = Effect.gen(function* () {
+  const launches = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
+  const failing = yield* Ref.make(false);
+  const services = Layer.mergeAll(
+    Layer.succeed(ThreadLaunchService.ThreadLaunchService, {
+      launch: (input: { readonly threadId?: string }) =>
+        Effect.gen(function* () {
+          if (yield* Ref.get(failing))
+            return yield* Effect.fail(new Error("no workspace") as never);
+          yield* Ref.update(launches, (all) => [...all, input]);
+          return { threadId: input.threadId, resumed: false, projection: {} };
+        }),
+    } as never),
+    Layer.succeed(ThreadManagement.ThreadManagementService, {
+      getThreadShell: () => Effect.succeed({ projectId: project }),
+    } as never),
+    Layer.succeed(ProjectService.ProjectService, { getById: () => Effect.succeedNone } as never),
+    ServerSettings.layerTest(),
+  );
+  const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer).pipe(
+    Layer.provideMerge(services),
+  );
+  return { launches, failing, layer };
+});
+
+const firstLaunch = (launches: Ref.Ref<ReadonlyArray<Record<string, unknown>>>) =>
+  Effect.flatMap(Ref.get(launches), ([launch]) =>
+    launch === undefined ? Effect.die("no thread was launched") : Effect.succeed(launch),
+  );
+
+const message = (id: string, text: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES (${id},${asker},'user',0,${at},${at},${JSON.stringify({ text })})`,
+  );
+
+/** A request of the assistant's store with one line and one ask per `[messageId, start, end]`. */
+const request = (
+  id: string,
+  quote: string,
+  asks: ReadonlyArray<readonly [string, number, number]> = [],
+  state = "open",
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO agenda_assistant_shadow_items (item_id,origin,state,thread_id,source_message_id,asks,
+        last_ask_at,created_at)
+      VALUES (${id},'assistant',${state},${asker},'ask-1',${asks.length},${at},${at})`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,
+        start_offset,end_offset,status,status_at,status_by)
+      VALUES (${id},1,${quote},${asker},'ask-1',0,${quote.length},'open',${at},'test')`;
+    for (const [index, [messageId, start, end]] of asks.entries()) {
+      yield* sql`INSERT INTO agenda_assistant_shadow_asks (item_id,thread_id,message_id,start_offset,at,relation,matched_by)
+        VALUES (${id},${asker},${messageId},${start},${`2026-12-17T1${index}:00:00.000Z`},'repeat','test')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,
+          start_offset,end_offset,status,status_at,status_by)
+        VALUES (${id},${index + 2},'ask',${asker},${messageId},${start},${end},'open',${at},'test')`;
+    }
+  });
+
+const prepare = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* installAgendaSchema(sql);
+  yield* sql`INSERT INTO orchestration_v2_projection_threads
+    (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+    VALUES (${asker},'project-1','Asks','codex','default','default',${at},${at},'{}')`;
+});
+
+it.effect("starts one thread for a store request and the Agenda row names it as owner", () =>
+  Effect.gen(function* () {
+    const { launches, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      yield* request("shadow:ask-1:0", "please fix the sidebar");
+      const started = yield* startRequestThread({
+        itemId: "shadow:ask-1:0",
+        provider,
+        model: "gpt-test",
+      });
+      assert.isTrue(started.created);
+      const launch = yield* firstLaunch(launches);
+      assert.strictEqual(launch.threadId, started.threadId);
+      assert.strictEqual(launch.projectId, project);
+      assert.deepStrictEqual(launch.modelSelection, { instanceId: provider, model: "gpt-test" });
+      assert.include((launch.initialMessage as { text: string }).text, "> please fix the sidebar");
+
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* assistantAgendaRows(sql, "2026-12-17T20:00:00.000Z");
+      assert.strictEqual(
+        rows.find((row) => row.id === "shadow:ask-1:0")?.ownerThreadId,
+        started.threadId,
+      );
+
+      const again = yield* startRequestThread({
+        itemId: "shadow:ask-1:0",
+        provider,
+        model: "gpt-test",
+      });
+      assert.deepStrictEqual(again, { threadId: started.threadId, created: false });
+      assert.lengthOf(yield* Ref.get(launches), 1);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a failed start leaves no owner and a later call starts the thread", () =>
+  Effect.gen(function* () {
+    const { launches, failing, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      yield* request("shadow:ask-1:0", "ship it");
+      yield* Ref.set(failing, true);
+      const error = yield* Effect.flip(
+        startRequestThread({ itemId: "shadow:ask-1:0", provider, model: "gpt-test" }),
+      );
+      assert.strictEqual(error._tag, "InfoItemsError");
+      const sql = yield* SqlClient.SqlClient;
+      const [unowned] = yield* sql<{ readonly owner: string | null }>`
+        SELECT owner_thread_id AS owner FROM agenda_assistant_shadow_items WHERE item_id='shadow:ask-1:0'`;
+      assert.isNull(unowned?.owner);
+      yield* Ref.set(failing, false);
+      const started = yield* startRequestThread({
+        itemId: "shadow:ask-1:0",
+        provider,
+        model: "gpt-test",
+      });
+      assert.isTrue(started.created);
+      assert.lengthOf(yield* Ref.get(launches), 1);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("refuses an unknown or closed request and a start with no model to use", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      yield* request("shadow:closed:0", "done", [], "closed");
+      yield* request("shadow:open:0", "x");
+      const missing = yield* Effect.flip(
+        startRequestThread({ itemId: "shadow:missing:0", provider, model: "m" }),
+      );
+      assert.strictEqual(missing._tag, "InfoItemsError");
+      const closed = yield* Effect.flip(
+        startRequestThread({ itemId: "shadow:closed:0", provider, model: "m" }),
+      );
+      assert.strictEqual(closed._tag, "InfoItemsError");
+      const unset = yield* Effect.flip(startRequestThread({ itemId: "shadow:open:0" }));
+      assert.strictEqual(unset._tag, "InfoItemsError");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("quotes every stored ask as its message wrote it, oldest first", () =>
+  Effect.gen(function* () {
+    const { launches, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      const first = "Hello. Please fix the sidebar. Thanks";
+      const second = "Also make it dark.";
+      yield* message("ask-1", first);
+      yield* message("ask-2", second);
+      yield* request("shadow:ask-1:7", "fix the sidebar and make it dark", [
+        ["ask-1", 7, 31],
+        ["ask-2", 0, second.length],
+      ]);
+      yield* startRequestThread({ itemId: "shadow:ask-1:7", provider, model: "gpt-test" });
+      const launch = yield* firstLaunch(launches);
+      const text = (launch.initialMessage as { text: string }).text;
+      assert.include(text, "> Please fix the sidebar.\n\n> Also make it dark.");
+      assert.notInclude(text, "fix the sidebar and make it dark");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("falls back to the request text when no ask can be read", () =>
+  Effect.gen(function* () {
+    const { launches, layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      yield* request("shadow:ask-1:0", "ship it", [["gone", 0, 5]]);
+      yield* startRequestThread({ itemId: "shadow:ask-1:0", provider, model: "gpt-test" });
+      const launch = yield* firstLaunch(launches);
+      assert.include((launch.initialMessage as { text: string }).text, "> ship it");
+    }).pipe(Effect.provide(layer));
+  }),
+);

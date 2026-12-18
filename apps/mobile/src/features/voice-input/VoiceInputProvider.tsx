@@ -109,13 +109,25 @@ const dictationEnabledAtom = Atom.make((get) => {
   return false;
 });
 
+/** Why dictation cannot record; each one keeps the composer microphone, leading to Voice settings. */
+export type VoiceUnavailableReason = "destination-unreachable" | "device-unsupported" | "busy";
+
+// "off": dictation is turned off or cannot run here yet; the composer shows no microphone then.
+const voiceInputUnavailableAtom = Atom.make(
+  (get): VoiceUnavailableReason | "checking" | "off" | null => {
+    if (!get(dictationEnabledAtom)) return "off";
+    const route = get(voiceRouteAtom);
+    if (route) return route.transcriber === null ? "destination-unreachable" : null;
+    const transcriber = get(localVoiceTranscriberAtom);
+    if (transcriber === "checking") return "checking";
+    return transcriber === null ? "device-unsupported" : null;
+  },
+);
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
-  if (!get(dictationEnabledAtom)) return false;
-  if (getNativeShowcaseScene() !== null) return true;
-  const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
-  const transcriber = get(localVoiceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
+  const unavailable = get(voiceInputUnavailableAtom);
+  if (unavailable === "off") return false;
+  return getNativeShowcaseScene() !== null || unavailable === null;
 });
 
 /**
@@ -140,8 +152,9 @@ export const voiceInputAtom = Atom.make((get) => {
       session.getSnapshot().rawAudio || registry.get(voiceRouteAtom) !== null
         ? "environment"
         : "local",
+    // Android's live recorder writes raw PCM as it captures, which an environment can stream.
     create: (destination) =>
-      destination === "local"
+      destination === "local" || Platform.OS === "android"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
@@ -209,6 +222,8 @@ export const voiceInputAtom = Atom.make((get) => {
       if (audioToken) await releaseAudioSession(audioToken);
       audioToken = null;
     },
+    // A recording whose transcription failed stays on disk until the retry lands it.
+    retryFailedRecording: true,
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
@@ -220,7 +235,7 @@ export const voiceInputAtom = Atom.make((get) => {
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
   get.subscribe(voiceRouteAtom, () => {
-    if (!session.getSnapshot().rawAudio) session.controller.cancel();
+    if (!session.getSnapshot().rawAudio) session.controller.transcriberChanged();
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {
     const { rawAudio, state } = session.getSnapshot();
@@ -247,15 +262,18 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const unavailable = useAtomValue(voiceInputUnavailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const m = useMessages();
+  const showcase = getNativeShowcaseScene() !== null;
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
-    isAvailable: isTranscriberAvailable,
-    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
+    isAvailable: unavailable === null || (showcase && unavailable !== "off"),
+    canRetry: !snapshot.rawAudio && unavailable === null,
+    unavailableReason:
+      showcase || unavailable === "checking" || unavailable === "off" ? null : unavailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

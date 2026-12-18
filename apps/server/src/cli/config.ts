@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
@@ -36,8 +37,10 @@ export const traceFileConfig = Config.String("T3CODE_TRACE_FILE").pipe(
   Config.option,
   Config.map(Option.getOrUndefined),
 );
+// A busy server writes about 50 MB of spans an hour; rotated files are gzipped to about a
+// seventh, so 200 of them keep a day and more in about 300 MB.
 export const traceMaxFilesConfig = Config.Int("T3CODE_TRACE_MAX_FILES").pipe(
-  Config.withDefault(10),
+  Config.withDefault(200),
 );
 
 // `--log-level` takes lowercase names and `warning`; the env vars accept the same spellings.
@@ -63,6 +66,38 @@ const LogLevelFromString = Schema.String.pipe(
     }),
   ),
 );
+// Unset or blank DSNs leave reporting off; the client DSN falls back to the server's own.
+// Dev-runner and CI servers report only when an environment is named for their reports, so
+// their failures never land among a release's.
+function errorReportingConfig(
+  env: {
+    readonly errorReportingDsn: string | undefined;
+    readonly errorReportingClientDsn: string | undefined;
+    readonly errorReportingSampleRate: number;
+    readonly errorReportingMinLevel: LogLevel.LogLevel;
+    readonly errorReportingEnvironment: string | undefined;
+  },
+  development: boolean,
+): { readonly errorReporting?: ServerConfig.ErrorReportingConfig } {
+  const dsn = env.errorReportingDsn?.trim() || undefined;
+  const clientDsn = env.errorReportingClientDsn?.trim() || dsn;
+  if (dsn === undefined && clientDsn === undefined) return {};
+  const environment = env.errorReportingEnvironment?.trim() || undefined;
+  if (development && environment === undefined) return {};
+  const sampleRate = Math.min(1, Math.max(0, env.errorReportingSampleRate));
+  return {
+    errorReporting: {
+      dsn: dsn ?? "",
+      clientDsn: clientDsn ?? "",
+      sampleRate,
+      // Below Info every routine line would go out, the reporter's own debug lines among them.
+      minLevel: LogLevel.isGreaterThanOrEqualTo(env.errorReportingMinLevel, "Info")
+        ? env.errorReportingMinLevel
+        : "Info",
+      environment: environment ?? "production",
+    },
+  };
+}
 
 const EnvServerConfig = Config.all({
   logLevel: Config.schema(LogLevelFromString, "T3CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
@@ -96,6 +131,24 @@ const EnvServerConfig = Config.all({
   otlpProtocol: Config.schema(OtlpProtocol, "T3CODE_OTLP_PROTOCOL").pipe(
     Config.withDefault("http/json"),
   ),
+  errorReportingDsn: Config.String("T3CODE_ERROR_REPORTING_DSN").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  errorReportingClientDsn: Config.String("T3CODE_ERROR_REPORTING_CLIENT_DSN").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  errorReportingSampleRate: Config.Number("T3CODE_ERROR_REPORTING_SAMPLE_RATE").pipe(
+    Config.withDefault(1),
+  ),
+  errorReportingMinLevel: Config.LogLevel("T3CODE_ERROR_REPORTING_MIN_LEVEL").pipe(
+    Config.withDefault("Error"),
+  ),
+  errorReportingEnvironment: Config.String("T3CODE_ERROR_REPORTING_ENVIRONMENT").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   mode: Config.schema(ServerConfig.RuntimeMode, "T3CODE_MODE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -104,6 +157,10 @@ const EnvServerConfig = Config.all({
   host: Config.String("T3CODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   t3Home: Config.String("T3CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  previousSessionCookieName: Config.String("T3CODE_PREVIOUS_SESSION_COOKIE_NAME").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   devAllowedOrigins: Config.String("T3CODE_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
     Config.map((value) =>
@@ -476,6 +533,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(logs !== undefined ? { otlpLogsSource: logs.source } : {}),
     ...(logs?.variable !== undefined ? { otlpLogsVariable: logs.variable } : {}),
     otelEnvironment: otel,
+    ...errorReportingConfig(
+      env,
+      devUrl !== undefined || OtelEnvironment.isCiEnvironment(yield* HostProcess.Environment),
+    ),
     mode,
     port,
     cwd,
@@ -487,6 +548,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),
+    ...(env.previousSessionCookieName === undefined
+      ? {}
+      : { previousSessionCookieName: env.previousSessionCookieName }),
     devAllowedOrigins: env.devAllowedOrigins,
     noBrowser,
     startupPresentation,
@@ -533,11 +597,15 @@ export const resolveCliAuthConfig = (
     cliLogLevel,
     options,
   );
+  // A CLI run sets no cookie, and its config names no listener the old cookie name could belong to.
+  const withoutListener = resolved.pipe(
+    Effect.map(({ previousSessionCookieName: _previous, ...config }) => config),
+  );
   // Logs go to stdout, where --json and --token-only print, and resolving can
   // log, for example when it sweeps abandoned attachment uploads.
   return options?.quietLogs === true
-    ? resolved.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolved;
+    ? withoutListener.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
+    : withoutListener;
 };
 
 const DurationShorthandPattern = /^(?<value>\d+)(?<unit>ms|s|m|h|d|w)$/i;

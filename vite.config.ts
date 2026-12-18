@@ -2,7 +2,11 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import {
+  cachedTestInclude,
+  cachedTestTasks,
+  receiptReporters,
+} from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
@@ -10,6 +14,9 @@ const TEST_EXCLUDE = [
   "**/.repos/**",
   "**/.t3/**",
   "**/node_modules/**",
+  "fork/sync.test.ts",
+  "fork/connect-config.test.cjs",
+  "fork/{relay,tools}/**/*.test.?(c|m)[jt]s",
   "**/dist/**",
   "**/dist-electron/**",
   "**/.{idea,git,cache,output,temp}/**",
@@ -337,6 +344,7 @@ export default defineConfig({
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
     retry: 0,
+    ...receiptReporters(),
     fakeTimers: {
       toFake: [
         "setTimeout",
@@ -569,6 +577,11 @@ export default defineConfig({
       {
         // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
         files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
+        rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+      },
+      {
+        // The fork's sync, release and maintenance scripts are plain Node programs outside Effect.
+        files: ["fork/**", "apps/web/scripts/zen-mutations.ts"],
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
@@ -937,6 +950,8 @@ export default defineConfig({
           "apps/mobile/src/features/threads/ThreadQueueControl.tsx",
           "apps/mobile/src/features/review/ReviewCommentCard.tsx",
           "apps/mobile/src/features/threads/thread-list-items.tsx",
+          "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
+          "apps/mobile/src/features/views/LinkedViewRouteScreen.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
           "apps/mobile/src/native/T3ComposerEditor.ios.tsx",

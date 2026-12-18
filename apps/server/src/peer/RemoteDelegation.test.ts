@@ -89,6 +89,7 @@ const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true }
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
+const boxScratchProject = ProjectId.make("project:box-scratch");
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
@@ -118,6 +119,10 @@ interface BoxThread {
   readonly delegatedFrom: Ref.Ref<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>;
   /** The model and modes it was launched with. */
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
+  /** The project it was launched in. */
+  readonly launchedIn: Ref.Ref<ProjectId | null>;
+  /** The box's projects, which delegate_task searches for this repository. */
+  readonly projects: Ref.Ref<ReadonlyArray<Project>>;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
@@ -174,6 +179,8 @@ const makeBoxThread = Effect.gen(function* () {
     ),
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
+    launchedIn: yield* Ref.make<ProjectId | null>(null),
+    projects: yield* Ref.make(boxProjects),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
@@ -227,6 +234,17 @@ const boxProjects: ReadonlyArray<Project> = [
         remoteUrl: "git@github.com:acme/app.git",
       },
     },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    deletedAt: null,
+  },
+  {
+    id: boxScratchProject,
+    title: "No project",
+    workspaceRoot: "/srv/scratch",
+    repositoryIdentity: null,
     defaultModelSelection: null,
     scripts: [],
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -721,6 +739,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               Ref.set(thread.launched, input.threadId!).pipe(
                 Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
                 Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
+                Effect.andThen(Ref.set(thread.launchedIn, input.projectId)),
                 Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
                 Effect.andThen(
                   Ref.set(thread.launchedWith, {
@@ -788,7 +807,11 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       Layer.effect(
         ManagedProjectFolders.ManagedProjectFolders,
         Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
-          ManagedProjectFolders.ManagedProjectFolders.of({ ...real, namedProjectsRoot: "/p" }),
+          ManagedProjectFolders.ManagedProjectFolders.of({
+        ...real,
+        namedProjectsRoot: "/p",
+        ensureScratchProject: Effect.succeed({ projectId: boxScratchProject }),
+      }),
         ),
       ),
     ),
@@ -801,13 +824,19 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           ProjectService.ProjectService.of({
             ...real,
             getById: (id) =>
-              Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+              Ref.get(thread.projects).pipe(
+                Effect.map((projects) =>
+                  Option.fromNullishOr(projects.find((project) => project.id === id)),
+                ),
+              ),
             // More than a page, so finding the project with this repository pages.
             listPage: ({ cursor, limit }) =>
-              Effect.succeed({
-                projects: projects.slice(cursor, cursor + limit),
-                nextCursor: cursor + limit < projects.length ? cursor + limit : null,
-              }),
+              Ref.get(thread.projects).pipe(
+                Effect.map((projects) => ({
+                  projects: projects.slice(cursor, cursor + limit),
+                  nextCursor: cursor + limit < projects.length ? cursor + limit : null,
+                })),
+              ),
           }),
         ),
       ),
@@ -1402,6 +1431,33 @@ it.effect("preserves remote observation guards with no active parent run", () =>
       });
       expect(unacknowledged.subagents[0]?.result).toBe("Remote result remains available.");
       expect(unacknowledged.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task to a box without this repository runs in its No project", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      yield* Ref.update(thread.projects, (projects) =>
+        projects.filter((project) => project.id !== boxProject),
+      );
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Read the box's logs.",
+        target: { environmentId: box.environmentId },
+        isolation: "worktree",
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(yield* Ref.get(thread.launchedIn)).toBe(boxScratchProject);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

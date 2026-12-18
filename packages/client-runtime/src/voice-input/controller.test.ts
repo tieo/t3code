@@ -191,6 +191,51 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("keeps audio whose connection never got ready and prepares it again on retry", async () => {
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(
+        new VoiceTranscriptionError({ code: "preparation-failed", message: "offline" }),
+      )
+      .mockResolvedValueOnce("recovered text");
+    const prepare = vi.fn(async () => preparedTranscription(transcribe));
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({ prepare }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.hasRetainedRecording).toBe(true);
+    expect(harness.deleted).toEqual([]);
+
+    await harness.controller.start();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(harness.commits[0]?.text).toBe("hello recovered text");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("parks failed audio waiting for its retry when its draft's editor goes away", async () => {
+    const parked: Array<[string, string]> = [];
+    const harness = createHarness({
+      retryFailedRecording: true,
+      parkRecording: (uri, ownerKey) => parked.push([uri, ownerKey]),
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(async () => {
+            throw new Error("offline");
+          }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    const ownerKey = harness.controller.retainedOwnerKey;
+    harness.setDraft(draft({ ownerKey: "environment:other-thread" }));
+    harness.controller.ownerChanged();
+    expect(parked).toEqual([["file:///voice.m4a", ownerKey]]);
+    expect(harness.deleted).toEqual([]);
+    expect(harness.controller.currentState.phase).toBe("idle");
+  });
+
   it("flushes capture before finishing a stream and commits once without a file", async () => {
     const events: string[] = [];
     const harness = createHarness({
@@ -554,6 +599,47 @@ describe("VoiceInputController", () => {
     await next.controller.interruptRecording();
   });
 
+  it("keeps recording when the live connection drops and uploads the kept audio on stop", async () => {
+    const transcript = deferred<string>();
+    const transcribe = vi.fn(async () => "uploaded words");
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          start: () => transcript.promise,
+        }),
+      }),
+    });
+    await harness.controller.start();
+    transcript.reject(new Error("The voice connection closed."));
+    await Promise.resolve();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    expect(harness.recorder.stop).not.toHaveBeenCalled();
+    await harness.controller.stop();
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(harness.commits.at(-1)?.text).toBe("hello uploaded words");
+  });
+
+  it("keeps recording through a reconnect and transcribes on the new connection", async () => {
+    const stale = vi.fn(async () => "lost words");
+    const fresh = vi.fn(async () => "fresh words");
+    let transcribe = stale;
+    const harness = createHarness({
+      getTranscriber: () => {
+        const current = transcribe;
+        return { prepare: async () => preparedTranscription(current) };
+      },
+    });
+    await harness.controller.start();
+    transcribe = fresh;
+    harness.controller.transcriberChanged();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+    expect(stale).not.toHaveBeenCalled();
+    expect(fresh).toHaveBeenCalledTimes(1);
+    expect(harness.commits.at(-1)?.text).toBe("hello fresh words");
+  });
+
   it("ignores a late transcript after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
@@ -603,5 +689,61 @@ describe("VoiceInputController", () => {
     expect(signal.aborted).toBe(true);
     expect(harness.controller.currentState.error).toBe("Audio route changed");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
+  });
+});
+
+describe("a recording is never lost to a dropped connection", () => {
+  beforeEach(() => resetVoiceInputGlobalsForTests());
+
+  it("transcribes the kept recording by upload when the stream dies before its answer", async () => {
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockResolvedValue("kept words");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          streaming: {
+            finish: async () => {
+              throw new VoiceTranscriptionError({
+                code: "transcription-failed",
+                message: "The voice connection closed.",
+              });
+            },
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(transcribe.mock.calls.map(([uri]) => uri)).toEqual(["file:///voice.m4a"]);
+    expect(harness.commits[0]?.text).toBe("hello kept words");
+    expect(harness.controller.currentState.phase).toBe("idle");
+  });
+
+  it("keeps the recording and offers retry when the upload also fails", async () => {
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(async () => {
+            throw new Error("fetch failed");
+          }),
+          streaming: {
+            finish: async () => {
+              throw new Error("socket closed");
+            },
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.controller.currentState.phase).toBe("error");
+    expect(harness.controller.currentState.errorAction).toBe("retry");
+    expect(harness.deleted).toEqual([]);
   });
 });

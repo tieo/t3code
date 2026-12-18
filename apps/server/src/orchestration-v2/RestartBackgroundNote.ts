@@ -18,8 +18,16 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundTaskOwesWake,
+  backgroundWorkHoldsCompletion,
+  jobHoldsCompletion,
+  type LastTurn,
+  type ThreadJobHold,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
@@ -45,10 +53,31 @@ function labelWithId(name: unknown, fallback: string, suffix: string): string {
   return `${compactLabel(name, budget) ?? compactLabel(fallback, budget)}${suffix}`;
 }
 
+/** Work the note's run left running counts as a wait for this long after it ended. */
+export interface WaitContext {
+  readonly lastTurn: LastTurn | undefined;
+  readonly nowMs: number;
+}
+
+/**
+ * The turn whose leftover work counts as a wait. A restart continuation's own work never does, so
+ * a server it restarts cannot wake the thread again on the next restart.
+ */
+export function lastTurnOf(
+  run: Pick<OrchestrationV2Run, "id" | "completedAt" | "restartContinuationOfRunId"> | undefined,
+): LastTurn | undefined {
+  if (run === undefined || run.restartContinuationOfRunId !== undefined) return undefined;
+  return {
+    runId: run.id,
+    endedAtMs: run.completedAt == null ? null : DateTime.toEpochMillis(run.completedAt),
+  };
+}
+
 /** resumeId overrides the item id for native resume, such as Codex's child provider-thread id. */
 export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
   resumeId?: string,
+  wait?: WaitContext,
 ): Work | undefined {
   switch (item.type) {
     case "subagent": {
@@ -77,7 +106,20 @@ export function cancelledTurnItemWork(
         kind: item.monitor === true ? "monitor" : "shell",
         label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
         id: item.id,
-        ...(item.completionWake === "always" ? { awaited: true as const } : {}),
+        ...(item.completionWake === "always" ||
+        (wait !== undefined &&
+          item.runId !== null &&
+          backgroundTaskOwesWake(
+            {
+              kind: item.monitor === true ? "monitor" : "command",
+              taskId: item.id,
+              runId: item.runId,
+            },
+            wait.lastTurn,
+            wait.nowMs,
+          ))
+          ? { awaited: true as const }
+          : {}),
       };
     case "dynamic_tool": {
       const monitor =
@@ -122,7 +164,10 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
   }
 }
 
-export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
+export function cancelledRosterTaskWork(
+  task: OrchestrationV2PendingBackgroundTask,
+  wait?: WaitContext,
+): Work {
   if (task.parentTaskId !== undefined) {
     return {
       kind: "subagent",
@@ -139,24 +184,48 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
-    ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...(task.awaited === true ||
+    ((kind === "shell" || kind === "monitor") &&
+      wait !== undefined &&
+      backgroundTaskOwesWake(task, wait.lastTurn, wait.nowMs))
+      ? { awaited: true as const }
+      : {}),
   };
 }
 
 const MAX_NOTE_ENTRIES = 10;
 
+/** Whether a stopping server handed this thread's detached shells to this one, still running. */
+export const shellsKeptRunning = Effect.fn("RestartBackgroundNote.shellsKeptRunning")(function* (
+  threadId: string,
+) {
+  const agentScope = yield* AgentScope;
+  return (yield* agentScope.handedOver).some((kept) => kept.threadId === threadId && !kept.ended);
+});
+
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 
-/** Bounds entries and labels to protect the context budget. */
+/**
+ * Bounds entries and labels to protect the context budget. `shellsKeptRunning` marks a restart
+ * whose server handed the thread's detached shells over instead of ending them.
+ */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
+  shellsKeptRunning = false,
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+  const kept = shellsKeptRunning && cause === "server_restart";
+  const kind = (entry: Work) =>
+    kept && (entry.kind === "shell" || entry.kind === "monitor")
+      ? `${entry.kind} (kept running)`
+      : entry.kind;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    kept
+      ? "Note: the T3 server restarted. Shells marked kept running are still running, but their own completion reports will not arrive and they cannot be read by id: T3 wakes this thread once all of them have ended, naming their output files. Do not start them again. Everything else listed was cancelled before it finished: read the output it wrote where its start said it goes, then resume or restart only what you still need and wait for its result:"
+      : `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
+    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${kind(entry)}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
@@ -412,7 +481,7 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+/** Tagged runs and older continuations or wakes linked back to the same follow-up task. */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -430,6 +499,17 @@ export function delegatedTaskRuns(
   );
   for (let grew = owned.size > 0; grew;) {
     grew = false;
+    for (const run of projection.runs) {
+      if (!untagged.has(run.id) || owned.has(run.id)) continue;
+      const source =
+        run.restartContinuationOfRunId ??
+        run.usageLimitContinuationOfRunId ??
+        run.manualContinuationOfRunId;
+      if (source !== undefined && owned.has(source)) {
+        owned.add(run.id);
+        grew = true;
+      }
+    }
     for (const { runId, delegatedCompletion } of projection.messages) {
       if (
         runId === null ||
@@ -459,10 +539,16 @@ export function delegatedTaskAwaitsWork(
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
     >;
+    /** Jobs belong to the thread, not a run: any of them wakes the child for its next turn. */
+    readonly jobs?: ReadonlyArray<Pick<ThreadJobHold, "running" | "wake">>;
   },
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
+  // A failed or stopped turn reports at once, as the original task's does.
+  const resultRun = delegatedTaskResultRun(runs);
+  if (resultRun === undefined || resultRun.status !== "completed") return false;
   return (
+    (child.jobs ?? []).some(jobHoldsCompletion) ||
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
     child.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(
@@ -881,3 +967,7 @@ export function mergeRestartCancelledBackgroundWork(
   }
   return merged;
 }
+
+/** What a turn that was cut short continues with: its started actions may have taken effect. */
+export const CHECK_BEFORE_REPEAT_PROMPT =
+  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";

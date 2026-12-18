@@ -31,6 +31,7 @@ import {
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   diffThreadShell,
+  makeShellRowFingerprints,
   guardShellChains,
   loadSubscriberShellSnapshot,
   omitIdleSubagentShells,
@@ -107,6 +108,96 @@ describe("subagent shell events", () => {
       shouldPublishShellApplicationEvent(stored("new-child", "thread.deleted"), subagents),
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
+  });
+});
+
+describe("shell row refetches", () => {
+  it("refetches a working thread only for updates its shell row reads", () => {
+    let sequence = 0;
+    const update = (type: string, payload: object) =>
+      ({
+        sequence: ++sequence,
+        event: { threadId: "task", type, payload },
+      }) as ApplicationStoredEvent;
+    const run = { id: "run:1", status: "running", startedAt: "t0", checkpointId: null };
+    const providerThread = {
+      id: "provider-thread:1",
+      appThreadId: "task",
+      ownerNodeId: null,
+      providerInstanceId: "claude",
+      status: "active",
+      contextUsage: null,
+      lastRunOrdinal: 1,
+      goal: null,
+      pendingBackgroundTasks: [],
+      updatedAt: "t0",
+    };
+    const helper = { id: "node:helper", status: "running", progress: "", updatedAt: "t0" };
+    const events = [update("run.updated", run), update("provider-thread.updated", providerThread)];
+    for (let step = 1; step <= 20; step++) {
+      events.push(
+        update("node.updated", { kind: "tool_call", runId: run.id, status: "running" }),
+        update("provider-turn.updated", { id: "provider-turn:1", status: "running" }),
+        update("message.updated", { id: "message:reply", role: "assistant" }),
+        update("provider-thread.updated", {
+          ...providerThread,
+          contextUsage: { usedTokens: step * 1_000 },
+          updatedAt: `t${step}`,
+        }),
+        update("subagent.updated", { ...helper, progress: `step ${step}`, updatedAt: `t${step}` }),
+        update("turn-item.updated", {
+          id: "item:thinking",
+          type: "reasoning",
+          runId: run.id,
+          status: "running",
+          text: "x".repeat(step),
+        }),
+      );
+    }
+    const settled = [
+      update("run.updated", { ...run, checkpointId: "checkpoint:1" }),
+      update("run.updated", { ...run, status: "completed", checkpointId: "checkpoint:1" }),
+      update("subagent.updated", { ...helper, status: "completed", updatedAt: "t21" }),
+      update("provider-thread.updated", {
+        ...providerThread,
+        status: "idle",
+        pendingBackgroundTasks: [{ taskId: "task:1", kind: "command", status: "running" }],
+      }),
+      update("message.updated", { id: "message:prompt", role: "user" }),
+      update("turn-item.updated", { id: "item:reply", type: "assistant_message", runId: run.id }),
+      update("turn-item.updated", {
+        id: "item:ls",
+        type: "command_execution",
+        runId: run.id,
+        status: "completed",
+      }),
+      update("future-record.updated", { id: "future:1" }),
+    ];
+    events.push(...settled);
+
+    const fingerprints = makeShellRowFingerprints();
+    const refetched = events.filter((stored) =>
+      shouldPublishShellApplicationEvent(stored, new Set(), fingerprints),
+    );
+
+    expect(
+      refetched.map((stored) => ("event" in stored ? stored.event.type : stored.type)),
+    ).toEqual([
+      "run.updated",
+      "provider-thread.updated",
+      "subagent.updated",
+      "turn-item.updated",
+      "run.updated",
+      "subagent.updated",
+      "provider-thread.updated",
+      "message.updated",
+      "turn-item.updated",
+      "turn-item.updated",
+      "future-record.updated",
+    ]);
+    expect(refetched.slice(4)).toEqual(settled.slice(1));
+    // A subscriber that replays an update it already saw refetches rather than trusting it.
+    expect(shouldPublishShellApplicationEvent(settled[1]!, new Set(), fingerprints)).toBe(true);
   });
 });
 

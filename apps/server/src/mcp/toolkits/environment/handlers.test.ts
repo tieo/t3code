@@ -5,9 +5,12 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   SecretRef,
+  type ProviderInstanceMutation,
+  type ServerSettingsPatch,
   ThreadId,
   type OrchestrationV2DomainEvent,
   type ServerSettings,
@@ -104,6 +107,8 @@ const seedState = Layer.effectDiscard(
 const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
+    readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
+    readonly updateProviderInstance?: Settings.ServerSettingsService["Service"]["updateProviderInstance"];
     readonly settings?: Partial<ServerSettings>;
   } = {},
 ) => {
@@ -120,9 +125,26 @@ const layerEnvironment = (
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
   const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
+  const layerSettings =
+    overrides.updateSettings === undefined && overrides.updateProviderInstance === undefined
+      ? layerSupport
+      : Layer.effect(
+          Settings.ServerSettingsService,
+          Effect.map(Settings.ServerSettingsService, (real) =>
+            Settings.ServerSettingsService.of({
+              ...real,
+              ...(overrides.updateSettings === undefined
+                ? {}
+                : { updateSettings: overrides.updateSettings }),
+              ...(overrides.updateProviderInstance === undefined
+                ? {}
+                : { updateProviderInstance: overrides.updateProviderInstance }),
+            }),
+          ),
+        ).pipe(Layer.provideMerge(layerSupport));
   const layerSecrets =
     overrides.consumeSecret === undefined
-      ? layerSupport
+      ? layerSettings
       : Layer.effect(
           SecretRequests.SecretRequests,
           Effect.map(SecretRequests.SecretRequests, (real) =>
@@ -131,7 +153,7 @@ const layerEnvironment = (
               consume: overrides.consumeSecret!,
             }),
           ),
-        ).pipe(Layer.provideMerge(layerSupport));
+        ).pipe(Layer.provideMerge(layerSettings));
   const layerSignIn = Layer.merge(
     layerSecrets,
     Layer.fresh(McpSignIn.layer).pipe(
@@ -327,4 +349,100 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     customInstructions: "a".repeat(3999),
     truncated: true,
   });
+});
+
+it.effect(
+  "t3_environment_preferences_update switches one field of a provider instance and keeps the rest",
+  () => {
+    const instanceId = ProviderInstanceId.make("codex-work");
+    const instance = {
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Work",
+      seatGroup: "openai",
+      enabled: true,
+    };
+    const settings = { ...DEFAULT_SERVER_SETTINGS, providerInstances: { [instanceId]: instance } };
+    let saved: ProviderInstanceMutation | undefined;
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const run = (key: string, value: boolean) =>
+        toolkit
+          .handle("t3_environment_preferences_update", { setting: { key, value } })
+          .pipe(Stream.unwrap, Stream.runCollect);
+
+      const result = yield* run(`providerInstances.${instanceId}.enabled`, false);
+      expect(saved).toEqual({
+        operation: "upsert",
+        instanceId,
+        instance: { ...instance, enabled: false },
+      });
+      expect(result.at(-1)?.result).toMatchObject({ modelChain: [] });
+
+      const missing = yield* run("providerInstances.missing.enabled", false);
+      expect(missing.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: "No provider instance missing.",
+      });
+    }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          settings,
+          updateSettings: () => Effect.succeed(settings),
+          updateProviderInstance: (mutation) =>
+            Effect.sync(() => {
+              saved = mutation;
+              return mutation.operation === "upsert"
+                ? {
+                    ...settings,
+                    providerInstances: { [mutation.instanceId]: mutation.instance },
+                  }
+                : settings;
+            }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("t3_environment_preferences_update sets the model order and reads it back", () => {
+  const modelChain = [
+    { driver: ProviderDriverKind.make("antigravity"), model: "gemini-4-neon", seatGroup: "work" },
+    {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    },
+  ];
+  let saved: ServerSettingsPatch | undefined;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_environment_preferences_update", {
+        modelChain,
+        continueLimitedThreadsDownModelChain: true,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(saved?.modelChain).toEqual(modelChain);
+    expect(saved?.continueLimitedThreadsDownModelChain).toBe(true);
+    expect(result.at(-1)?.result).toMatchObject({
+      modelChain,
+      continueLimitedThreadsDownModelChain: true,
+    });
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        updateSettings: (patch) =>
+          Effect.sync(() => {
+            saved = patch;
+            return {
+              ...DEFAULT_SERVER_SETTINGS,
+              modelChain: patch.modelChain ?? [],
+              continueLimitedThreadsDownModelChain:
+                patch.continueLimitedThreadsDownModelChain ?? false,
+            };
+          }),
+      }),
+    ),
+  );
 });

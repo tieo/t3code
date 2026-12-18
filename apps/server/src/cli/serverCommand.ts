@@ -33,6 +33,16 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
   }
 }
 
+/**
+ * The server's own V8 flags (heap size, perf maps) were applied when it started; children inherit
+ * this environment, so agents and node tools would start with them too. A spawn that sets
+ * NODE_OPTIONS itself still passes it.
+ */
+export const withholdServerNodeOptions = Effect.gen(function* () {
+  const environment = yield* HostProcess.Environment;
+  delete environment.NODE_OPTIONS;
+});
+
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
@@ -42,6 +52,7 @@ const runServerCommand = Effect.fnUntraced(function* (
     readonly rejectRunningServer?: boolean;
   },
 ) {
+  yield* withholdServerNodeOptions;
   // Before config resolution, which claims a port and creates directories.
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),

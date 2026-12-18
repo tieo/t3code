@@ -319,6 +319,31 @@ async function install(name, version, entry) {
     ]
       .filter(Boolean)
       .join(" ");
+    // Each emulator gets a systemd user scope of its own where one can be made (see emulatorUnits.ts).
+    let emulatorUnits;
+    let emulatorUnitEnv = {};
+    if (android && process.platform === 'linux') {
+      const probe = run(emulatorUnitProbe.command, emulatorUnitProbe.args, { timeout: 10000 });
+      if (probe.status === 0) {
+        const launcherSdk = path.join(state, 'emulator-unit');
+        const ownersDir = path.join(state, 'emulator-owners');
+        const launcher = path.join(launcherSdk, 'emulator', 'emulator');
+        fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
+        fs.mkdirSync(ownersDir, { recursive: true, mode: 0o700 });
+        let current = null;
+        try { current = fs.readFileSync(launcher, 'utf8'); } catch {}
+        if (current !== emulatorUnitLauncher) {
+          const tmp = launcher + '.' + process.pid;
+          fs.writeFileSync(tmp, emulatorUnitLauncher, { mode: 0o700 });
+          fs.renameSync(tmp, launcher);
+        }
+        emulatorUnitEnv = { ANDROID_HOME: launcherSdk, ANDROID_SDK_ROOT: sdk, T3_ANDROID_HOME: sdk, T3_EMULATOR_OWNERS: ownersDir };
+        emulatorUnits = { ownersDir };
+      } else {
+        emulatorUnits = { reason: (probe.error?.message || probe.stderr || '').trim().slice(0, 500) };
+      }
+    }
+    const emulatorLauncher = emulatorUnitEnv.ANDROID_HOME ?? null;
     let hub = read(hubFile);
     // A hub recorded without a token predates --require-token and is replaced.
     if (
@@ -328,6 +353,7 @@ async function install(name, version, entry) {
       hub.entryPath !== hubEntry ||
       hub.platform !== hubPlatform ||
       hub.emulatorExtraArgs !== emulatorExtraArgs ||
+      (hub.emulatorLauncher ?? null) !== emulatorLauncher ||
       !(await healthy(hub.port, "/readyz"))
     ) {
       await stopHub(hub);
@@ -363,6 +389,7 @@ async function install(name, version, entry) {
             stdio: ["ignore", log, log],
             env: {
               ...process.env,
+              ...emulatorUnitEnv,
               EXPO_DEVICE_HUB_STATE_DIR: state,
               EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs,
               FORCE_COLOR: "0",
@@ -386,6 +413,7 @@ async function install(name, version, entry) {
           entryPath: hubEntry,
           platform: hubPlatform,
           emulatorExtraArgs,
+          emulatorLauncher,
         };
         write(hubFile, hub);
         const deadline = Date.now() + 30000;
@@ -469,6 +497,7 @@ async function install(name, version, entry) {
         hubPort: hub.port,
         hubToken: hub.token,
         ...agentResult,
+        ...(emulatorUnits ? { emulatorUnits } : {}),
         helpers: {
           serveSimAxSettings: optional(path.join(vendor, "simax/serve-sim-ax-settings")),
           serveSimCli: optional(path.join(vendor, "serve-sim.js")),

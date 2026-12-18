@@ -46,7 +46,7 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
-import { authScopesFlag } from "./authScopes.ts";
+import { authScopesFlag, narrowPairingNote } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
@@ -610,6 +610,8 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const narrow = narrowPairingNote(flags.scopes);
+      if (narrow !== null) notes.push(narrow);
 
       yield* Console.log(
         formatPairOutput({

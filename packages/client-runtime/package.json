@@ -6,8 +6,23 @@
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",
+    "./modelPickerSeats": "./src/modelPickerSeats.ts",
+    "./state/sessionEditor": "./src/state/sessionEditor.ts",
+    "./state/sessionEditorModel": "./src/state/sessionEditorModel.ts",
+    "./state/sessionEditorChanges": "./src/state/sessionEditorChanges.ts",
+    "./state/sessionEditorHistory": "./src/state/sessionEditorHistory.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./conversation/callMachine": "./src/conversation/callMachine.ts",
+    "./conversation/turnDetector": "./src/conversation/turnDetector.ts",
+    "./conversation/callDriver": "./src/conversation/callDriver.ts",
+    "./conversation/callText": "./src/conversation/callText.ts",
+    "./conversation/agendaCallAdapter": "./src/conversation/agendaCallAdapter.ts",
+    "./conversation/awaitValue": "./src/conversation/awaitValue.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
+    "./personal-settings-sync": {
+      "types": "./src/personalSettingsSync.ts",
+      "default": "./src/personalSettingsSync.ts"
+    },
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
@@ -192,6 +207,10 @@
       "types": "./src/scheduledTaskDestination.ts",
       "default": "./src/scheduledTaskDestination.ts"
     },
+    "./access-repair": {
+      "types": "./src/accessRepair.ts",
+      "default": "./src/accessRepair.ts"
+    },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
@@ -272,6 +291,10 @@
       "types": "./src/mediaActions.ts",
       "default": "./src/mediaActions.ts"
     },
+    "./errorReporting": {
+      "types": "./src/errorReporting.ts",
+      "default": "./src/errorReporting.ts"
+    },
     "./errors": {
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
@@ -280,9 +303,17 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/host-filter": {
+      "types": "./src/state/hostFilter.ts",
+      "default": "./src/state/hostFilter.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
+    },
+    "./state/composer-model-pick": {
+      "types": "./src/state/composerModelPick.ts",
+      "default": "./src/state/composerModelPick.ts"
     },
     "./operations": {
       "types": "./src/operations/index.ts",
@@ -544,6 +575,10 @@
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
     },
+    "./state/thread-sync-steps": {
+      "types": "./src/state/threadSyncSteps.ts",
+      "default": "./src/state/threadSyncSteps.ts"
+    },
     "./state/thread-activity-announcement": {
       "types": "./src/state/threadActivityAnnouncement.ts",
       "default": "./src/state/threadActivityAnnouncement.ts"
@@ -663,6 +698,54 @@
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
+    },
+    "./state/info-items": {
+      "types": "./src/state/infoItems.ts",
+      "default": "./src/state/infoItems.ts"
+    },
+    "./state/agendaAnswerFlow": {
+      "types": "./src/state/agendaAnswerFlow.ts",
+      "default": "./src/state/agendaAnswerFlow.ts"
+    },
+    "./state/agendaV3": {
+      "types": "./src/state/agendaV3.ts",
+      "default": "./src/state/agendaV3.ts"
+    },
+    "./state/agendaAnswered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
+    },
+    "./state/agenda": {
+      "types": "./src/state/agenda.ts",
+      "default": "./src/state/agenda.ts"
+    },
+    "./state/agenda-answer-dismiss": {
+      "types": "./src/state/agendaAnswerDismiss.ts",
+      "default": "./src/state/agendaAnswerDismiss.ts"
+    },
+    "./state/agenda-v3": {
+      "types": "./src/state/agendaV3.ts",
+      "default": "./src/state/agendaV3.ts"
+    },
+    "./state/agenda-answered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
+    },
+    "./state/agenda-answer-flow": {
+      "types": "./src/state/agendaAnswerFlow.ts",
+      "default": "./src/state/agendaAnswerFlow.ts"
+    },
+    "./state/agenda-stage-v3": {
+      "types": "./src/state/agendaStageV3.ts",
+      "default": "./src/state/agendaStageV3.ts"
+    },
+    "./state/zen-overview": {
+      "types": "./src/state/zenOverview.ts",
+      "default": "./src/state/zenOverview.ts"
+    },
+    "./state/zen-queue": {
+      "types": "./src/state/zenQueue.ts",
+      "default": "./src/state/zenQueue.ts"
     },
     "./state/thread-search": {
       "types": "./src/state/threadSearch.ts",
@@ -1016,6 +1099,7 @@
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "fast-check": "4.11.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",

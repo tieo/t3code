@@ -29,12 +29,18 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { ConnectionTarget } from "../connection/model.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
-import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
+import {
+  isEnvironmentAuthorizationError,
+  requestGuarded,
+  subscribe,
+  subscribeDynamicWithSession,
+} from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
@@ -147,6 +153,7 @@ function sameCacheValue(previous: unknown, next: unknown, ignoreCheckStamps = fa
 }
 
 const CHECK_STAMP_SAVE_INTERVAL_MS = 5 * 60_000;
+const ACCESS_RECHECK_MIN_INTERVAL_MS = 60_000;
 
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
   function* (
@@ -318,6 +325,48 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
       Effect.forkScoped,
     );
+
+    const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
+    if (Option.isSome(wakeups)) {
+      let lastAccessRecheckAt = Number.NEGATIVE_INFINITY;
+      // Each recheck of a refused account runs a generation, and focus fires on every window switch.
+      const recheckRefusedAccess = Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        if (now - lastAccessRecheckAt < ACCESS_RECHECK_MIN_INTERVAL_MS) return;
+        const refused = Option.match(yield* SubscriptionRef.get(state), {
+          onNone: () => [],
+          onSome: ({ config }) =>
+            config.providers.filter((provider) => provider.accessRecovery !== undefined),
+        });
+        if (refused.length === 0) return;
+        lastAccessRecheckAt = now;
+        yield* Effect.forEach(
+          refused,
+          ({ instanceId }) =>
+            requestGuarded(WS_METHODS.serverRefreshProviders, { instanceId }).pipe(
+              Effect.asVoid,
+              Effect.catch((error) =>
+                // A client without the scope to refresh relies on the server's own rechecks.
+                isEnvironmentAuthorizationError(error)
+                  ? Effect.void
+                  : Effect.logWarning("Could not recheck refused provider access.").pipe(
+                      Effect.annotateLogs({
+                        environmentId,
+                        instanceId,
+                        ...safeErrorLogAttributes(error),
+                      }),
+                    ),
+              ),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+      });
+      yield* wakeups.value.changes.pipe(
+        Stream.filter(ConnectionWakeups.shouldRelistAccountAfterWakeup),
+        Stream.runForEach(() => recheckRefusedAccess),
+        Effect.forkScoped,
+      );
+    }
 
     return state;
   },

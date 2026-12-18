@@ -40,6 +40,7 @@ import {
   reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  stopThreadQueueRetry,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -145,6 +146,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
+  const retrySync = Effect.fn("ThreadCommands.retrySync")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    yield* threads.retrySync({
+      environmentId: supervisor.target.environmentId,
+      threadId: input.threadId,
+    });
+  });
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -311,6 +322,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       },
     }),
     resumeThreadQueue: threadCommand("resume-queue", resumeThreadQueue),
+    stopThreadQueueRetry: threadCommand("stop-queue-retry", stopThreadQueueRetry),
     promoteQueuedRun: threadCommand("promote-queued-run", promoteQueuedRun),
     cancelQueuedRun: threadCommand("cancel-queued-run", cancelQueuedRun),
     reorderQueuedRun: threadCommand("reorder-queued-run", reorderQueuedRun),
@@ -327,6 +339,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "serial",
         key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
+    retrySync: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:retry-sync",
+      execute: retrySync,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          `sync:${JSON.stringify([environmentId, input.threadId])}`,
       },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {

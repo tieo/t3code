@@ -37,11 +37,16 @@ import {
   type EnvironmentMachineKind,
   type ThreadGroup,
 } from "@t3tools/contracts";
-import { toServerClock } from "@t3tools/client-runtime/clock";
+import { minuteTick, toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  limitedThreadContinuesAt,
+  limitedThreadStatusLabel,
+  limitResetAhead,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -62,6 +67,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -316,6 +322,8 @@ export type ThreadRowStatusValue =
   | {
       readonly kind: "run";
       readonly label: StatusLabel;
+      /** The label already resolved with its values, such as a limited thread's time. */
+      readonly text?: string | null;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
     };
@@ -377,7 +385,7 @@ export function ThreadRowStatus(props: {
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
-        {label.label === null ? null : m(label.label)}
+        {value.text ?? (label.label === null ? null : m(label.label))}
         {value.timerStartedAt === null ? null : (
           <ThreadListDuration
             environmentId={props.environmentId}
@@ -1572,9 +1580,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
+  // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
+  const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
+    limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
+  );
   const statusLabel = statusEntry && {
     ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
+    label:
+      status === "limited"
+        ? limitedThreadStatusLabel({
+            resetAheadAt: showsLimitReset ? limitResetAt : null,
+            resolve: m,
+          })
+        : statusEntry.label === null
+          ? null
+          : m(statusEntry.label),
   };
   const recede = shouldRecedeThreadListRow({
     status,
@@ -2342,6 +2363,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
+        text: statusLabel?.label ?? null,
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
@@ -3082,6 +3104,7 @@ export function threadRowItemNode(
             size={14}
             displayName={agents.instance.displayName}
             accentColor={agents.instance.accentColor}
+            badgeIcon={agents.instance.badgeIcon}
             showBadge={agents.instance.showBadge}
             surfaceColor={tone.providerSurfaceColor}
           />

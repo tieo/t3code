@@ -37,7 +37,17 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
         permissionAtom: () => (mocks.through.allowed ? allowed : denied),
       },
     },
-    useLinkableMachines: (() => []) as never,
+    useLinkableMachines: (() => [
+      {
+        environmentId: "desktop",
+        label: "Desktop",
+        machine: "server",
+        connected: true,
+        connectOnly: false,
+        linked: true,
+        urls: ["https://desktop.example"],
+      },
+    ]) as never,
     useLinkThroughRoutes: (() => new Map()) as never,
     useLinkBackOffers: (() => ({ source: null, offerFor: () => ({ kind: "none" }) })) as never,
   };
@@ -45,7 +55,9 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((environmentId: string | null) =>
-    environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
+    environmentId === "nucbox" || environmentId === "mac"
+      ? { environmentId, label: environmentId }
+      : null) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -126,6 +138,22 @@ describe("LinkEnvironmentDialog", () => {
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(linkInput()).toMatchObject({ expectedEnvironmentId: vmId });
+  });
+
+  it("names the saved map target until the address changes", async () => {
+    await using _screen = await renderDialog({ saved: true });
+    const dialog = page.getByRole("dialog");
+    const machine = dialog.getByRole("combobox", { name: "Machine" });
+    await expect.element(machine).toHaveTextContent("vm");
+    await expect.element(dialog.getByText("Link mac to vm")).toBeVisible();
+    await expect.element(dialog.getByText("Check this address")).not.toBeInTheDocument();
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "https://other.example",
+    );
+    await expect.element(machine).toHaveTextContent("Another address…");
+    await expect.element(dialog.getByText("Check this address")).toBeVisible();
+    await expect.element(dialog.getByText("Link mac to vm")).not.toBeInTheDocument();
   });
 
   it("links again at every address the source saved, with a code got there or through a link", async () => {

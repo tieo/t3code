@@ -16,8 +16,13 @@ import {
 } from "../../navigationHistory";
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useServerConfigs } from "../../state/entities";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import {
+  useIssuesSupported,
+  usePrimaryEnvironmentId,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -40,6 +45,8 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { LinkedViewIcon } from "../views/LinkedViewIcon";
+import { collectLinkedViews } from "../views/linkedViews.logic";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -247,6 +254,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const serverConfigs = useServerConfigs();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const linkedViews = collectLinkedViews(serverConfigs, primaryEnvironmentId);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -330,6 +340,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          {linkedViews.map((entry) => (
+            <SidebarUtilityItem
+              key={`${entry.environmentId}:${entry.view.id}`}
+              icon={<LinkedViewIcon name={entry.view.icon} />}
+              label={entry.label}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({
+                  to: "/views/$viewId",
+                  params: { viewId: entry.view.id },
+                  search: entry.needsEnvironmentParam ? { environmentId: entry.environmentId } : {},
+                });
+              }}
+            />
+          ))}
         </>
       )}
       <SidebarThreadUndoNotice />

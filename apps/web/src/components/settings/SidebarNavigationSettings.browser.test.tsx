@@ -5,7 +5,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 
-const STORAGE_KEY = "t3code:hidden-navigation-entries:v1";
+const STORAGE_KEY = "t3code.hiddenNavigationEntries";
 
 function withCleanHiddenEntries(): Disposable {
   localStorage.removeItem(STORAGE_KEY);
@@ -26,6 +26,7 @@ describe("SidebarNavigationSettings", () => {
     await expect.element(trigger).toBeVisible();
     await userEvent.click(trigger);
 
+    expect(page.getByRole("menuitemcheckbox", { name: "Zen" }).query()).toBeNull();
     const issuesItem = page.getByRole("menuitemcheckbox", { name: "Issues" });
     await expect.element(issuesItem).toHaveAttribute("aria-checked", "true");
     await userEvent.click(issuesItem);

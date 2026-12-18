@@ -77,6 +77,7 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
+  readonly snoozeWakesOnRequest?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -93,11 +94,16 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
 }
 
 /**
- * Only a request for the user or a fresh failure ends a snooze early. Completed runs never do:
- * a snoozed long-running thread keeps waking itself for background work and stays hidden
- * until its timer.
+ * Only a question or approval ends a snooze early, and only one made with early wake on; a waiting
+ * guest message or a subagent or side chat asking counts too. Failures never do. Matches the
+ * server's isSnoozed.
  */
 function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
+  if (shell.snoozeWakesOnRequest === false) return false;
+  return threadRequestWakes(shell) || (shell.pendingGuestMessageCount ?? 0) > 0;
+}
+
+function threadRequestWakes(shell: ThreadSnoozeShell): boolean {
   const request = shell.source?.pendingRuntimeRequest;
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
@@ -111,26 +117,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   ) {
     return true;
   }
-  if (shell.pendingSubagentRequest != null) return true;
-  if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
-  const failedAt = failureEdgeAt(shell);
-  return (
-    failedAt !== undefined &&
-    (shell.snoozedAt == null ||
-      (failedAt != null && Date.parse(failedAt) > Date.parse(shell.snoozedAt)))
-  );
-}
-
-// V2 runtime.updatedAt includes metadata writes, not just failures.
-// Legacy sessions only expose the runtime timestamp.
-function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
-  const runtime = shell.runtime ?? shell.session ?? null;
-  if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
-  const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
-  if (latestRun?.status === "failed") {
-    return latestRun.completedAt ?? null;
-  }
-  return runtime.updatedAt ?? null;
+  return shell.pendingSubagentRequest != null;
 }
 
 export function canSnooze(
@@ -182,18 +169,11 @@ export function threadWokeAt(
   // indicator the user already cleared by visiting (snoozedUntil is newer
   // than that visit's lastVisitedAt).
   if (threadRaisedHandWhileSnoozed(shell)) {
-    const failedAt = failureEdgeAt(shell);
     const questionAt = pendingQuestionAt(shell);
-    const freshFailure =
-      failedAt != null &&
-      (shell.snoozedAt == null || Date.parse(failedAt) > Date.parse(shell.snoozedAt));
     const freshQuestion =
       questionAt != null &&
       shell.snoozedAt != null &&
       Date.parse(questionAt) > Date.parse(shell.snoozedAt);
-    if (freshFailure && (!freshQuestion || Date.parse(failedAt) >= Date.parse(questionAt))) {
-      return failedAt;
-    }
     if (freshQuestion) return questionAt;
     const runtime = shell.runtime ?? shell.session ?? null;
     return runtime?.updatedAt ?? shell.snoozedAt ?? null;

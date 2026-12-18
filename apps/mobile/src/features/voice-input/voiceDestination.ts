@@ -10,7 +10,10 @@ import {
   type VoiceTranscriptionDestination,
 } from "@t3tools/contracts";
 import {
+  ensureEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
+  getEnvironmentSpeechStreamUrl,
+  openSpeechStream,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   requireCloudSpeechKey,
@@ -29,6 +32,7 @@ import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
 import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
+import { File, FileMode } from "expo-file-system";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -36,7 +40,15 @@ import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
-import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
+import { followPcmFile } from "./pcmTail";
+import { speechInstallStore, speechPreviewStore } from "./speechInstall";
+import {
+  readVoiceDestinationChosen,
+  readVoiceGrant,
+  writeVoiceDestinationChosen,
+  writeVoiceGrant,
+  type VoiceGrant,
+} from "./voiceGrantStorage";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
 const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
@@ -45,6 +57,16 @@ export const voiceGrantAtom = Atom.make((get) => {
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 });
+
+const storedChosen = Atom.make(Effect.promise(readVoiceDestinationChosen)).pipe(Atom.keepAlive);
+const chosenFlag = Atom.make(false).pipe(Atom.keepAlive);
+// Loading or unreadable counts as chosen: the host default must never overwrite a real choice.
+const destinationChosenAtom = Atom.make(
+  (get) =>
+    get(chosenFlag) ||
+    get(voiceGrantAtom) !== null ||
+    AsyncResult.getOrElse(get(storedChosen), () => true),
+);
 
 let choiceRevision = 0;
 
@@ -66,6 +88,7 @@ export function chooseVoiceDestination(
   model?: CloudSpeechModelId,
 ) {
   choiceRevision++;
+  appAtomRegistry.set(chosenFlag, true);
   // A failed change must not leave the old destination armed in this session.
   appAtomRegistry.set(choice, null);
   const destination: VoiceTranscriptionDestination | null =
@@ -76,7 +99,18 @@ export function chooseVoiceDestination(
         : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: uuidv4(), destination };
   writeVoiceGrant(grant);
+  writeVoiceDestinationChosen();
   appAtomRegistry.set(choice, grant);
+}
+
+/**
+ * Until a destination is chosen, dictation goes to the host the composer's thread runs on, which is
+ * the person's own environment. Settings → Voice keeps on-device and every other destination.
+ */
+export function adoptHostVoiceDestination(environmentId: EnvironmentId) {
+  if (appAtomRegistry.get(destinationChosenAtom)) return;
+  if (appAtomRegistry.get(voiceConnectionAtom(environmentId)) === null) return;
+  chooseVoiceDestination(environmentId);
 }
 
 export function pendingCloudVoiceChoice(
@@ -176,6 +210,8 @@ function environmentTranscriber(
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+  // Set by each recording's status read: whether this environment decodes audio as it arrives.
+  let streamable = false;
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -183,18 +219,24 @@ function environmentTranscriber(
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
       }
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      let status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
-      if (status.state === "missing-model")
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          ...translatableMessage(
-            msg(
-              "Install a transcription model for this environment in Settings → Voice, then try again.",
-            ),
-          ),
-        });
+      if (status.state === "missing-model") {
+        // Recording is already running; the transcript waits for the environment's own install.
+        try {
+          const installed = await runSpeech(
+            ensureEnvironmentSpeechModel(prepared, speechInstallStore.set),
+            signal,
+            canSend,
+          );
+          status = installed;
+        } finally {
+          speechInstallStore.set(null);
+        }
+      }
+      streamable =
+        status.supported && (status.supportsStreaming || status.supportsBufferedStreaming === true);
       return status.languages
         ? effectiveSpeechLanguage(
             {
@@ -206,7 +248,42 @@ function environmentTranscriber(
         : "auto";
     },
     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
-    decode: decodeRecording,
+    // The live recorder writes raw 16 kHz PCM; the compressed recorder needs decoding.
+    decode: (uri) => (uri.endsWith(".pcm") ? new File(uri).bytes() : decodeRecording(uri)),
+    live: async (uri, signal) => {
+      if (provider || !streamable || !uri.endsWith(".pcm")) return null;
+      const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), signal, canSend);
+      const stream = openSpeechStream({
+        url,
+        options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        signal,
+        canSend,
+        onText: speechPreviewStore.set,
+        onError: () => speechPreviewStore.set(null),
+      });
+      const handle = new File(uri).open(FileMode.ReadOnly);
+      const follower = followPcmFile({
+        read: (max) => handle.readBytes(max),
+        feed: stream.feed,
+        signal,
+      });
+      const release = () => {
+        speechPreviewStore.set(null);
+        handle.close();
+      };
+      signal.addEventListener("abort", release, { once: true });
+      return {
+        finish: async () => {
+          try {
+            await follower.finish();
+            return await stream.finish();
+          } finally {
+            signal.removeEventListener("abort", release);
+            release();
+          }
+        },
+      };
+    },
     upload: async (pcm, signal) =>
       (
         await runSpeech(

@@ -133,15 +133,26 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
 
-it.live("releases in-flight inference after disconnect", () => {
+it.live("interrupts in-flight inference before releasing the stream on disconnect", () => {
   const feeding = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
+  const cleanup: string[] = [];
   const stream: SpeechStream = {
-    feed: () => Effect.sync(() => feeding.resolve()).pipe(Effect.andThen(Effect.never)),
+    feed: () =>
+      Effect.sync(() => feeding.resolve()).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(Effect.sync(() => void cleanup.push("feed interrupted"))),
+      ),
     finish: Effect.succeed("unexpected"),
   };
   return withServer(
-    () => Effect.acquireRelease(Effect.succeed(stream), () => Effect.sync(() => closed.resolve())),
+    () =>
+      Effect.acquireRelease(Effect.succeed(stream), () =>
+        Effect.sync(() => {
+          cleanup.push("stream released");
+          closed.resolve();
+        }),
+      ),
     async (url) => {
       const connection = client(url);
       try {
@@ -150,6 +161,7 @@ it.live("releases in-flight inference after disconnect", () => {
         await feeding.promise;
         connection.socket.close();
         await closed.promise;
+        expect(cleanup).toEqual(["feed interrupted", "stream released"]);
       } finally {
         connection.socket.close();
       }

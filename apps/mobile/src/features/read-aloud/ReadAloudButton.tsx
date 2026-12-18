@@ -28,6 +28,7 @@ export function alertReadAloudError(id: string, title: string) {
 type ReadAloudButtonProps = {
   id: string;
   text: string;
+  responseAt?: number | undefined;
   buttonSize: number;
   iconSize: number;
   /** The reply's host's `windowsDrivePaths` capability. */
@@ -43,6 +44,7 @@ export function ReadAloudButton(props: ReadAloudButtonProps) {
 function EnabledReadAloudButton({
   id,
   text,
+  responseAt,
   buttonSize,
   iconSize,
   windowsDrivePaths,
@@ -71,7 +73,7 @@ function EnabledReadAloudButton({
       className="items-center justify-center"
       style={{ width: buttonSize, height: buttonSize }}
       onPress={async () => {
-        await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
+        await readAloudController.toggle(id, text, settings, { windowsDrivePaths, responseAt });
         alertReadAloudError(id, gt`Could not read aloud`);
       }}
     >

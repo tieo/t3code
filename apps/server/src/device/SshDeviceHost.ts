@@ -27,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
+import { emulatorUnitProbeFailed, makeEmulatorUnits } from "./emulatorUnits.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
@@ -86,6 +87,12 @@ const Started = Schema.Struct({
     serveSimAxSettings: Schema.NullOr(Schema.String),
     serveSimCli: Schema.NullOr(Schema.String),
   }),
+  emulatorUnits: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ ownersDir: Schema.String }),
+      Schema.Struct({ reason: Schema.String }),
+    ]),
+  ),
 });
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe));
 const decodeStarted = Schema.decodeUnknownEffect(Schema.fromJsonString(Started));
@@ -480,6 +487,16 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
+        emulatorUnits:
+          remote.emulatorUnits === undefined
+            ? undefined
+            : "ownersDir" in remote.emulatorUnits
+              ? makeEmulatorUnits({
+                  run,
+                  nodePath: remote.nodePath,
+                  ownersDir: remote.emulatorUnits.ownersDir,
+                })
+              : { kind: "shared", reason: emulatorUnitProbeFailed(remote.emulatorUnits.reason) },
         // Keep probing negative reports so tooling installed after connecting is still found.
         platformAvailable: (platform) =>
           Effect.suspend(() =>

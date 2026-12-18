@@ -36,6 +36,7 @@ export {
   type ThreadOutboxDeliveryAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -69,6 +70,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
+  modelPickBasis: Schema.optional(ModelSelection),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
@@ -106,6 +108,8 @@ export interface QueuedThreadMessage {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
+  /** The thread's model the composer showed `modelSelection` over; a later move elsewhere wins. */
+  readonly modelPickBasis?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
@@ -134,6 +138,47 @@ function resolveProviderInteractionMode(
     : interactionMode;
 }
 
+function storedPickBasis(
+  message: Pick<QueuedThreadMessage, "modelPickBasis">,
+  pick: ModelSelectionType,
+) {
+  // A message saved without a basis predates it, so it counts as picked over its own model.
+  return { pick, thread: message.modelPickBasis ?? pick };
+}
+
+/**
+ * The thread model a new message's pick holds over: the model the user saw, moved on by each
+ * earlier held message in that thread whose pick the server will apply when it arrives first.
+ */
+export function queuedMessagePickBasis(
+  earlierHeld: ReadonlyArray<QueuedThreadMessage>,
+  seenThreadModel: ModelSelectionType,
+  providers: Parameters<typeof resolveQueuedThreadSettings>[2] = [],
+): ModelSelectionType {
+  let thread = seenThreadModel;
+  for (const message of earlierHeld) {
+    const sent = queuedTurnModelPick(message, providers);
+    if (
+      sent &&
+      (draftModelPickMatchesThread(sent.modelPickBasis, thread) ||
+        draftModelPickMatchesThread(sent.modelSelection, thread))
+    ) {
+      thread = sent.modelSelection;
+    }
+  }
+  return thread;
+}
+
+/** The composer settings a queued message brings back when it returns to the draft. */
+export function queuedMessageDraftPick(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "modelPickBasis">,
+) {
+  const pick = message.modelSelection;
+  return pick === undefined
+    ? {}
+    : { modelSelection: pick, modelPickBasis: storedPickBasis(message, pick) };
+}
+
 export function resolveQueuedThreadSettings(
   message: QueuedThreadMessage,
   thread: ThreadSettingsSnapshot,
@@ -159,6 +204,24 @@ export function resolveQueuedThreadSettings(
       provider,
       message.interactionMode ?? thread.interactionMode,
     ),
+  };
+}
+
+/**
+ * The pick a delivered turn carries, with the thread model it was made over. The server applies it
+ * only while the thread is still on that model, so a seat move or another change since wins.
+ */
+export function queuedTurnModelPick(
+  message: QueuedThreadMessage,
+  providers: Parameters<typeof resolveQueuedThreadSettings>[2] = [],
+):
+  | { readonly modelSelection: ModelSelectionType; readonly modelPickBasis: ModelSelectionType }
+  | undefined {
+  const pick = message.modelSelection;
+  if (pick === undefined) return undefined;
+  return {
+    modelSelection: withImplicitFastModeSelection(pick, providers),
+    modelPickBasis: storedPickBasis(message, pick).thread,
   };
 }
 

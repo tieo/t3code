@@ -1,3 +1,4 @@
+import { IncomingSharePicker } from "../sharing/IncomingSharePicker";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -96,6 +97,7 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   const gt = useGT();
   const currentRoute = useRoute();
   const goBack = useWorkspaceBackNavigation();
+  const [createNew, setCreateNew] = useState(false);
   const params = route.params ?? {};
   const draftId = Array.isArray(params.draftId) ? params.draftId[0] : params.draftId;
   const projects = useProjects();
@@ -199,6 +201,22 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
     worktreePath: preparedWorktreePath,
     cloning,
   };
+  const shareId = Array.isArray(params.incomingShareId)
+    ? params.incomingShareId[0]
+    : params.incomingShareId;
+  if (shareId && flowKey && !createNew && !draftId && !initialProjectRef.projectId) {
+    return (
+      <ThreadScreenFallback fullPane>
+        <IncomingSharePicker
+          flowKey={flowKey}
+          routeKey={currentRoute.key}
+          shareId={shareId}
+          onNew={() => setCreateNew(true)}
+          onBack={goBack}
+        />
+      </ThreadScreenFallback>
+    );
+  }
   const preparingBranch = checkoutPending || (needsPreparation && result?._tag !== "Success");
 
   return (

@@ -486,6 +486,7 @@ export type BuildThreadActionItemsThread = Pick<
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
   input: {
     threads: ReadonlyArray<TThread>;
+    exactThreadId?: string | undefined;
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
@@ -499,7 +500,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads);
+  const visibleThreads = filterSearchableThreads(input.threads, undefined, input.exactThreadId);
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -620,6 +621,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Names the hosts thread results are narrowed to, when they are. */
+    threadsLabel?: string;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -656,23 +659,26 @@ export function filterCommandPaletteGroups(
     baseGroups = baseGroups.filter((group) => group.value !== "recent-threads");
   }
 
-  const searchableGroups = [...baseGroups];
   const searchesEverything = !input.isInSubmenu && !isActionsFilter;
   // On equal match classes, groups keep this order: threads, what people search
-  // for most, right after commands.
+  // for most, come first.
+  const searchableGroups =
+    searchesEverything && input.threadSearchItems.length > 0
+      ? [
+          {
+            value: "threads-search",
+            label: input.threadsLabel ?? resolve(msg("Threads")),
+            items: input.threadSearchItems,
+          },
+          ...baseGroups,
+        ]
+      : [...baseGroups];
   if (searchesEverything) {
     if (input.allOptions && input.allOptions.nestedItems.length > 0) {
       searchableGroups.push({
         value: "nested-search",
         label: resolve(msg("Suggestions")),
         items: input.allOptions.nestedItems,
-      });
-    }
-    if (input.threadSearchItems.length > 0) {
-      searchableGroups.push({
-        value: "threads-search",
-        label: resolve(msg("Threads")),
-        items: input.threadSearchItems,
       });
     }
     if (input.projectSearchItems.length > 0) {
@@ -880,15 +886,15 @@ export function buildRootGroups(
   resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
-  if (input.actionItems.length > 0) {
-    groups.push({ value: "actions", label: resolve(msg("Actions")), items: input.actionItems });
-  }
   if (input.recentThreadItems.length > 0) {
     groups.push({
       value: "recent-threads",
       label: resolve(msg("Recent Threads")),
       items: input.recentThreadItems,
     });
+  }
+  if (input.actionItems.length > 0) {
+    groups.push({ value: "actions", label: resolve(msg("Actions")), items: input.actionItems });
   }
   return groups;
 }

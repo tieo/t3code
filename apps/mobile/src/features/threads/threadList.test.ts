@@ -472,6 +472,41 @@ describe("buildThreadListItems", () => {
     expect(layout.settledShelfHeaderIndex).toBe(1);
   });
 
+  it("shows a linked title before message hits until its continuation is listed", () => {
+    const remote = EnvironmentId.make("remote");
+    const moved = makeThread({
+      id: ThreadId.make("old"),
+      title: "PowerPrompt",
+      handoff: {
+        handoffId: "move",
+        state: "departed",
+        environmentId: remote,
+        label: "Other",
+        threadId: ThreadId.make("current"),
+      },
+    });
+    const hits = Array.from({ length: 5 }, (_, i) =>
+      makeThread({ id: ThreadId.make("mention-" + i), title: "Discussion " + i }),
+    );
+    const search = (extra: EnvironmentThreadShell[]) =>
+      buildThreadListV2Items({
+        threads: [moved, ...hits, ...extra],
+        environmentId: null,
+        searchQuery: "powerp",
+        matchedThreadKeys: new Set(
+          hits.map(({ id }) => threadSearchMatchKey({ environmentId, threadId: id })),
+        ),
+        now: NOW,
+      }).items.map(({ thread }) => thread.id);
+    expect(search([])).toEqual(["old", ...hits.map((hit) => hit.id)]);
+    const current = makeThread({
+      id: ThreadId.make("current"),
+      environmentId: remote,
+      title: "PowerPrompt",
+    });
+    expect(search([current])).toEqual(["current", ...hits.map((hit) => hit.id)]);
+  });
+
   it("keeps settled threads in the tail and filters by search query", () => {
     const { items } = buildThreadListItems({
       threads: [

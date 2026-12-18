@@ -6,12 +6,16 @@ import {
   type ProviderOptionDescriptor,
   type ServerProviderAuth,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { kiroUsageLimitsFromPanel } from "./usageLimits.ts";
 import type { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -123,6 +127,56 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
   );
 });
 
+// The usage panel waits on Kiro's account service, as a sign-in check does.
+const KIRO_USAGE_TIMEOUT_MS = 30_000;
+
+/**
+ * Kiro's credit usage from `kiro-cli chat --no-interactive /usage`. That command starts the user's
+ * MCP servers, so it runs only for a refresh the user asked for, from `cwd` so no project's own
+ * Kiro configuration loads.
+ */
+export const readKiroUsageLimits = Effect.fn("KiroProvider.readKiroUsageLimits")(function* (
+  settings: KiroSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd: string,
+): Effect.fn.Return<ServerProviderUsageLimits, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const command = settings.binaryPath || "kiro-cli";
+  const args = ["chat", "--no-interactive", "/usage"];
+  const result = yield* resolveSpawnCommand(command, args, { env: environment }).pipe(
+    Effect.flatMap((spawnCommand) =>
+      spawnAndCollect(
+        command,
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          cwd,
+          env: environment,
+          shell: spawnCommand.shell,
+        }),
+      ),
+    ),
+    Effect.timeout(KIRO_USAGE_TIMEOUT_MS),
+    Effect.result,
+  );
+  if (Result.isFailure(result)) {
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: Cause.isTimeoutError(result.failure)
+        ? `Kiro's /usage command did not finish within ${KIRO_USAGE_TIMEOUT_MS / 1000} s.`
+        : "Kiro's /usage command could not start.",
+    });
+  }
+  if (result.success.code !== 0) {
+    const stderr = result.success.stderr.trim().slice(0, 300);
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: `Kiro's /usage command exited with ${result.success.code}${stderr ? `: ${stderr}` : "."}`,
+    });
+  }
+  return kiroUsageLimitsFromPanel(result.success.stdout, checkedAt);
+});
+
 const KiroWhoami = Schema.fromJsonString(
   Schema.Struct({
     accountType: Schema.optional(Schema.NullOr(Schema.String)),
@@ -149,12 +203,19 @@ export function kiroAuthFromWhoami(
   const firstLine = output.stdout.trimStart().split("\n", 1)[0] ?? "";
   const account = Option.getOrUndefined(decodeKiroWhoami(firstLine.trim()));
   if (account?.accountType === "ApiKey" || environment[KIRO_API_KEY_ENV]?.trim()) {
-    return { status: "authenticated", type: "api_key", label: "Kiro API key" };
+    return {
+      status: "authenticated",
+      type: "api_key",
+      label: "Kiro API key",
+      emailUnavailable: "A Kiro API key names no account email.",
+    };
   }
   return {
     status: "authenticated",
     label: "Kiro account",
-    ...(account?.email ? { email: account.email } : {}),
+    ...(account?.email
+      ? { email: account.email }
+      : { emailUnavailable: "kiro-cli whoami names no email for this sign-in." }),
   };
 }
 
@@ -193,6 +254,9 @@ const KIRO_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
 };
+
+export const kiroModelOffersEffort = (modelId: string): boolean =>
+  KIRO_MODEL_EFFORT[modelId] !== undefined;
 
 function kiroModelCapabilities(modelId: string): ModelCapabilities {
   const effort = KIRO_MODEL_EFFORT[modelId];

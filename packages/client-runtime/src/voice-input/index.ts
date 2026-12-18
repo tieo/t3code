@@ -28,6 +28,7 @@ export {
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   getSpeechModelDownloadOutcome,
+  startEnvironmentSpeechModelInstall,
   installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
   postProcessEnvironmentTranscript,
@@ -37,6 +38,7 @@ export {
   unloadEnvironmentSpeechModel,
   transcribeEnvironmentPcm,
   updateEnvironmentSpeechAcceleration,
+  updateEnvironmentSpeechHost,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
 export {
@@ -48,6 +50,12 @@ export {
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
+export {
+  createVoiceValueStore,
+  ensureEnvironmentSpeechModel,
+  speechModelInstallFraction,
+  type SpeechModelInstallProgress,
+} from "./modelInstall.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

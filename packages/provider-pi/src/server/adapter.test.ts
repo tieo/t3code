@@ -1,4 +1,6 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
@@ -67,6 +69,7 @@ import {
   sessionMessage,
   textResult,
 } from "./fakePi.testkit.ts";
+import { piModelErrorFailure } from "./account.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
@@ -373,7 +376,12 @@ describe("PiAdapter", () => {
         yield* failure === "model error"
           ? fake.emitAll(pi.assistantError("Rate limited"), pi.settled())
           : fake.emit({ type: "response", command, success: false, error: "Request rejected" });
-        assert.equal((yield* first.awaitTerminal()).status, "failed");
+        const terminal = yield* first.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (failure === "model error" && terminal.status === "failed") {
+          // Pi retries plain rate limits itself; only account limits stop as usage limits.
+          assert.strictEqual(terminal.failure.class, "provider_error");
+        }
         assert.deepInclude(harness.session.providerSession, {
           status: "error",
           extensionStatuses: [{ key: "watch", text: "Watching 3 files" }],
@@ -2680,7 +2688,20 @@ describe("PiAdapter", () => {
   piTest(
     "steers /compact as RPC compact instead of a prompt",
     Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
+      const evidence: unknown[] = [];
+      const { fake, harness, thread } = yield* openPi().pipe(
+        Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+          native: undefined,
+          canonical: {
+            filePath: "test",
+            write: (event) =>
+              Effect.sync(() => {
+                evidence.push(event);
+              }),
+            close: () => Effect.void,
+          },
+        }),
+      );
       const turn = yield* beginTurn(thread, fake);
       yield* turn.steer("/compact keep the tests");
       const compact = yield* fake.takeRequest("compact");
@@ -2691,7 +2712,19 @@ describe("PiAdapter", () => {
       yield* awaitItem(harness, "compaction");
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emit(pi.compactEnd());
-      yield* awaitItem(harness, "compaction", (i) => i.status === "completed");
+      const completed = yield* awaitItem(harness, "compaction", (i) => i.status === "completed");
+      expect(evidence).toContainEqual(
+        expect.objectContaining({
+          stage: "after-compaction",
+          compactionItemId: completed.id,
+          reportedContextTokens: 2_000,
+          reportedContextTokenKind: "provider-estimate",
+          components: expect.objectContaining({
+            compactionContext: observeContextPrefixComponent(["smaller"], "reported"),
+          }),
+        }),
+      );
+      assert.notInclude(JSON.stringify(evidence), "smaller");
       yield* fake.emitAll({ type: "response", command: "compact", success: true }, pi.settled());
       yield* fake.takeRequest("get_state");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -3561,6 +3594,83 @@ describe("PiAdapter", () => {
       });
       yield* fake.emitAll(pi.retryEnd(1), pi.settled());
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  // Texts from a live Pi failure (pingdotgg/t3code#33247) and pi-ai 1.8's Codex error handling.
+  piEach(
+    [
+      {
+        name: "a streamed Codex usage limit",
+        errorMessage: "Codex error: The usage limit has been reached",
+        resetsInMinutes: null,
+      },
+      {
+        name: "a ChatGPT plan limit with a reset time",
+        errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~137 min.",
+        resetsInMinutes: 137,
+      },
+      {
+        name: "a ChatGPT plan limit whose reset rounds to ~0 min",
+        errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~0 min.",
+        resetsInMinutes: 0,
+      },
+    ],
+    "fails the turn as a usage limit on $name",
+    ({ errorMessage, resetsInMinutes }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-09T12:00:00.000Z"));
+        const { fake, thread } = yield* openPi();
+        const turn = yield* thread.startTurn("Hello pi");
+        yield* fake.takeRequest("prompt");
+        const receivedAt = yield* DateTime.now;
+        yield* fake.emitAll(pi.assistantError(errorMessage), pi.settled());
+
+        const terminal = yield* turn.awaitTerminal();
+        if (terminal.status !== "failed") {
+          return assert.fail("expected a failed turn");
+        }
+        assert.strictEqual(terminal.failure.class, "usage_limit");
+        assert.strictEqual(
+          terminal.failure.resetAt,
+          resetsInMinutes === null
+            ? undefined
+            : DateTime.formatIso(
+                DateTime.add(receivedAt, { milliseconds: resetsInMinutes * 60_000 + 30_000 }),
+              ),
+        );
+      }),
+  );
+
+  // Gemini's per-minute quota refills within seconds, so Pi's retry is the answer, not a seat move.
+  it("keeps a per-minute quota a provider error", () => {
+    const failure = piModelErrorFailure(
+      "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, model: gemini-2.5-flash\nPlease retry in 41.2s.",
+      DateTime.makeUnsafe("2026-11-09T12:00:00.000Z"),
+    );
+    assert.strictEqual(failure.class, "provider_error");
+  });
+
+  piTest(
+    "fails the turn as a usage limit when Pi's retry ends on the limit",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const errorMessage = "Codex error: The usage limit has been reached";
+      yield* fake.emitAll(
+        pi.assistantError("stream disconnected before completion"),
+        pi.retryStart(1, 3, 2_000, "stream disconnected before completion"),
+        pi.assistantError(errorMessage),
+        pi.retryEnd(1, { success: false, finalError: errorMessage }),
+        pi.settled(),
+      );
+
+      const terminal = yield* turn.awaitTerminal();
+      if (terminal.status !== "failed") {
+        return assert.fail("expected a failed turn");
+      }
+      assert.strictEqual(terminal.failure.class, "usage_limit");
     }),
   );
 

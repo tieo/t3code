@@ -30,8 +30,13 @@ import {
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import {
+  limitedThreadContinuesAt,
+  limitedThreadStatusLabel,
+  limitResetAhead,
+} from "@t3tools/client-runtime/state/thread-status";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import { minuteTick, secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
@@ -55,6 +60,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  FunnelXIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -93,7 +99,10 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
-import { parseTimestampDate } from "../../timestampFormat";
+import {
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -186,6 +195,7 @@ export type SidebarProviderEntry = Pick<
   | "enabled"
   | "displayName"
   | "accentColor"
+  | "badgeIcon"
   | "acpRegistryAgentId"
   | "acpRegistryIconUrl"
   | "models"
@@ -287,6 +297,7 @@ export function SidebarProviderStack(props: {
       driverKind={currentEntry.driverKind}
       displayName={currentEntry.displayName}
       accentColor={currentEntry.accentColor}
+      badgeIcon={currentEntry.badgeIcon}
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
@@ -479,7 +490,9 @@ function SidebarThreadTooltip({
           <div
             className={cn(
               "flex min-w-0 items-center gap-2",
-              thread.runtime.lastErrorClass === "usage_limit" ? "text-warning" : "text-error",
+              thread.runtime.lastErrorClass === "usage_limit"
+                ? "text-muted-foreground"
+                : "text-error",
             )}
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
@@ -597,7 +610,7 @@ export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
-export function sidebarCardHeightRem(input: {
+function sidebarCardHeightRem(input: {
   middleFolds: boolean;
   bottomFolds: boolean;
   titleLine: Exclude<SidebarRowLine, "hidden">;
@@ -611,6 +624,44 @@ export function sidebarCardHeightRem(input: {
       (input.reservesWrappedTitle ? 20 : 0)) /
     16
   );
+}
+
+// Items only some threads have; a typical card folds the lines that hold nothing else.
+const OCCASIONAL_CARD_ITEMS = new Set<SidebarRowItemId>([
+  "terminals",
+  "pullRequest",
+  "issues",
+  "agents",
+  "subagents",
+]);
+
+/**
+ * A typical card's height on the layout: every item has content except those only some threads
+ * have. Drafts use it as their floor, and the sidebar list as its first guess before measuring.
+ */
+export function sidebarLayoutCardHeightRem(
+  layout: SidebarRowLayout,
+  options: { readonly everyItem?: boolean } = {},
+): number {
+  const titleLine =
+    (["top", "middle", "bottom"] as const).find((line) =>
+      layout[line].some((token) => token.id === "title"),
+    ) ?? "middle";
+  const lines = resolveSidebarRowLines({
+    lines: layout,
+    titleLine,
+    keepLines: layout.keepLines,
+    hasContent: (token) => options.everyItem === true || !OCCASIONAL_CARD_ITEMS.has(token.id),
+  });
+  const titleWraps = (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+  );
+  return sidebarCardHeightRem({
+    middleFolds: lines.middle === null,
+    bottomFolds: lines.bottom === null,
+    titleLine,
+    reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
+  });
 }
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
@@ -914,6 +965,8 @@ type SidebarThreadRowProps = {
   // Unlike isActive, never true for the ancestor standing in for an open
   // subagent: drafts and PR clicks care about which composer is on screen.
   isRouteThread: boolean;
+  /** Set on the open thread when the sidebar's filter hides it; a click adds what hides it. */
+  outsideFilter?: { readonly names: string; readonly onShow: () => void } | undefined;
   // Read at click time; a prop would re-render every row on entering or leaving a thread route.
   readOpensPullRequestsInRightPanel: () => boolean;
   jumpLabel: string | null;
@@ -1122,12 +1175,36 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
-    thread,
-    lastVisitedAt,
-    props.wokeAt,
-    gt,
+  const {
+    isUnread,
+    status,
+    isWoke,
+    topStatus: baseTopStatus,
+  } = resolveSidebarThreadStatus(thread, lastVisitedAt, props.wokeAt, gt);
+  const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
+  // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
+  const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
+    limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
   );
+  const topStatus =
+    status === "limited" && baseTopStatus !== null
+      ? {
+          ...baseTopStatus,
+          label: limitedThreadStatusLabel({
+            resetAheadAt: showsLimitReset ? limitResetAt : null,
+            formatClock: (iso) =>
+              formatUpcomingTimestamp(
+                iso,
+                props.timestampFormat,
+                undefined,
+                undefined,
+                messages,
+              ),
+            resolve: messages,
+          }),
+          className: "text-muted-foreground",
+        }
+      : baseTopStatus;
   const shouldRecede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1545,6 +1622,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     )
   ) : null;
 
+  const outsideFilterIndicator = props.outsideFilter ? (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={gt`Show ${{ names: props.outsideFilter.names }}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.outsideFilter?.onShow();
+          }}
+          className="inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+      label={gt`Show ${{ names: props.outsideFilter.names }}`}
+    >
+      <FunnelXIcon aria-hidden className="size-3 shrink-0" />
+    </SharedTooltipTrigger>
+  ) : null;
+
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
@@ -1860,8 +1956,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </div>
   );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
-  // Matches the rendered height so content-visibility reserves the right space before a row paints.
-  // A growing title is hinted at one line: a card that has not painted yet can be one line short.
+  // The card's height from its layout: a growing title counts as one line and stretches past it.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
   const cardHeight = `${sidebarCardHeightRem({
@@ -1876,19 +1971,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
-    // sizes the content box, so the surface's hint leaves out its own block padding.
-    const skipOffscreenClassName = cn(
-      "[content-visibility:auto]",
-      metaLine !== null && multiline
-        ? outline
-          ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
-          : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : outline
-          ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
-    );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
@@ -1904,8 +1986,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none",
-          !outline && skipOffscreenClassName,
+          "list-none data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
@@ -1962,7 +2043,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
@@ -2010,6 +2090,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleLineItems
             ) : null}
             {pinIndicator}
+            {outsideFilterIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2172,14 +2253,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       data-sidebar-section={props.section}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
-      // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
-      // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5 data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={sortableRootProps.style}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
@@ -2234,6 +2313,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {outsideFilterIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>

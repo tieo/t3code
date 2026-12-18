@@ -9,6 +9,7 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -801,9 +802,20 @@ const startServer = Effect.fn("serverMetrics.startServer")(function* (
       : yield* seedBaseDir(options.seed, baseDir, directory, environment.checkout);
   const roots = seeded?.roots ?? [];
   const largest = seeded?.largest;
+  // The server puts the login shell's PATH ahead of its own, which can find a different
+  // `claude` (a wrapper that needs a signed-in home); pin the one this run measures.
+  const claudeBinary = yield* resolveCommandPath("claude");
+  if (claudeBinary === null) {
+    return yield* new MetricsError({ message: "The real `claude` CLI must be on PATH." });
+  }
   yield* fs.writeFileString(
     path.join(baseDir, "userdata/settings.json"),
-    encodeJson({ textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL } }),
+    encodeJson({
+      textGenerationModelSelection: { instanceId: "claudeAgent", model: MODEL },
+      providerInstances: {
+        claudeAgent: { driver: "claudeAgent", config: { binaryPath: claudeBinary } },
+      },
+    }),
   );
   const dropped = new Set([
     "ANTHROPIC_AUTH_TOKEN",
@@ -1500,7 +1512,7 @@ const openWorktreeThreads = Effect.fn("serverMetrics.openWorktreeThreads")(funct
  * thread's worktree through the agent's Write tool, and ends in a checkpoint of that change. The
  * window is measured while every thread is working; turns finished inside it are timed.
  */
-const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
+const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* <E = never>(
   environment: Environment,
   server: Server,
   token: string,
@@ -1508,6 +1520,8 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   timing: { readonly warmupSeconds: number; readonly windowSeconds: number },
   /** The first turn's marker number; each window needs its own range, as ids never repeat. */
   firstMarker: number,
+  /** Runs after the measured window while the threads still work, so a profile sees the same load. */
+  underLoad: Effect.Effect<void, E> = Effect.void,
 ) {
   // One pending turn per thread: its message id and when the run's end reached the client.
   const pending = new Map<string, { messageId: string; done: Deferred.Deferred<string> }>();
@@ -1571,6 +1585,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
       const from = yield* nowMs;
       const window = yield* server.measure(timing.windowSeconds);
       const to = yield* nowMs;
+      yield* underLoad;
       // Every thread finishes the turn it is on, so the next window starts from idle threads.
       stopping = true;
       yield* Effect.forEach(workers, Fiber.join, { discard: true });
@@ -1796,6 +1811,7 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
               windowSeconds: options.profile.workingSeconds,
             },
             30_000 + index * 10_000,
+            index === counts.length - 1 ? profile(server, "working") : Effect.void,
           );
         }
         const fit = (pick: (point: WorkingPoint) => number) =>

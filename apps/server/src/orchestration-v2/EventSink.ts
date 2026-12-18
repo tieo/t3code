@@ -16,6 +16,9 @@ import {
   ThreadId,
   ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
+import { installAgendaSchema } from "../agenda/Schema.ts";
+import { captureAgendaSource, queueAssistantPass } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -281,6 +284,7 @@ export interface EventSinkV2Shape {
     /** Skips streaming progress that background reactors never read. */
     readonly reactor?: ReactorEventStream;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
+  readonly takeQueuedMessageIntake?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<RunId>>;
   readonly latestSequence: (input?: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<number, EventSinkV2Error>;
@@ -331,6 +335,7 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* installAgendaSchema(sql).pipe(Effect.orDie);
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -403,17 +408,47 @@ const layerBase: Layer.Layer<
         .getThread(threadId)
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
+    const queuedMessageIntake = makeQueuedMessageIntake();
+    const takeQueuedMessageIntake = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const ids = queuedMessageIntake.take(threadId);
+      if (ids.length === 0) return [];
+      return yield* Effect.gen(function* () {
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        if (shell?.activeRunId == null) return [];
+        const runs = yield* Effect.forEach(ids, (id) => projectionStore.getRun(threadId, id));
+        return runs.flatMap((run) =>
+          run !== undefined && run.id !== shell.activeRunId && isUnheldQueuedRun(run)
+            ? [run.id]
+            : [],
+        );
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logDebug("Queued message intake could not read current runs", { cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      );
+    });
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: ReadonlyArray<RunOutcome>,
     ) =>
-      runOutcomes
-        .record(outcomes)
-        .pipe(
-          Effect.andThen(eventStore.publishCommitted(events)),
-          Effect.andThen(publishLiveEvents(events)),
-        );
+      runOutcomes.record(outcomes).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (
+              events.some(
+                ({ event }) => event.type === "run.created" || event.type === "run.updated",
+              )
+            ) {
+              queuedMessageIntake.observe(events.map((stored) => stored.event));
+            }
+          }),
+        ),
+        Effect.andThen(eventStore.publishCommitted(events)),
+        Effect.andThen(publishLiveEvents(events)),
+      );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
@@ -627,6 +662,21 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* projectionStore.applyStoredEvents(storedEvents);
+        for (const stored of storedEvents) {
+          if (
+            stored.event.type === "transcript.edited" ||
+            (stored.event.type === "turn-item.updated" &&
+              stored.event.payload.type === "dynamic_tool" &&
+              stored.event.payload.status === "completed") ||
+            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
+          )
+            yield* captureAgendaSource(sql, stored);
+          if (
+            stored.event.type === "run.updated" ||
+            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
+          )
+            yield* queueAssistantPass(sql, stored);
+        }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -835,14 +885,20 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
-          // Check ownership in the same transaction that claims the native session.
+          // Check ownership in the same transaction that claims the native session. Every
+          // instance of a driver counts (seat homes can share one projects folder), except for
+          // drivers whose instances are different agents.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
               SELECT 1
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
-                AND provider_instance_id = ${imported.providerInstanceId}
+                ${
+                  ProjectionStore.isSessionScopedToInstance(imported.driver)
+                    ? sql`AND provider_instance_id = ${imported.providerInstanceId}`
+                    : sql``
+                }
                 AND thread_id IS NOT ${imported.appThreadId}
                 AND (
                   CASE
@@ -1613,6 +1669,7 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      takeQueuedMessageIntake,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>

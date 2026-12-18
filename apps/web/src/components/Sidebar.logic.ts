@@ -491,12 +491,17 @@ export function resolveSidebarSweepKeys(
 export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null {
   const viewport = list.closest('[data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
   const visibleY = viewport ? Math.min(Math.max(y, viewport.top), viewport.bottom - 1) : y;
-  let key: string | null = null;
+  // A virtual list mounts rows out of document order, so the row is found by position alone:
+  // the lowest row starting at or above the pointer, else the topmost.
+  let above: { key: string | null; top: number } | null = null;
+  let first: { key: string | null; top: number } | null = null;
   for (const row of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
-    if (key !== null && row.getBoundingClientRect().top > visibleY) break;
-    key = row.dataset.threadItem ?? null;
+    const top = row.getBoundingClientRect().top;
+    const key = row.dataset.threadItem ?? null;
+    if (first === null || top < first.top) first = { key, top };
+    if (top <= visibleY && (above === null || top > above.top)) above = { key, top };
   }
-  return key;
+  return (above ?? first)?.key ?? null;
 }
 
 export function resolveSidebarReorderableThreadKeys(input: {
@@ -1064,16 +1069,23 @@ export function resolveScopedNewThreadProjectRef<
     readonly memberProjectRefs: readonly TRef[];
   }[];
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
+  /** The sidebar's host filter, null for every host; a project on several hosts starts on one it shows. */
+  hostScope?: ReadonlyArray<string> | null;
 }): TRef | null {
   const [group, ...otherGroups] = input.scopedProjectGroups;
   if (input.shiftKey || !group || otherGroups.length > 0) return null;
+  const hostScope = input.hostScope ?? null;
+  const shown = (environmentId: string) => hostScope === null || hostScope.includes(environmentId);
   const memberAt = (environmentId: string, projectId: string) =>
-    group.memberProjectRefs.find(
-      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
-    );
+    shown(environmentId)
+      ? group.memberProjectRefs.find(
+          (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+        )
+      : undefined;
   return (
     (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
     memberAt(group.environmentId, group.id) ??
+    group.memberProjectRefs.find((ref) => shown(ref.environmentId)) ??
     null
   );
 }

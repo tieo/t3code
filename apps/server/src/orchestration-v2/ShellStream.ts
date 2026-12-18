@@ -615,10 +615,111 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
+/**
+ * Updates no thread's shell row reads: `ProjectionStore` builds shells without provider turns,
+ * without nodes other than a provider-native subagent's runless root turn, and reads messages only
+ * as user prompts, wakes and steers. `ShellChangeLog` applies the same rule to long-gap resumes.
+ */
+export function isShellInvisibleEvent(event: OrchestrationV2StoredEvent["event"]): boolean {
+  switch (event.type) {
+    case "provider-turn.updated":
+      return true;
+    case "node.updated":
+      return event.payload.kind !== "root_turn" || event.payload.runId !== null;
+    case "message.updated":
+      return event.payload.role === "assistant";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Payload fields no shell row reads, by the update that carries them. An update that changes only
+ * these leaves every shell as it was; a field not listed counts as read, so a new one refetches.
+ */
+const SHELL_UNREAD_FIELDS: Partial<
+  Record<OrchestrationV2StoredEvent["event"]["type"], ReadonlySet<string>>
+> = {
+  // The shell reads a provider thread's owner, instance, creation time, goal and background tasks.
+  "provider-thread.updated": new Set([
+    "status",
+    "contextUsage",
+    "nativeMetadata",
+    "nativeThreadRef",
+    "nativeConversationHeadRef",
+    "lastRunOrdinal",
+    "updatedAt",
+  ]),
+  "subagent.updated": new Set(["progress", "updatedAt"]),
+  "run.updated": new Set(["checkpointId"]),
+};
+
+/**
+ * Turn items a shell only counts, per thread and run; it reads no other field of theirs. Every
+ * other item type stays read, so a new type refetches until it is listed here.
+ */
+const SHELL_COUNTED_TURN_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "assistant_message",
+  "reasoning",
+  "checkpoint",
+  "notification",
+  "system_notice",
+  "handoff",
+]);
+
+const MAX_SHELL_ROW_FINGERPRINTS = 4096;
+
+/** The shell-read fields each record's last update carried; one per subscription. */
+export type ShellRowFingerprints = Map<
+  string,
+  { readonly sequence: number; readonly fields: string }
+>;
+
+export const makeShellRowFingerprints = (): ShellRowFingerprints => new Map();
+
+function shellReadFields(event: OrchestrationV2StoredEvent["event"]): string | undefined {
+  const payload: Readonly<Record<string, unknown>> = event.payload;
+  if (event.type === "turn-item.updated") {
+    return SHELL_COUNTED_TURN_ITEM_TYPES.has(String(payload.type))
+      ? JSON.stringify([payload.type, payload.runId])
+      : undefined;
+  }
+  const unread = SHELL_UNREAD_FIELDS[event.type];
+  return unread === undefined
+    ? undefined
+    : JSON.stringify(Object.entries(payload).filter(([field]) => !unread.has(field)));
+}
+
+/**
+ * Whether an update can change a shell row the subscriber already refetched for an earlier update
+ * of the same record. Only a strictly later update with the same shell-read fields is unchanged;
+ * a forgotten record or a replayed one refetches.
+ */
+function changesShellRow(
+  stored: Extract<ApplicationStoredEvent, { readonly event: unknown }>,
+  fingerprints: ShellRowFingerprints,
+): boolean {
+  const { event } = stored;
+  const fields = shellReadFields(event);
+  if (fields === undefined) return true;
+  const payload: Readonly<Record<string, unknown>> = event.payload;
+  const key = `${event.type}:${String(payload.id)}`;
+  const previous = fingerprints.get(key);
+  fingerprints.delete(key);
+  fingerprints.set(key, { sequence: stored.sequence, fields });
+  if (fingerprints.size > MAX_SHELL_ROW_FINGERPRINTS) {
+    fingerprints.delete(fingerprints.keys().next().value!);
+  }
+  return (
+    previous === undefined || previous.sequence >= stored.sequence || previous.fields !== fields
+  );
+}
+
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  fingerprints?: ShellRowFingerprints,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
@@ -632,7 +733,9 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
+  if (isShellInvisibleEvent(event)) return false;
+  if (subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event)) return false;
+  return fingerprints === undefined || changesShellRow(stored, fingerprints);
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */

@@ -44,10 +44,12 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
+import { cleanName, ENVIRONMENT_LABEL_MAX } from "./untrustedName.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
   .add(EnvironmentHttpApi.groups.mcpOAuth)
+  .add(EnvironmentHttpApi.groups.peerLink)
   .annotateMerge(EnvironmentHttpApi.annotations);
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
@@ -86,6 +88,8 @@ export interface ResolvedPeerLink {
   readonly token: string;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
+  /** The version the peer named when it answered. */
+  readonly serverVersion?: string;
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
@@ -129,6 +133,11 @@ export class PeerLinks extends Context.Service<
     readonly recordOutcome: (
       environmentId: EnvironmentId,
       outcome: { readonly error: string | null },
+    ) => Effect.Effect<void>;
+    /** Records the access the peer now grants the link, which its Settings can change. */
+    readonly recordAccess: (
+      environmentId: EnvironmentId,
+      access: AuthMcpClientAccess,
     ) => Effect.Effect<void>;
     /** Records a later end the peer gives the link's session: using a link renews it there. */
     readonly recordExpiry: (
@@ -322,7 +331,7 @@ const make = Effect.gen(function* () {
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
-      label: row.label,
+      label: cleanName(row.label, ENVIRONMENT_LABEL_MAX) || row.environment_id,
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
@@ -359,6 +368,7 @@ const make = Effect.gen(function* () {
             client_name: clientName,
             redirect_uris: [LINK_REDIRECT_URI],
             software_id: MCP_PEER_LINK_SOFTWARE_ID,
+            t3_environment_id: yield* environment.getEnvironmentId,
           },
         })
         .pipe(
@@ -581,7 +591,9 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const linked: PeerLink = {
       environmentId: peer.environmentId,
-      label: peer.label,
+      // The peer's own name, taken once as the link is approved: a name it answers with later
+      // could say anything, and this one is what agents here read as who a message came from.
+      label: cleanName(peer.label, ENVIRONMENT_LABEL_MAX) || peer.environmentId,
       urls: origins,
       access: input.access,
       linkedAt: now,
@@ -644,17 +656,40 @@ const make = Effect.gen(function* () {
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
 
-  /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
-  const withLabel = (link: PeerLink, label: string) =>
-    label === link.label
-      ? Effect.succeed(link)
-      : sql`
-          UPDATE peer_environment_links SET label = ${label}
-          WHERE environment_id = ${link.environmentId}
-        `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
+  const recordAccess: PeerLinks["Service"]["recordAccess"] = (environmentId, access) =>
+    sql`
+      UPDATE peer_environment_links SET access = ${access}
+      WHERE environment_id = ${environmentId}
+    `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
+
+  /**
+   * What the peer grants the link now, read with the link's own session at an address that
+   * answered as the peer. None when it cannot say, such as a version from before levels changed.
+   */
+  const accessAtPeer = (url: string, secretName: string) =>
+    secrets.get(secretName).pipe(
+      Effect.flatMap(Effect.fromOption),
+      Effect.flatMap((token) =>
+        clientFor(url).pipe(
+          Effect.flatMap((client) =>
+            client.peerLink.access({
+              headers: { authorization: `Bearer ${new TextDecoder().decode(token)}` },
+            }),
+          ),
+        ),
+      ),
+      Effect.timeout(LIST_PROBE_TIMEOUT),
+      Effect.map((result) => Option.some(result.access)),
+      Effect.catchCause((cause) =>
+        Effect.logDebug("The linked peer did not say what the link may do", { cause }).pipe(
+          Effect.as(Option.none<AuthMcpClientAccess>()),
+        ),
+      ),
+    );
 
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
+    secretName: string,
     now: DateTime.Utc,
   ): Effect.fn.Return<PeerLinkSummary> {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
@@ -662,24 +697,39 @@ const make = Effect.gen(function* () {
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
       link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+        answersAs(url, link.environmentId).pipe(
+          Effect.flatMap(Effect.fromOption),
+          Effect.map((peer) => ({ url, peer })),
+        ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
+    const { url } = answered.value;
+    const access = yield* accessAtPeer(url, secretName);
+    if (Option.isSome(access) && access.value !== link.access) {
+      yield* recordAccess(link.environmentId, access.value);
+    }
+    return {
+      ...link,
+      ...(Option.isSome(access) ? { access: access.value } : {}),
+      status: "reachable",
+    };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const rows = yield* readRows;
+    const links = yield* Effect.forEach(rows, (row) =>
+      toLink(row).pipe(Effect.map((link) => ({ link, secretName: row.secret_name }))),
+    );
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
-      return links.map((link) => ({
+      return links.map(({ link }) => ({
         ...link,
         status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
         lastError: disabled,
       }));
     }
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
+    return yield* Effect.forEach(links, ({ link, secretName }) => statusOf(link, secretName, now), {
       concurrency: "unbounded",
     });
   });
@@ -836,10 +886,11 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
+        link,
         url,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,
+        serverVersion: peer.serverVersion,
       };
     },
   );
@@ -878,6 +929,7 @@ const make = Effect.gen(function* () {
     unlink,
     resolve,
     recordOutcome,
+    recordAccess,
     recordExpiry,
   });
 });

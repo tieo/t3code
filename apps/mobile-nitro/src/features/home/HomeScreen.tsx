@@ -1,4 +1,12 @@
 import { foldSearchText } from "@t3tools/shared/path";
+import {
+  hostFilterAdmits,
+  hostFilterOptions,
+  savedHostFilter,
+  showOnlyValue,
+  shownValues,
+  toggleHiddenValue,
+} from "@t3tools/client-runtime/state/host-filter";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -53,7 +61,6 @@ import {
   buildBoringProjectFolderScopes,
   buildHomeProjectScopes,
   homeProjectIconFallbacksByKey,
-  resolveHomeProjectFilterScope,
   resolveProjectFolderNewThreadProject,
   sortHomeProjectScopes,
   toProjectFolderGroups,
@@ -73,9 +80,10 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -145,7 +153,6 @@ import {
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
-  filterGroup,
   filterMenu,
   NavigationBar,
   useSearchField,
@@ -153,6 +160,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { resolveHomeProjectFilter } from "./projectFilter.ts";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
@@ -249,7 +257,11 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
-  empty: { readonly title: string; readonly detail: string };
+  empty: {
+    readonly title: string;
+    readonly detail: string;
+    readonly action?: { readonly label: string; readonly onPress: () => void };
+  };
 };
 
 const SHELF_PREFERENCE = {
@@ -297,7 +309,9 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
-  empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
+  empty: ({ item }) => (
+    <ListEmptyCard title={item.data.title} detail={item.data.detail} action={item.data.action} />
+  ),
 };
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
@@ -422,7 +436,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
-    left.data.title === right.data.title && left.data.detail === right.data.detail,
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail &&
+    left.data.action?.label === right.data.action?.label,
 };
 
 function sameListItem<Key extends keyof Rows & string>(
@@ -440,7 +456,6 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
-const labelCollator = new Intl.Collator();
 
 /**
  * apps/mobile's useThreadListSearchMatches: the server's message matches by thread key, ranked as
@@ -650,39 +665,72 @@ function ChatsContent() {
   const searchField = useSearchField();
   const [searchOpen, setSearchOpen] = useState(false);
 
-  // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
+  // apps/mobile's list chips: hosts shown (stored as the hosts hidden, so a new host shows), one
+  // project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const filterEnvironments = useMemo(
-    () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
-    [environments],
-  );
+  const filterEnvironments = useMemo(() => hostFilterOptions(environments), [environments]);
   const savedFilters = preferences.threadListFilters;
+  const legacyEnvironmentId =
+    savedFilters.hiddenEnvironmentIds === undefined ? savedFilters.environmentId : null;
+  const savedHiddenEnvironmentIds = savedFilters.hiddenEnvironmentIds;
+  const { shown: shownEnvironmentIds, migrated: migratedHiddenEnvironmentIds } = useMemo(
+    () =>
+      savedHostFilter(
+        {
+          hidden: savedHiddenEnvironmentIds ?? [],
+          toMigrate: legacyEnvironmentId === null ? [] : [legacyEnvironmentId],
+        },
+        filterEnvironments,
+      ),
+    [filterEnvironments, legacyEnvironmentId, savedHiddenEnvironmentIds],
+  );
+  // The one host shown, for cycling; "all" when several, none or every host shows.
   const environmentFilter: EnvironmentId | "all" =
-    savedFilters.environmentId !== null &&
-    filterEnvironments.some(
-      (environment) => environment.environmentId === savedFilters.environmentId,
-    )
-      ? savedFilters.environmentId
-      : "all";
+    shownEnvironmentIds?.length === 1 ? shownEnvironmentIds[0]! : "all";
+  // Reads the saved hidden hosts when picked, so the chips need not rebuild on every save.
+  const changeHiddenEnvironments = useCallback(
+    (
+      change: (
+        hidden: ReadonlyArray<string>,
+        listed: ReadonlyArray<EnvironmentId>,
+      ) => ReadonlyArray<string>,
+    ) => ({
+      environmentId: null,
+      hiddenEnvironmentIds: [
+        ...change(
+          readPreferences().threadListFilters.hiddenEnvironmentIds ?? [],
+          filterEnvironments.map((environment) => environment.environmentId),
+        ),
+      ],
+    }),
+    [filterEnvironments],
+  );
+  // A saved host becomes hidden hosts only against the hosts known once they load.
+  useEffect(() => {
+    if (migratedHiddenEnvironmentIds === null) return;
+    void savePreferences({
+      threadListFilters: {
+        ...readPreferences().threadListFilters,
+        environmentId: null,
+        hiddenEnvironmentIds: [...migratedHiddenEnvironmentIds],
+      },
+    });
+  }, [migratedHiddenEnvironmentIds]);
   const projectGroupingMode = preferences.projectGroupingMode;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: environmentFilter === "all" ? null : environmentFilter,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode,
         },
         m,
       ),
-    [projects, environmentFilter, projectGroupingMode, m],
+    [projects, shownEnvironmentIds, projectGroupingMode, m],
   );
   const projectOptions = useMemo(
     () =>
@@ -696,12 +744,30 @@ function ChatsContent() {
       ),
     [projectScopes, threads],
   );
-  const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
-    selectedProjectKey: savedFilters.projectKey,
-    projectGroupingMode,
-  });
-  const projectFilter = projectScope?.key ?? "all";
-  const projectRefs = projectScope?.projectRefs ?? null;
+  const savedHiddenProjectKeys = savedFilters.hiddenProjectKeys;
+  const legacyProjectKey = savedHiddenProjectKeys === undefined ? savedFilters.projectKey : null;
+  const projectFilter = useMemo(
+    () =>
+      resolveHomeProjectFilter({
+        scopes: projectScopes,
+        projects,
+        projectGroupingMode,
+        hidden: savedHiddenProjectKeys ?? [],
+        toMigrate: legacyProjectKey,
+      }),
+    [projectScopes, projects, projectGroupingMode, savedHiddenProjectKeys, legacyProjectKey],
+  );
+  const {
+    shownScopes: shownProjectScopes,
+    projectRefs,
+    hiddenKeys: hiddenProjectKeys,
+    migrated: migratedHiddenProjectKeys,
+  } = projectFilter;
+  // The one project shown names the list's empty state and keeps its folder in boring mode.
+  const projectScope = shownProjectScopes?.length === 1 ? shownProjectScopes[0]! : null;
+  const shownProjectKeysKey = shownProjectScopes?.map((scope) => scope.key).join(",") ?? "all";
+  const scopedEnvironmentIds = shownEnvironmentIds;
+  const scopedProjectRefs = projectRefs;
   const saveFilters = useCallback(
     (patch: Partial<typeof savedFilters>) =>
       void savePreferences({
@@ -709,53 +775,179 @@ function ChatsContent() {
       }),
     [],
   );
+  const resetFilters = useCallback(
+    () =>
+      saveFilters({
+        environmentId: null,
+        projectKey: null,
+        hiddenEnvironmentIds: [],
+        hiddenProjectKeys: [],
+      }),
+    [saveFilters],
+  );
+  // A saved project becomes hidden projects only against the projects known once they load.
+  useEffect(() => {
+    if (migratedHiddenProjectKeys !== null) {
+      saveFilters({ projectKey: null, hiddenProjectKeys: [...migratedHiddenProjectKeys] });
+    }
+  }, [migratedHiddenProjectKeys, saveFilters]);
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
-    const chipGroups = [
-      filterGroup(
-        m(msg({ context: "filter menu heading" })`Environment`),
-        [
-          { value: "all" as const, label: m(msg("All environments")) },
-          ...filterEnvironments.map((environment) => ({
-            value: environment.environmentId,
-            label: environment.environmentLabel,
-            systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                machineByEnvironmentId.get(environment.environmentId) ?? "server"
-              ],
-          })),
-        ],
-        environmentFilter,
-        (value) => saveFilters({ environmentId: value === "all" ? null : value }),
-      ),
-      filterGroup(
-        m(msg({ context: "filter menu heading" })`Project`),
-        [
-          { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
-        ],
-        projectFilter,
-        (value) => saveFilters({ projectKey: value === "all" ? null : value }),
-      ),
-    ];
+    const environmentGroupTitle = m(msg({ context: "filter menu heading" })`Environment`);
+    const environmentItemId = (value: string) => `${environmentGroupTitle}:${value}`;
+    const onlyGroupTitle = m(msg("Show only"));
+    // One heading per facet: two sections with the same title merge into one menu section.
+    const environmentOnlyHeading = `${onlyGroupTitle} · ${environmentGroupTitle}`;
+    const onlyItemId = (value: string) => `${onlyGroupTitle}:${value}`;
+    const shownEnvironments = filterEnvironments.filter((environment) =>
+      hostFilterAdmits(shownEnvironmentIds, environment.environmentId),
+    );
+    const environmentGroup: FilterGroup = {
+      label:
+        shownEnvironmentIds === null
+          ? m(msg("All environments"))
+          : shownEnvironments.length === 0
+            ? m(msg("No environments"))
+            : shownEnvironments.map((environment) => environment.label).join(", "),
+      items: [
+        {
+          id: environmentItemId("all"),
+          title: m(msg("All environments")),
+          group: environmentGroupTitle,
+          on: shownEnvironmentIds === null,
+        },
+        ...filterEnvironments.map((environment) => ({
+          id: environmentItemId(environment.environmentId),
+          title: environment.label,
+          systemImage:
+            ENVIRONMENT_MACHINE_SYMBOLS[
+              machineByEnvironmentId.get(environment.environmentId) ?? "server"
+            ],
+          group: environmentGroupTitle,
+          on: hostFilterAdmits(shownEnvironmentIds, environment.environmentId),
+        })),
+        ...filterEnvironments.map((environment) => ({
+          id: onlyItemId(environment.environmentId),
+          title: environment.label,
+          group: environmentOnlyHeading,
+          on:
+            shownEnvironmentIds?.length === 1 &&
+            shownEnvironmentIds[0] === environment.environmentId,
+        })),
+      ],
+      select: (chosen) => {
+        if (chosen === environmentItemId("all")) {
+          saveFilters(
+            changeHiddenEnvironments((hidden, listed) =>
+              hidden.filter((id) => !listed.some((listedId) => listedId === id)),
+            ),
+          );
+          return true;
+        }
+        const environment = filterEnvironments.find(
+          (candidate) => environmentItemId(candidate.environmentId) === chosen,
+        );
+        if (environment !== undefined) {
+          saveFilters(
+            changeHiddenEnvironments((hidden) =>
+              toggleHiddenValue(hidden, environment.environmentId),
+            ),
+          );
+          return true;
+        }
+        const only = filterEnvironments.find(
+          (candidate) => onlyItemId(candidate.environmentId) === chosen,
+        );
+        if (only === undefined) return false;
+        saveFilters(
+          changeHiddenEnvironments((hidden, listed) =>
+            showOnlyValue(hidden, listed, only.environmentId),
+          ),
+        );
+        return true;
+      },
+    };
+    const projectGroupTitle = m(msg({ context: "filter menu heading" })`Project`);
+    const projectItemId = (value: string) => `${projectGroupTitle}:${value}`;
+    const projectOnlyItemId = (value: string) => `${onlyGroupTitle}:project:${value}`;
+    const listedProjectKeys = projectOptions.map((scope) => scope.key);
+    const shownProjectOptions = projectOptions.filter(
+      (scope) => !hiddenProjectKeys.includes(scope.key),
+    );
+    const projectsFiltered = shownValues(listedProjectKeys, hiddenProjectKeys) !== null;
+    const onlyShownProjectKey =
+      projectsFiltered && shownProjectOptions.length === 1 ? shownProjectOptions[0]!.key : null;
+    const setHiddenProjects = (hidden: ReadonlyArray<string>) =>
+      saveFilters({ projectKey: null, hiddenProjectKeys: [...hidden] });
+    const projectGroup: FilterGroup = {
+      label: !projectsFiltered
+        ? m(msg("All projects"))
+        : shownProjectOptions.length === 0
+          ? m(msg("No projects"))
+          : shownProjectOptions.length === 1
+            ? shownProjectOptions[0]!.title
+            : m(
+                msg`${plural(
+                  { count: shownProjectOptions.length },
+                  {
+                    one: part`${{ count: shownProjectOptions.length }} project`,
+                    other: part`${{ count: shownProjectOptions.length }} projects`,
+                  },
+                )}`,
+              ),
+      items: [
+        {
+          id: projectItemId("all"),
+          title: m(msg("All projects")),
+          group: projectGroupTitle,
+          on: !projectsFiltered,
+        },
+        ...projectOptions.map((scope) => ({
+          id: projectItemId(scope.key),
+          title: scope.title,
+          group: projectGroupTitle,
+          on: !hiddenProjectKeys.includes(scope.key),
+        })),
+        ...projectOptions.map((scope) => ({
+          id: projectOnlyItemId(scope.key),
+          title: scope.title,
+          group: `${onlyGroupTitle} · ${projectGroupTitle}`,
+          on: onlyShownProjectKey === scope.key,
+        })),
+      ],
+      select: (chosen) => {
+        if (chosen === projectItemId("all")) {
+          setHiddenProjects(hiddenProjectKeys.filter((key) => !listedProjectKeys.includes(key)));
+          return true;
+        }
+        const toggled = projectOptions.find((scope) => projectItemId(scope.key) === chosen);
+        if (toggled !== undefined) {
+          setHiddenProjects(toggleHiddenValue(hiddenProjectKeys, toggled.key));
+          return true;
+        }
+        const only = projectOptions.find((scope) => projectOnlyItemId(scope.key) === chosen);
+        if (only === undefined) return false;
+        setHiddenProjects(showOnlyValue(hiddenProjectKeys, listedProjectKeys, only.key));
+        return true;
+      },
+    };
+    const chipGroups = [environmentGroup, projectGroup];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [
-    environmentFilter,
+    shownEnvironmentIds,
     filterEnvironments,
     m,
     machineByEnvironmentId,
-    projectFilter,
+    hiddenProjectKeys,
     projectOptions,
     saveFilters,
+    changeHiddenEnvironments,
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
-  const searchEnvironmentIds =
-    environmentFilter === "all"
-      ? connectedEnvironments.map((environment) => environment.environmentId)
-      : connectedEnvironments.some((environment) => environment.environmentId === environmentFilter)
-        ? [environmentFilter]
-        : [];
+  const searchEnvironmentIds = connectedEnvironments
+    .map((environment) => environment.environmentId)
+    .filter((id) => hostFilterAdmits(shownEnvironmentIds, id));
   const labelByEnvironmentId = useMemo(
     () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
     [environments],
@@ -790,7 +982,7 @@ function ChatsContent() {
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}`;
+  const settledResetKey = `${shownEnvironmentIds?.join(",") ?? "all"}:${shownProjectKeysKey}:${searchQuery}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -809,14 +1001,14 @@ function ChatsContent() {
       return { projectFolders: null, folderScopeByKey: new Map<string, HomeProjectScope>() };
     }
     const scopes = buildBoringProjectFolderScopes({
-      projectScopes,
+      projectScopes: shownProjectScopes ?? projectScopes,
       threads,
-      filterScope: projectScope,
+      filterScope: null,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
       projectFolders: {
-        groups: toProjectFolderGroups(scopes, projectScope !== null),
+        groups: toProjectFolderGroups(scopes, shownProjectScopes !== null),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
       } satisfies ThreadListProjectFolders,
@@ -825,7 +1017,7 @@ function ChatsContent() {
     boringSidebarEnabled,
     projectScopes,
     threads,
-    projectScope,
+    shownProjectScopes,
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);
@@ -922,8 +1114,9 @@ function ChatsContent() {
       buildThreadListItems({
         pendingOrder,
         threads,
-        environmentId: environmentFilter === "all" ? null : environmentFilter,
-        projectRefs,
+        environmentId: null,
+        environmentIds: scopedEnvironmentIds,
+        projectRefs: scopedProjectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
         projectTitleByKey: searchProjectTitleByKey,
@@ -947,8 +1140,8 @@ function ChatsContent() {
     [
       pendingOrder,
       threads,
-      environmentFilter,
-      projectRefs,
+      scopedEnvironmentIds,
+      scopedProjectRefs,
       query,
       searchMatches,
       searchProjectTitleByKey,
@@ -973,18 +1166,18 @@ function ChatsContent() {
   );
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
-      projectRefs === null
+      scopedProjectRefs === null
         ? null
-        : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+        : new Set(scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
     const foldedQuery = foldSearchText(searchQuery);
     return allPendingTasks.filter(
       (task) =>
-        (environmentFilter === "all" || task.environmentId === environmentFilter) &&
+        hostFilterAdmits(shownEnvironmentIds, task.environmentId) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
         (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
     );
-  }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
+  }, [allPendingTasks, shownEnvironmentIds, scopedProjectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
@@ -1286,7 +1479,9 @@ function ChatsContent() {
   );
 
   const selectedEnvironmentLabel =
-    environmentFilter === "all" ? null : (labelByEnvironmentId.get(environmentFilter) ?? null);
+    shownEnvironmentIds === null || shownEnvironmentIds.length === 0
+      ? null
+      : shownEnvironmentIds.map((id) => labelByEnvironmentId.get(id) ?? id).join(", ");
   const listEmpty =
     searchQuery !== "" && threadSearch.isPending
       ? {
@@ -1305,23 +1500,30 @@ function ChatsContent() {
               title: m(msg("No results")),
               detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
             }
-          : projectScope !== null
+          : shownEnvironmentIds?.length === 0 ||
+              (shownProjectScopes !== null && projectScope === null)
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
-                detail: m(msg("Choose another project or create a new task.")),
+                title: m(msg("No threads match the filter")),
+                detail: m(msg("Change the filter to see more threads.")),
+                action: { label: m(msg("Reset thread filters")), onPress: resetFilters },
               }
-            : environmentFilter !== "all"
+            : projectScope !== null
               ? {
-                  title:
-                    selectedEnvironmentLabel === null
-                      ? m(msg("No threads in this environment"))
-                      : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
-                  detail: m(msg("Choose another environment or create a new task.")),
+                  title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                  detail: m(msg("Choose another project or create a new task.")),
                 }
-              : {
-                  title: m(msg("No threads yet")),
-                  detail: m(msg("Create a task to start a new coding session.")),
-                };
+              : shownEnvironmentIds !== null
+                ? {
+                    title:
+                      selectedEnvironmentLabel === null
+                        ? m(msg("No threads in this environment"))
+                        : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
+                    detail: m(msg("Choose another environment or create a new task.")),
+                  }
+                : {
+                    title: m(msg("No threads yet")),
+                    detail: m(msg("Create a task to start a new coding session.")),
+                  };
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
@@ -1371,7 +1573,7 @@ function ChatsContent() {
     layout.settledCount > 0 ||
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
-        projectScope !== null ||
+        shownProjectScopes !== null ||
         (layout.projectFolders?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
     if (selectedThreadKey === null) return null;
@@ -1382,6 +1584,7 @@ function ChatsContent() {
   }, [selectedThreadKey, threads]);
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
+  const emptyAction = "action" in listEmpty ? listEmpty.action : undefined;
   const hiddenSettledCount = layout.hiddenSettledCount;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
@@ -1510,7 +1713,7 @@ function ChatsContent() {
       listRows.push({
         type: "empty",
         key: "empty",
-        data: { title: emptyTitle, detail: emptyDetail },
+        data: { title: emptyTitle, detail: emptyDetail, action: emptyAction },
       });
     if (settledShelfExpanded && hiddenSettledCount > 0) {
       listRows.push({
@@ -1577,6 +1780,7 @@ function ChatsContent() {
     toggleShelf,
     emptyTitle,
     emptyDetail,
+    emptyAction,
     settledShelfExpanded,
     hiddenSettledCount,
     olderSettledState,
@@ -1628,7 +1832,11 @@ function ChatsContent() {
       environmentFilter === "all" ? null : environmentFilter,
     );
     if (next === null) return false;
-    saveFilters({ environmentId: next, projectKey: null });
+    saveFilters({
+      ...changeHiddenEnvironments((hidden, listed) => showOnlyValue(hidden, listed, next)),
+      projectKey: null,
+      hiddenProjectKeys: [],
+    });
     return true;
   });
 
@@ -1765,6 +1973,20 @@ function ChatsContent() {
               },
             }
           : {})}
+        actions={{
+          items: [
+            {
+              id: "agenda",
+              title: m(msg("Agenda")),
+              systemImage: Platform.OS === "android" ? "checklist" : "square.grid.2x2",
+            },
+          ],
+          onSelect: (id) => {
+            if (id === "agenda") {
+              selectSplitDetail<DetailRoutes, "Agenda">(stackNavigation, splitRole, "Agenda");
+            }
+          },
+        }}
         railCompose
       />
       {hasAnyThreads ? (

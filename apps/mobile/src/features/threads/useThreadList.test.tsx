@@ -1,4 +1,4 @@
-import { act, useLayoutEffect } from "react";
+import { act, useLayoutEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
@@ -46,7 +46,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   const input: Parameters<typeof useThreadList>[0] = {
     threads,
     pendingTasks: [],
-    environmentId: null,
+    environmentIds: null,
     projectRefs: null,
     searchQuery: "",
     searchMatches: new Map(),
@@ -106,7 +106,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     snoozePresetMinute: nextMinute.now,
   });
 
-  await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
+  await act(async () =>
+    root.render(<Probe input={{ ...input, environmentIds: [environmentId] }} tab="chats" />),
+  );
   expect(seen.at(-1)!.layout.items).toHaveLength(85);
   expect(seen.at(-1)!.layout.settledCount).toBe(525);
   expect(
@@ -328,7 +330,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     const list = useThreadList({
       threads,
       pendingTasks,
-      environmentId: null,
+      environmentIds: null,
       projectRefs: null,
       searchQuery: "",
       searchMatches,
@@ -530,10 +532,15 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
     readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   }) {
+    // Callers hand over a memoized host list, as the home list's options do.
+    const environmentIds = useMemo(
+      () => (props.environmentId === null ? null : [props.environmentId]),
+      [props.environmentId],
+    );
     const result = useThreadList({
       threads,
       pendingTasks,
-      environmentId: props.environmentId,
+      environmentIds,
       projectRefs: null,
       searchQuery: props.searchQuery,
       searchMatches,

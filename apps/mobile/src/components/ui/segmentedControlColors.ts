@@ -4,7 +4,7 @@ import {
   themeColorWithAlpha,
   themeColorWithContrast,
   type MobileThemeAppearance,
-  type MobileThemeId,
+  type MobileThemeChoice,
   type MobileThemeVariables,
 } from "../../lib/mobileTheme";
 import type { SegmentedControlProps } from "./SegmentedControl.types";
@@ -14,7 +14,7 @@ export function segmentedControlColors(
   appearance: MobileThemeAppearance,
   variant: SegmentedControlProps<string>["variant"],
   platform: string,
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
 ) {
   const dark = appearance === "dark";
   const card = variant === "card";

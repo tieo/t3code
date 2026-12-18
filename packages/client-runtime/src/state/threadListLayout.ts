@@ -1248,6 +1248,8 @@ export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
+  /** The hosts a host filter shows; null or empty shows every host. */
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -1298,6 +1300,7 @@ export function buildThreadListItems(input: {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
+    environmentIds: input.environmentIds,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
@@ -1314,7 +1317,7 @@ export function buildThreadListItems(input: {
     // server's order. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),

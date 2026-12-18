@@ -274,4 +274,28 @@ it("shows model mentions in a queued message as chips", async () => {
   await expect
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
+it("lists a held queued message in the thread like any queued one, with Send now", async () => {
+  setup();
+  state.workflow = {
+    activeRun: null,
+    canPromoteToSteer: false,
+    canSendNow: true,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:held"),
+          userMessageId: "message:held",
+          queueHeld: true,
+          queueHoldReason: "restart",
+        },
+        text: "Sent before the restart",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect.element(page.getByText("Sent before the restart", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Send now", { exact: true })).toBeVisible();
 });

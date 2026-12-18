@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the rotating file sink is a synchronous class: it appends, stats and rotates with node:fs sync calls
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +14,39 @@ export interface RotatingFileSinkOptions {
   readonly maxBytes: number;
   readonly maxFiles: number;
   readonly throwOnError?: boolean;
+  /** Gzips each backup as it rotates out, keeping its `.N` name. */
+  readonly compressBackups?: boolean;
+  /**
+   * Removes the oldest backups once all of them together pass this many bytes, so backups left
+   * uncompressed (a failed compression, a stop between rotating and compressing) stay in budget.
+   */
+  readonly maxBackupBytes?: number;
 }
+
+const gzip = NodeUtil.promisify(NodeZlib.gzip);
+const gunzip = NodeUtil.promisify(NodeZlib.gunzip);
+
+const isGzip = (bytes: Uint8Array) => bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+
+export class RotatedFileCompressionError extends Schema.TaggedError<RotatedFileCompressionError>()(
+  "RotatedFileCompressionError",
+  { operation: Schema.Literals(["compress", "decompress"]), cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Failed to ${this.operation} a rotated file`;
+  }
+}
+
+/** A rotated file's text, whether or not its sink compressed it. */
+export const decodeRotatedFile = (
+  bytes: Uint8Array,
+): Effect.Effect<string, RotatedFileCompressionError> =>
+  isGzip(bytes)
+    ? Effect.tryPromise({
+        try: () => gunzip(bytes),
+        catch: (cause) => new RotatedFileCompressionError({ operation: "decompress", cause }),
+      }).pipe(Effect.map((text) => text.toString("utf8")))
+    : Effect.succeed(Buffer.from(bytes).toString("utf8"));
 
 export class RotatingFileSinkConfigurationError extends Schema.TaggedError<RotatingFileSinkConfigurationError>()(
   "RotatingFileSinkConfigurationError",
@@ -364,6 +398,40 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
   );
   let currentSize = yield* readSize;
   const semaphore = yield* Semaphore.make(1);
+  const newestBackup = `${options.filePath}.1`;
+  const compressing = `${newestBackup}.gz.tmp`;
+  if (options.compressBackups === true)
+    yield* fs.remove(compressing, { force: true }).pipe(Effect.ignore);
+  const pruneBackupsOverBudget = Effect.fn("RotatingFileSink.pruneBackupsOverBudget")(
+    function* (budget: number) {
+      let kept = 0;
+      for (let index = 1; index <= options.maxFiles; index++) {
+        const backup = `${options.filePath}.${index}`;
+        const size = yield* fs.stat(backup).pipe(
+          Effect.map((stat) => Number(stat.size)),
+          Effect.orElseSucceed(() => 0),
+        );
+        kept += size;
+        if (kept > budget && index > 1) yield* fs.remove(backup, { force: true });
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+  // zlib runs on the libuv pool, so the event loop keeps running; writes wait on the semaphore.
+  // A backup that fails to compress stays as it was.
+  const compressNewestBackup = Effect.gen(function* () {
+    const bytes = yield* fs.readFile(newestBackup);
+    if (isGzip(bytes)) return;
+    const compressed = yield* Effect.tryPromise({
+      try: () => gzip(bytes),
+      catch: (cause) => new RotatedFileCompressionError({ operation: "compress", cause }),
+    });
+    yield* fs.writeFile(compressing, compressed);
+    yield* fs.rename(compressing, newestBackup);
+  }).pipe(
+    Effect.catch(() => fs.remove(compressing, { force: true })),
+    Effect.ignore,
+  );
   const runRotation = (operation: typeof rotation.rotate) =>
     operation.pipe(
       Effect.mapError(failure("rotate")),
@@ -388,6 +456,10 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
           if (!needsRecovery && currentSize > 0 && currentSize + buffer.length > options.maxBytes) {
             needsRecovery = !(yield* runRotation(rotation.rotate));
             currentSize = 0;
+            if (!needsRecovery && options.compressBackups === true) yield* compressNewestBackup;
+            if (!needsRecovery && options.maxBackupBytes !== undefined) {
+              yield* pruneBackupsOverBudget(options.maxBackupBytes);
+            }
           }
           yield* fs
             .writeFile(options.filePath, buffer, { flag: "a" })

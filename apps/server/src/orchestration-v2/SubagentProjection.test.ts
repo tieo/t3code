@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   type ModelSelection,
   NodeId,
@@ -15,10 +15,13 @@ import {
   ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { ThreadJobHold } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
+import fc from "fast-check";
 
 import {
   delegatedTaskProgress,
+  jobWakeLost,
   subagentResultForRun,
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -484,4 +487,206 @@ it("adds no model note when Antigravity reports the requested model with its thi
     ).text,
     "PONG",
   );
+});
+
+// Random sequences of what a delegated child and its own work do: turns that end clean or fail,
+// T3 jobs and awaited commands that end with or without waking it. The parent's delivery rule
+// (delegatedTaskProgress) is checked after every step. Replay a failure with
+// DELEGATED_HOLD_SEED and DELEGATED_HOLD_PATH.
+describe("delegated task holds on the child's own pending work", () => {
+  type Wake = "sent" | "none" | "failed";
+  interface Model {
+    readonly runs: Array<OrchestrationV2Run>;
+    readonly jobs: Array<ThreadJobHold>;
+    awaitedCommand: boolean;
+    nowMs: number;
+  }
+  type Event =
+    | { readonly type: "start_job" }
+    | { readonly type: "start_awaited_command" }
+    | { readonly type: "end_turn"; readonly outcome: "completed" | "failed" | "interrupted" }
+    | { readonly type: "end_job"; readonly jobId: string; readonly wake: Wake | "pending" }
+    | { readonly type: "resolve_wake"; readonly jobId: string; readonly wake: "sent" | "failed" }
+    | { readonly type: "end_command"; readonly wakes: boolean };
+
+  const at = (ms: number) => DateTime.makeUnsafe(ms);
+  const activeRun = (model: Model) =>
+    model.runs.find((run) => run.status === "running" || run.status === "queued");
+  const addRun = (model: Model, status: "running" | "queued") => {
+    const ordinal = model.runs.length + 1;
+    model.runs.push({
+      ...taskFixture().run,
+      id: RunId.make(`run:hold-${ordinal}`),
+      ordinal,
+      status,
+      startedAt: status === "running" ? at(model.nowMs) : null,
+      completedAt: null,
+    });
+  };
+  // A wake starts the child's next turn, after the one that runs.
+  const wakeChild = (model: Model) =>
+    addRun(model, activeRun(model) === undefined ? "running" : "queued");
+
+  const applicable = (
+    model: Model,
+    wake: Wake,
+    outcome: "completed" | "failed" | "interrupted",
+    flag: boolean,
+  ): ReadonlyArray<Event> => {
+    const events: Array<Event> = [];
+    const running = model.runs.find((run) => run.status === "running");
+    if (running !== undefined) {
+      events.push({ type: "start_job" }, { type: "start_awaited_command" });
+      events.push({ type: "end_turn", outcome });
+    }
+    for (const job of model.jobs) {
+      if (job.running)
+        events.push({ type: "end_job", jobId: job.jobId, wake: flag ? "pending" : wake });
+      else if (job.wake === "pending")
+        events.push({ type: "resolve_wake", jobId: job.jobId, wake: flag ? "failed" : "sent" });
+    }
+    if (model.awaitedCommand) events.push({ type: "end_command", wakes: flag });
+    return events;
+  };
+
+  const apply = (model: Model, event: Event) => {
+    model.nowMs += 1_000;
+    const jobIndex = (jobId: string) => model.jobs.findIndex((job) => job.jobId === jobId);
+    switch (event.type) {
+      case "start_job":
+        model.jobs.push({
+          jobId: `t3job-${model.jobs.length + 1}`,
+          label: null,
+          running: true,
+          wake: "pending",
+          endedAtMs: null,
+        });
+        return;
+      case "start_awaited_command":
+        model.awaitedCommand = true;
+        return;
+      case "end_turn": {
+        const index = model.runs.findIndex((run) => run.status === "running");
+        model.runs[index] = {
+          ...model.runs[index]!,
+          status: event.outcome,
+          completedAt: at(model.nowMs),
+        };
+        const queued = model.runs.findIndex((run) => run.status === "queued");
+        if (queued !== -1)
+          model.runs[queued] = {
+            ...model.runs[queued]!,
+            status: "running",
+            startedAt: at(model.nowMs),
+          };
+        return;
+      }
+      case "end_job": {
+        const index = jobIndex(event.jobId);
+        model.jobs[index] = {
+          ...model.jobs[index]!,
+          running: false,
+          wake: event.wake,
+          endedAtMs: model.nowMs,
+        };
+        if (event.wake === "sent") wakeChild(model);
+        return;
+      }
+      case "resolve_wake": {
+        const index = jobIndex(event.jobId);
+        model.jobs[index] = { ...model.jobs[index]!, wake: event.wake };
+        if (event.wake === "sent") wakeChild(model);
+        return;
+      }
+      case "end_command":
+        model.awaitedCommand = false;
+        if (event.wakes) wakeChild(model);
+        return;
+    }
+  };
+
+  const progressOf = (model: Model) =>
+    delegatedTaskProgress({
+      runs: model.runs,
+      messages: [],
+      subagents: [],
+      providerThreads: [
+        {
+          pendingBackgroundTasks: model.awaitedCommand
+            ? [{ taskId: "command-1", kind: "command", awaited: true }]
+            : [],
+        },
+      ],
+      jobs: model.jobs,
+    });
+
+  const pendingWork = (model: Model) =>
+    model.awaitedCommand || model.jobs.some((job) => job.running || job.wake === "pending");
+
+  it("tells the parent only when the child ends with nothing pending or fails, and never hangs", () => {
+    const seed = process.env.DELEGATED_HOLD_SEED;
+    const path = process.env.DELEGATED_HOLD_PATH;
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            pick: fc.nat(),
+            wake: fc.constantFrom<Wake>("sent", "none", "failed"),
+            outcome: fc.constantFrom(
+              "completed" as const,
+              "failed" as const,
+              "interrupted" as const,
+            ),
+            flag: fc.boolean(),
+          }),
+          { maxLength: 40 },
+        ),
+        (steps) => {
+          const model: Model = { runs: [], jobs: [], awaitedCommand: false, nowMs: 0 };
+          addRun(model, "running");
+          for (const step of steps) {
+            const events = applicable(model, step.wake, step.outcome, step.flag);
+            if (events.length === 0) break;
+            apply(model, events[step.pick % events.length]!);
+            const progress = progressOf(model);
+            const busy = activeRun(model) !== undefined;
+            const result = progress.resultRun;
+            if (progress.state === "result_available") {
+              // The parent hears now: the child's turn ended and nothing waits, or it failed/stopped.
+              assert.isFalse(busy);
+              assert.isTrue(
+                result?.status === "failed" ||
+                  result?.status === "interrupted" ||
+                  !pendingWork(model),
+              );
+              const lost = jobWakeLost(model.jobs, result!);
+              assert.equal(
+                lost !== undefined,
+                model.jobs.some(
+                  (job) =>
+                    job.wake === "failed" &&
+                    job.endedAtMs !== null &&
+                    job.endedAtMs >= DateTime.toEpochMillis(result!.startedAt!),
+                ),
+              );
+              return;
+            }
+            if (!busy && !pendingWork(model)) {
+              assert.fail(
+                `the parent never hears of a child that waits on nothing: ${progress.state}`,
+              );
+            }
+            if (!busy && (result?.status === "failed" || result?.status === "interrupted")) {
+              assert.fail(`a ${result.status} turn held the parent's result`);
+            }
+          }
+        },
+      ),
+      {
+        ...(seed === undefined ? {} : { seed: Number(seed) }),
+        ...(path === undefined ? {} : { path }),
+        numRuns: 500,
+      },
+    );
+  });
 });

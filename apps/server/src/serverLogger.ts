@@ -10,6 +10,7 @@ import * as OtlpExporter from "effect/observability/OtlpExporter";
 import * as OtlpLogger from "effect/observability/OtlpLogger";
 
 import * as ServerConfig from "./config.ts";
+import * as ErrorReporting from "./observability/ErrorReporting.ts";
 import * as OtlpExportFailures from "./observability/OtlpExportFailures.ts";
 
 // HTTP errors logged with --log-ws-events carry the request URL and its connection ticket.
@@ -52,6 +53,11 @@ function prettyCauseFields(value: unknown): unknown {
 export const layer = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const hostName = yield* HostProcess.Hostname;
+  const reporting = yield* ErrorReporting.ErrorReporting;
+  const errorReportingLoggers =
+    reporting.enabled && config.errorReporting !== undefined
+      ? [ErrorReporting.logger(reporting, config.errorReporting.minLevel)]
+      : [];
   const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
 
   const logs = config.otlpLogsExport;
@@ -69,8 +75,8 @@ export const layer = Effect.gen(function* () {
   // OTLP includes traced messages as log records, so also using tracerLogger would duplicate in-span exports.
   const layerLogger = Logger.layer(
     otlpLogger === undefined
-      ? [consolePretty(), Logger.tracerLogger]
-      : [consolePretty(), otlpLogger],
+      ? [consolePretty(), Logger.tracerLogger, ...errorReportingLoggers]
+      : [consolePretty(), otlpLogger, ...errorReportingLoggers],
     { mergeWithExisting: false },
   ).pipe(
     Layer.provide(OtlpExporter.layerFlusher),

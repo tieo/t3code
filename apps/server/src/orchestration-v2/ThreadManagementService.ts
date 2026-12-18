@@ -14,6 +14,7 @@ import {
   type ChatAttachment,
   CommandId,
   isCompactionCommandMessage,
+  DEFAULT_MODEL_BY_PROVIDER,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -46,8 +47,10 @@ import {
   type RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
+  threadMoveMessageId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -62,6 +65,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { importedSessionStartSelection, limitedSendSelection } from "@t3tools/shared/usageLimits";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -71,7 +76,9 @@ import * as Stream from "effect/Stream";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -87,6 +94,8 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
@@ -197,6 +206,10 @@ export interface ThreadManagementSendResult {
   readonly delivery: "started" | "queued" | "steered" | "restarted";
   /** With `steered`: whether the provider has read the message yet. */
   readonly read?: boolean;
+  /** 1 = next to run in the thread's queue; null when the message is not waiting in it. */
+  readonly queuePosition: number | null;
+  /** Messages waiting in the thread's queue after this send. */
+  readonly queueLength: number;
 }
 
 export interface ThreadManagementWaitInput {
@@ -527,6 +540,7 @@ export interface ThreadManagementServiceShape {
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly findAppOwnedTaskThreadId: Orchestrator.OrchestratorV2["Service"]["findAppOwnedTaskThreadId"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
+  readonly getWorkspaceAssistant: Orchestrator.OrchestratorV2["Service"]["getWorkspaceAssistant"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
@@ -623,8 +637,16 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
+  readonly retryFailureHold: Orchestrator.OrchestratorV2["Service"]["retryFailureHold"];
+  /** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+  readonly stopQueueRetry: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+  }) => ReturnType<ThreadManagementServiceShape["dispatch"]>;
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
+  readonly getThreadJobHolds: Orchestrator.OrchestratorV2["Service"]["getThreadJobHolds"];
+  readonly startQueuedRuns: Orchestrator.OrchestratorV2["Service"]["startQueuedRuns"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
@@ -712,6 +734,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const hubPools = yield* HubPoolReadings;
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -877,7 +902,9 @@ const make = Effect.gen(function* () {
                 assertProviderInstanceEnabled({
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
-                  instanceId: projection.thread.modelSelection.instanceId,
+                  instanceId: (
+                    projection.thread.pendingModelSelection ?? projection.thread.modelSelection
+                  ).instanceId,
                 }),
               ),
             );
@@ -887,7 +914,11 @@ const make = Effect.gen(function* () {
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (
+                command.modelSelection ??
+                projection.thread.pendingModelSelection ??
+                projection.thread.modelSelection
+              ).instanceId,
             }),
           ),
         );
@@ -922,10 +953,147 @@ const make = Effect.gen(function* () {
     }
   };
 
+  /**
+   * An imported session's first message starts on the model list's first entry with room, or on
+   * the seat that recorded it, until a pick replaces the recorded model; a message to a thread
+   * whose model reads full, by its seat's readings or the thread's own limits, goes where the
+   * usage-limit move would take it.
+   */
+  const routeSend = (command: OrchestrationV2ServerCommand) =>
+    command.type !== "message.dispatch" ||
+    command.manualContinuationOfRunId !== undefined ||
+    Option.isNone(providerRegistry)
+      ? Effect.succeed(command)
+      : Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings;
+          const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+          const current = thread.pendingModelSelection ?? thread.modelSelection;
+          const now = yield* DateTime.now;
+          const nowMs = DateTime.toEpochMillis(now);
+          const sent = yield* withoutEchoOfMovedPick(command, current);
+          const picksOther =
+            sent.modelSelection !== undefined &&
+            !modelSelectionsEqual(sent.modelSelection, current);
+          const disabledMove =
+            sent.linkedSender !== undefined &&
+            sent.messageId === threadMoveMessageId(thread.id) &&
+            !resolveProjectProviderInstanceEnabled(settings, thread.projectId, current.instanceId);
+          if ((thread.importedModelSelection === true || disabledMove) && !picksOther) {
+            const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
+              "providerThreads",
+            ]);
+            if (providerThreads.every((providerThread) => providerThread.lastRunOrdinal === null)) {
+              const recorded = providerThreads.find(
+                (providerThread) => providerThread.nativeThreadRef !== null,
+              );
+              const own =
+                recorded === undefined || recorded.providerInstanceId === current.instanceId
+                  ? current
+                  : {
+                      instanceId: recorded.providerInstanceId,
+                      model: DEFAULT_MODEL_BY_PROVIDER[recorded.driver] ?? current.model,
+                    };
+              // A source-only account has no seat group here. Use the destination project's default group.
+              const defaults = disabledMove
+                ? resolveProjectSettings(settings, thread.projectId).settings
+                : settings;
+              const basis =
+                disabledMove && !Object.hasOwn(settings.providerInstances, current.instanceId)
+                  ? (defaults.defaultModelSelection ?? current)
+                  : own;
+              const target = importedSessionStartSelection({
+                own,
+                groupSource: basis.instanceId,
+                modelChain: defaults.modelChain,
+                providers: yield* providerRegistry.value.getProviders,
+                runtimeMode: thread.runtimeMode,
+                now: nowMs,
+                settings,
+                projectId: thread.projectId,
+              });
+              return modelSelectionsEqual(target, current)
+                ? sent
+                : {
+                    ...sent,
+                    modelSelection: target,
+                    fullModelPick: current,
+                    fullModelPickReason: "model_list" as const,
+                  };
+            }
+          }
+          if (!settings.continueLimitedThreadsDownModelChain) return sent;
+          const limited = Option.isNone(projections)
+            ? []
+            : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });
+          const target = limitedSendSelection({
+            current,
+            requested: sent.modelSelection,
+            modelChain: settings.modelChain,
+            providers: yield* Effect.flatMap(providerRegistry.value.getProviders, (read) =>
+              hubPools.apply(read, nowMs),
+            ),
+            now: nowMs,
+            settings,
+            projectId: thread.projectId,
+            limited,
+            runtimeMode: thread.runtimeMode,
+          });
+          return target === null
+            ? sent
+            : {
+                ...sent,
+                modelSelection: target,
+                fullModelPick: sent.modelSelection ?? current,
+              };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limited-send.route-failed", {
+              threadId: command.threadId,
+              cause,
+            }).pipe(Effect.as(command)),
+          ),
+        );
+
+  /**
+   * A send that names the model the server just moved the thread off, from a sender that saw the
+   * thread there (no basis, or the basis is that model), is a composer that has not caught up with
+   * the move, not a pick: it runs on the thread's model.
+   */
+  const withoutEchoOfMovedPick = Effect.fn("ThreadManagementService.withoutEchoOfMovedPick")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+      current: ModelSelection,
+    ) {
+      const pick = command.modelSelection;
+      if (
+        pick === undefined ||
+        modelSelectionsEqual(pick, current) ||
+        (command.modelPickBasis !== undefined &&
+          !modelSelectionsEqual(command.modelPickBasis, pick))
+      )
+        return command;
+      const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+        latestRunLimit: 1,
+      });
+      const latest = runs.at(-1);
+      if (
+        latest?.fullModelPick === undefined ||
+        !modelSelectionsEqual(latest.fullModelPick, pick) ||
+        !modelSelectionsEqual(latest.modelSelection, current)
+      )
+        return command;
+      return { ...command, modelSelection: current };
+    },
+  );
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const result = ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+    const result = routeSend(command).pipe(
+      Effect.flatMap((routed) =>
+        ensureCommandTranscripts(routed).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(routed)),
+          Effect.andThen(orchestrator.dispatch(routed)),
+        ),
+      ),
     );
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(
@@ -1145,6 +1313,30 @@ const make = Effect.gen(function* () {
           turnItem.startedAt !== null &&
           turnItem.completedAt !== null &&
           DateTime.toEpochMillis(turnItem.completedAt) > DateTime.toEpochMillis(turnItem.startedAt);
+    const queuedNow = yield* getProjectThreadRecords(input, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queuedMessages = yield* orchestrator
+      .getMessagesById(
+        input.threadId,
+        queuedNow.runs.map((queued) => queued.userMessageId),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadManagementProjectionLoadError({
+              projectId: input.projectId,
+              threadId: input.threadId,
+              cause,
+            }),
+        ),
+      );
+    // The queue's delivery order, not the stored sort key, says who runs next.
+    const waiting = queuedRunsInDeliveryOrder({
+      runs: queuedNow.runs,
+      messages: [...queuedMessages.values()],
+    });
+    const waitingIndex = waiting.findIndex((queued) => queued.id === run.id);
     return {
       dispatch: dispatched,
       message,
@@ -1152,6 +1344,8 @@ const make = Effect.gen(function* () {
       turnItem,
       delivery,
       ...(read === undefined ? {} : { read }),
+      queuePosition: waitingIndex === -1 ? null : waitingIndex + 1,
+      queueLength: waiting.length,
     };
   });
 
@@ -2416,6 +2610,7 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    getWorkspaceAssistant: orchestrator.getWorkspaceAssistant,
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
@@ -2436,8 +2631,17 @@ const make = Effect.gen(function* () {
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+    retryFailureHold: orchestrator.retryFailureHold,
+    stopQueueRetry: Effect.fn("ThreadManagementService.stopQueueRetry")(function ({
+      threadId,
+      commandId,
+    }) {
+      return dispatch({ type: "queue.retry.cancel", threadId, commandId });
+    }),
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+    getThreadJobHolds: orchestrator.getThreadJobHolds,
+    startQueuedRuns: orchestrator.startQueuedRuns,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,

@@ -1,3 +1,4 @@
+import { allowedReasoningEffort } from "@t3tools/shared/reasoningDefault";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -43,7 +44,10 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
-      const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+      const thinking = allowedReasoningEffort(
+        modelSelection.model,
+        getModelSelectionStringOptionValue(modelSelection, "thinking"),
+      );
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
           Effect.timeoutOption(4_000),

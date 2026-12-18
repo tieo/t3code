@@ -9,6 +9,7 @@ import {
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
+  AuthOrchestrationOperateScope,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -42,6 +43,7 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import * as session from "~/state/session";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -130,6 +132,48 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
+
+vi.mock(import("~/state/session"), { spy: true });
+
+it("keeps Agenda available when Zen is hidden and waits for conversation permissions", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const thread = threadWithHistory("agenda-entry", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(1100, 800);
+  const key = "t3code.hiddenNavigationEntries";
+  const originalSetting = localStorage.getItem(key);
+  localStorage.setItem(key, '["zen"]');
+  const { useEnvironmentScope } = await vi.importActual<typeof session>("~/state/session");
+  using _grant = vi.spyOn(session, "useEnvironmentScope").mockImplementation((id, scope) => {
+    const granted = useEnvironmentScope(id, scope);
+    return scope === AuthOrchestrationOperateScope ? false : granted;
+  });
+  using _denial = vi.spyOn(session, "useEnvironmentScopeDenied").mockReturnValue(false);
+  try {
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    expect(page.getByRole("button", { name: "Conversation mode" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Zen", exact: true }).query()).toBeNull();
+    const agenda = page.getByRole("button", { name: "Agenda", exact: true });
+    await agenda.click();
+    const panel = page.getByRole("complementary", { name: "Agenda" });
+    await expect.element(panel).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(agenda).toHaveFocus();
+  } finally {
+    if (originalSetting === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, originalSetting);
+  }
+});
+
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);

@@ -5,6 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import type {
   PullRequestActor,
@@ -27,6 +28,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { reviewBody, toMergeability } from "./gitHubPullRequestJson.ts";
 import * as Arr from "effect/Array";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import type {
   GitHubPullRequestListItem,
   GitHubViewerAccess,
@@ -268,6 +270,7 @@ class SearchCoverage {
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
 
   // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
   // without fetching reviews, checks and diff stats or forking a fiber per row.
@@ -442,6 +445,15 @@ export const make = Effect.gen(function* () {
     capabilities: CAPABILITIES,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
+    ...(Option.isSome(credentials)
+      ? {
+          hasConfiguredHost: (host: string) =>
+            credentials.value.get(host).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+        }
+      : {}),
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
     // Repositories read with one credential share a viewer and batched reads.

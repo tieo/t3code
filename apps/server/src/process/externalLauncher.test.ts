@@ -19,6 +19,7 @@ import { EDITORS } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -622,6 +623,27 @@ it.effect.each([
     const result = yield* ExternalLauncher.resolveWslFileManagerPath(target, "Ubuntu-24.04");
     assert.equal(result, expected);
   }).pipe(Effect.provide(wslpathSpawner(wslpath))),
+);
+
+it.effect("only translates WSL citations owned by this distro", () =>
+  Effect.gen(function* () {
+    const href =
+      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\project\\analysis-history-and-diff.html";
+    const otherDistro = href.replace("Ubuntu-24.04", "Debian");
+    const externalShare = href.replace("wsl.localhost", "example.test");
+    assert.equal(yield* toHostDrivePath(href), "/home/user/project/analysis-history-and-diff.html");
+    assert.equal(yield* toHostDrivePath(otherDistro), otherDistro);
+    assert.equal(yield* toHostDrivePath(externalShare), externalShare);
+    assert.equal(
+      yield* toHostDrivePath(href).pipe(Effect.provideService(HostProcess.KernelRelease, "linux")),
+      href,
+    );
+  }).pipe(
+    Effect.provide(wslpathSpawner("\\\\wsl.localhost\\Ubuntu-24.04\\")),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.KernelRelease, "6.6.1-microsoft-standard-WSL2"),
+    Effect.provideService(HostProcess.Environment, {}),
+  ),
 );
 
 it.live.skipIf(!windowsHost)("opens Windows folders through the default shell handler", () =>

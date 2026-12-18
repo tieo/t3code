@@ -157,6 +157,7 @@ import { useVoiceInputController } from "../voice-input/useVoiceInputController"
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress, useSpeechPreview } from "../voice-input/speechInstall";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -585,6 +586,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               },
             })
         : null,
+    environmentId: props.environmentId,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
@@ -633,9 +635,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const isEditorLocked = composerLocked || voiceInput.freezesEditor;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
+  const speechInstall = useSpeechInstallProgress();
+  const speechPreview = useSpeechPreview();
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     messages,
+    speechInstall,
     voiceInput.rawAudio,
   );
   const isRecordingDictation = voiceInput.state.phase === "recording";
@@ -1317,6 +1322,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     color: foregroundColor,
                   }}
                 />
+                {dictationCoversDraft ? (
+                  <View
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    pointerEvents="none"
+                    className="absolute inset-x-0 flex-row items-center"
+                    style={
+                      compactEditor.isExpanded
+                        ? {
+                            top: compactEditor.editorProps.contentInsetVertical,
+                            height: firstLineHeight,
+                          }
+                        : { top: 0, bottom: 0 }
+                    }
+                  >
+                    {speechPreview ? (
+                      // Batch models and Android stream their words while the recording runs.
+                      <Text numberOfLines={1} className="flex-1 text-foreground">
+                        {speechPreview.committed}
+                        <Text className="text-foreground-muted">{` ${speechPreview.tentative}`}</Text>
+                      </Text>
+                    ) : (
+                      <VoiceWaveform
+                        audioLevels={voiceInput.audioLevels}
+                        height={firstLineHeight}
+                      />
+                    )}
+                  </View>
+                ) : null}
               </Animated.View>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
@@ -1361,6 +1395,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   statusLabel={voicePresentation.statusLabel}
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
+                  unavailableReason={voiceInput.unavailableReason}
                   disabled={isSubmissionLocked}
                   onStart={startVoiceInput}
                   onStop={voiceInput.stop}

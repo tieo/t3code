@@ -1,5 +1,8 @@
-// oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
+// oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host, and a handover runs synchronously inside the shutdown signal.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import {
   type AgentControlGroups,
@@ -8,6 +11,7 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
+  type HandedOverScope,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -37,6 +41,85 @@ export function ownedAgentSlice(stateDir: string): string {
 }
 
 const GiB = 1024 ** 3;
+
+export const HANDOVER_FILE = "agent-handover.json";
+
+export interface ScopeProcess {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly sid: number;
+}
+
+/**
+ * A scope's root is the agent CLI; it and the MCP servers it started share its session and end
+ * with it. Processes that started a session of their own are the agent's detached background
+ * work (Claude's background shells do), which can outlive the CLI if the CLI is killed before
+ * a SIGTERM makes it end them. Undefined when there is no such work to keep.
+ */
+export function planHandover(
+  processes: ReadonlyArray<ScopeProcess>,
+): { readonly kill: ReadonlyArray<number>; readonly keep: ReadonlyArray<number> } | undefined {
+  const pids = new Set(processes.map((process) => process.pid));
+  const rootSessions = new Set(
+    processes.filter((process) => !pids.has(process.ppid)).map((process) => process.sid),
+  );
+  const keep = processes.filter((process) => !rootSessions.has(process.sid));
+  if (rootSessions.size === 0 || keep.length === 0) return undefined;
+  return {
+    kill: processes.filter((process) => rootSessions.has(process.sid)).map(({ pid }) => pid),
+    keep: keep.map(({ pid }) => pid),
+  };
+}
+
+/** Parses /proc/<pid>/stat; the command name in parentheses may hold spaces and parentheses. */
+export function parseProcStat(pid: number, stat: string): ScopeProcess | undefined {
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const ppid = Number(fields[1]);
+  const sid = Number(fields[3]);
+  return Number.isInteger(ppid) && Number.isInteger(sid) ? { pid, ppid, sid } : undefined;
+}
+
+type HandoverEntry = Omit<HandedOverScope, "ended">;
+
+const isHandoverEntry = (value: unknown): value is HandoverEntry =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof Reflect.get(value, "unit") === "string" &&
+  typeof Reflect.get(value, "threadId") === "string" &&
+  Array.isArray(Reflect.get(value, "processes"));
+
+const readSync = (file: string) => {
+  try {
+    return NodeFS.readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+const readHandoverFile = (file: string): Map<string, HandoverEntry> => {
+  const text = readSync(file);
+  if (text === undefined) return new Map();
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return new Map(
+      (Array.isArray(parsed) ? parsed : [])
+        .filter(isHandoverEntry)
+        .map((entry) => [entry.unit, entry] as const),
+    );
+  } catch {
+    return new Map();
+  }
+};
+
+const writeHandoverFile = (file: string, entries: Iterable<HandoverEntry>) => {
+  const list = [...entries];
+  if (list.length === 0) {
+    NodeFS.rmSync(file, { force: true });
+    return;
+  }
+  NodeFS.writeFileSync(`${file}.pending`, JSON.stringify(list));
+  NodeFS.renameSync(`${file}.pending`, file);
+};
 
 /**
  * Agents leave about 6 GB free before throttling and 4 GB before an OOM kill (at
@@ -101,6 +184,10 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+// A user manager re-executing (each home-manager switch does) refuses its bus for about
+// 2 s, and systemd-run then fails the launch before the agent starts.
+const MANAGER_WAIT_INTERVAL = "250 millis";
+const MANAGER_WAIT_ATTEMPTS = 24;
 
 const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
@@ -186,13 +273,22 @@ export const make = Effect.gen(function* () {
       .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
       .pipe(Effect.orElseSucceed(() => ""));
 
+  const handoverFile = path.join(stateDir, HANDOVER_FILE);
+  // Scopes a stopping server handed to the next one, by unit; they hold no agent CLI.
+  const handedOver = new Map<string, HandoverEntry>();
+  // Claude names a task's output file `<task id>.output`; kept after settling, since the resumed
+  // CLI reports the task stopped only when the thread next runs, often on the wake itself.
+  const handedOverTasks = new Set<string>();
+
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
-  // session never work in the same worktree.
+  // session never work in the same worktree. Scopes the previous server handed
+  // over on its way down hold only background work, and keep running.
   const stopLeftoverAgents = Effect.fn("agentScope.stopLeftoverAgents")(function* (
     systemctl: string,
   ) {
     if (hasOtherLiveOwner) return;
+    const listed = readHandoverFile(handoverFile);
     const shown = yield* run(systemctl, [
       "--user",
       "show",
@@ -201,13 +297,46 @@ export const make = Effect.gen(function* () {
     ]);
     if (shown._tag === "None") return;
     const values = parseKeyValues(shown.value.stdout);
-    if (values.get("ActiveState") !== "active") return;
     const controlGroup = values.get("ControlGroup") ?? "";
     const events = controlGroup ? yield* readCgroupFile(controlGroup, "cgroup.events") : "";
-    if (parseCgroupCounter(events, "populated") === 0) return;
-    yield* Effect.logWarning("Stopping agents left by a previous server", { slice: ownedSlice });
+    if (values.get("ActiveState") !== "active" || parseCgroupCounter(events, "populated") === 0) {
+      writeHandoverFile(handoverFile, []);
+      return;
+    }
+    let stopTargets: ReadonlyArray<string> = [ownedSlice];
+    if (listed.size > 0 && controlGroup) {
+      const units = (yield* fileSystem
+        .readDirectory(path.join("/sys/fs/cgroup", controlGroup))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => [])))
+        .filter((unit) => /^t3code-.+\.scope$/.test(unit))
+        .toSorted();
+      const others: Array<string> = [];
+      for (const unit of units) {
+        const entry = listed.get(unit);
+        const unitEvents = yield* readCgroupFile(path.join(controlGroup, unit), "cgroup.events");
+        if (entry !== undefined && parseCgroupCounter(unitEvents, "populated") === 1) {
+          handedOver.set(unit, entry);
+          for (const { outputPath } of entry.processes) {
+            const taskId = outputPath?.match(/([^/]+)\.output$/)?.[1];
+            if (taskId !== undefined) handedOverTasks.add(taskId);
+          }
+        } else others.push(unit);
+      }
+      if (handedOver.size > 0) {
+        yield* Effect.logInfo("Agents' background work kept running through the restart", {
+          units: [...handedOver.keys()],
+        });
+        stopTargets = others;
+      }
+    }
+    writeHandoverFile(handoverFile, handedOver.values());
+    if (stopTargets.length === 0) return;
+    yield* Effect.logWarning("Stopping agents left by a previous server", {
+      slice: ownedSlice,
+      units: stopTargets,
+    });
     const stopped = yield* runner
-      .run({ command: systemctl, args: ["--user", "stop", ownedSlice], timeout: "30 seconds" })
+      .run({ command: systemctl, args: ["--user", "stop", ...stopTargets], timeout: "30 seconds" })
       .pipe(Effect.option);
     if (stopped._tag === "None" || stopped.value.code !== 0) {
       yield* Effect.logWarning("Could not stop agents left by a previous server", {
@@ -300,6 +429,25 @@ export const make = Effect.gen(function* () {
           appliedHasSwap = hasSwap;
         }),
       );
+      const awaitManager = Effect.gen(function* () {
+        let stderr: string | undefined;
+        for (let attempt = 0; attempt < MANAGER_WAIT_ATTEMPTS; attempt++) {
+          const shown = yield* run(systemctl, ["--user", "show", "--property=Version"]);
+          if (shown._tag === "Some" && shown.value.code === 0) {
+            if (attempt > 0) {
+              yield* Effect.logInfo("Agent launch waited for the systemd user manager", {
+                attempts: attempt + 1,
+              });
+            }
+            return;
+          }
+          stderr = shown._tag === "Some" ? shown.value.stderr.trim() : undefined;
+          yield* Effect.sleep(MANAGER_WAIT_INTERVAL);
+        }
+        yield* Effect.logWarning("Agent launch found no systemd user manager after waiting", {
+          stderr,
+        });
+      });
       yield* applyMemoryLimits;
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
       yield* Effect.logInfo("Agent scopes are on", {
@@ -313,6 +461,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
+        awaitManager,
       };
     }),
   );
@@ -424,7 +573,7 @@ export const make = Effect.gen(function* () {
   );
 
   const stop = Effect.fn("AgentScope.stop")(function* (unit: string) {
-    if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
+    if (!unit.startsWith("t3code-") || !unit.endsWith(".scope") || handedOver.has(unit)) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
     const state = yield* readScope(scope.systemctl, unit);
@@ -447,6 +596,11 @@ export const make = Effect.gen(function* () {
     )
       return;
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
+    // Systemd can unload an empty scope between the state read and the stop request.
+    if (stopped._tag === "Some" && stopped.value.code === 5) {
+      const afterStop = yield* readScope(scope.systemctl, unit);
+      if (afterStop?.loadState === "not-found") return;
+    }
     if (stopped._tag === "None" || stopped.value.code !== 0) {
       yield* Effect.logWarning("Could not stop an exited agent's scope", {
         unit,
@@ -532,6 +686,111 @@ export const make = Effect.gen(function* () {
     if (scope !== undefined) yield* track(scope.systemctl, threadId, undefined);
   });
 
+  const resolvedSystemd = yield* systemd;
+  const readScopeProcesses = (directory: string) =>
+    (readSync(NodePath.join(directory, "cgroup.procs")) ?? "")
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .flatMap((line) => {
+        const pid = Number(line);
+        const stat = readSync(`/proc/${pid}/stat`);
+        const parsed = stat === undefined ? undefined : parseProcStat(pid, stat);
+        return parsed === undefined ? [] : [parsed];
+      });
+  const describeProcess = (pid: number) => {
+    const command = (readSync(`/proc/${pid}/cmdline`) ?? "").replaceAll("\0", " ").trim();
+    let outputPath: string | undefined;
+    try {
+      const target = NodeFS.readlinkSync(`/proc/${pid}/fd/1`);
+      if (target.startsWith("/") && !target.startsWith("/dev/")) outputPath = target;
+    } catch {}
+    return { command: command.slice(0, 4_000), outputPath };
+  };
+
+  /**
+   * Runs synchronously in the shutdown signal, before any finalizer closes an agent's pipes: a
+   * CLI that sees EOF or SIGTERM ends its background shells (Claude does), or keeps working as a
+   * second copy of the session. SIGKILL ends the CLI's own session at once and spares processes
+   * that started their own, and the next server adopts their scope from the handover file.
+   */
+  const handOver = () => {
+    if (resolvedSystemd === undefined) return;
+    try {
+      const owned = [...scopeByThread].filter(
+        ([, tracked]) => !tracked.shared && !handedOver.has(tracked.unit),
+      );
+      if (owned.length === 0) return;
+      const sliceGroup = NodeChildProcess.execFileSync(
+        resolvedSystemd.systemctl,
+        ["--user", "show", ownedSlice, "--property=ControlGroup", "--value"],
+        { env: hostEnvironment, encoding: "utf8", timeout: 2_000 },
+      ).trim();
+      if (sliceGroup.length === 0) return;
+      for (const [threadId, tracked] of owned) {
+        const directory = NodePath.join("/sys/fs/cgroup", sliceGroup, tracked.unit);
+        const scopeProcesses = readScopeProcesses(directory);
+        const plan = planHandover(scopeProcesses);
+        if (plan === undefined) continue;
+        const processes = scopeProcesses
+          .filter((process) => plan.keep.includes(process.pid) && process.pid === process.sid)
+          .map((process) => describeProcess(process.pid));
+        for (const pid of plan.kill) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+        handedOver.set(tracked.unit, { unit: tracked.unit, threadId, processes });
+      }
+      writeHandoverFile(handoverFile, handedOver.values());
+    } catch (cause) {
+      // The server is going down; a failed handover leaves today's stop of every agent.
+      process.stderr.write(`Could not hand agents' background work over: ${String(cause)}\n`);
+    }
+  };
+  if (resolvedSystemd !== undefined) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        process.on("SIGTERM", handOver);
+        process.on("SIGINT", handOver);
+      }),
+      () =>
+        Effect.sync(() => {
+          process.off("SIGTERM", handOver);
+          process.off("SIGINT", handOver);
+        }),
+    );
+  }
+
+  const listHandedOver: AgentScopeShape["handedOver"] = Effect.gen(function* () {
+    if (resolvedSystemd === undefined) return [];
+    const listed: Array<HandedOverScope> = [];
+    for (const entry of handedOver.values()) {
+      const state = yield* readScope(resolvedSystemd.systemctl, entry.unit);
+      // A loaded host can time systemctl out; that read says nothing about the work.
+      const ended =
+        state !== undefined &&
+        (state.loadState === "not-found" ||
+          state.activeState === "inactive" ||
+          state.activeState === "failed" ||
+          state.populated === false);
+      listed.push({ ...entry, ended });
+    }
+    return listed;
+  });
+
+  const settleHandedOver: AgentScopeShape["settleHandedOver"] = Effect.fn(
+    "AgentScope.settleHandedOver",
+  )(function* (unit, stopIt) {
+    if (!handedOver.delete(unit)) return;
+    yield* Effect.sync(() => writeHandoverFile(handoverFile, handedOver.values())).pipe(
+      Effect.catchDefect((cause) =>
+        Effect.logWarning("Could not record agents' handed-over work", { cause }),
+      ),
+    );
+    if (stopIt && resolvedSystemd !== undefined)
+      yield* run(resolvedSystemd.systemctl, ["--user", "stop", "--no-block", unit]);
+  });
+
   return {
     wrap: Effect.fn("AgentScope.wrap")(function* ({
       command,
@@ -546,6 +805,7 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      yield* scope.awaitManager;
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
@@ -580,6 +840,9 @@ export const make = Effect.gen(function* () {
     kill,
     controlGroups,
     clear,
+    handedOver: listHandedOver,
+    settleHandedOver,
+    ownsHandedOverTask: (taskId) => Effect.sync(() => handedOverTasks.has(taskId)),
   } satisfies AgentScopeShape;
 });
 

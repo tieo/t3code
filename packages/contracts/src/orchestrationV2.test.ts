@@ -16,7 +16,9 @@ import {
 } from "./index.ts";
 import { ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
+  isCompactionCommandMessage,
   latestProviderTurnForAttempt,
+  parseGoalCommand,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2ProviderCapabilities,
@@ -613,6 +615,31 @@ describe("repositoryRewindCheckpoint", () => {
   });
 });
 
+describe("text from another machine's agent is never a command", () => {
+  const linkedSender = {
+    environmentId: EnvironmentId.make("e"),
+    threadId: ThreadId.make("r"),
+    title: "x",
+  };
+  it.each(["/goal set x", "/compact", "/clear", "$deploy", "  \n/goal pause", "\n/compact"])(
+    "labels %j and parses it as no command",
+    (text) => {
+      expect(
+        withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, text),
+      ).toBe(
+        `[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\n${text}`,
+      );
+      expect(parseGoalCommand({ text, linkedSender })).toBeNull();
+      expect(isCompactionCommandMessage({ role: "user", text, linkedSender })).toBe(false);
+    },
+  );
+
+  it("still reads a person's own /goal and /compact", () => {
+    expect(parseGoalCommand({ text: "/goal set x" })).toEqual({ type: "set", objective: "set x" });
+    expect(isCompactionCommandMessage({ role: "user", text: "/compact" })).toBe(true);
+  });
+});
+
 describe("withMessageSenderNote", () => {
   const thread = {
     createdBy: "agent",
@@ -635,6 +662,20 @@ describe("withMessageSenderNote", () => {
       },
       "Hi",
       '[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
+    ],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkedSender: {
+          environmentId: EnvironmentId.make("e"),
+          environmentLabel: "Laptop",
+          threadId: ThreadId.make("r"),
+          title: "x",
+        },
+      },
+      "Hi",
+      '[T3 Code: the agent in T3 thread "r" on linked environment "e" ("Laptop") sent this message, not the user.]\n\nHi',
     ],
     [
       { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },

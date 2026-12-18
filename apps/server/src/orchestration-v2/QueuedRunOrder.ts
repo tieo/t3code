@@ -4,7 +4,10 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
+
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.
@@ -44,14 +47,21 @@ export function queuedRunsInDeliveryOrder(
       left.ordinal - right.ordinal,
   );
   const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
-  if (queued.every((run) => laneOf(run) === "message")) return queued;
+  const providerWakeMessageIds = new Set(
+    projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
+  );
+  // The provider already runs a turn it started by itself; anything T3 prompts waits behind it there.
+  const providerWakes = queued.filter((run) => providerWakeMessageIds.has(run.userMessageId));
+  const regularQueued = queued.filter((run) => !providerWakeMessageIds.has(run.userMessageId));
+  if (regularQueued.every((run) => laneOf(run) === "message"))
+    return [...providerWakes, ...regularQueued];
   const lanes = LANES.map((lane) => ({
-    runs: queued.filter((run) => laneOf(run) === lane),
+    runs: regularQueued.filter((run) => laneOf(run) === lane),
     index: 0,
   }));
   // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
   // hold another back while more of it keeps arriving.
-  const ordered: Array<OrchestrationV2Run> = [];
+  const ordered = providerWakes;
   for (;;) {
     let next:
       | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
@@ -61,13 +71,265 @@ export function queuedRunsInDeliveryOrder(
       if (
         run !== undefined &&
         (next === undefined ||
-          DateTime.toEpochMillis(run.requestedAt) < DateTime.toEpochMillis(next.run.requestedAt))
+          DateTime.toEpochMillis(run.requestedAt) < DateTime.toEpochMillis(next.run.requestedAt) ||
+          (DateTime.toEpochMillis(run.requestedAt) ===
+            DateTime.toEpochMillis(next.run.requestedAt) &&
+            run.ordinal < next.run.ordinal))
       ) {
         next = { lane, run };
       }
     }
-    if (next === undefined) return ordered;
+    if (next === undefined) return prioritizeCardAnswers(ordered, projection.messages);
     ordered.push(next.run);
     next.lane.index += 1;
   }
+}
+
+function prioritizeCardAnswers(
+  queue: readonly OrchestrationV2Run[],
+  messages: readonly OrchestrationV2ConversationMessage[],
+) {
+  if (!queue.some((run) => run.userMessageId.startsWith("message:info-answer:"))) return queue;
+  const byId = new Map(messages.map((entry) => [entry.id, entry]));
+  const result: OrchestrationV2Run[] = [];
+  const receipts: OrchestrationV2Run[] = [];
+  // A failure or explicit queue move separates batches. Never cross an earlier user message.
+  for (const run of queue) {
+    const entry = byId.get(run.userMessageId);
+    if (jobReceipt(run, entry)?.outcome === "completed") {
+      receipts.push(run);
+      continue;
+    }
+    if (
+      receipts.length &&
+      entry?.createdBy === "user" &&
+      entry.creationSource === "server" &&
+      entry.id.startsWith("message:info-answer:") &&
+      entry.runId === run.id &&
+      entry.threadId === run.threadId &&
+      !run.queueHeld &&
+      !run.explicitQueue &&
+      !run.queueHoldReason &&
+      !run.steerWhenReadyRunId &&
+      run.startedAt === null &&
+      receipts.every(
+        (receipt) =>
+          receipt.ordinal < run.ordinal &&
+          receipt.providerInstanceId === run.providerInstanceId &&
+          modelSelectionsEqual(receipt.modelSelection, run.modelSelection),
+      )
+    ) {
+      result.push(run);
+      continue;
+    }
+    result.push(...receipts, run);
+    receipts.length = 0;
+  }
+  return result.concat(receipts);
+}
+
+/** A T3 job's result as the jobs service sends it: its exit, with nothing else in the message. */
+export function isJobResultMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "creationSource" | "createdBy" | "notification" | "text" | "context" | "attachments"
+  > & {
+    readonly id?: OrchestrationV2ConversationMessage["id"];
+    readonly messageId?: OrchestrationV2ConversationMessage["id"];
+    readonly editedAt?: OrchestrationV2ConversationMessage["editedAt"];
+    readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
+  },
+): boolean {
+  return (
+    /^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id ?? message.messageId ?? "") &&
+    message.creationSource === "server" &&
+    message.createdBy === "agent" &&
+    message.notification?.source.kind === "command" &&
+    message.notification.detail === message.text &&
+    (message.notification.outcome === "completed" || message.notification.outcome === "failed") &&
+    !message.context &&
+    message.attachments.length === 0 &&
+    !message.editedAt &&
+    !message.senderThreadId
+  );
+}
+
+function jobReceipt(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+) {
+  if (
+    !message ||
+    message.runId !== run.id ||
+    message.threadId !== run.threadId ||
+    !isJobResultMessage(message) ||
+    run.status !== "queued" ||
+    run.queueHeld ||
+    run.explicitQueue ||
+    run.queueHoldReason ||
+    run.startedAt !== null ||
+    run.restartContinuationOfRunId ||
+    run.manualContinuationOfRunId ||
+    run.usageLimitContinuationOfRunId ||
+    run.freshContext ||
+    run.outputSchema ||
+    run.modelPickBasis ||
+    run.fullModelPick ||
+    run.ignoredModelPick ||
+    run.steerWhenReadyRunId
+  )
+    return undefined;
+  return message.notification;
+}
+
+export function queuedJobBatch(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  head: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+) {
+  const first = jobReceipt(head, message);
+  if (!first) return undefined;
+  const queue = queuedRunsInDeliveryOrder(projection);
+  const start = queue.findIndex((run) => run.id === head.id);
+  if (start < 0 || start + 1 === queue.length) return undefined;
+  const messages = new Map(projection.messages.map((m) => [m.id, m]));
+  const absorbed: OrchestrationV2Run[] = [];
+  const texts = [message.text];
+  let failed = first.outcome === "failed";
+  let bytes = Buffer.byteLength(message.text);
+  for (const run of queue.slice(start + 1)) {
+    const next = messages.get(run.userMessageId);
+    const receipt = jobReceipt(run, next);
+    if (
+      !next ||
+      !receipt ||
+      next.followsThreadSelection !== message.followsThreadSelection ||
+      run.providerInstanceId !== head.providerInstanceId ||
+      !modelSelectionsEqual(head.modelSelection, run.modelSelection)
+    )
+      break;
+    // Split bursts at a receipt boundary so an oversized log is never truncated.
+    bytes += 2 + Buffer.byteLength(next.text);
+    if (bytes > 64 * 1024) break;
+    texts.push(next.text);
+    failed ||= receipt.outcome === "failed";
+    absorbed.push(run);
+  }
+  if (!absorbed.length) return undefined;
+  const text = texts.join("\n\n");
+  const combined: OrchestrationV2ConversationMessage = {
+    ...message,
+    text,
+    notification: {
+      ...first,
+      outcome: failed ? "failed" : "completed",
+      summary: `${texts.length} T3 jobs ended`,
+      detail: text,
+    },
+  };
+  return { combined, absorbed };
+}
+
+/**
+ * Job results that reach an idle thread within this long of the first start one turn together.
+ * A check run's jobs end seconds apart, and every turn re-reads the thread's whole context.
+ */
+export const JOB_RESULT_COALESCE_MS = 20_000;
+
+/** A queued run as the job result rule reads it, in delivery order. */
+export interface JobResultQueueEntry {
+  readonly runId: OrchestrationV2Run["id"];
+  readonly kind: "job_result" | "user_message" | "other";
+  /** Set on a job result that reached an idle thread: it collects others until then. */
+  readonly collectsUntilMs?: number | undefined;
+}
+
+export type JobResultStart =
+  /** Start `runId`, with the job results `carries` in the same turn. */
+  | {
+      readonly type: "start";
+      readonly runId: OrchestrationV2Run["id"];
+      readonly carries: ReadonlyArray<OrchestrationV2Run["id"]>;
+    }
+  /** Start nothing before `untilMs`: more job results may still join the first. */
+  | { readonly type: "wait"; readonly untilMs: number }
+  /** Start the queue as usual; adjacent job results already share one turn there. */
+  | { readonly type: "queue" };
+
+/**
+ * How a thread's queue starts while job results wait in it. A user's message never waits: it
+ * starts at once and carries the results queued before it. Results that reached an idle thread
+ * wait out their window; results queued behind a turn start when it ends.
+ */
+export function jobResultStart(
+  queue: ReadonlyArray<JobResultQueueEntry>,
+  nowMs: number,
+): JobResultStart {
+  const head = queue[0];
+  if (head?.kind !== "job_result") return { type: "queue" };
+  const leading = queue.findIndex((entry) => entry.kind !== "job_result");
+  const results = leading === -1 ? queue : queue.slice(0, leading);
+  const next = leading === -1 ? undefined : queue[leading];
+  if (next?.kind === "user_message") {
+    return { type: "start", runId: next.runId, carries: results.map((entry) => entry.runId) };
+  }
+  return head.collectsUntilMs !== undefined && nowMs < head.collectsUntilMs
+    ? { type: "wait", untilMs: head.collectsUntilMs }
+    : { type: "queue" };
+}
+
+/** When a job result reaching an idle thread starts: with the results already collecting. */
+export function jobResultCollectsUntil(
+  queue: ReadonlyArray<JobResultQueueEntry>,
+  nowMs: number,
+): number {
+  return (
+    queue.find((entry) => entry.kind === "job_result" && entry.collectsUntilMs !== undefined)
+      ?.collectsUntilMs ?? nowMs + JOB_RESULT_COALESCE_MS
+  );
+}
+
+/** The queue the job result rule reads: job results, plain user messages, and anything else. */
+export function jobResultQueue(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): ReadonlyArray<JobResultQueueEntry> {
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  return queuedRunsInDeliveryOrder(projection)
+    .filter((run) => run.queueHeld !== true || run.queueHoldReason === "usageLimit")
+    .map((run) => {
+      const message = messages.get(run.userMessageId);
+      return {
+        runId: run.id,
+        kind:
+          jobReceipt(run, message) !== undefined
+            ? ("job_result" as const)
+            : isPlainUserMessage(run, message)
+              ? ("user_message" as const)
+              : ("other" as const),
+        ...(run.collectsUntil === undefined
+          ? {}
+          : { collectsUntilMs: DateTime.toEpochMillis(run.collectsUntil) }),
+      };
+    });
+}
+
+function isPlainUserMessage(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+): boolean {
+  return (
+    message !== undefined &&
+    message.runId === run.id &&
+    message.createdBy === "user" &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined &&
+    run.queueHeld !== true &&
+    run.explicitQueue !== true &&
+    run.steerWhenReadyRunId === undefined &&
+    run.restartContinuationOfRunId === undefined &&
+    run.manualContinuationOfRunId === undefined &&
+    run.usageLimitContinuationOfRunId === undefined &&
+    run.freshContext !== true
+  );
 }

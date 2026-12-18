@@ -44,6 +44,8 @@ import {
   AuthMcpTokenResult,
   AuthPairingCredentialResult,
   AuthRevokeClientSessionInput,
+  AuthSetClientAccessInput,
+  AuthSetClientAccessResult,
   AuthRevokePairingLinkInput,
   AuthApproveConnectDeviceInput,
   AuthApproveConnectDeviceResult,
@@ -82,6 +84,7 @@ import {
   OpenRouterSignInStatus,
   OpenRouterSignInStatusRequest,
   EnvironmentSpeechAccelerationRequest,
+  EnvironmentSpeechHostRequest,
   EnvironmentSpeechModelLinkRequest,
   EnvironmentSpeechModelRequest,
   EnvironmentSpeechModelDownload,
@@ -92,7 +95,17 @@ import {
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
-import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
+import {
+  PeerLinkAccessResult,
+  PeerLinkClientPairingCredential,
+  PeerLinkClientPairingRequest,
+} from "./peerLink.ts";
+import {
+  LinkerOutboxAck,
+  LinkerOutboxAckResult,
+  LinkerOutboxPullRequest,
+  LinkerOutboxPullResult,
+} from "./peerLinkOutbox.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,
@@ -103,6 +116,13 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { ServerSettings, ServerSettingsUpdate } from "./settings.ts";
+import {
+  ProviderCatalogQuery,
+  ProvidersCatalog,
+  ProvidersReadout,
+  ProvidersReadoutQuery,
+} from "./providerReadout.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -182,6 +202,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "pairing_link_revoke_failed",
   "client_sessions_load_failed",
   "client_session_revoke_failed",
+  "client_access_change_failed",
   "connect_device_approve_failed",
   "connect_device_revoke_failed",
   "project_snapshot_failed",
@@ -191,6 +212,8 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "orchestration_thread_bounded_snapshot_failed",
   "orchestration_thread_history_failed",
   "preview_open_failed",
+  "settings_read_failed",
+  "settings_update_failed",
   "internal_error",
 ]);
 export type EnvironmentInternalErrorReason = typeof EnvironmentInternalErrorReason.Type;
@@ -450,6 +473,10 @@ const EnvironmentProjectSnapshotErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
+const EnvironmentProvidersReadoutErrors = [
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
 const EnvironmentOrchestrationSnapshotErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
@@ -689,6 +716,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    HttpApiEndpoint.post("setClientAccess", "/api/auth/clients/access", {
+      headers: OptionalBearerHeaders,
+      payload: AuthSetClientAccessInput,
+      success: AuthSetClientAccessResult,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post("approveConnectDevice", "/api/auth/connect-devices/approve", {
       headers: OptionalBearerHeaders,
       payload: AuthApproveConnectDeviceInput,
@@ -886,6 +921,45 @@ class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
       error: EnvironmentProjectMutationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
+
+/** The server's settings as a client reads them, secrets redacted; written as a patch. */
+class EnvironmentSettingsHttpApi extends HttpApiGroup.make("settings")
+  .add(
+    HttpApiEndpoint.get("read", "/api/settings", {
+      headers: OptionalBearerHeaders,
+      success: ServerSettings,
+      error: EnvironmentProvidersReadoutErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("update", "/api/settings", {
+      headers: OptionalBearerHeaders,
+      payload: ServerSettingsUpdate,
+      success: ServerSettings,
+      error: EnvironmentProjectMutationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
+class EnvironmentProvidersHttpApi extends HttpApiGroup.make("providers").add(
+  HttpApiEndpoint.get("readout", "/api/providers", {
+    headers: OptionalBearerHeaders,
+    query: ProvidersReadoutQuery,
+    success: ProvidersReadout,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("catalog", "/api/providers/catalog", {
+    headers: OptionalBearerHeaders,
+    query: ProviderCatalogQuery,
+    success: ProvidersCatalog,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("refreshCatalog", "/api/providers/catalog/refresh", {
+    headers: OptionalBearerHeaders,
+    payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+    success: ProvidersCatalog,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
 
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
@@ -1106,6 +1180,15 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    // Installs only the model this environment dictates with, never one the caller names, so
+    // operate scope can start the first-use install that Settings → Voice needs write scope for.
+    HttpApiEndpoint.post("installModel", "/api/voice/models/install", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentSpeechStatus,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post("unloadModel", "/api/voice/models/unload", {
       headers: OptionalBearerHeaders,
       success: Schema.Void,
@@ -1164,6 +1247,14 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.post("updateAcceleration", "/api/voice/acceleration", {
       headers: OptionalBearerHeaders,
       payload: EnvironmentSpeechAccelerationRequest,
+      success: EnvironmentSpeechStatus,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("updateHost", "/api/voice/host", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechHostRequest,
       success: EnvironmentSpeechStatus,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -1268,18 +1359,54 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts
  * only a peer link's own session, so no agent's tool list ever carries it.
  */
-class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
-  HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
-    headers: OptionalBearerHeaders,
-    payload: PeerLinkClientPairingRequest,
-    success: PeerLinkClientPairingCredential,
-    error: [
-      EnvironmentHttpUnauthorizedError,
-      EnvironmentHttpForbiddenError,
-      EnvironmentHttpInternalServerError,
-    ],
-  }),
-) {}
+class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
+  .add(
+    HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkClientPairingRequest,
+      success: PeerLinkClientPairingCredential,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("outboxPull", "/api/peer-link/outbox/pull", {
+      headers: OptionalBearerHeaders,
+      payload: LinkerOutboxPullRequest,
+      success: LinkerOutboxPullResult,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("outboxAck", "/api/peer-link/outbox/ack", {
+      headers: OptionalBearerHeaders,
+      payload: LinkerOutboxAck,
+      success: LinkerOutboxAckResult,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("access", "/api/peer-link/access", {
+      headers: OptionalBearerHeaders,
+      success: PeerLinkAccessResult,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  ) {}
 
 // Path tokens and optional body signatures authenticate webhooks; read raw bytes to verify signatures.
 const WebhookParams = Schema.Struct({
@@ -1310,6 +1437,8 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
+  .add(EnvironmentProvidersHttpApi)
+  .add(EnvironmentSettingsHttpApi)
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)

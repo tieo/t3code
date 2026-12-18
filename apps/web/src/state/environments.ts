@@ -5,6 +5,7 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
+import { hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -215,4 +216,13 @@ export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
 
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
+}
+
+const hostFilterOptionsAtom = Atom.make((get) =>
+  hostFilterOptions(get(environmentSummaries.environmentsAtom)),
+);
+
+/** The hosts every thread list filter offers, with their connection state. */
+export function useHostFilterOptions() {
+  return useAtomValue(hostFilterOptionsAtom);
 }

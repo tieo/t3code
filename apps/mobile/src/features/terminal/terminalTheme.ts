@@ -2,7 +2,8 @@ import {
   getMobileThemeColors,
   getMobileThemeVariables,
   themeColorToNativeColor,
-  type MobileThemeId,
+  type MobileCustomTheme,
+  type MobileThemeChoice,
 } from "../../lib/mobileTheme";
 
 export type TerminalAppearanceScheme = "light" | "dark";
@@ -95,13 +96,14 @@ function getPierreTerminalTheme(scheme: TerminalAppearanceScheme): TerminalTheme
 }
 
 export function getMobileTerminalTheme(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   scheme: TerminalAppearanceScheme,
+  customThemes: ReadonlyArray<MobileCustomTheme> = [],
 ): TerminalTheme {
   const base = getPierreTerminalTheme(scheme);
   const paletteId = themeId === "material-you" ? "t3-code" : themeId;
-  const palette = getMobileThemeColors(paletteId, scheme);
-  const colors = getMobileThemeVariables(paletteId, scheme);
+  const palette = getMobileThemeColors(paletteId, scheme, customThemes);
+  const colors = getMobileThemeVariables(paletteId, scheme, null, customThemes);
   const background = themeColorToNativeColor(palette.terminalBackground);
   return {
     ...base,

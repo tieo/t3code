@@ -159,10 +159,15 @@ export function loadingPullRequestCheckoutCommand(
   identity: RepositoryIdentity | null | undefined,
 ): string | null {
   const host = reference.host?.trim().toLowerCase();
+  const recognized =
+    !identity?.provider && host ? sourceControlClients.recognizeRemote(`https://${host}`) : null;
   const definition = identity?.provider
     ? sourceControlClients.find(identity.provider)
     : host
-      ? sourceControlClients.findByPublicHost(host)
+      ? (sourceControlClients.findByPublicHost(host) ??
+        (recognized && recognized.kind !== "unknown"
+          ? sourceControlClients.find(recognized.kind)
+          : undefined))
       : undefined;
   const command = definition?.checkoutCommand({ number: reference.number, headBranch: "" });
   if (!definition || !command) return null;

@@ -67,7 +67,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 
 it.layer(layerTest)("CursorDriver", (it) => {
   it.effect(
-    "persists browser credentials, uses them for chat, and closes the SDK session on logout",
+    "signs in while disabled, uses the verified credentials once enabled, and closes the session on logout",
     () =>
       Effect.gen(function* () {
         const login = vi.spyOn(Cursor.auth, "login").mockImplementation(async (options) => {
@@ -112,6 +112,26 @@ it.layer(layerTest)("CursorDriver", (it) => {
           environment: [{ name: "CURSOR_API_KEY", value: "", sensitive: true }],
           config: CursorDriver.defaultConfig(),
         };
+        const disabled = yield* CursorDriver.create({ ...input, enabled: false }).pipe(
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
+        expect(yield* disabled.snapshot.refresh).toMatchObject({
+          enabled: false,
+          auth: { status: "unknown" },
+        });
+        expect(requests).toEqual([]);
+        yield* disabled.auth!.start("sign-in");
+        const disabledAuth = yield* disabled.auth!.subscribe("sign-in").pipe(
+          Stream.filter((state) => state.phase === "succeeded" || state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(disabledAuth.phase, disabledAuth.message ?? undefined).toBe("succeeded");
+        expect(yield* disabled.auth!.accountEmail!).toBe("cursor@example.com");
+        expect(yield* disabled.snapshot.refresh).toMatchObject({
+          enabled: false,
+          auth: { status: "unknown" },
+        });
         const openedKeys: Array<string | undefined> = [];
         let closed = 0;
         const instance = yield* CursorDriver.create(input).pipe(
@@ -132,13 +152,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
               }),
           }),
         );
-        expect((yield* instance.snapshot.refresh).auth.status).toBe("unauthenticated");
-        yield* instance.auth!.start("client");
-        yield* instance.auth!.subscribe("client").pipe(
-          Stream.filter((state) => state.phase === "succeeded"),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        );
+        expect((yield* instance.snapshot.refresh).auth.status).toBe("authenticated");
         expect(requests).toContainEqual({
           url: "https://api.cursor.com/v1/me",
           authorization: "Bearer instance-browser-key",

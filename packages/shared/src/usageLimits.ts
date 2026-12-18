@@ -1,11 +1,13 @@
 import {
   type EnvironmentId,
+  type ModelChainEntry,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  type RuntimeMode,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
@@ -17,6 +19,7 @@ import {
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { chainEntryNamesModel, chainEntryServedBy } from "./modelChain.ts";
 
 import * as DateTime from "effect/DateTime";
 
@@ -65,10 +68,7 @@ export function exhaustedUsageWindow(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
       (window.usedPercent ?? 0) >= 100 &&
-      (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model == null ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (model == null || usageWindowMeters(window, model)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -126,66 +126,461 @@ export function exhaustedUsageWindow(
           : undefined;
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
+    case "antigravity":
+      return exhausted.find((window) => antigravityBucketMeters(provider, window, model));
+    case "codex": {
+      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+      const hasPlanWindows = windows.some(
+        (window) => window.id === "primary" || window.id === "secondary",
+      );
+      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "fx":
+      return exhausted.find((window) => {
+        // Exhausted Token Pass falls back to AI Gateway team credits on fx login and standard keys.
+        if (window.id === "gateway_token_pass") return false;
+        if (window.id.startsWith("gateway_")) return model.startsWith("gateway:");
+        // Only the main Codex limit blocks Codex chat models; feature-specific limits (e.g. Code Review, Cloud Tasks) do not.
+        if (window.id === "codex_codex_primary" || window.id === "codex_codex_secondary") {
+          return model.startsWith("codex:");
+        }
+        if (window.id.startsWith("codex_")) return false;
+        // Only the overall Grok allowance or Grok Build product window blocks Grok models.
+        if (window.id === "grok_allowance" || window.id === "grok_grok_build") {
+          return model.startsWith("grok:");
+        }
+        if (window.id.startsWith("grok_")) return false;
+        return true;
+      });
     default:
       return exhausted[0];
   }
 }
 
+/** Readings older than this may predate a reset, a cap raise, a redeemed credit or a new sign-in. */
+export const SEAT_READINGS_FRESH_MS = 15 * MINUTE;
+
+/**
+ * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
+ * apart, such as an aggregate of per-model spend, so they may meter any of them.
+ */
+function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+  return (
+    (window.modelIds === undefined ||
+      window.modelIds.length === 0 ||
+      window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+/**
+ * `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets, named by the
+ * window id where no window lists its models. A saved default is an alias of the model the
+ * instance advertises as its default.
+ */
+function antigravityBucketMeters(
+  seat: Pick<ServerProvider, "models">,
+  window: ServerProviderUsageWindow,
+  model: string,
+): boolean {
+  const family = antigravityModelFamily(seat, model);
+  const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+  return (
+    pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+  );
+}
+
+function antigravityModelFamily(seat: Pick<ServerProvider, "models">, model: string) {
+  const slug = seat.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  return slug.match(/^(gemini|claude|gpt)-/)?.[1];
+}
+
+/**
+ * Whether two models of one seat may draw on the same quota. Antigravity keeps Gemini apart from
+ * Claude and GPT whatever the readings say; every other seat's models may share a window.
+ */
+export function seatModelsMayShareQuota(
+  seat: Pick<ServerProvider, "driver" | "models">,
+  model: string,
+  other: string,
+): boolean {
+  if (seat.driver !== "antigravity") return true;
+  const family = antigravityModelFamily(seat, model);
+  const otherFamily = antigravityModelFamily(seat, other);
+  return (
+    family === undefined ||
+    otherFamily === undefined ||
+    (family === "gemini") === (otherFamily === "gemini")
+  );
+}
+
+/**
+ * Whether a seat can take no turn whatever its readings say: the service refused it (an account
+ * disabled, an unpaid plan) or its last check failed. Room on such a seat is never room.
+ */
+export function seatCannotRun(seat: Pick<ServerProvider, "status" | "availability">): boolean {
+  return seat.status === "error" || seat.availability === "unavailable";
+}
+
+/** Whether `seat` runs a thread in `runtimeMode` as it is: one that lists other modes clamps it to approval-required. */
+export function seatRunsRuntimeMode(
+  seat: Pick<ServerProvider, "supportedRuntimeModes">,
+  runtimeMode: RuntimeMode | undefined,
+): boolean {
+  const supported = seat.supportedRuntimeModes;
+  return (
+    runtimeMode === undefined ||
+    supported === undefined ||
+    supported.length === 0 ||
+    supported.includes(runtimeMode)
+  );
+}
+
+/** Whether `window` of `seat` may meter `model`, Antigravity's separate buckets included. */
+export function seatWindowMeters(
+  seat: Pick<ServerProvider, "driver" | "models">,
+  window: ServerProviderUsageWindow,
+  model: string,
+): boolean {
+  return (
+    usageWindowMeters(window, model) &&
+    (seat.driver !== "antigravity" || antigravityBucketMeters(seat, window, model))
+  );
+}
+
+/** Whether a provider's failure text reports a usage or rate limit rather than another error. */
+export function isUsageLimitFailureText(text: string): boolean {
+  return /\b(usage|session|weekly|rate) limit\b|\blimit reached\b|\bquota exceeded\b/i.test(text);
+}
+
+export type SeatModelRoom =
+  | { readonly _tag: "room"; readonly percentLeft: number }
+  | { readonly _tag: "unknown" }
+  | { readonly _tag: "full" };
+
+const UNKNOWN_ROOM: SeatModelRoom = { _tag: "unknown" };
+
+/**
+ * What a seat's readings say about `model`: room, full, or unknown when they are missing, failed,
+ * older than {@link SEAT_READINGS_FRESH_MS}, taken before a window's reset that has passed, or
+ * from before the client lost its connection.
+ */
+export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number): SeatModelRoom {
+  if (seat.unknownSince !== undefined || !isProviderAvailable(seat)) return UNKNOWN_ROOM;
+  const limits = seat.usageLimits;
+  if (limits === undefined || limits.unavailable !== undefined || limits.needsUsageAccess === true)
+    return UNKNOWN_ROOM;
+  if (!(nowMs - Date.parse(limits.checkedAt) <= SEAT_READINGS_FRESH_MS)) return UNKNOWN_ROOM;
+  if (limits.zeroSpendCap === true || exhaustedUsageWindow(seat, nowMs, model) !== undefined)
+    return { _tag: "full" };
+  const metering = limits.windows.filter((window) => seatWindowMeters(seat, window, model));
+  if (
+    metering.length === 0 ||
+    metering.some(
+      (window) => window.resetsAt !== undefined && !(Date.parse(window.resetsAt) > nowMs),
+    )
+  )
+    return UNKNOWN_ROOM;
+  return {
+    _tag: "room",
+    percentLeft: Math.max(0, 100 - Math.max(...metering.map((window) => window.usedPercent))),
+  };
+}
+
+/** What a seat can give `model` as one reading for callers: room, unknown, or full until a reset. */
+export type ModelUsageState =
+  | { readonly state: "room" }
+  | { readonly state: "unknown" }
+  | { readonly state: "full"; readonly resetsAt?: string };
+
+/** {@link seatModelRoom} with the reset of the window that holds a full model, when known. */
+export function modelUsageState(
+  seat: ServerProvider,
+  model: string,
+  nowMs: number,
+): ModelUsageState {
+  const room = seatModelRoom(seat, model, nowMs);
+  if (room._tag !== "full") return { state: room._tag };
+  const resetsAt = exhaustedUsageWindow(seat, nowMs, model)?.resetsAt;
+  return resetsAt === undefined ? { state: "full" } : { state: "full", resetsAt };
+}
+
+/**
+ * The best candidate by one rule for new threads and limited threads alike: the first entry with a
+ * seat whose readings show room, on its seat with the most room; failing that the first entry with
+ * a seat whose readings cannot tell; never a seat whose readings show it full.
+ */
+export function pickBySeatRoom<
+  Entry,
+  Candidate extends { readonly room: SeatModelRoom; readonly instanceId: string },
+>(
+  entries: ReadonlyArray<Entry>,
+  candidatesOf: (entry: Entry) => ReadonlyArray<Candidate>,
+): { readonly entry: Entry; readonly candidate: Candidate } | null {
+  const candidates = entries.map((entry) => ({ entry, candidates: candidatesOf(entry) }));
+  for (const tag of ["room", "unknown"] as const) {
+    for (const { entry, candidates: options } of candidates) {
+      const pick = options
+        .filter((candidate) => candidate.room._tag === tag)
+        .sort(
+          (a, b) =>
+            (b.room._tag === "room" ? b.room.percentLeft : 0) -
+              (a.room._tag === "room" ? a.room.percentLeft : 0) ||
+            a.instanceId.localeCompare(b.instanceId),
+        )[0];
+      if (pick !== undefined) return { entry, candidate: pick };
+    }
+  }
+  return null;
+}
+
+/**
+ * Seats of `group` that may run `entry`, with their room. A seat that has not listed its models
+ * yet takes the entry's model as named.
+ */
+function chainSeatCandidates(
+  entry: ModelChainEntry,
+  providers: readonly ServerProvider[],
+  now: number,
+  settings: ServerSettings,
+  group: string | undefined,
+  projectId: ProjectId | null | undefined,
+  limited: ReadonlyArray<ThreadUsageLimit> = [],
+  runtimeMode?: RuntimeMode,
+) {
+  const groupOf = (instanceId: ProviderInstanceId) =>
+    settings.providerInstances[instanceId]?.seatGroup;
+  return providers.flatMap((seat) => {
+    if (
+      !seat.enabled ||
+      !seat.installed ||
+      seat.auth.status === "unauthenticated" ||
+      seatCannotRun(seat) ||
+      groupOf(seat.instanceId) !== group ||
+      !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, seat.instanceId) ||
+      // A seat that lacks the thread's mode would clamp it to approval-required and stall it.
+      !seatRunsRuntimeMode(seat, runtimeMode) ||
+      !chainEntryServedBy(entry, seat, group)
+    )
+      return [];
+    const model =
+      seat.models.length === 0
+        ? entry.model
+        : seat.models.find(
+            (candidate) =>
+              candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+          )?.slug;
+    if (model === undefined) return [];
+    return [
+      {
+        instanceId: seat.instanceId,
+        model,
+        room: limitedByThread(limited, seat.instanceId, model, now)
+          ? FULL_ROOM
+          : seatModelRoom(seat, model, now),
+      },
+    ];
+  });
+}
+
+/** A seat, or one model of it, a usage-limit failure of the thread reported limited until `resetAt`. */
+export interface ThreadUsageLimit {
+  readonly instanceId: string;
+  readonly resetAt: string;
+  readonly model?: string;
+}
+
+const FULL_ROOM: SeatModelRoom = { _tag: "full" };
+
+/** Whether the thread's own limit records hold `model` on `instanceId` full until a reset ahead. */
+function limitedByThread(
+  limited: ReadonlyArray<ThreadUsageLimit>,
+  instanceId: string,
+  model: string,
+  now: number,
+): boolean {
+  return limited.some(
+    (entry) =>
+      entry.instanceId === instanceId &&
+      (entry.model === undefined || entry.model === model) &&
+      Date.parse(entry.resetAt) > now,
+  );
+}
+
+/**
+ * Where an imported session's first run goes: the chain's first entry with a seat of the
+ * session's group that shows room, else one whose readings cannot tell, never a full one. Without
+ * such an entry it starts on its own seat, where it was recorded.
+ */
+export function importedSessionStartSelection(input: {
+  readonly runtimeMode?: RuntimeMode;
+  readonly groupSource?: ProviderInstanceId;
+  readonly own: ModelSelection;
+  readonly modelChain: ReadonlyArray<ModelChainEntry>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
+}): ModelSelection {
+  const group =
+    input.settings.providerInstances[input.groupSource ?? input.own.instanceId]?.seatGroup;
+  const pick = pickBySeatRoom(input.modelChain, (entry) =>
+    chainSeatCandidates(
+      entry,
+      input.providers,
+      input.now,
+      input.settings,
+      group,
+      input.projectId,
+      [],
+      input.runtimeMode,
+    ),
+  );
+  return pick === null
+    ? input.own
+    : {
+        instanceId: pick.candidate.instanceId,
+        model: pick.candidate.model,
+        ...(pick.entry.options === undefined ? {} : { options: pick.entry.options }),
+      };
+}
+
+/**
+ * A new thread's model: an explicit pick stands; the chain's unpinned first entry takes its
+ * group's seat by {@link pickBySeatRoom}, then the chain's other entries of that group from the
+ * top; a pinned default moves only when full. Without settings no group is known, so the default
+ * stands.
+ */
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
-  readonly fallbackSelection: ModelSelection | null;
+  readonly modelChain: ReadonlyArray<ModelChainEntry>;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
+  /** The thread's own usage-limit records; a seat's model they name counts as full. */
+  readonly limited?: ReadonlyArray<ThreadUsageLimit>;
+  /** The thread's runtime mode; a seat that does not run it never takes the thread. */
+  readonly runtimeMode?: RuntimeMode;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  const unchanged = { selection, fallback: null, moved: false };
+  if (input.explicitSelection || !selection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
+  const settings = input.settings;
+  if (!provider || settings === undefined) return unchanged;
+  const limited = input.limited ?? [];
+  const defaultRoom = limitedByThread(limited, provider.instanceId, selection.model, input.now)
+    ? FULL_ROOM
+    : seatModelRoom(provider, selection.model, input.now);
+  const groupOf = (instanceId: ProviderInstanceId) =>
+    settings.providerInstances[instanceId]?.seatGroup;
+  const group = groupOf(provider.instanceId);
+  const first = input.modelChain[0];
+  const own: ModelChainEntry =
+    first !== undefined &&
+    first.instanceId === undefined &&
+    chainEntryNamesModel(first, provider.driver, selection.model) &&
+    chainEntryServedBy(first, provider, group)
+      ? first
+      : {
+          driver: provider.driver,
+          model: selection.model,
+          ...(selection.options === undefined ? {} : { options: selection.options }),
+          instanceId: provider.instanceId,
+        };
+  if (own.instanceId !== undefined && defaultRoom._tag !== "full") return unchanged;
+  const at = input.modelChain.findIndex(
+    (entry) =>
+      chainEntryNamesModel(entry, provider.driver, selection.model) &&
+      chainEntryServedBy(entry, provider, group),
+  );
+  const pinnedFull = own.instanceId !== undefined;
+  const entries = [
+    // A full pinned default may still run on another seat of its group.
+    pinnedFull
+      ? {
+          driver: own.driver,
+          model: own.model,
+          ...(own.options === undefined ? {} : { options: own.options }),
+          ...(group === undefined ? {} : { seatGroup: group }),
+        }
+      : own,
+    // Entries above the default count too: the move is to a model with room, wherever it sits.
+    ...input.modelChain.filter((_entry, index) => index !== at),
+  ];
+  const pick = pickBySeatRoom(entries, (entry) =>
+    chainSeatCandidates(
+      entry,
+      input.providers,
+      input.now,
+      settings,
+      group,
+      input.projectId,
+      limited,
+      input.runtimeMode,
+    ),
   );
   if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
+    pick === null ||
+    (pick.candidate.instanceId === selection.instanceId && pick.candidate.model === selection.model)
   )
     return unchanged;
+  const window = exhaustedUsageWindow(provider, input.now, selection.model);
   return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
+    selection: {
+      instanceId: pick.candidate.instanceId,
+      model: pick.candidate.model,
+      ...(pick.entry.options === undefined ? {} : { options: pick.entry.options }),
+    },
+    fallback: defaultRoom._tag === "full" ? { provider, resetsAt: window?.resetsAt ?? null } : null,
+    moved: true,
   };
+}
+
+/**
+ * Where a message to a thread goes once its model reads full, with
+ * `continueLimitedThreadsDownModelChain` on: the pick the limit move makes, so the message never
+ * fails on the full model before the thread is moved. Null keeps the send as it is: the setting is
+ * off, the message picks another model itself, or the readings show room or cannot tell.
+ */
+export function limitedSendSelection(input: {
+  readonly current: ModelSelection;
+  readonly requested: ModelSelection | undefined;
+  readonly modelChain: ReadonlyArray<ModelChainEntry>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
+  readonly limited?: ReadonlyArray<ThreadUsageLimit>;
+  readonly runtimeMode?: RuntimeMode;
+}): ModelSelection | null {
+  if (!input.settings.continueLimitedThreadsDownModelChain || input.modelChain.length < 2) {
+    return null;
+  }
+  if (
+    input.requested !== undefined &&
+    (input.requested.instanceId !== input.current.instanceId ||
+      input.requested.model !== input.current.model)
+  ) {
+    return null;
+  }
+  const resolution = resolveNewThreadModelSelection({
+    defaultSelection: input.current,
+    modelChain: input.modelChain,
+    providers: input.providers,
+    now: input.now,
+    settings: input.settings,
+    projectId: input.projectId,
+    ...(input.limited === undefined ? {} : { limited: input.limited }),
+    ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+  });
+  return resolution.fallback === null ? null : resolution.selection;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
@@ -385,6 +780,7 @@ export interface LimitAccount {
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
+  readonly badgeIcon?: string | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -487,6 +883,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
+      ...((previous.badgeIcon ?? next.badgeIcon)
+        ? { badgeIcon: previous.badgeIcon ?? next.badgeIcon }
+        : {}),
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -512,6 +911,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
+        ...(provider.badgeIcon ? { badgeIcon: provider.badgeIcon } : {}),
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
@@ -769,7 +1169,11 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
   "ChatGPT Pro 200 Subscription": 20,
 };
 // Claude's published plan multipliers describe the session allowance only.
-const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
+const CLAUDE_SESSION_CAPACITY: Record<string, number> = {
+  "Claude Pro Subscription": 1,
+  "Claude Max Subscription": 5,
+  "Claude Ultra Subscription": 20,
+};
 
 function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
   if (!account.plan) return undefined;
@@ -933,6 +1337,46 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
     return limits.unavailable.message ?? "Could not read limits.";
   }
   return limits.windows.length === 0 ? "No limits reported." : null;
+}
+
+/** When an unchanged provider snapshot can next change model availability. */
+export function nextUsageChange(catalog: ReadonlyArray<ServerProvider>, quotaTime: number): number {
+  let nextChange = Infinity;
+  for (const { usageLimits } of catalog) {
+    if (!usageLimits) continue;
+    const staleAt = Date.parse(usageLimits.checkedAt) + SEAT_READINGS_FRESH_MS + 1;
+    if (!(staleAt > quotaTime)) continue;
+    nextChange = Math.min(nextChange, staleAt);
+    for (const window of usageLimits.windows) {
+      if (!window.resetsAt) continue;
+      const reset = Date.parse(window.resetsAt);
+      if (reset > quotaTime) nextChange = Math.min(nextChange, reset);
+    }
+  }
+  return nextChange;
+}
+
+export function usageReadingsShowFull(
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+): boolean {
+  return provider !== undefined && seatModelRoom(provider, model, now)._tag === "full";
+}
+
+/**
+ * The model a seat move to `provider` would run for `model`: the same model or one it names as
+ * an alias, else the instance's default (the server's seat rule).
+ */
+export function seatModelSlug(
+  provider: Pick<ServerProvider, "models">,
+  model: string,
+): string | undefined {
+  const same = provider.models.find(
+    (candidate) => candidate.slug === model || candidate.aliases?.includes(model),
+  );
+  return (same ?? provider.models.find((candidate) => candidate.isDefault) ?? provider.models[0])
+    ?.slug;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

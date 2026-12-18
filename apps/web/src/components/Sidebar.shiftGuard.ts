@@ -20,12 +20,24 @@ function editsText(event: KeyboardEvent) {
   return editable && event.key !== "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
-function readTops(list: HTMLElement) {
-  const tops = new Map<HTMLElement, number>();
+type RowTop = { readonly row: HTMLElement; readonly top: number };
+
+function readTops(list: HTMLElement, virtual: boolean) {
+  const tops = new Map<Element | string, RowTop>();
+  if (virtual) {
+    // A virtual list is the scroll element. Its rows sit in positioned containers and can be
+    // remounted as other elements, so they are read by key, in content coordinates.
+    const origin = list.getBoundingClientRect().top - list.scrollTop - list.offsetTop;
+    for (const row of list.querySelectorAll<HTMLElement>("[data-sidebar-list-key]")) {
+      tops.set(row.dataset.sidebarListKey!, { row, top: row.getBoundingClientRect().top - origin });
+    }
+    return tops;
+  }
   // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
   const listTop = list.offsetTop;
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, listTop + child.offsetTop);
+    if (child instanceof HTMLElement)
+      tops.set(child, { row: child, top: listTop + child.offsetTop });
   }
   return tops;
 }
@@ -36,9 +48,15 @@ function readTops(list: HTMLElement) {
  * to the neighbouring row. Call `update` after each commit that can move rows.
  * The list must be positioned so every direct child's offsetTop shares its origin.
  */
-export function createSidebarShiftGuard(list: HTMLElement) {
+export function createSidebarShiftGuard(
+  list: HTMLElement,
+  options?: { readonly virtual: boolean },
+) {
+  const virtual = options?.virtual === true;
   const view = list.ownerDocument.defaultView;
-  let tops = readTops(list);
+  let tops = readTops(list, virtual);
+  // A virtual row mounted by scrolling has no earlier top; only a key new to the data arrived.
+  let dataKeys: ReadonlySet<string> | null = null;
   const movedAt = new WeakMap<Element, number>();
   let lastInputAt = Number.NEGATIVE_INFINITY;
   // Pointers still down on a dropped press. Only their own release or cancel ends the drop, so
@@ -48,6 +66,11 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   let releasedDrop: number | null = null;
 
   const rowOf = (target: EventTarget | null) => {
+    if (virtual) {
+      const element = target instanceof Element ? target : null;
+      const row = element?.closest("[data-sidebar-list-key]") ?? null;
+      return row !== null && list.contains(row) ? row : null;
+    }
     let node = target instanceof Node ? target : null;
     while (node !== null && node.parentNode !== list) node = node.parentNode;
     return node instanceof Element ? node : null;
@@ -109,14 +132,21 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   }
 
   return {
-    update() {
-      const next = readTops(list);
+    /** `keys`: every key in a virtual list's data, mounted or not. */
+    update(keys?: ReadonlySet<string>) {
+      const previousKeys = dataKeys;
+      if (keys) dataKeys = keys;
+      const next = readTops(list, virtual);
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
       const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
-      for (const [row, top] of next) {
-        const previous = tops.get(row);
+      for (const [id, { row, top }] of next) {
+        const previous = tops.get(id)?.top;
         if (previous === top) continue;
+        // A virtual row with no earlier top was mounted by scrolling unless its key is new.
+        if (virtual && previous === undefined) {
+          if (previousKeys === null || (typeof id === "string" && previousKeys.has(id))) continue;
+        }
         // A nudge of under half a row, such as a header settling, still leaves the row the pointer
         // aimed at under it.
         if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;

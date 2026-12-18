@@ -8,6 +8,7 @@ import type {
   AuthClientMetadata,
   AuthConnectDeviceRequest,
   AuthEnvironmentScope,
+  AuthMcpClientAccess,
   ServerAuthSessionMethod,
   AuthSessionId,
   AuthSessionState,
@@ -149,6 +150,8 @@ export interface ServerClientSessionRecord {
   readonly lastConnectedAt: string | null;
   readonly connected: boolean;
   readonly current: boolean;
+  /** Set for agent clients; null when the server cannot tell their level yet. */
+  readonly agentAccess?: AuthMcpClientAccess | null;
 }
 
 type ServerAuthGateState =

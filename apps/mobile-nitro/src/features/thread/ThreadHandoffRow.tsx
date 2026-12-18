@@ -13,6 +13,8 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   type EnvironmentId,
+  type ModelSelection,
+  type OrchestrationV2FullPick,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
   type ProviderInstanceId,
@@ -200,6 +202,37 @@ export function ThreadModelSwitchNote(props: {
 }
 
 const MODEL_SWITCH_NOTE_LAYOUT = { marginRight: 2 } as const;
+/**
+ * A turn that went to a model of the list with room because the picked one was out of usage, or
+ * an imported session's first turn that started on the list instead of its recorded model.
+ */
+export function ThreadFullPickDivider(props: {
+  readonly environmentId: EnvironmentId;
+  readonly fullPick: OrchestrationV2FullPick;
+}) {
+  const m = useMessages();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return (
+      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
+      model?.name ??
+      selection.model
+    );
+  };
+  const picked = name(props.fullPick.from);
+  const ranOn = name(props.fullPick.to);
+  return (
+    <ThreadContextDivider
+      label={
+        props.fullPick.reason === "model_list"
+          ? m(msg`Started on ${{ ranOn }} from the model list · recorded on ${{ picked }}`)
+          : m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)
+      }
+    />
+  );
+}
 
 /** A context handoff row in the feed, showing the models handed off between. */
 export function ThreadHandoffRow(props: {
@@ -322,6 +355,7 @@ function HandoffEndpoint(props: {
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeIcon={provider.badgeIcon}
           showBadge
         />
       ) : (

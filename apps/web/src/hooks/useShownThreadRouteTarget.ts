@@ -15,17 +15,24 @@ function threadRouteTargetKey(target: ThreadRouteTarget | null) {
 }
 
 /** Settings and Usage render over the thread that opened them; that thread stays the shown one. */
-export function useShownThreadRouteTarget() {
+export function useShownThreadRouteTarget(conversationActive = false) {
   const routeTarget = useThreadRouteTarget();
   // Read matches, not location, so this agrees with the params useThreadRouteTarget reads.
   const modalOpen = useMatches({
     select: (matches) => matches.some((match) => isAppModalPage(match.pathname)),
   });
+  const zenVoiceOpen = useMatches({
+    select: (matches) => conversationActive && matches.some((match) => match.pathname === "/zen"),
+  });
+  const retainThread = modalOpen || zenVoiceOpen;
   const [backgroundTarget, setBackgroundTarget] = useState(() =>
     modalOpen ? getAppModalReturnThreadTarget() : routeTarget,
   );
-  if (!modalOpen && threadRouteTargetKey(backgroundTarget) !== threadRouteTargetKey(routeTarget)) {
+  if (
+    !retainThread &&
+    threadRouteTargetKey(backgroundTarget) !== threadRouteTargetKey(routeTarget)
+  ) {
     setBackgroundTarget(routeTarget);
   }
-  return { shownTarget: modalOpen ? backgroundTarget : routeTarget, modalOpen };
+  return { shownTarget: retainThread ? backgroundTarget : routeTarget, modalOpen, zenVoiceOpen };
 }

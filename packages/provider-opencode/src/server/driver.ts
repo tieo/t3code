@@ -249,6 +249,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
+    generateAgendaText: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateAgendaText(input),
+        v2: v2.generateAgendaText(input),
+      }),
   };
 }
 
@@ -273,6 +278,7 @@ export const OpenCodeDriver: ProviderDriver<
   metadata: {
     displayName: "OpenCode",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   configSchema: OpenCodeSettings,
   defaultConfig: (): OpenCodeSettings => decodeOpenCodeSettings({}),
@@ -692,6 +698,7 @@ export const OpenCodeDriver: ProviderDriver<
     // snapshot the `$` picker reads.
     const loadWorkspaceInventory = (
       client: Parameters<typeof OpenCodeRuntime.loadOpenCodeCommands>[0],
+      catalogOnly: boolean,
     ) =>
       Effect.all(
         {
@@ -709,15 +716,17 @@ export const OpenCodeDriver: ProviderDriver<
             })),
           ),
           // A project's opencode.jsonc can define its own providers.
-          models: OpenCodeRuntime.loadOpenCodeProviderCatalog(client).pipe(
-            Effect.timeoutOption("10 seconds"),
-            Effect.map(
-              Option.flatMapNullishOr((catalog) =>
-                openCodeProviderModels(effectiveConfig, catalog),
+          models: catalogOnly
+            ? Effect.succeed(Option.none<ReadonlyArray<ServerProviderModel>>())
+            : OpenCodeRuntime.loadOpenCodeProviderCatalog(client).pipe(
+                Effect.timeoutOption("10 seconds"),
+                Effect.map(
+                  Option.flatMapNullishOr((catalog) =>
+                    openCodeProviderModels(effectiveConfig, catalog),
+                  ),
+                ),
+                Effect.orElseSucceed(() => Option.none<ReadonlyArray<ServerProviderModel>>()),
               ),
-            ),
-            Effect.orElseSucceed(() => Option.none<ReadonlyArray<ServerProviderModel>>()),
-          ),
         },
         { concurrency: "unbounded" },
       ).pipe(
@@ -727,7 +736,7 @@ export const OpenCodeDriver: ProviderDriver<
           ...commandInventory,
         })),
       );
-    const loadWorkspaceForCwd = (cwd: string) =>
+    const loadWorkspaceForCwd = (cwd: string, catalogOnly: boolean) =>
       effectiveConfig.serverUrl.trim().length > 0
         ? Effect.scoped(
             Effect.gen(function* () {
@@ -747,7 +756,7 @@ export const OpenCodeDriver: ProviderDriver<
                   ? { serverPassword: effectiveConfig.serverPassword }
                   : {}),
               });
-              return yield* loadWorkspaceInventory(client);
+              return yield* loadWorkspaceInventory(client, catalogOnly);
             }),
           )
         : serverOwner.withServer((server) =>
@@ -758,8 +767,9 @@ export const OpenCodeDriver: ProviderDriver<
                 ...(server.serverPassword !== undefined
                   ? { serverPassword: server.serverPassword }
                   : {}),
-              })
-              .pipe(Effect.flatMap(loadWorkspaceInventory)),
+              },
+              catalogOnly,
+            ).pipe(Effect.flatMap(loadWorkspaceInventory)),
           );
 
     const serverUrl = effectiveConfig.serverUrl.trim();
@@ -898,7 +908,7 @@ export const OpenCodeDriver: ProviderDriver<
       snapshot,
       // A scan never installs OpenCode: without an offline probe result it fails and keeps the
       // last inventory rather than guessing 1.x.
-      snapshotForCwd: (cwd) =>
+      snapshotForCwd: (cwd, options) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
           : runtimeProbe.get.pipe(
@@ -917,29 +927,33 @@ export const OpenCodeDriver: ProviderDriver<
                     [
                       snapshot.getSnapshot,
                       // A project's opencode.jsonc can define its own providers.
-                      openCode2Server
-                        .withConnection(({ client, events, url }) => {
-                          const read = loadOpenCode2DirectoryCatalog(client, cwd);
-                          return readSettledOpenCode2Catalog(read, processEnv).pipe(
-                            Effect.tap((settled) =>
-                              catalogWatch.follow(url, events, read, {
-                                cwd,
-                                ...Option.match(settled, {
-                                  onNone: () => ({}),
-                                  onSome: (catalog) => ({ settled: catalog }),
-                                }),
-                              }),
+                      options?.catalogOnly
+                        ? Effect.succeed(Option.none<ReadonlyArray<ServerProviderModel>>())
+                        : openCode2Server
+                            .withConnection(({ client, events, url }) => {
+                              const read = loadOpenCode2DirectoryCatalog(client, cwd);
+                              return readSettledOpenCode2Catalog(read, processEnv).pipe(
+                                Effect.tap((settled) =>
+                                  catalogWatch.follow(url, events, read, {
+                                    cwd,
+                                    ...Option.match(settled, {
+                                      onNone: () => ({}),
+                                      onSome: (catalog) => ({ settled: catalog }),
+                                    }),
+                                  }),
+                                ),
+                              );
+                            })
+                            .pipe(
+                              Effect.orElseSucceed(() =>
+                                Option.none<ReadonlyArray<OpenCode2Model>>(),
+                              ),
+                              Effect.map(
+                                Option.map((catalog) =>
+                                  openCode2ProviderModels(effectiveConfig, catalog),
+                                ),
+                              ),
                             ),
-                          );
-                        })
-                        .pipe(
-                          Effect.orElseSucceed(() => Option.none<ReadonlyArray<OpenCode2Model>>()),
-                          Effect.map(
-                            Option.map((catalog) =>
-                              openCode2ProviderModels(effectiveConfig, catalog),
-                            ),
-                          ),
-                        ),
                       listOpenCode2Workspace(cwd).pipe(
                         // Leaves room for the reads around the scan wait, which uses the same override.
                         Effect.timeout(
@@ -970,7 +984,7 @@ export const OpenCodeDriver: ProviderDriver<
                   ),
                   v1: Effect.all([
                     snapshot.getSnapshot,
-                    loadWorkspaceForCwd(cwd).pipe(
+                    loadWorkspaceForCwd(cwd, options?.catalogOnly === true).pipe(
                       // Leaves room for connection setup before the command fallback below.
                       Effect.timeout(
                         2 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),

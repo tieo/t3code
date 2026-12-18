@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Standalone ACP replay process uses a wall clock for quota resets.
 /**
  * A free ACP agent for dev servers. It plays recorded ACP transcripts with simulated
  * streaming, so the real adapter, orchestration, and UI run without a paid model.
@@ -76,6 +76,13 @@ export const SCENARIOS = [
   // scripts/metrics/web/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
   { id: "bench-heavy", name: "Heavy turn", file: "./dev-replay/bench_heavy_transcript.ndjson" },
   { id: "bench-stream", name: "Long stream", file: "./dev-replay/bench_stream_transcript.ndjson" },
+  // Every prompt fails with a usage limit, for the model chain.
+  { id: "usage-limit", name: "Usage limit", file: null },
+  { id: "usage-limit-2", name: "Usage limit 2", file: null },
+  // Fails like a dropped connection until the file in T3CODE_DEV_NETWORK_PROBE_FILE holds "up", then plays the showcase.
+  { id: "network-drop", name: "Network drop", file: "./dev-replay/showcase_transcript.ndjson" },
+  // Runs a tool and answers in part before the limit refuses the rest of the turn.
+  { id: "usage-limit-after-work", name: "Usage limit after work", file: null },
 ] as const;
 
 // `--acp-v2` offers these instead: subagents and background terminals exist only on v2 state
@@ -90,6 +97,50 @@ export const V2_SCENARIOS = [
 ] as const;
 
 const PROTOCOL_V2 = process.argv.includes("--acp-v2");
+
+// Past the default wait for a reset, so a limited thread moves instead of waiting.
+const LIMIT_RESET_MS = 5 * 60 * 60_000;
+// `--replay-used <percent>` gives one instance its own reading, so a seat can show less room than another.
+const usedFlag = process.argv.indexOf("--replay-used");
+const REPLAY_USED_PERCENT = usedFlag === -1 ? 10 : Number(process.argv[usedFlag + 1] ?? 10);
+// Long enough to queue a message behind the prompt that hits the limit.
+const LIMIT_FAILURE_DELAY_MS = 3_000;
+const networkIsDown = () => {
+  const flagFile = process.env.T3CODE_DEV_NETWORK_PROBE_FILE;
+  if (flagFile === undefined || flagFile === "") return false;
+  try {
+    return NodeFS.readFileSync(flagFile, "utf8").trim() !== "up";
+  } catch {
+    return true;
+  }
+};
+const limitedScenario = (scenarioId: string) =>
+  SCENARIOS.some((scenario) => scenario.id === scenarioId && scenario.file === null);
+
+/**
+ * Readings in T3's usage-limit shape: the usage-limit scenarios full until their reset, the rest
+ * with room, so the model chain can walk from one to the other.
+ */
+function usageLimits(nowMs: number) {
+  const window = (id: string, label: string, usedPercent: number, limited: boolean) => ({
+    id,
+    kind: "session",
+    label,
+    usedPercent,
+    windowDurationMins: 300,
+    resetsAt: new Date(nowMs + LIMIT_RESET_MS).toISOString(),
+    modelIds: SCENARIOS.filter((scenario) => (scenario.file === null) === limited).map(
+      (scenario) => scenario.id,
+    ),
+  });
+  return {
+    checkedAt: new Date(nowMs).toISOString(),
+    windows: [
+      window("usage-limit", "Usage limit", 100, true),
+      window("replay", "Replay", REPLAY_USED_PERCENT, false),
+    ],
+  };
+}
 
 // Session setup and vendor state stay out: they would replace the replay agent's own models.
 const REPLAYED_UPDATES = new Set([
@@ -224,7 +275,7 @@ function runAgent(): void {
   const scenarios: ReadonlyArray<{
     readonly id: string;
     readonly name: string;
-    readonly file: string;
+    readonly file: string | null;
   }> = PROTOCOL_V2 ? V2_SCENARIOS : SCENARIOS;
   const defaultScenario = scenarios[0]!;
   const turnsByScenario = new Map<string, ReadonlyArray<ReplayTurn>>();
@@ -232,10 +283,13 @@ function runAgent(): void {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = scenarios.find((candidate) => candidate.id === scenarioId) ?? defaultScenario;
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
-      PROTOCOL_V2,
-    );
+    const turns =
+      scenario.file === null
+        ? []
+        : parseReplayTurns(
+            NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
+            PROTOCOL_V2,
+          );
     turnsByScenario.set(scenarioId, turns);
     return turns;
   };
@@ -382,6 +436,7 @@ function runAgent(): void {
               },
               authMethods: [],
               agentInfo: { name: "t3-dev-replay", version: "1" },
+              _meta: { "t3code/usageLimits": usageLimits(Date.now()) },
             };
       case "session/new":
       case "session/load":
@@ -390,6 +445,13 @@ function runAgent(): void {
         // Loading after a restart keeps the thread usable; T3 already holds its history.
         const sessionId =
           message.method === "session/new" ? NodeCrypto.randomUUID() : String(params.sessionId);
+        // The tools T3 hands this thread, for a check that calls them as the thread would.
+        if (process.env.T3CODE_REPLAY_MCP_LOG !== undefined) {
+          NodeFS.appendFileSync(
+            process.env.T3CODE_REPLAY_MCP_LOG,
+            `${JSON.stringify({ sessionId, mcpServers: params.mcpServers })}\n`,
+          );
+        }
         openSession(sessionId, params.cwd);
         const setup = PROTOCOL_V2
           ? { configOptions: modelConfigOptions(defaultScenario.id) }
@@ -416,6 +478,55 @@ function runAgent(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
+        if (process.env.T3CODE_REPLAY_PROMPT_LOG !== undefined) {
+          NodeFS.appendFileSync(
+            process.env.T3CODE_REPLAY_PROMPT_LOG,
+            `${JSON.stringify({ sessionId, model: session.model, prompt: params.prompt })}\n`,
+          );
+        }
+        if (session.model === "usage-limit-after-work") {
+          const toolCallId = `work-${NodeCrypto.randomUUID()}`;
+          for (const update of [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId,
+              title: "Run the tests",
+              kind: "execute",
+              status: "in_progress",
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: "12 passed" } }],
+            },
+            {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "The tests pass; now updating the changelog." },
+            },
+          ]) {
+            send({ method: "session/update", params: { sessionId, update } });
+            await new Promise((resolve) => setTimeout(resolve, FRAME_DELAY_MS));
+          }
+        }
+        if (session.model === "network-drop" && networkIsDown()) {
+          await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
+          throw Object.assign(
+            new Error(
+              "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)",
+            ),
+            { code: -32000 },
+          );
+        }
+        if (limitedScenario(session.model)) {
+          await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
+          throw Object.assign(new Error("You have reached your usage limit for this model."), {
+            code: -32000,
+            data: {
+              "t3code/usageLimit": { resetAt: new Date(Date.now() + LIMIT_RESET_MS).toISOString() },
+            },
+          });
+        }
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
         session.promptCount += 1;
@@ -512,8 +623,15 @@ function runAgent(): void {
     const id = message.id;
     handleRequest(message).then(
       (result) => send({ id, result }),
-      (error: Error & { code?: number }) =>
-        send({ id, error: { code: error.code ?? -32603, message: error.message } }),
+      (error: Error & { code?: number; data?: unknown }) =>
+        send({
+          id,
+          error: {
+            code: error.code ?? -32603,
+            message: error.message,
+            ...(error.data === undefined ? {} : { data: error.data }),
+          },
+        }),
     );
   });
 }

@@ -8,7 +8,10 @@ import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  type AntigravityAccessObservation,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -179,6 +182,10 @@ describe("watchAntigravityPromptOutcome", () => {
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
 
+      const denied = Buffer.from(
+        "PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+      );
+      const other = Buffer.from("PERMISSION_DENIED (code 403): This project is restricted.");
       // The first prompt creates the session log.
       assert.isUndefined(
         yield* turn([
@@ -186,6 +193,52 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      const seen: Array<AntigravityAccessObservation> = [];
+      const record = (observation: AntigravityAccessObservation) =>
+        Effect.sync(() => void seen.push(observation));
+      const checkAccess = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        record,
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, denied],
+      ]);
+      const disabled = failureOf(yield* checkAccess({ stopReason: "end_turn" }));
+      assert.equal(disabled?.failure.class, "seat_unavailable");
+      assert.deepEqual(seen, [
+        {
+          _tag: "Denied",
+          message:
+            "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+        },
+      ]);
+      const checkOther = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        record,
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, other],
+      ]);
+      yield* checkOther({ stopReason: "end_turn" });
+      assert.equal(seen.length, 1);
+      const checkServed = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        record,
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+      ]);
+      yield* checkServed({ stopReason: "end_turn" });
+      assert.deepEqual(seen.at(-1), { _tag: "Served" });
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
@@ -483,19 +536,22 @@ describe("watchAntigravityPromptOutcome", () => {
         ],
         ["https://accounts.google.com/v3/signin/continue?plt=fixture\u0007", false, false],
       ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, verificationError(url, compact)],
+        ]);
+        // The seat itself needs the account verified, so a thread moves off it.
         assert.deepEqual(
-          yield* turn([
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, verificationError(url, compact)],
-          ]),
+          { failure: outcome?.failure, threadDisposition: outcome?.threadDisposition },
           reusable({
-            class: "permission_error",
+            class: "seat_unavailable",
             message: "Verify your Google account, then retry this turn.",
             code: "VALIDATION_REQUIRED",
             retryable: false,
             ...(accepted && url !== undefined ? { verificationUrl: url } : {}),
           }),
         );
+        assert.equal(outcome?.verification?.message, "Verify your account to continue.");
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
       // Saved history the harness or the model refuses fails every later prompt.

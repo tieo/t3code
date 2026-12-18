@@ -1531,25 +1531,47 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
 }
 
+const TERMINAL_TOOL_CALL_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 /**
- * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
- * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
- * follow-up reply within the same turn.
+ * Antigravity emits `usage_update` at the end of each model step before dispatching that step's
+ * own tool calls, and injects a mid-turn prompt-steer once those tools finish. Defer steers until
+ * the next model step begins without promoting pre-tool narration to a final answer.
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
-  let replyOpen = false;
-  // The first reply after a steer that ends in text answers it; later tool calls must not fold it.
+  let phase: "idle" | "streaming" | "after_usage" | "in_tools" = "idle";
+  const activeTools = new Set<string>();
   let answeringSteer = false;
   let replyEndsInText = false;
-  // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
-  let answeredSteer = false;
+  let steerReplyAtUsage = false;
+  const releaseSteer = () => {
+    answeringSteer = true;
+    return "release_deferred" as const;
+  };
   return {
     onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
-      if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
+      if (
+        (phase === "idle" ||
+          (phase === "after_usage" && (previousPromptSettled || steerReplyAtUsage))) &&
+        !hasPendingSteers &&
+        hasAssistantReply
+      ) {
+        steerReplyAtUsage = false;
         answeringSteer = true;
         return "finalize_prior_reply";
       }
-      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
+      if (!hasPendingSteers && phase === "after_usage" && !previousPromptSettled) {
+        return "defer_at_reply_boundary";
+      }
+      if (phase === "in_tools" && activeTools.size > 0) {
+        return "defer_at_boundary";
+      }
+      if (
+        phase === "streaming" ||
+        phase === "in_tools" ||
+        hasPendingSteers ||
+        !previousPromptSettled
+      ) {
         return "defer";
       }
       answeringSteer = true;
@@ -1559,66 +1581,96 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       notification,
       ingestsOutput,
       hasPendingSteers,
-      hasCompletedPreSteerReply,
+      hasCompletedPreSteerStep,
       isKnownToolCall,
     }) => {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
-        replyOpen = false;
+        if (phase === "idle" && update.used === 0) return "none";
         const answered = replyEndsInText;
         replyEndsInText = false;
+        const startsSilentPostSteerStep =
+          hasCompletedPreSteerStep && hasPendingSteers && update.used !== 0;
+        activeTools.clear();
+        phase = "after_usage";
+        if (startsSilentPostSteerStep) return releaseSteer();
         if (hasPendingSteers) return "mark_reply_complete";
         if (!answeringSteer || !answered) return "none";
         answeringSteer = false;
-        answeredSteer = true;
-        return "finalize_reply";
-      }
-      if (
-        !ingestsOutput ||
-        isAntigravityForwardedChildToolUpdate(notification) ||
-        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-          isKnownToolCall)
-      ) {
+        steerReplyAtUsage = true;
         return "none";
       }
-      replyOpen = true;
-      answeredSteer = false;
-      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      if (!ingestsOutput || isAntigravityForwardedChildToolUpdate(notification)) return "none";
+      const handleStepTool = () => {
         replyEndsInText = false;
+        steerReplyAtUsage = false;
+        if (phase === "after_usage") {
+          phase = "in_tools";
+          return "clear_reply_anchor" as const;
+        }
+        if (phase === "in_tools") {
+          return hasPendingSteers && !hasCompletedPreSteerStep
+            ? ("mark_step_complete" as const)
+            : ("none" as const);
+        }
+        phase = "streaming";
+        return hasCompletedPreSteerStep && hasPendingSteers ? releaseSteer() : ("none" as const);
+      };
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const isTerminal =
+          typeof update.status === "string" && TERMINAL_TOOL_CALL_STATUSES.has(update.status);
+        if (isKnownToolCall) {
+          if (isTerminal) activeTools.delete(update.toolCallId);
+          return "none";
+        }
+        if (!isTerminal && (phase === "after_usage" || phase === "in_tools")) {
+          activeTools.add(update.toolCallId);
+        }
+        return handleStepTool();
       }
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
-      return "release_deferred";
+      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
+      if (
+        update.sessionUpdate === "plan" ||
+        update.sessionUpdate === "plan_update" ||
+        update.sessionUpdate === "plan_removed"
+      ) {
+        return handleStepTool();
+      }
+      activeTools.clear();
+      phase = "streaming";
+      if (hasCompletedPreSteerStep && hasPendingSteers) return releaseSteer();
+      if (!steerReplyAtUsage) return "none";
+      steerReplyAtUsage = false;
+      return "finalize_reply";
     },
     onPermissionRequest: ({
       request,
       hasPendingSteers,
-      hasCompletedPreSteerReply,
+      hasCompletedPreSteerStep,
       isKnownToolCall,
     }) => {
       if (
         isKnownToolCall ||
-        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
+        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !==
+          undefined ||
+        (phase === "in_tools" && activeTools.size > 0)
       ) {
         return "none";
       }
-      replyOpen = true;
-      answeredSteer = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
-      return "release_deferred";
+      activeTools.clear();
+      phase = "streaming";
+      return hasCompletedPreSteerStep && hasPendingSteers ? releaseSteer() : "none";
     },
-    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
-      replyOpen = true;
-      answeredSteer = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
-      answeringSteer = true;
-      return "release_deferred";
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerStep }) => {
+      if (phase === "in_tools" && activeTools.size > 0) return "none";
+      activeTools.clear();
+      phase = "streaming";
+      return hasCompletedPreSteerStep && hasPendingSteers ? releaseSteer() : "none";
     },
     onReplyResumed: () => {
-      replyOpen = true;
-      answeredSteer = false;
+      if (phase !== "in_tools" || activeTools.size === 0) {
+        phase = "streaming";
+      }
     },
   };
 }

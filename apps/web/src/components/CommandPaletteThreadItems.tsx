@@ -1,3 +1,4 @@
+import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -29,6 +30,7 @@ import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useThreadSearch } from "../state/queries";
+import { useHostScope } from "../hooks/useHostScope";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -116,8 +118,13 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
 function useConnectedThreadSearch(query: string) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
+  const { shown: hostScope } = useHostScope();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
-    .filter((environment) => environment.connection.phase === "connected")
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        hostFilterAdmits(hostScope, environment.environmentId),
+    )
     .map((environment) => environment.environmentId);
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
@@ -146,13 +153,24 @@ type PaletteActiveThread = {
  * threads alone and keep their identity while the query changes.
  */
 function useThreadActionItems(input: {
+  readonly query: string;
   readonly activeThread: PaletteActiveThread | null;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = usePaletteThreadShells();
+  const { shown: hostScope } = useHostScope();
+  const allThreads = usePaletteThreadShells();
+  const query = input.query.trim();
+  const exactThreadId = query
+    ? allThreads.find((thread) => thread.handoff?.state === "departed" && thread.id === query)?.id
+    : undefined;
+  const threads =
+    hostScope === null
+      ? allThreads
+      : allThreads.filter((thread) => hostFilterAdmits(hostScope, thread.environmentId));
+  const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
@@ -161,6 +179,7 @@ function useThreadActionItems(input: {
   return buildThreadActionItems(
     {
       threads,
+      exactThreadId,
       ...(projectEnvironmentLocationById.size > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>
@@ -265,7 +284,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const threadItems = useThreadActionItems({ activeThread, runThread, query: threadSearchQuery });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>

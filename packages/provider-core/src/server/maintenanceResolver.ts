@@ -20,6 +20,7 @@ import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -440,15 +441,25 @@ const runProbe = Effect.fn("runProbe")(function* (
     );
     yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
     // stderr is drained so a chatty tool cannot block on a full pipe.
-    const [stdout, exitCode] = yield* Effect.all(
+    const [stdout, status] = yield* Effect.all(
       [
         collectUint8StreamText({ stream: child.stdout, maxBytes: PROBE_MAX_BYTES }),
-        child.exitCode,
+        child.exitStatus,
         Stream.runDrain(child.stderr),
       ],
       { concurrency: "unbounded" },
     );
-    return !okExitCodes.includes(Number(exitCode)) || stdout.truncated ? null : stdout.text;
+    if (status._tag === "Signaled") {
+      // Service managers can terminate the child before the server observes its own shutdown signal.
+      if (status.signal === "SIGINT" || status.signal === "SIGTERM") return yield* Effect.interrupt;
+      yield* Effect.logWarning("Maintenance probe terminated unexpectedly", {
+        command,
+        subcommand: args[0],
+        signal: status.signal,
+      });
+      return null;
+    }
+    return !okExitCodes.includes(Number(status.code)) || stdout.truncated ? null : stdout.text;
   });
   return yield* collect.pipe(
     Effect.scoped,
@@ -460,11 +471,13 @@ const runProbe = Effect.fn("runProbe")(function* (
             Effect.map(Option.getOrNull),
           ),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Maintenance probe failed", {
-        command,
-        subcommand: args[0],
-        errorTag: causeErrorTag(cause),
-      }).pipe(Effect.as(null)),
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Maintenance probe failed", {
+            command,
+            subcommand: args[0],
+            errorTag: causeErrorTag(cause),
+          }).pipe(Effect.as(null)),
     ),
   );
 });

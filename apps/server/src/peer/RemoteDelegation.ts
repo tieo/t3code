@@ -22,6 +22,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { RolledUpRequest } from "@t3tools/shared/subagentRequests";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -38,6 +39,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -147,6 +149,16 @@ export class RemoteDelegation extends Context.Service<
      * restart, and a finished one again when a Stop here owes it a stop there.
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * What the task's thread there, with its own children, waits on the user for, as that machine
+     * rolls it up within `withinMs`. An unreachable machine, one that predates the roll-up, or one
+     * that does not answer in time reads as nothing.
+     */
+    readonly asksUser: (
+      parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
+      task: OrchestrationV2Subagent,
+      withinMs: number,
+    ) => Effect.Effect<RolledUpRequest | null>;
   }
 >()("t3/peer/RemoteDelegation") {}
 
@@ -165,6 +177,9 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+/** The peer's No project, which it opens itself when the launch asks for it. */
+const SCRATCH = "scratch" as const;
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -181,6 +196,7 @@ const make = Effect.gen(function* () {
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
+  const peerReachability = yield* ErrorReporting.makePeerReachability();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -191,7 +207,10 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /** The peer's project with this thread's repository, or the one the caller named. */
+  /**
+   * The peer's project with this thread's repository, or the one the caller named.
+   * Without one there, the task runs in the peer's No project, as a thread with no repository does.
+   */
   const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -211,12 +230,7 @@ const make = Effect.gen(function* () {
         : (yield* repositoryIdentities
             .resolve(here.workspaceRoot)
             .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
-      return yield* new OrchestratorMcpFailure({
-        code: "target_required",
-        message: "Pass target.projectId: this thread's project has no repository to match there.",
-      });
-    }
+    if (key === undefined) return SCRATCH;
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -230,13 +244,11 @@ const make = Effect.gen(function* () {
       );
       cursor = listed.nextCursor;
     }
+    if (matches.length === 0) return SCRATCH;
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message:
-        matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
-          : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
+      message: `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
 
@@ -373,15 +385,16 @@ const make = Effect.gen(function* () {
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
-          projectId,
+          ...(projectId === SCRATCH ? { scratch: true } : { projectId }),
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
           // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
+          // No project gives each thread its own folder, with no repository to branch.
           workspaceStrategy:
-            input.isolation === "worktree"
+            input.isolation === "worktree" && projectId !== SCRATCH
               ? { type: "worktree" as const, startFromOrigin: true }
               : { type: "root" as const },
           message: task,
@@ -878,14 +891,30 @@ const make = Effect.gen(function* () {
       const noDefect = Effect.sync(() => {
         defects = 0;
       });
+      // The linked environment this follower last failed to reach.
+      let unreachable: string | undefined;
+      const reached = Effect.suspend(() => {
+        if (unreachable === undefined) return Effect.void;
+        const environmentId = unreachable;
+        unreachable = undefined;
+        return peerReachability.reached(environmentId);
+      });
       return followOnce(parentThreadId, taskId, questions).pipe(
         Effect.tap(noDefect),
+        Effect.tap(reached),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
-            if (reason === undefined) return yield* error;
+            if (reason === undefined) {
+              const remote = (yield* readTask(parentThreadId, taskId)).task?.remoteChild;
+              if (remote !== undefined) {
+                unreachable = remote.environmentId;
+                yield* peerReachability.failed(remote.environmentId);
+              }
+              return yield* error;
+            }
             // Gone there, or no link to reach it by: nothing left to stop there.
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
@@ -1306,13 +1335,38 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  const asksUser = Effect.fn("RemoteDelegation.asksUser")(
+    function* (
+      parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
+      task: OrchestrationV2Subagent,
+      withinMs: number,
+    ) {
+      const remote = task.remoteChild;
+      if (remote === undefined || remote.stoppedThere === true) return null;
+      const there = followScope(parent, remote);
+      const read = yield* forwarding.readThread(
+        there,
+        remote.environmentId,
+        { threadId: remote.threadId, limit: 1, runLimit: 1 },
+        { answerWithinMs: withinMs },
+      );
+      // That machine rolls up its own thread and children; one that predates it reports nothing.
+      return read.thread.asksUser ?? null;
+    },
+    (effect, _parent, _task, withinMs) =>
+      effect.pipe(
+        Effect.timeout(Duration.millis(withinMs)),
+        Effect.orElseSucceed(() => null),
+      ),
+  );
+
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start, asksUser });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
 const failOnDefect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.catchDefect(effect, (defect) =>
-    Effect.logWarning("A remote task's follower hit a defect", Cause.die(defect)).pipe(
+    Effect.logError("A remote task's follower hit a defect", Cause.die(defect)).pipe(
       Effect.andThen(Effect.fail(new Cause.UnknownError(defect, "A follower hit a defect."))),
     ),
   );

@@ -27,20 +27,39 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 
 ## Threads, projects, and workflows
 
-| Command       | Description                                                                                                                                                                                                                |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `t3 project`  | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                               |
-| `t3 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                     |
+| Command       | Description                                                                                                                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `t3 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `queue`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
+| `t3 project`  | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                                        |
+| `t3 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                              |
 
 ## Environments, auth, themes, and policy
 
-| Command          | Description                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `t3 environment` | Name this environment on every device (`t3 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
-| `t3 auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
-| `t3 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
-| `t3 policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                             |
+| Command          | Description                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `t3 environment` | Name this environment on every device (`t3 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).                                                                                                                                                                                                                                                |
+| `t3 auth`        | Manage pairing codes, sessions, and T3 Connect device approvals (`pairing create`, `session list/revoke/issue/access`, `connect-device list/approve/revoke`).                                                                                                                                                                                                                                                                        |
+| `t3 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                                                                                                                                                                                                                                                                  |
+| `t3 policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                                                                                                                                                                                                                                                            |
+| `t3 providers`   | Each provider instance's signed-in account, home and usage limits from the running server (`--json`; `--watch` prints one JSON line per change and exits non-zero once the server is gone; `--environment <id>` reads a linked environment). `add` takes `--home` for drivers that support it; `sign-in start` prints the page to open, `sign-in respond` takes the code it shows on stdin, `sign-in status` and `cancel` follow it. |
+
+The JSON readout includes `driver`, `credentialScope`, `acceptsHome`, and `nativeSignIn` in its
+`drivers` array, including drivers with no configured instances. Credential scopes describe
+the default native login, before any custom environment or endpoint settings:
+
+- `per-home` uses the resolved provider home. Instances that use the same home share the login.
+- `per-instance` uses a credential store that T3 selects by instance.
+- `shared` uses the provider's shared default login.
+- `unknown` means the driver gives no credential isolation guarantee. Treat a missing `drivers`
+  field from an older server the same way.
+
+`acceptsHome` tells callers whether they can supply `--home`. Drivers with an isolated T3-managed
+store can have `acceptsHome: false`.
+
+`nativeSignIn` is `supported` when `t3 providers sign-in` can start on a disabled instance.
+`requires-enabled` means the instance needs to be enabled first and the configured agent must offer
+a sign-in method. `unsupported` means T3 has no native sign-in flow for that driver. Treat an absent
+field as unknown. The provider can still require credentials, a particular configuration, or an available runtime.
 
 ## Diagnostics and maintenance
 

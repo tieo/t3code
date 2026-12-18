@@ -17,10 +17,10 @@ import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
-  applyFxEffortDefault,
   applyFxModelSelection,
   FX_DRIVER_KIND,
   FX_SESSION_META,
+  fxParkedTurnFailure,
   fxPermissionDisposition,
   type FxModelChoice,
   FX_MODE_CONFIG_ID,
@@ -224,6 +224,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilities,
     deferMcpTools: "proxy",
+    parkedTurnFailure: fxParkedTurnFailure,
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
         Effect.map(withFxSessionMode),
@@ -235,7 +236,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
         runtime,
         modelSelection,
         cwd === undefined ? undefined : options.defaultChoice?.(cwd),
-      ).pipe(Effect.tap(() => applyFxEffortDefault(runtime, modelSelection)));
+      );
     },
     ownedModelOptionIds: [FX_MODE_CONFIG_ID],
     lockSessionModeToPolicy: true,

@@ -1,7 +1,9 @@
+import { personalSyncStatusAtom } from "../../personalSettingsSync";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import { WebPushSettings } from "./WebPushSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -26,6 +28,7 @@ import {
 import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
+  MAX_LIMIT_WAIT_FOR_RESET_MINUTES,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
@@ -75,6 +78,7 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { AgentInstructionFilesRow } from "./AgentInstructionFilesSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -110,11 +114,11 @@ import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  autoSettleDaysField,
-  cancelAutoSettleDaysField,
-  commitAutoSettleDaysField,
-  editAutoSettleDaysField,
-  failAutoSettleDaysField,
+  integerSettingField,
+  cancelIntegerSettingField,
+  commitIntegerSettingField,
+  editIntegerSettingField,
+  failIntegerSettingField,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
   hasChangedBackgroundActivitySettings,
@@ -122,7 +126,7 @@ import {
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
-  syncAutoSettleDaysField,
+  syncIntegerSettingField,
 } from "./SettingsPanels.logic";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -562,8 +566,23 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(settings.moveLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads
+      ? [gt`Move to an account with room`]
+      : []),
+    ...(settings.continueLimitedThreadsDownModelChain !==
+    DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsDownModelChain
+      ? [gt`Continue on a model of the list with room`]
+      : []),
+    ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
+      ? [gt`Wait for usage limit reset`]
+      : []),
+    ...(settings.modelChain.length > 0 ? [gt`Models, in order`] : []),
+    ...(settings.agentInstructionFiles.length > 0 ? [gt`Instruction files`] : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
+      : []),
+    ...(settings.snoozeWakeOnRequest !== DEFAULT_UNIFIED_SETTINGS.snoozeWakeOnRequest
+      ? [gt`Wake early for a question or approval`]
       : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt`Word wrap`] : []),
     ...(settings.persistComposerContextStrip !==
@@ -763,7 +782,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      moveLimitedThreads: DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads,
+      continueLimitedThreadsDownModelChain:
+        DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsDownModelChain,
+      limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
+      modelChain: DEFAULT_UNIFIED_SETTINGS.modelChain,
+      agentInstructionFiles: DEFAULT_UNIFIED_SETTINGS.agentInstructionFiles,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
+      snoozeWakeOnRequest: DEFAULT_UNIFIED_SETTINGS.snoozeWakeOnRequest,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
@@ -821,25 +847,30 @@ export function useSettingsRestore(onRestored?: () => void) {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-function AutoSettleDaysInput({
+function IntegerSettingInput({
   value,
+  min,
+  max,
+  label,
   onCommit,
 }: {
   value: number;
-  onCommit: (days: number, options: { onFailed: () => void }) => void;
+  min: number;
+  max: number;
+  label: string;
+  onCommit: (value: number, options: { onFailed: () => void }) => void;
 }) {
-  const gt = useGT();
-  const [stored, setField] = useState(() => autoSettleDaysField(value));
-  const field = syncAutoSettleDaysField(stored, value);
+  const [stored, setField] = useState(() => integerSettingField(value, { min, max }));
+  const field = syncIntegerSettingField(stored, value);
   if (field !== stored) setField(field);
 
   const commit = () => {
-    const next = commitAutoSettleDaysField(field);
+    const next = commitIntegerSettingField(field);
     setField(next.field);
     if (next.submit === null) return;
     const { revision } = next.field;
     onCommit(next.submit, {
-      onFailed: () => setField((current) => failAutoSettleDaysField(current, revision)),
+      onFailed: () => setField((current) => failIntegerSettingField(current, revision)),
     });
   };
 
@@ -847,11 +878,11 @@ function AutoSettleDaysInput({
     <Input
       size="sm"
       type="number"
-      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+      min={min}
+      max={max}
       className="w-full sm:w-24"
       value={field.draft}
-      onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
+      onChange={(event) => setField(editIntegerSettingField(field, event.target.value))}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -864,10 +895,37 @@ function AutoSettleDaysInput({
           // An unhandled Escape closes the settings page, and the blur that follows would save.
           event.preventDefault();
           event.stopPropagation();
-          setField(cancelAutoSettleDaysField(field));
+          setField(cancelIntegerSettingField(field));
         }
       }}
-      aria-label={gt`Days of inactivity before auto-settle`}
+      aria-label={label}
+    />
+  );
+}
+
+function PersonalSettingsStatus() {
+  const links = useAtomValue(personalSyncStatusAtom);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      title={gt`Personal settings sync`}
+      description={
+        links === null
+          ? gt`Status unknown`
+          : links === "unavailable"
+            ? gt`Sync unavailable`
+            : links.length === 0
+              ? gt`No outgoing links`
+              : links.map(({ environmentId, label, problem, lastSyncedAt }) => (
+                  <span className="block wrap-anywhere" key={environmentId}>
+                    {label} ·{" "}
+                    {problem ??
+                      (lastSyncedAt
+                        ? new Date(lastSyncedAt).toLocaleString()
+                        : gt`Waiting for first sync`)}
+                  </span>
+                ))
+      }
     />
   );
 }
@@ -889,6 +947,7 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
+        <WebPushSettings />
         <SettingsRow
           {...setting("notifications-only-when-needed")}
           description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
@@ -1204,6 +1263,7 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>
+        <PersonalSettingsStatus />
         <SettingsRow
           {...setting("usage-limits-show-used")}
           description={
@@ -1614,7 +1674,8 @@ const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
   showAll: msg("Show all"),
   hideSuccessful: msg("Hide successful"),
   hideAll: msg("Hide all"),
-  zen: msg({ context: "tool call visibility" })`Zen`,
+  // Saved settings store this choice as `zen`.
+  zen: msg("Final answers only"),
 };
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
@@ -1628,7 +1689,7 @@ function ToolCallVisibilityRow() {
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
-      description={gt`Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.`}
+      description={gt`Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.`}
       resetAction={
         settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ? (
           <SettingResetButton
@@ -2208,6 +2269,22 @@ export function ThreadsSettingsPanel() {
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>
           <SnoozePresetsRow />
+          <SettingsRow
+            serverScoped
+            {...setting("snooze-wake-on-request")}
+            description={gt`A snoozed thread comes back before its time when its agent asks a question or needs an approval. Applies to snoozes from now on.`}
+            settingKeys={["snoozeWakeOnRequest"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["snoozeWakeOnRequest"]}
+                checked={settings.snoozeWakeOnRequest}
+                onCheckedChange={(checked) =>
+                  updateSettings({ snoozeWakeOnRequest: Boolean(checked) })
+                }
+                aria-label={gt`Wake early for a question or approval`}
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 
@@ -2241,6 +2318,68 @@ export function ThreadsSettingsPanel() {
                 updateSettings({ snoozeLimitedThreads: Boolean(checked) })
               }
               aria-label={gt`Snooze until limits reset`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("move-limited-threads")}
+          description={gt`Move a thread that hit its usage limit to another account of the same group with room, and continue it there.`}
+          settingKeys={["moveLimitedThreads"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["moveLimitedThreads"]}
+              checked={settings.moveLimitedThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ moveLimitedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Move to an account with room`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("continue-limited-threads-down-model-chain")}
+          description={gt`A thread that hit its usage limit continues on the first model in Models, in order, that has room, above or below its own.`}
+          settingKeys={["continueLimitedThreadsDownModelChain"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["continueLimitedThreadsDownModelChain"]}
+              checked={settings.continueLimitedThreadsDownModelChain}
+              onCheckedChange={(checked) =>
+                updateSettings({ continueLimitedThreadsDownModelChain: Boolean(checked) })
+              }
+              aria-label={gt`Continue on a model of the list with room`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("limit-wait-for-reset")}
+          description={gt`A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.`}
+          settingKeys={["limitWaitForResetMinutes"]}
+          resetAction={
+            settings.limitWaitForResetMinutes !==
+            DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset usage limit wait to default`}
+                onClick={() =>
+                  updateSettings({
+                    limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <IntegerSettingInput
+              value={settings.limitWaitForResetMinutes}
+              min={0}
+              max={MAX_LIMIT_WAIT_FOR_RESET_MINUTES}
+              label={gt`Minutes to wait for a usage limit reset`}
+              onCommit={(minutes, options) =>
+                updateSettings({ limitWaitForResetMinutes: minutes }, options)
+              }
             />
           }
         />
@@ -2317,8 +2456,11 @@ export function ThreadsSettingsPanel() {
               title={setting("days-before-auto-settle").title}
               description={gt`Any new activity un-settles a thread automatically.`}
               control={
-                <AutoSettleDaysInput
+                <IntegerSettingInput
                   value={settings.sidebarAutoSettleAfterDays}
+                  min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                  max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                  label={gt`Days of inactivity before auto-settle`}
                   onCommit={(days, options) =>
                     updateSettings({ sidebarAutoSettleAfterDays: days }, options)
                   }
@@ -2346,6 +2488,10 @@ export function ThreadsSettingsPanel() {
           ) : null}
         </SettingsSection>
       ) : null}
+
+      <SettingsSection id="agents" title={gt`Agents`}>
+        <AgentInstructionFilesRow />
+      </SettingsSection>
 
       <SettingsSection id="text-generation" title={gt`Text generation`}>
         <SettingsRow

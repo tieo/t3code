@@ -1,0 +1,228 @@
+function releaseProfile(profile, full) {
+  if (full && profile !== undefined && profile !== "safe") {
+    throw new Error("--full requires the safe release profile");
+  }
+  const value = full ? "safe" : (profile ?? "fast");
+  if (value !== "fast" && value !== "medium" && value !== "safe") {
+    throw new Error("--profile must be fast, medium, or safe");
+  }
+  return value;
+}
+
+function matchingReleaseImage(checkImage, archiveImage) {
+  return (
+    typeof checkImage === "string" &&
+    /^(?:sha256:)?[a-f0-9]{64}$/.test(checkImage) &&
+    checkImage === archiveImage
+  );
+}
+
+function archiveFromReceipts(sha, gate, archive) {
+  const name = `t3-${archive.version}-linux-x64.tar.gz`;
+  const tagPrefix = `fork-v${archive.version}-`;
+  const tagCommit = archive.tag.startsWith(tagPrefix) ? archive.tag.slice(tagPrefix.length) : "";
+  if (
+    archive.sha !== sha ||
+    gate.sha !== sha ||
+    !matchingReleaseImage(gate.imageId, archive.imageId) ||
+    !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(archive.version) ||
+    !/^[a-f0-9]{7,40}$/.test(tagCommit) ||
+    !sha.startsWith(tagCommit) ||
+    archive.files.length !== 2 ||
+    !archive.files.includes(name) ||
+    !archive.files.includes("SHA256SUMS")
+  ) {
+    throw new Error("Archive and release gate receipts do not match the requested release");
+  }
+  return name;
+}
+
+function publishedCliCheckBase({ release, sums, refs, target, isAncestor }) {
+  const fail = (message) => {
+    throw new Error(`${message}. Pass --check-base with an explicit ancestor`);
+  };
+  const tag = release?.tagName;
+  const match = /^fork-v(\d+\.\d+\.\d+(?:-[\w.]+)?)-([a-f0-9]{7,40})$/.exec(tag);
+  if (!match || release.isDraft !== false || !Array.isArray(release.assets)) {
+    return fail("The latest release is not a published CLI archive");
+  }
+
+  const name = `t3-${match[1]}-linux-x64.tar.gz`;
+  const archive = release.assets.find((asset) => asset?.name === name);
+  const digest = /^sha256:([a-f0-9]{64})$/.exec(archive?.digest)?.[1];
+  if (
+    !digest ||
+    !release.assets.some((asset) => asset?.name === "SHA256SUMS") ||
+    !sums.trim().split("\n").includes(`${digest}  ${name}`)
+  ) {
+    return fail("The latest CLI archive checksum could not be verified");
+  }
+
+  const tagRef = `refs/tags/${tag}`;
+  const hashes = new Map(
+    refs
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [sha, ref] = line.split("\t");
+        return [ref, sha];
+      }),
+  );
+  const sha = hashes.get(`${tagRef}^{}`) ?? hashes.get(tagRef);
+  if (
+    !/^[a-f0-9]{40}$/.test(sha) ||
+    !sha.startsWith(match[2]) ||
+    sha === target ||
+    !isAncestor(sha, target)
+  ) {
+    return fail(`Published release ${tag} is not a strict ancestor of the candidate`);
+  }
+  return sha;
+}
+
+// The release planner only narrows a complete, successful baseline. A change to
+// the workspace graph or test scripts must first establish another baseline.
+function selectSuites(names, receipt, fingerprint, changes, ci) {
+  if (
+    !receipt ||
+    !/^[a-f0-9]{40}$/.test(receipt.sha) ||
+    receipt.fingerprint !== fingerprint ||
+    !Array.isArray(receipt.passed) ||
+    receipt.passed.length !== names.length ||
+    !names.every((name) => receipt.passed.includes(name))
+  )
+    return names;
+
+  const packages = ci.readWorkspace();
+  const tested = new Set(packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name));
+  if (!names.every((name) => tested.has(name))) return names;
+  const paths = changes(receipt.sha);
+  if (!Array.isArray(paths) || paths.some((path) => !path || /[\r\n]/.test(path))) return names;
+  const { affected } = ci.decide(paths, packages, false);
+  return names.filter((name) => affected.includes(name));
+}
+
+function validationSuites(names, receipt, sha, fingerprint) {
+  if (
+    !receipt ||
+    receipt.sha !== sha ||
+    receipt.fingerprint !== fingerprint ||
+    !Array.isArray(receipt.passed) ||
+    new Set(receipt.passed).size !== receipt.passed.length ||
+    !receipt.passed.every((name) => names.includes(name))
+  )
+    return names;
+  return names.filter((name) => !receipt.passed.includes(name));
+}
+
+// Remaining validation sets whose peak was measured on the release host, installation included.
+// Suite count alone cannot tell these checks from a browser or server suite, so a set
+// gets a smaller reservation only when all its suites sit inside one measured set.
+const SMALL_SUITES = [
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/task-cache",
+  "effect-acp",
+  "effect-codex-app-server",
+];
+const MEASURED_VALIDATION = [
+  { peakGiB: 2.26, suites: SMALL_SUITES },
+  // fork-validation-169fe41, heavy-queue job mxn2c8yj076b1a.
+  {
+    peakGiB: 2.94,
+    suites: [...SMALL_SUITES, "@t3tools/contracts", "@t3tools/secret-provider-core"],
+  },
+];
+const HEADROOM = 1.2;
+
+// The key carries the reservation, so a validation queued under one sizing never runs
+// after the sizing changed; the fingerprint ties it to the measured toolchain's lockfile.
+function smallValidationKey(remaining, fingerprint) {
+  if (remaining.length === 0 || !/^[a-f0-9]{64}$/.test(fingerprint)) return undefined;
+  const covering = MEASURED_VALIDATION.filter((set) =>
+    remaining.every((name) => set.suites.includes(name)),
+  ).toSorted((a, b) => a.peakGiB - b.peakGiB)[0];
+  if (!covering) return undefined;
+  return `${fingerprint}:${Math.ceil(covering.peakGiB * HEADROOM)}`;
+}
+
+// The reservation in GiB a key from smallValidationKey stands for.
+/**
+ * The output of an earlier Android build of `sha` that finished, from the receipts its build kept
+ * beside its APKs (each the APK lines, then the build's receipt line). Undefined when none did.
+ */
+function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
+  let apks = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith(apkPrefix)) {
+      apks.push(line);
+      continue;
+    }
+    if (!line.startsWith(buildPrefix)) continue;
+    const group = apks;
+    apks = [];
+    try {
+      const receipt = JSON.parse(line.slice(buildPrefix.length));
+      const built = group.map((entry) => JSON.parse(entry.slice(apkPrefix.length)));
+      if (
+        receipt.sha === sha &&
+        built.length === 2 &&
+        built.every((apk) => apk.sha === sha && /^[a-f0-9]{64}$/.test(apk.sha256))
+      ) {
+        return [...group, line].join("\n");
+      }
+    } catch {
+      // A receipt cut short by a full disk or a kill is no build to reuse.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
+ * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
+ * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ */
+function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const label = `fork-${kind}`;
+  const peaks = records
+    .filter(
+      (record) =>
+        (record.label === label || record.label?.startsWith(`${label}-`)) &&
+        typeof record.peakGB === "number",
+    )
+    .slice(-STEP_RUNS)
+    .map((record) => record.peakGB);
+  const wanted = peaks.length < 2 ? fallback : Math.ceil(Math.max(...peaks) * 1.25 * 2) / 2;
+  return Math.min(wanted, ceiling);
+}
+const STEP_RUNS = 5;
+
+/**
+ * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
+ * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
+ * and an ask of the whole slice would wait for it to be empty.
+ */
+function askCeiling(memoryMax) {
+  return /^\d+$/.test(memoryMax.trim())
+    ? Math.floor(Number(memoryMax) / 2 ** 30) - 1
+    : Number.POSITIVE_INFINITY;
+}
+
+function validationKeyMem(key) {
+  const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
+  return match ? match[1] : undefined;
+}
+
+module.exports = {
+  askCeiling,
+  archiveFromReceipts,
+  matchingReleaseImage,
+  publishedCliCheckBase,
+  releaseProfile,
+  reusableAndroid,
+  selectSuites,
+  stepMem,
+  validationSuites,
+  smallValidationKey,
+  validationKeyMem,
+};

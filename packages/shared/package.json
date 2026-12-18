@@ -26,6 +26,10 @@
       "import": "./src/pullRequestAnchor.ts"
     },
     "./pullRequestArtifact": "./src/pullRequestArtifact.ts",
+    "./subagentRequests": {
+      "types": "./src/subagentRequests.ts",
+      "import": "./src/subagentRequests.ts"
+    },
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"
@@ -33,6 +37,14 @@
     "./authScopeOptions": {
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
+    },
+    "./providerSeatFailure": {
+      "types": "./src/providerSeatFailure.ts",
+      "import": "./src/providerSeatFailure.ts"
+    },
+    "./providerNetworkFailure": {
+      "types": "./src/providerNetworkFailure.ts",
+      "import": "./src/providerNetworkFailure.ts"
     },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
@@ -114,9 +126,17 @@
       "types": "./src/model.ts",
       "import": "./src/model.ts"
     },
+    "./reasoningDefault": {
+      "types": "./src/reasoningDefault.ts",
+      "import": "./src/reasoningDefault.ts"
+    },
     "./advertisedEndpoint": {
       "types": "./src/advertisedEndpoint.ts",
       "import": "./src/advertisedEndpoint.ts"
+    },
+    "./threadNotificationTag": {
+      "types": "./src/threadNotificationTag.ts",
+      "import": "./src/threadNotificationTag.ts"
     },
     "./agentAwareness": {
       "types": "./src/agentAwareness.ts",
@@ -250,6 +270,10 @@
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
     },
+    "./modelChain": {
+      "types": "./src/modelChain.ts",
+      "import": "./src/modelChain.ts"
+    },
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
@@ -301,6 +325,14 @@
     "./dpopCommon": {
       "types": "./src/dpopCommon.ts",
       "import": "./src/dpopCommon.ts"
+    },
+    "./scrubFeedback": {
+      "types": "./src/scrubFeedback.ts",
+      "import": "./src/scrubFeedback.ts"
+    },
+    "./errorReporting": {
+      "types": "./src/errorReporting.ts",
+      "import": "./src/errorReporting.ts"
     },
     "./telemetryId": {
       "types": "./src/telemetryId.ts",
@@ -526,6 +558,10 @@
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"
     },
+    "./requestTiming": {
+      "types": "./src/requestTiming.ts",
+      "import": "./src/requestTiming.ts"
+    },
     "./usageFormat": {
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
@@ -689,6 +725,10 @@
     "./markdownClipboard": {
       "types": "./src/markdownClipboard.ts",
       "import": "./src/markdownClipboard.ts"
+    },
+    "./decisionOptions": {
+      "types": "./src/decisionOptions.ts",
+      "import": "./src/decisionOptions.ts"
     },
     "./markdownLinks": {
       "types": "./src/markdownLinks.ts",

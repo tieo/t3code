@@ -8,9 +8,11 @@
     "dev": "vp dev",
     "dev:built": "vp build --watch",
     "build": "vp build",
-    "i18n:generate": "gt generate",
+    "i18n:generate": "node ../../scripts/i18n-generate.ts",
+    "i18n:check": "gt generate --check",
     "preview": "vp preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",
+    "test:zen-mutations": "node scripts/zen-mutations.ts",
     "i18n:translate": "gt translate"
   },
   "dependencies": {
@@ -98,6 +100,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "@vitest/browser-playwright": "5.1.2",
     "compression": "^1.8.2",
+    "fast-check": "4.11.0",
     "gt": "12.0.0-samsara.21",
     "oxc-transform-react": "~0.156.0",
     "playwright": "1.64.1",

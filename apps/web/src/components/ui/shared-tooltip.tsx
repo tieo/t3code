@@ -16,6 +16,7 @@ import {
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
+import { coveredByOpenPopup, subscribePopupOpened } from "./open-popups";
 import {
   trackSafePolygon,
   type SafePolygonLeaveEvent,
@@ -82,6 +83,16 @@ interface SharedTooltipApi {
   release(anchor: HTMLElement): void;
   holdOpen(): void;
   stopSafePolygon(): void;
+  /** Closes or drops a tooltip whose trigger sits outside a popup that just opened. */
+  yieldToPopup(): void;
+}
+
+/**
+ * A hover card (the glass variant) is a large panel that would cover a popover opened from
+ * elsewhere; a plain tooltip is small and still shows.
+ */
+function coversOpenPopup(content: SharedTooltipContent, anchor: HTMLElement): boolean {
+  return content.variant === "glass" && coveredByOpenPopup(anchor);
 }
 
 function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
@@ -183,6 +194,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
+      if (coversOpenPopup(content, anchor)) return;
       const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
@@ -203,7 +215,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
-        if (next) commit(next);
+        if (next && !coversOpenPopup(next, next.anchor)) commit(next);
       }, OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
@@ -372,8 +384,21 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         clearTimer();
       },
       stopSafePolygon,
+      yieldToPopup() {
+        const active = current.current;
+        if (pending.current && coversOpenPopup(pending.current, pending.current.anchor))
+          clearTimer();
+        if (active?.open && coversOpenPopup(active, active.anchor)) {
+          stopSafePolygon();
+          active.positionAnchor?.freeze();
+          commit({ ...active, open: false });
+        }
+      },
     };
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a popup opening is an external event; a tooltip from outside it would cover it
+  useEffect(() => subscribePopupOpened(api.yieldToPopup), [api]);
 
   const activeAnchor = state?.open ? state.anchor : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby

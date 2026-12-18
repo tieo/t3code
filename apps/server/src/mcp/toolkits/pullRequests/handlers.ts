@@ -22,6 +22,7 @@ import {
   type ThreadPullRequestLink,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -461,6 +462,27 @@ const make = Effect.gen(function* () {
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const toolPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
+
+  const checkDraft = Effect.fn("PullRequestsToolkit.checkDraft")(function* (
+    tool: "pull_request_create" | "pull_request_update",
+    { title, body }: { readonly title?: string | undefined; readonly body?: string | undefined },
+  ) {
+    if (!toolPolicy?.enabled || (title === undefined && body === undefined)) return;
+    const { thread, client } = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    const threadId = thread?.threadId ?? client?.senderThread?.threadId;
+    const sessionId = thread?.providerSessionId ?? client?.sessionId;
+    if (threadId === undefined || sessionId === undefined) return;
+    const verdict = yield* toolPolicy.check({
+      thread_id: threadId,
+      provider: thread?.providerInstanceId ?? "linked",
+      session_id: sessionId,
+      cwd: undefined,
+      tool_name: tool,
+      tool_input: { title, body },
+    });
+    if (!verdict.allow) return yield* new PullRequestForgeError({ detail: verdict.reason });
+  });
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -1402,6 +1424,7 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined, false).pipe(
           Effect.mapError(projectUnreadable),
         );
+        yield* checkDraft("pull_request_create", input);
         const project = yield* projectOf(thread, PullRequestForgeError).pipe(
           Effect.mapError(projectUnreadable),
         );
@@ -1561,6 +1584,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
+        yield* checkDraft("pull_request_update", input);
         const { target, ref } = yield* locate(input);
         if (input.title !== undefined || input.body !== undefined) {
           yield* pullRequests

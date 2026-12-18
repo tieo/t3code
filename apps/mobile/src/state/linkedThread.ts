@@ -1,18 +1,24 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
-  connectLinkedEnvironment,
+  connectLinkedThread,
+  linkedConnectState,
+  type LinkedEnvironmentConnectState,
   type LinkedThreadTarget,
+  waitForPresent,
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
+import * as Option from "effect/Option";
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
 import { environmentPresentations } from "./presentation";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
+import { environmentSession } from "./session";
+import { appAtomRegistry } from "./atom-registry";
 import { useAtomCommand } from "./use-atom-command";
 
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
@@ -52,14 +58,11 @@ export function useLinkedThreadReach(
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };
 }
 
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string };
-
 /**
  * Connects this app to the environment `target` lives in. One step when the linking environment
- * can get a pairing for this app; otherwise the caller opens the add-environment screen, which
- * reads what was learned about the machine.
+ * can get a pairing for this app; with the forward's pairing code from the linked machine when it
+ * asked for one; otherwise the caller opens the add-environment screen, which reads what was
+ * learned about the machine.
  */
 export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
@@ -68,22 +71,25 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   );
   const quiet = { reportFailure: false, reportDefect: false } as const;
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
+  const requestForwardPairing = useAtomCommand(peerLinkEnvironment.pairForward, quiet);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
-  const connect = async () => {
+  const connect = async (forwardPairingCode?: string) => {
     setState({ phase: "connecting" });
-    const outcome = await connectLinkedEnvironment({
-      label: target.label,
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: target.viaEnvironmentId,
-          input: { environmentId: target.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
+    const prepared = environmentSession.preparedConnectionValueAtom(target.viaEnvironmentId);
+    const outcome = await connectLinkedThread({
+      target,
+      ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
+      mayPair,
+      // A reconnect right after a server restart has no address for a moment.
+      viaHttpBaseUrl: () =>
+        waitForPresent(
+          () => Option.getOrNull(appAtomRegistry.get(prepared))?.httpBaseUrl || null,
+          (notify) => appAtomRegistry.subscribe(prepared, notify),
+        ),
+      pairClient: requestPairing,
+      pairForward: requestForwardPairing,
       reaches: async (host) => {
         const result = await reaches({ host, environmentId: target.environmentId });
         return result._tag === "Success" && result.value;
@@ -96,17 +102,14 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         return result._tag === "Success";
       },
     });
-    setState(
-      outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
-        : { phase: "idle" },
-    );
-    if (outcome.type === "manual") {
-      setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
+    const next = linkedConnectState(outcome);
+    setState(next);
+    if (next.phase === "manual") {
+      setPrefill({ environmentId: target.environmentId, label: next.label, host: next.host });
     }
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**

@@ -33,7 +33,8 @@ function getIncompatibleVersion(status: ServerProvider) {
 }
 
 export function getProviderStatusBannerKey(status: ServerProvider | null): string | null {
-  if (!status || status.status === "disabled") return null;
+  // A reading from before the connection dropped is not current, so it raises no banner.
+  if (!status || status.status === "disabled" || status.unknownSince !== undefined) return null;
   const incompatible = getIncompatibleVersion(status);
   if (incompatible) {
     return [

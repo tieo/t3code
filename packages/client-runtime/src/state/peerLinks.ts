@@ -1,5 +1,13 @@
+import type { createEnvironmentSessionAtoms } from "./session.ts";
+import type { HandoffRequestItem } from "../handoffRequest.ts";
+import { offersLinkedEnvironments } from "../linkRequest.ts";
 import {
   type EnvironmentId,
+  type ServerConfig,
+  type ModelSelection,
+  type ProjectId,
+  AuthAccessReadScope,
+  sessionGrantsScope,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
@@ -13,8 +21,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import * as LinkedEnvironmentForwards from "../connection/forwards.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   lazyScopedThreadKeySet,
@@ -25,11 +35,14 @@ import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
+  type LinkedThreadTarget,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
+  runAtomCommand,
+  squashAtomCommandFailure,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -47,6 +60,19 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
     input: { environmentId: input.environmentId, threadId: input.threadId },
   });
 
+export function createForwardPairCommand<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:peer-links:pair-forward",
+    tag: WS_METHODS.peerLinksPairForward,
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId, input }) => JSON.stringify([environmentId, input.environmentId]),
+    },
+  });
+}
+
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -61,6 +87,12 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     label: "environment-data:peer-links:names",
     tag: WS_METHODS.peerLinksNames,
     staleTimeMs: 10_000,
+  });
+  // Each link's switch for messages from the linked environment, with what the server knows of it.
+  const inbound = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:peer-links:inbound",
+    tag: WS_METHODS.peerLinksInbound,
+    staleTimeMs: 5_000,
   });
   const refreshLinks = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
@@ -148,6 +180,13 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       label: "environment-data:peer-links:link-in-batch",
       tag: WS_METHODS.peerLinksLink,
     }),
+    inbound,
+    setInbound: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:peer-links:set-inbound",
+      tag: WS_METHODS.peerLinksSetInbound,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(inbound({ environmentId, input: {} }))),
+    }),
     unlink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:unlink",
       tag: WS_METHODS.peerLinksUnlink,
@@ -170,6 +209,11 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.environmentId]),
       },
     }),
+    /**
+     * Asks for a one-time pairing with the environment itself, redeemed where it forwards a linked
+     * one. Its answer is a credential: never cached.
+     */
+    pairForward: createForwardPairCommand(runtime),
     /** Asks for a pairing code from a linked environment, to link another one there. Never cached. */
     pairLink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:pair-link",
@@ -186,6 +230,27 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
+  };
+}
+
+/** Linked environments this client failed to add from a connected environment's forward. */
+export function createForwardAdoptionAtoms<R, E>(
+  runtime: Atom.AtomRuntime<LinkedEnvironmentForwards.LinkedEnvironmentForwards | R, E>,
+) {
+  const NONE: ReadonlyMap<EnvironmentId, LinkedEnvironmentForwards.ForwardAdoptionFailure> =
+    new Map();
+  const failures = runtime.atom(
+    Stream.unwrap(
+      LinkedEnvironmentForwards.LinkedEnvironmentForwards.pipe(
+        Effect.map((forwards) => SubscriptionRef.changes(forwards.failures)),
+      ),
+    ),
+    { initialValue: NONE },
+  );
+  return {
+    failuresAtom: Atom.make((get) => AsyncResult.getOrElse(get(failures), () => NONE)).pipe(
+      Atom.withLabel("environment-data:peer-links:forward-adoption-failures"),
+    ),
   };
 }
 
@@ -212,6 +277,22 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       tag: WS_METHODS.threadHandoffOptions,
       // Each read asks every linked environment for a matching project.
       staleTimeMs: 15_000,
+    }),
+    pull: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:pull",
+      tag: WS_METHODS.threadHandoffPull,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([
+            environmentId,
+            input.sourceEnvironmentId,
+            input.threadId,
+            input.turnItemId,
+            input.projectId,
+            input.modelSelection,
+          ]),
+      },
     }),
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
@@ -417,4 +498,78 @@ export function linkThroughRoutes(input: {
     }
   }
   return routes;
+}
+
+type PullLinks = readonly PeerLinkSummary[] | "checking" | "unsupported" | "forbidden" | "failed";
+
+/** Check only the destination's link to the source. The reverse link can be absent or revoked. */
+export function createHandoffPullLinks(input: {
+  readonly configs: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>;
+  readonly session: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
+  readonly peers: Pick<ReturnType<typeof createPeerLinkEnvironmentAtoms>, "list">;
+  readonly handoff: Pick<ReturnType<typeof createThreadHandoffEnvironmentAtoms>, "pull">;
+}) {
+  return Atom.family((destination: EnvironmentId) =>
+    Atom.make((get): PullLinks => {
+      const config = get(input.configs).get(destination);
+      if (!config) return "checking";
+      if (!config.environment.capabilities.threadHandoffPull || !offersLinkedEnvironments(config))
+        return "unsupported";
+      const session = get(input.session(destination));
+      if (session._tag !== "Success") return session._tag === "Failure" ? "failed" : "checking";
+      if (
+        !sessionGrantsScope(session.value, AuthAccessReadScope) ||
+        !get(input.handoff.pull.permissionAtom(destination))
+      )
+        return "forbidden";
+      const result = get(input.peers.list({ environmentId: destination, input: {} }));
+      if (result.waiting || result._tag === "Initial") return "checking";
+      return result._tag === "Success" ? result.value.links : "failed";
+    }),
+  );
+}
+
+export function linkedThreadPullState(
+  links: PullLinks,
+  source: EnvironmentId,
+  now = DateTime.nowUnsafe(),
+) {
+  if (typeof links === "string") return links;
+  const link = links.find((candidate) => candidate.environmentId === source);
+  if (!link) return "missing";
+  const health = peerLinkHealth(link, now);
+  if (health.kind !== "reachable") return health.kind;
+  return link.access === "full-access" ? "ready" : "limited";
+}
+
+export async function pullLinkedThread(
+  registry: AtomRegistry.AtomRegistry,
+  handoff: Pick<ReturnType<typeof createThreadHandoffEnvironmentAtoms>, "pull">,
+  target: LinkedThreadTarget,
+  request: HandoffRequestItem,
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+) {
+  const result = await runAtomCommand(
+    registry,
+    handoff.pull,
+    {
+      environmentId: target.viaEnvironmentId,
+      input: {
+        sourceEnvironmentId: target.environmentId,
+        threadId: target.threadId,
+        turnItemId: request.id,
+        projectId,
+        modelSelection,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    const failure = squashAtomCommandFailure(result);
+    return { error: failure instanceof Error ? failure.message : null } as const;
+  }
+  return result.value.state === "departed" && result.value.environmentId === target.viaEnvironmentId
+    ? ({ moved: result.value } as const)
+    : ({ error: result.value.state === "failed" ? result.value.lastError : null } as const);
 }

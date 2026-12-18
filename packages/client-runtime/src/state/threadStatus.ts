@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/global-date -- the default clock formatter reads the local time zone.
+import { mFallback, msg, type M } from "gt-i18n";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -29,6 +32,7 @@ export type ThreadListStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  readonly modelSelection?: EnvironmentThreadShell["modelSelection"] | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -104,7 +108,12 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
-    return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
+    if (thread.runtime.lastErrorClass !== "usage_limit") return "failed";
+    // A thread moved to another instance is no longer held by the one that ran out.
+    const moved =
+      thread.modelSelection !== undefined &&
+      thread.modelSelection.instanceId !== thread.runtime.providerInstanceId;
+    return moved ? "ready" : "limited";
   }
   return "ready";
 }
@@ -141,4 +150,70 @@ export function shouldRecedeThreadListRow(input: {
     return !input.isUnread && !input.isWoke;
   }
   return false;
+}
+
+/**
+ * A limit's time in the reader's zone: the clock alone today, with the weekday on a later day
+ * so a reset days ahead never reads as tonight.
+ */
+export function formatLimitClock(
+  iso: string,
+  nowMs: number,
+  locale?: string,
+  timeZone?: string,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "short" });
+  const sameDay = day.format(date) === day.format(new Date(nowMs));
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(sameDay ? {} : { weekday: "short" }),
+  }).format(date);
+}
+
+const defaultFormatClock = (iso: string) => formatLimitClock(iso, Date.now());
+
+/**
+ * When a limited thread can continue next: the seat the server plans to continue its latest
+ * run on, else its own limit's reset.
+ */
+export function limitedThreadContinuesAt(thread: {
+  readonly latestRun?: { readonly runId: string } | null;
+  readonly runtime?: { readonly usageLimitResetAt?: string | null } | null;
+  readonly limitContinuation?: { readonly runId: string; readonly at: string } | null;
+}): string | null {
+  const plan = thread.limitContinuation;
+  if (plan != null && plan.runId === thread.latestRun?.runId) return plan.at;
+  return thread.runtime?.usageLimitResetAt ?? null;
+}
+
+/**
+ * A limited thread's status, with the time its limit resets when that is known and still ahead
+ * (see `limitResetAhead`): the time it can continue, and with auto-resume armed the time it does.
+ */
+export function limitedThreadStatusLabel(input: {
+  readonly resetAheadAt: string | null | undefined;
+  readonly formatClock?: ((iso: string) => string) | undefined;
+  readonly resolve?: M | undefined;
+}): string {
+  const resolve = input.resolve ?? mFallback;
+  const clock = input.resetAheadAt
+    ? (input.formatClock ?? defaultFormatClock)(input.resetAheadAt)
+    : "";
+  return clock
+    ? resolve(
+        msg({
+          context: "thread status: usage limited until the time its limit resets",
+        })`Limited · ${{ time: clock }}`,
+      )
+    : resolve(msg({ context: "thread status: usage limited" })`Limited`);
+}
+
+/** Whether a limited thread's reset is still ahead; a row subscribes to this, not the clock. */
+export function limitResetAhead(resetAt: string | null | undefined, nowMs: number): boolean {
+  return resetAt ? Date.parse(resetAt) > nowMs : false;
 }

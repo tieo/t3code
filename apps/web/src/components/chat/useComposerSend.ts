@@ -141,6 +141,8 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
+import { hasExplicitComposerModelSelection, threadHasStarted } from "../../lib/chatThreadActions";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -885,6 +887,30 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
+    // A started thread's turn without a composer pick carries no model, so it runs on whatever
+    // the thread is on when it starts, also after a seat move.
+    const composerDraftForSend = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget);
+    const composerPicked = hasExplicitComposerModelSelection(composerDraftForSend);
+    const turnModelSelection =
+      isLocalDraftThread || !threadHasStarted(activeThread) || composerPicked
+        ? ctxSelectedModelSelection
+        : undefined;
+    // The server applies the pick only while the thread is still on the model it was made over.
+    const turnModelPick = turnModelSelection
+      ? {
+          modelSelection: turnModelSelection,
+          ...(composerPicked && activeThread && !isLocalDraftThread
+            ? {
+                modelPickBasis: sentModelPickBasis(
+                  turnModelSelection,
+                  composerDraftForSend?.modelPickBasis,
+                ),
+              }
+            : {}),
+        }
+      : {};
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1656,7 +1682,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...turnModelPick,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1739,7 +1765,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...turnModelPick,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

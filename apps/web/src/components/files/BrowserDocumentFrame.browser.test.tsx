@@ -1,6 +1,8 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  htmlRenderMockPinModeMessage,
+  htmlRenderMockShowStateMessage,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -86,6 +88,50 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("lists a mock's states, shows the one picked, and pins a note where the page is clicked", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><h1 id="shown"></h1><script>
+      var STATES = [{ id: "A1", t: "Empty", g: "Start" }, { id: "A2", t: "Full", g: "Start" }];
+      var cur = "A1";
+      function render() { document.getElementById("shown").textContent = cur; }
+      render();
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const frameRef = { current: null as HTMLIFrameElement | null };
+    const onMockStates = vi.fn();
+    const onMockPin = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDocument
+        src={src}
+        title="Mock"
+        frameRef={frameRef}
+        onMockStates={onMockStates}
+        onMockPin={onMockPin}
+      />,
+    );
+    const states = [
+      { id: "A1", title: "Empty", group: "Start" },
+      { id: "A2", title: "Full", group: "Start" },
+    ];
+    await vi.waitFor(() =>
+      expect(onMockStates).toHaveBeenLastCalledWith({ states, current: "A1" }),
+    );
+
+    frameRef.current!.contentWindow!.postMessage(htmlRenderMockShowStateMessage("A2"), "*");
+    await vi.waitFor(() =>
+      expect(onMockStates).toHaveBeenLastCalledWith({ states, current: "A2" }),
+    );
+
+    frameRef.current!.contentWindow!.postMessage(htmlRenderMockPinModeMessage(true), "*");
+    await page.frameLocator(page.getByTitle("Mock")).getByText("A2").click();
+    await vi.waitFor(() =>
+      expect(onMockPin).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "add", label: "A2" }),
+      ),
+    );
+  });
+
+  it("reports the page's first height and ignores messages from other windows", async () => {
   it("reports a fractional page height rounded up and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(
@@ -423,6 +469,48 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 );
 
 describe("BrowserDocumentFrame", () => {
+  it("only closes a modal file preview when its focused page leaves Escape unhandled", async () => {
+    const html =
+      `<!doctype html><script>
+      addEventListener("load", () => parent.postMessage("File loaded", "*"));
+      addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || window.handledEscape) return;
+        event.preventDefault();
+        window.handledEscape = true;
+        parent.postMessage("File handled Escape", "*");
+      });
+    </script>` +
+      FILE_PREVIEW_SCROLL_SCRIPT +
+      HTML_RENDER_ESCAPE_SCRIPT;
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    const onUnhandledEscape = vi.fn();
+    await using screen = await render(
+      <div className="flex h-75 w-100">
+        <BrowserDocumentFrame
+          src={src}
+          title="File"
+          pdf={false}
+          onUnhandledEscape={onUnhandledEscape}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("File loaded"));
+    screen.container.querySelector("iframe")!.focus();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("File handled Escape"));
+    expect(onUnhandledEscape).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(onUnhandledEscape).toHaveBeenCalledOnce());
+  });
+
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';

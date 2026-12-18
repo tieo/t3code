@@ -1,5 +1,9 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
-import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadConnectionStatus,
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -19,15 +23,21 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+  | "connectionPhase"
+> &
+  Partial<Pick<EnvironmentThreadShell, "pendingBackgroundTasks">>;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
-  return isThreadRunWorking(thread);
+  return resolveThreadConnectionStatus(thread) === null && lastReportedWorking(thread);
 }
 
 /** Like `isThreadWorking`, but a pending guest request does not pause the run itself. */
 export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
+  return lastReportedWorking(thread);
+}
+
+function lastReportedWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
   if (thread.remoteWorking) return true;
@@ -190,6 +200,7 @@ type TrackedInboxThread = WorkingThreadInput &
       | "settledOverride"
       | "settledAt"
       | "snoozedAt"
+      | "snoozeWakesOnRequest"
       | "snoozedUntil"
       | "pendingGuestMessageCount"
     >
@@ -330,7 +341,8 @@ export function createInboxReturnTracker() {
           if (previous.epoch === epoch) sawDuplicate = true;
           else seenExisting += 1;
         }
-        const actual = isThreadWorking(thread);
+        // Keep the last report for return ordering. Losing the connection is not a completion.
+        const actual = lastReportedWorking(thread);
         const hasPlacement = actual || previous?.working === true;
         const archivedAt = hasPlacement ? (thread.archivedAt ?? null) : null;
         const deletedAt = hasPlacement ? (thread.deletedAt ?? null) : null;
@@ -474,13 +486,16 @@ export function createInboxReturnTracker() {
       lastObservedWorking = observedWorking;
       lastObservedReturns = observedReturns;
       lastObserved = {
-        isWorking: (thread) => observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread),
+        isWorking: (thread) =>
+          resolveThreadConnectionStatus(thread) === null &&
+          (observedWorking.get(keyOf(thread)) ?? lastReportedWorking(thread)),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
       return lastObserved;
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
-      states.get(keyOf(thread))?.working ?? isThreadWorking(thread),
+      resolveThreadConnectionStatus(thread) === null &&
+      (states.get(keyOf(thread))?.working ?? lastReportedWorking(thread)),
     returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
   };
 }

@@ -1,17 +1,33 @@
+import type { ModelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { Toolbar } from "@base-ui/react/toolbar";
-import { type ProviderInstanceId } from "@t3tools/contracts";
+import { type ProviderInstanceId, type TimestampFormat } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
-import { PlusIcon, StarIcon } from "lucide-react";
+import { BanIcon, CircleAlertIcon, CircleHelpIcon, PlusIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   isProviderInstancePickerReady,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+
+function describeUnknownInstance(
+  entry: ProviderInstanceEntry,
+  unknownSince: string,
+  timestampFormat: TimestampFormat,
+  resolve: MessageResolver,
+): string {
+  return resolve(
+    msg`${{ label: entry.displayName }}: Status unknown since ${{
+      time: formatDayAwareTimestamp(unknownSince, timestampFormat, undefined, undefined, resolve),
+    }}.`,
+  );
+}
 
 function describeUnavailableInstance(
   entry: ProviderInstanceEntry,
@@ -55,24 +71,41 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   badgeText: string | undefined;
   selected: boolean;
   hovered: boolean;
+  /** What its usage readings say about the model in the composer; it stays selectable. */
+  usageBadge: ModelUsageBadge | null;
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   getDisabledInstanceTooltip: ((entry: ProviderInstanceEntry) => string) | undefined;
   messageResolver: MessageResolver;
+  timestampFormat: TimestampFormat;
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   setHoveredInstanceId: Dispatch<SetStateAction<ProviderInstanceId | null>>;
 }) {
   const isUnavailable = !isProviderInstancePickerReady(props.entry);
+  const usageBadge = isUnavailable ? null : props.usageBadge;
   const isContextDisabled = props.disabledInstanceIds?.has(props.entry.instanceId) ?? false;
   const unavailableSelectionIsReachable =
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
   const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
-  const tooltip = isUnavailable
-    ? describeUnavailableInstance(props.entry, props.messageResolver)
-    : isContextDisabled
-      ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
-      : props.entry.displayName;
+  const unknownSince = props.entry.snapshot.unknownSince;
+  const tooltip =
+    unknownSince !== undefined
+      ? describeUnknownInstance(
+          props.entry,
+          unknownSince,
+          props.timestampFormat,
+          props.messageResolver,
+        )
+      : isUnavailable
+        ? describeUnavailableInstance(props.entry, props.messageResolver)
+        : isContextDisabled
+          ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
+          : usageBadge
+            ? props.messageResolver(
+                msg`${{ label: props.entry.displayName }}: ${{ usage: usageBadge.label }}.`,
+              )
+            : props.entry.displayName;
 
   const button = (
     <Toolbar.Button
@@ -98,12 +131,52 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       focusableWhenDisabled={!isDisabled}
       aria-pressed={props.selected}
       type="button"
-      aria-label={isUnavailable || isContextDisabled ? tooltip : props.entry.displayName}
+      aria-label={
+        unknownSince !== undefined || isUnavailable || isContextDisabled || usageBadge
+          ? tooltip
+          : props.entry.displayName
+      }
     >
+      {unknownSince !== undefined ? (
+        <CircleHelpIcon
+          aria-hidden
+          data-model-picker-status-unknown="true"
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-muted-foreground"
+        />
+      ) : usageBadge?.tone === "limited" ? (
+        <CircleAlertIcon
+          aria-hidden
+          data-model-picker-limited="true"
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-warning-foreground"
+        />
+      ) : props.entry.snapshot.accessRecovery?.unknownSince !== undefined ? (
+        <CircleHelpIcon
+          aria-hidden
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-muted-foreground"
+        />
+      ) : props.entry.snapshot.accessRecovery ? (
+        <BanIcon
+          aria-hidden
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-destructive-foreground"
+        />
+      ) : usageBadge?.tone === "unknown" ? (
+        <CircleHelpIcon
+          aria-hidden
+          data-model-picker-usage-unknown="true"
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-muted-foreground"
+        />
+      ) : null}
       <ProviderInstanceIcon
         driverKind={props.entry.driverKind}
         displayName={props.entry.displayName}
         accentColor={props.entry.accentColor}
+        badgeIcon={props.entry.badgeIcon}
+        nameTooltip={false}
         acpRegistryAgentId={props.entry.acpRegistryAgentId}
         acpRegistryIconUrl={props.entry.acpRegistryIconUrl}
         showBadge={showInstanceBadge}
@@ -149,11 +222,13 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   showFavorites?: boolean;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
+  usageBadgeByInstanceId?: ReadonlyMap<ProviderInstanceId, ModelUsageBadge | null>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
   /** Pins an Add provider action under the scrolling provider list. */
   onAddProvider?: () => void;
 }) {
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const showFavorites = props.showFavorites ?? true;
   const [hoveredInstanceId, setHoveredInstanceId] = useState<ProviderInstanceId | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement>(null);
@@ -241,10 +316,12 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
               selected={props.selectedInstanceId === entry.instanceId}
               hovered={hoveredInstanceId === entry.instanceId}
+              usageBadge={props.usageBadgeByInstanceId?.get(entry.instanceId) ?? null}
               disabledInstanceIds={props.disabledInstanceIds}
               selectableUnavailableInstanceIds={props.selectableUnavailableInstanceIds}
               getDisabledInstanceTooltip={props.getDisabledInstanceTooltip}
               messageResolver={m}
+              timestampFormat={timestampFormat}
               onSelectInstance={props.onSelectInstance}
               setHoveredInstanceId={setHoveredInstanceId}
             />

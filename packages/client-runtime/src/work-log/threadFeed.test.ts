@@ -61,6 +61,21 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("shows a system notice's title with its message beneath", () => {
+  const item = {
+    ...base("titled-notice", "2026-08-29T00:00:00.000Z", 1),
+    type: "system_notice" as const,
+    level: "info" as const,
+    title: "Retrying automatically",
+    message: "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity?.summary).toBe(item.title);
+  expect(activity?.detail).toBe(item.message);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",
@@ -716,6 +731,86 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
     streaming: false,
   };
 }
+
+it("keeps a completed server turn check available in one disclosure", () => {
+  const prompt = {
+    ...userMessage(),
+    messageId: MessageId.make("message:turn-end-check:1:c=doner@12345678:thread:run"),
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    text: "[T3 Code turn check, not the user]\n\nReply exactly: Yes",
+  };
+  const ack = { ...assistantMessage(), text: "Yes" };
+  const latest = {
+    runId,
+    status: "completed" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: "2026-06-20T00:00:03.000Z",
+  };
+  const feed = buildThreadFeed([projected(prompt, 0), projected(ack, 1)]);
+  const cache = createThreadFeedCache();
+  const running = deriveThreadFeedPresentation(
+    feed,
+    { ...latest, status: "running", completedAt: null },
+    new Set(),
+    new Set(),
+    latest.startedAt,
+    false,
+    cache,
+  );
+  expect(running.some((row) => row.id === prompt.messageId)).toBe(true);
+  const collapsed = deriveThreadFeedPresentation(
+    feed,
+    latest,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    cache,
+  );
+  expect(collapsed).toMatchObject([
+    { type: "run-fold", label: "Sent by T3 Code", expanded: false },
+  ]);
+  expect(messageFoldRunId(feed, prompt.messageId, collapsed)).toBe(runId);
+  expect(messageFoldRunId(feed, ack.messageId, collapsed)).toBe(runId);
+  const expanded = deriveThreadFeedPresentation(feed, latest, new Set([runId]));
+  expect(expanded.map((row) => row.id)).toEqual([
+    `run-fold:${runId}`,
+    prompt.messageId,
+    ack.messageId,
+  ]);
+  expect(
+    deriveThreadFeedPresentation(feed, latest, new Set(), new Set(), null, false, undefined, {
+      toolCallVisibility: "zen",
+      revealedMessageId: null,
+    }).map((row) => row.id),
+  ).toEqual([`run-fold:${runId}`]);
+
+  const report = { ...ack, text: "The deploy passed. Yes" };
+  const reportFeed = buildThreadFeed([projected(prompt, 0), projected(report, 1)]);
+  expect(deriveThreadFeedPresentation(reportFeed, latest, new Set()).map((row) => row.id)).toEqual([
+    `run-fold:${runId}`,
+    report.messageId,
+  ]);
+  const actualUser = { ...prompt, createdBy: "user" as const, creationSource: "mobile" as const };
+  const userFeed = buildThreadFeed([projected(actualUser, 0), projected(ack, 1)]);
+  expect(deriveThreadFeedPresentation(userFeed, latest, new Set()).map((row) => row.id)).toEqual([
+    actualUser.messageId,
+    ack.messageId,
+  ]);
+  const steer = {
+    ...userMessage("2026-06-20T00:00:02.000Z"),
+    id: TurnItemId.make("item-steer"),
+    messageId: MessageId.make("message-steer"),
+    inputIntent: "steer" as const,
+  };
+  const steered = buildThreadFeed([projected(prompt, 0), projected(steer, 1), projected(ack, 2)]);
+  expect(deriveThreadFeedPresentation(steered, latest, new Set()).map((row) => row.id)).toEqual([
+    prompt.messageId,
+    steer.messageId,
+    ack.messageId,
+  ]);
+});
 
 describe("buildThreadFeed", () => {
   it("hides a withdrawn reply after its replacement completes", () => {

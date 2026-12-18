@@ -155,3 +155,57 @@ it.effect("keeps branch deletion on the credential that passed source repository
     );
   }),
 );
+
+it.effect(
+  "hasConfiguredHost reports true only for hosts with local credentials and makes no HTTP calls",
+  () =>
+    Effect.gen(function* () {
+      let httpCalls = 0;
+      const credentials = Layer.succeed(
+        GitHubCredentials.GitHubCredentials,
+        GitHubCredentials.GitHubCredentials.of({
+          get: (host) =>
+            host === "corp-github.example.com"
+              ? Effect.succeed({
+                  host,
+                  token: Redacted.make("ghe-token"),
+                  source: "gh" as const,
+                  fingerprint: `${host}:ghe-token`,
+                })
+              : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+          saved: () => Effect.succeedNone,
+          fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+          invalidate: () => Effect.void,
+        }),
+      );
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            httpCalls += 1;
+            return HttpClientResponse.fromWeb(request, new Response("{}"));
+          }),
+        ),
+      );
+      const provider = yield* GitHubPullRequestProvider.make.pipe(
+        Effect.provide(
+          GitHubPullRequestApi.layer.pipe(
+            Layer.provideMerge(GitHubAppAccess.layer),
+            Layer.provideMerge(
+              GitHubRest.layer.pipe(
+                Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedOut)),
+                Layer.provideMerge(GitHubQuota.layer),
+                Layer.provideMerge(SourceControlRateLimit.layer),
+              ),
+            ),
+            Layer.provide(TestSourceControlHost.layer()),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+      assert.isDefined(provider.hasConfiguredHost);
+      assert.isTrue(yield* provider.hasConfiguredHost!("corp-github.example.com"));
+      assert.isFalse(yield* provider.hasConfiguredHost!("unauthenticated.example.com"));
+      assert.strictEqual(httpCalls, 0);
+    }),
+);

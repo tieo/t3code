@@ -66,6 +66,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Saves nothing when the environment is saved, or was removed on this device. */
+  readonly onlyIfNew?: boolean;
 }
 
 export interface SshConnectionInput {
@@ -241,7 +243,12 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  if (
+    !(yield* registry.register(registration, {
+      knownAddressOnly,
+      ...(input.onlyIfNew === true ? { onlyIfNew: true } : {}),
+    }))
+  ) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
@@ -554,12 +561,32 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  // Environments a pairing is under way for. A pairing that only adds a new one leaves them be
+  // before it spends its code: the user's own pairing saves it.
+  const pairing = new Map<EnvironmentId, number>();
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
     registerPairing: Effect.fnUntraced(
       function* (input) {
-        return yield* registerPairingConnection(input);
+        const expected = input.expectedEnvironmentId;
+        if (expected === undefined) return yield* registerPairingConnection(input);
+        if (
+          input.onlyIfNew === true &&
+          (pairing.has(expected) || (yield* SubscriptionRef.get(registry.entries)).has(expected))
+        ) {
+          return expected;
+        }
+        pairing.set(expected, (pairing.get(expected) ?? 0) + 1);
+        return yield* registerPairingConnection(input).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              const left = (pairing.get(expected) ?? 1) - 1;
+              if (left === 0) pairing.delete(expected);
+              else pairing.set(expected, left);
+            }),
+          ),
+        );
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),

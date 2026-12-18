@@ -89,6 +89,16 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
+/** Starts the environment's own install of the model it dictates with; poll the status for its progress. */
+export const startEnvironmentSpeechModelInstall = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.installModel(),
+    run: ({ client, headers }) => client.installModel({ headers }),
+  });
+
 const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
   const query = warm === undefined ? {} : { warm };
   return request({
@@ -378,6 +388,18 @@ export const updateEnvironmentSpeechAcceleration = (
     method: "POST",
     path: (urls) => urls.updateAcceleration(),
     run: ({ client, headers }) => client.updateAcceleration({ headers, payload: { acceleration } }),
+  });
+
+export const updateEnvironmentSpeechHost = (
+  prepared: PreparedConnection,
+  environmentId: string | null,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.updateHost(),
+    run: ({ client, headers }) => client.updateHost({ headers, payload: { environmentId } }),
   });
 
 export const updateEnvironmentSpeechModelUnloadTimeout = (

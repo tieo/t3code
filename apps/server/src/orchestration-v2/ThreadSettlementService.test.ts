@@ -1,15 +1,36 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CommandId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
-import type * as ProjectionStore from "./ProjectionStore.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as PendingSettleScripts from "./PendingSettleScripts.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import { DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE } from "./usageLimitRecovery.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -124,38 +145,57 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
-  it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
-    const snoozed = shell({
-      snoozedUntil: at(60 * 60 * 1_000),
-      snoozedAt: at(-60 * 60 * 1_000),
-    });
-    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(true);
+  it("keeps a thread whose last turn ended with its command still running", () => {
+    const latestRunId = RunId.make("run:latest");
+    const command = {
+      taskId: "b7a4yx8j4",
+      kind: "command" as const,
+      description: "first render A/B",
+    };
     expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({ latestRunId, pendingBackgroundTasks: [{ ...command, runId: latestRunId }] }),
         NOW_MS,
       ),
     ).toBe(false);
     expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-2 * 60 * 60 * 1_000) }),
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          latestRunId,
+          pendingBackgroundTasks: [{ ...command, runId: RunId.make("run:earlier") }],
+        }),
         NOW_MS,
       ),
     ).toBe(true);
+    // A task that never ends, such as a dev server, holds only for the bound after its turn.
+    const finishedAgo = (hours: number) =>
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          latestRunId,
+          latestRunCompletedAt: at(-hours * 60 * 60 * 1_000),
+          pendingBackgroundTasks: [{ ...command, runId: latestRunId }],
+        }),
+        NOW_MS,
+      );
+    expect(finishedAgo(3)).toBe(false);
+    expect(finishedAgo(5)).toBe(true);
+  });
+
+  it("keeps snoozed threads snoozed through failures until the timer", () => {
+    const snoozed = shell({
+      snoozedUntil: at(60 * 60 * 1_000),
+      snoozedAt: at(-60 * 60 * 1_000),
+    });
+    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS, false)).toBe(true);
     expect(
       ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: snoozed.snoozedAt }),
+        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
         NOW_MS,
+        false,
       ),
     ).toBe(true);
     expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: null }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
+      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS, false),
     ).toBe(false);
   });
 });
@@ -405,25 +445,68 @@ describe("isSnoozed", () => {
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: request }),
         NOW_MS,
+        false,
       ),
     ).toBe(true);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: { ...request, createdAt: at(-DAY_MS) } }),
         NOW_MS,
+        false,
       ),
     ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: { ...request, kind: "command" } }),
         NOW_MS,
+        false,
       ),
     ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, snoozedAt: null, pendingRuntimeRequest: request }),
         NOW_MS,
+        false,
       ),
+    ).toBe(false);
+  });
+  const request = {
+    id: RuntimeRequestId.make("question"),
+    kind: "user_input" as const,
+    createdAt: at(-DAY_MS),
+  };
+  const events = {
+    "a new question": { pendingRuntimeRequest: request },
+    "an approval": { pendingRuntimeRequest: { ...request, kind: "command" as const } },
+    "a guest message waiting for the owner": { pendingGuestMessageCount: 1 },
+    "a failed run": { status: "failed" as const, latestRunCompletedAt: at(-DAY_MS) },
+    "an agent message": { status: "completed" as const, latestRunCompletedAt: at(-DAY_MS) },
+    "a subagent or side chat asking": {},
+  };
+  it.each([
+    [true, "a new question", true],
+    [true, "an approval", true],
+    [true, "a guest message waiting for the owner", true],
+    [true, "a failed run", false],
+    [true, "an agent message", false],
+    [true, "a subagent or side chat asking", true],
+    [false, "a new question", false],
+    [false, "an approval", false],
+    [false, "a guest message waiting for the owner", false],
+    [false, "a failed run", false],
+    [false, "an agent message", false],
+    [false, "a subagent or side chat asking", false],
+  ] as const)("with early wake %s, %s wakes the snooze early: %s", (wakeEarly, event, wakes) => {
+    const thread = shell({
+      ...snoozed,
+      ...(wakeEarly ? {} : { snoozeWakesOnRequest: false }),
+      ...events[event],
+    });
+    const childAsks = event === "a subagent or side chat asking";
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS, childAsks)).toBe(!wakes);
+    // The timer ends every snooze, whatever happened during it.
+    expect(
+      ThreadSettlementService.isSnoozed({ ...thread, snoozedUntil: at(-1) }, NOW_MS, childAsks),
     ).toBe(false);
   });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
@@ -442,7 +525,7 @@ describe("isSnoozed", () => {
       autoSettleAfterDays: 0,
       autoSettleOnMerge: true,
     };
-    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS, false)).toBe(true);
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
     const reopened = { ...thread, settledOverride: "active" as const };
     expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: reopened })).toEqual(
@@ -485,4 +568,199 @@ describe("worktreeUsedByOtherThread", () => {
     const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
     expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
   });
+});
+
+describe("delegated limit recovery sweep", () => {
+  const parentId = ThreadId.make("thread-parent");
+  const childId = ThreadId.make("thread-child");
+  const runId = RunId.make("run-failed");
+  const resetAt = DateTime.formatIso(at(60 * 60 * 1_000));
+
+  const delegatedCandidate = (
+    overrides: Partial<SettlementShell> = {},
+  ): ProjectionStore.ProjectionSettlementCandidate =>
+    shell({
+      id: childId,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      status: "failed",
+      latestRunId: runId,
+      latestRunCompletedAt: at(-60_000),
+      updatedAt: at(-60_000),
+      ...overrides,
+    });
+
+  const recoveryCandidate = (
+    overrides: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate> = {},
+  ): ProjectionStore.ProjectionLimitRecoveryCandidate => ({
+    id: childId,
+    status: "failed",
+    lastErrorClass: "usage_limit",
+    latestRunId: runId,
+    usageLimitResetAt: resetAt,
+    archivedAt: null,
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    latestRunCompletedAt: at(-60_000),
+    updatedAt: at(-60_000),
+    limitRecovery: null,
+    snoozedUntil: null,
+    delegate: true,
+    ...overrides,
+  });
+
+  const runInitialSweep = (options: {
+    readonly candidates: ReadonlyArray<ProjectionStore.ProjectionSettlementCandidate>;
+    readonly recoveries?: ReadonlyArray<ProjectionStore.ProjectionLimitRecoveryCandidate>;
+    readonly autoResumeLimitedThreads?: boolean;
+    readonly hasRunInterruptRequest?: boolean;
+    readonly dispatchError?: Orchestrator.OrchestratorDispatchError;
+  }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const warnings: Array<unknown> = [];
+        const readCandidates = yield* Deferred.make<void>();
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(message);
+        });
+        const layer = Layer.mergeAll(
+          Logger.layer([logger], { mergeWithExisting: false }),
+          NodeCrypto.layer,
+          NodeServices.layer,
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: options.autoResumeLimitedThreads ?? true,
+          }),
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.empty,
+            dispatch: (command: OrchestrationV2ServerCommand) =>
+              Effect.suspend(() => {
+                dispatched.push(command);
+                return options.dispatchError === undefined
+                  ? Effect.void
+                  : Effect.fail(options.dispatchError);
+              }),
+          } as unknown as Orchestrator.OrchestratorV2["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getSettlementCandidates: () =>
+              Deferred.succeed(readCandidates, undefined).pipe(Effect.as(options.candidates)),
+            getLimitRecoveryCandidates: () => Effect.succeed(options.recoveries ?? []),
+            hasRunInterruptRequest: () => Effect.succeed(options.hasRunInterruptRequest ?? false),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Layer.succeed(GitManager.GitManager, {} as unknown as GitManager.GitManager["Service"]),
+          Layer.succeed(PullRequestService.PullRequestService, {
+            subscribeMerges: Effect.succeed(Stream.empty),
+            subscribeRefreshes: Stream.empty,
+          } as unknown as PullRequestService.PullRequestService["Service"]),
+          Layer.succeed(
+            RepositoryIdentityResolver.RepositoryIdentityResolver,
+            {} as unknown as RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+          ),
+          Layer.succeed(TerminalManager.TerminalManager, {
+            hasActiveSubprocess: () => Effect.succeed(false),
+          } as unknown as TerminalManager.TerminalManager["Service"]),
+          Layer.succeed(
+            ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+            {} as unknown as ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"],
+          ),
+          Layer.succeed(PendingSettleScripts.PendingSettleScripts, {
+            has: () => false,
+            track: () => (effect) => effect,
+            unstarted: [],
+            enqueue: () => Effect.void,
+            settle: () => Effect.void,
+          }),
+        );
+        return yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.make;
+          yield* service.start();
+          yield* Deferred.await(readCandidates);
+          yield* service.drain;
+          return { dispatched, warnings };
+        }).pipe(Effect.provide(layer));
+      }),
+    );
+
+  it.effect("skips a delegated thread armed for usage-limit recovery without warning", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [
+          recoveryCandidate({
+            limitRecovery: { runId, resetAt, autoResume: true, snooze: false },
+          }),
+        ],
+      });
+      expect(result.dispatched).toEqual([]);
+      expect(result.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("skips pending auto-arm unless stopped or auto-resume is disabled", () =>
+    Effect.gen(function* () {
+      const pending = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [recoveryCandidate({ limitRecovery: null })],
+        autoResumeLimitedThreads: true,
+      });
+      expect(pending.dispatched).toEqual([]);
+      expect(pending.warnings).toEqual([]);
+
+      const stopped = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [recoveryCandidate({ limitRecovery: null })],
+        autoResumeLimitedThreads: true,
+        hasRunInterruptRequest: true,
+      });
+      expect(stopped.dispatched.map((command) => command.type)).toEqual(["thread.auto-settle"]);
+      expect(stopped.warnings).toEqual([]);
+
+      const disarmed = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [
+          recoveryCandidate({
+            limitRecovery: { runId, resetAt, autoResume: false, snooze: false },
+          }),
+        ],
+        autoResumeLimitedThreads: true,
+      });
+      expect(disarmed.dispatched.map((command) => command.type)).toEqual(["thread.auto-settle"]);
+      expect(disarmed.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("suppresses warning on a limit-recovery dispatch race, keeps other warnings", () =>
+    Effect.gen(function* () {
+      const raced = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [],
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-race"),
+          commandType: "thread.auto-settle",
+          cause: DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+        }),
+      });
+      expect(raced.dispatched).toHaveLength(1);
+      expect(raced.warnings).toEqual([]);
+
+      const unexpected = yield* runInitialSweep({
+        candidates: [delegatedCandidate()],
+        recoveries: [],
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-other"),
+          commandType: "thread.auto-settle",
+          cause: "The thread is waiting for a runtime request.",
+        }),
+      });
+      expect(unexpected.dispatched).toHaveLength(1);
+      expect(unexpected.warnings).toHaveLength(1);
+    }),
+  );
 });

@@ -1,5 +1,10 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as NetworkProbe from "./NetworkProbe.ts";
+import * as NetworkRecoveryStore from "./NetworkRecoveryStore.ts";
+import * as NetworkRecoveryWorker from "./NetworkRecoveryWorker.ts";
+import * as OversizedRecoveryStore from "./OversizedRecoveryStore.ts";
+import * as OversizedRecoveryWorker from "./OversizedRecoveryWorker.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -12,9 +17,12 @@ import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerationLive from "../textGeneration/TextGenerationLive.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as SessionEditor from "../sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "../sessionEditor/SessionEditorPending.ts";
+import * as SessionEditorRecord from "../sessionEditor/TranscriptRecord.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -59,6 +67,7 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ShellThreadReads from "./ShellThreadReads.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -69,6 +78,10 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as AgendaAssistant from "../agenda/Assistant.ts";
+import * as Notices from "../agenda/Notices.ts";
+import * as DecisionMocks from "../agenda/DecisionMocks.ts";
+import * as Requests from "../agenda/Requests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -232,11 +245,26 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(layerCheckpointCaptureServiceProvided),
 );
 
+const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
+  Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
+);
+const layerSessionEditor = SessionEditor.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerSessionEditorRecord,
+      layerEventSink,
+      ThreadCommandExecutor.layer,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
+);
+
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
+      Notices.layerProvided,
       CommandPolicy.layer,
       layerStores,
       layerEventSink,
@@ -414,6 +442,7 @@ export const layerCore = Layer.mergeAll(
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,
+  ShellThreadReads.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerEffectWorkerProvided,
   layerProviderSessionManagerProvided,
   layerProviderAuthServiceProvided,
@@ -431,7 +460,7 @@ const layerLeaves = Layer.mergeAll(
   layerRuntimePolicyProvided,
   ProjectionStore.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer))),
-  TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+  TextGenerationLive.layer,
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
 );
@@ -450,14 +479,56 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
+  // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
+  Requests.layer,
+  Notices.layerProvided,
+  AgendaAssistant.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerOrchestratorProvided, Notices.layerProvided, DecisionMocks.layer),
+    ),
+  ),
+  DecisionMocks.layer,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  NetworkRecoveryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        Notices.layerProvided,
+        NetworkRecoveryStore.layer,
+        NetworkProbe.layer,
+      ),
+    ),
+  ),
+  OversizedRecoveryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        OversizedRecoveryStore.layer,
+      ),
+    ),
+  ),
   UsageLimitRecoveryWorker.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        Notices.layerProvided,
+      ),
+    ),
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
+  layerSessionEditor,
+  SessionEditorPending.layer.pipe(
+    Layer.provide(Layer.merge(layerSessionEditor, layerOrchestratorProvided)),
+  ),
+  AgentSessionImporter.layerSessionThreadRepair.pipe(
+    Layer.provide(Layer.merge(layerOrchestratorProvided, Requests.layer)),
+  ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),

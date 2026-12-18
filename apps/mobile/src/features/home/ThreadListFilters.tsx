@@ -1,22 +1,84 @@
-import { useGT } from "gt-react-native";
+import { plural, part, useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  HomeListFilterMenuEnvironment,
-  HomeListFilterMenuProject,
+import {
+  showOnlyValue,
+  shownValues,
+  toggleHiddenValue,
+} from "@t3tools/client-runtime/state/host-filter";
+import {
+  onlyShownValue,
+  showAllValues,
+  type HomeListFilterMenuEnvironment,
+  type HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
+
+const ONLY_PREFIX = "only:";
+
+/** The menu's rows for one filter group; a value's id is its JSON, so no value reads as "all". */
+function groupActions(input: {
+  readonly allTitle: string;
+  readonly onlyTitle: string;
+  readonly values: ReadonlyArray<{
+    readonly value: string;
+    readonly title: string;
+    readonly image?: string | undefined;
+  }>;
+  readonly hidden: ReadonlyArray<string>;
+}) {
+  const listed = input.values.map((entry) => entry.value);
+  const onlyShown = onlyShownValue(input.hidden, listed);
+  return [
+    {
+      id: "all",
+      title: input.allTitle,
+      state: shownValues(listed, input.hidden) === null ? ("on" as const) : ("off" as const),
+    },
+    ...input.values.map((entry) => ({
+      id: JSON.stringify(entry.value),
+      title: entry.title,
+      ...(entry.image === undefined ? {} : { image: entry.image }),
+      state: input.hidden.includes(entry.value) ? ("off" as const) : ("on" as const),
+    })),
+    {
+      id: "only",
+      title: input.onlyTitle,
+      subactions: input.values.map((entry) => ({
+        id: `${ONLY_PREFIX}${JSON.stringify(entry.value)}`,
+        title: entry.title,
+        state: onlyShown === entry.value ? ("on" as const) : ("off" as const),
+      })),
+    },
+  ];
+}
+
+/** What a tapped action of `groupActions` does to the group's hidden values, or null for none. */
+function applyGroupAction(
+  id: string,
+  hidden: ReadonlyArray<string>,
+  listed: ReadonlyArray<string>,
+): ReadonlyArray<string> | null {
+  if (id === "all") return showAllValues(hidden, listed);
+  const only = id.startsWith(ONLY_PREFIX);
+  const value = listed.find(
+    (candidate) => JSON.stringify(candidate) === (only ? id.slice(ONLY_PREFIX.length) : id),
+  );
+  if (value === undefined) return null;
+  return only ? showOnlyValue(hidden, listed, value) : toggleHiddenValue(hidden, value);
+}
 
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly selectedProjectKey: string | null;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
+  /** Hosts and projects the user hid; every other listed value shows. */
+  readonly hiddenEnvironmentIds: ReadonlyArray<string>;
+  readonly hiddenProjectKeys: ReadonlyArray<string>;
+  readonly onHiddenEnvironmentsChange: (hidden: ReadonlyArray<string>) => void;
+  readonly onHiddenProjectsChange: (hidden: ReadonlyArray<string>) => void;
+  readonly onResetFilters: () => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
@@ -24,12 +86,17 @@ export function ThreadListFilters(props: {
 }) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
-  const selectedEnvironment = props.environments.find(
-    (environment) => environment.environmentId === props.selectedEnvironmentId,
+  const environmentIds = props.environments.map((environment) => environment.environmentId);
+  const projectKeys = props.projects.map((project) => project.key);
+  const shownEnvironmentIds = shownValues(environmentIds, props.hiddenEnvironmentIds);
+  const shownProjectKeys = shownValues(projectKeys, props.hiddenProjectKeys);
+  const shownEnvironments = props.environments.filter(
+    (environment) => shownEnvironmentIds?.includes(environment.environmentId) ?? true,
   );
-  const selectedProject = props.projects.find(
-    (project) => project.key === props.selectedProjectKey,
+  const shownProjects = props.projects.filter(
+    (project) => shownProjectKeys?.includes(project.key) ?? true,
   );
+  const onlyTitle = gt`Show only`;
   return (
     <ScrollView
       horizontal
@@ -38,71 +105,70 @@ export function ThreadListFilters(props: {
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
       <ListFilterMenu
-        label={selectedEnvironment?.label ?? gt`All environments`}
-        selectionIcon={selectedEnvironment?.icon}
+        label={
+          shownEnvironmentIds === null
+            ? gt`All environments`
+            : shownEnvironments.length === 0
+              ? gt`No environments`
+              : shownEnvironments.map((environment) => environment.label).join(", ")
+        }
+        selectionIcon={
+          shownEnvironmentIds !== null && shownEnvironments.length === 1
+            ? shownEnvironments[0]?.icon
+            : undefined
+        }
         accessibilityLabel={gt`Filter threads by environment`}
-        active={selectedEnvironment !== undefined}
-        actions={[
-          {
-            id: "all",
-            title: gt`All environments`,
-            state: props.selectedEnvironmentId === null ? "on" : "off",
-          },
-          ...props.environments.map((environment) => ({
-            id: JSON.stringify(environment.environmentId),
+        active={shownEnvironmentIds !== null}
+        actions={groupActions({
+          allTitle: gt`All environments`,
+          onlyTitle,
+          values: props.environments.map((environment) => ({
+            value: environment.environmentId,
             title: environment.label,
             image: environment.icon,
-            state:
-              environment.environmentId === props.selectedEnvironmentId
-                ? ("on" as const)
-                : ("off" as const),
           })),
-        ]}
+          hidden: props.hiddenEnvironmentIds,
+        })}
         onSelect={(id) => {
-          if (id === "all") props.onEnvironmentChange(null);
-          else {
-            const environment = props.environments.find(
-              (candidate) => JSON.stringify(candidate.environmentId) === id,
-            );
-            if (environment) props.onEnvironmentChange(environment.environmentId);
-          }
+          const next = applyGroupAction(id, props.hiddenEnvironmentIds, environmentIds);
+          if (next !== null) props.onHiddenEnvironmentsChange(next);
         }}
       />
       <ListFilterMenu
-        label={selectedProject?.label ?? gt`All projects`}
+        label={
+          shownProjectKeys === null
+            ? gt`All projects`
+            : shownProjects.length === 0
+              ? gt`No projects`
+              : shownProjects.length === 1
+                ? shownProjects[0]!.label
+                : gt`${plural(
+                    { count: shownProjects.length },
+                    {
+                      one: part`${{ count: shownProjects.length }} project`,
+                      other: part`${{ count: shownProjects.length }} projects`,
+                    },
+                  )}`
+        }
         accessibilityLabel={gt`Filter threads by project`}
-        active={selectedProject !== undefined}
-        actions={[
-          {
-            id: "all",
-            title: gt`All projects`,
-            state: props.selectedProjectKey === null ? "on" : "off",
-          },
-          ...props.projects.map((project) => ({
-            id: JSON.stringify(project.key),
-            title: project.label,
-            state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
-          })),
-        ]}
+        active={shownProjectKeys !== null}
+        actions={groupActions({
+          allTitle: gt`All projects`,
+          onlyTitle,
+          values: props.projects.map((project) => ({ value: project.key, title: project.label })),
+          hidden: props.hiddenProjectKeys,
+        })}
         onSelect={(id) => {
-          if (id === "all") props.onProjectChange(null);
-          else {
-            const project = props.projects.find(
-              (candidate) => JSON.stringify(candidate.key) === id,
-            );
-            if (project) props.onProjectChange(project.key);
-          }
+          const next = applyGroupAction(id, props.hiddenProjectKeys, projectKeys);
+          if (next !== null) props.onHiddenProjectsChange(next);
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {shownEnvironmentIds !== null || shownProjectKeys !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"
-          onPress={() => {
-            props.onEnvironmentChange(null);
-            props.onProjectChange(null);
-          }}
+          onPress={props.onResetFilters}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
         </Pressable>

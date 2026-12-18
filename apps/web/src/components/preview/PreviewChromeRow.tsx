@@ -102,6 +102,7 @@ export function PreviewChromeRow({
       >
         <div className="flex items-center gap-0.5" role="group" aria-label={gt`Navigation`}>
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant="ghost"
@@ -121,6 +122,7 @@ export function PreviewChromeRow({
             <ArrowLeft />
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant="ghost"
@@ -140,6 +142,7 @@ export function PreviewChromeRow({
             <ArrowRight />
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant="ghost"
@@ -203,6 +206,7 @@ export function PreviewChromeRow({
               {}
               <span className="pointer-events-none flex opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100">
                 <SharedTooltipTrigger
+                  side="bottom"
                   render={
                     <Button
                       variant="ghost"
@@ -227,6 +231,7 @@ export function PreviewChromeRow({
 
         {onPickElement ? (
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant={pickActive ? "secondary" : "ghost"}
@@ -254,6 +259,7 @@ export function PreviewChromeRow({
         ) : null}
         {onCapture ? (
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant={recording ? "secondary" : "ghost"}
@@ -275,6 +281,7 @@ export function PreviewChromeRow({
         ) : null}
         {onPictureInPicture ? (
           <SharedTooltipTrigger
+            side="bottom"
             render={
               <Button
                 variant={pictureInPicture ? "secondary" : "ghost"}

@@ -8,6 +8,7 @@ import {
   invalidateCustomThemes,
   installCustomTheme,
   parseThemeFile,
+  reconcileCustomThemes,
   removeCustomTheme,
   replaceCustomThemeCollection,
   resolveDesktopTheme,
@@ -340,6 +341,20 @@ describe("theme files", () => {
     removeCustomTheme("rosewood");
     expect(JSON.parse(stored.get(CUSTOM_THEMES_STORAGE_KEY) ?? "[]")).toEqual([untouchedTheme]);
 
+    const received = { ...updatedTheme, css: "body {display:none}" };
+    const merged = reconcileCustomThemes([received], []);
+    expect(merged.push).toBe(true);
+    expect(merged.themes.map((theme) => theme.id)).toEqual(["rosewood", "legacy"]);
+    expect(getCustomThemes()[0]).not.toHaveProperty("css");
+    expect(JSON.parse(stored.get(CUSTOM_THEMES_STORAGE_KEY) ?? "[]")[1]).toEqual(untouchedTheme);
+    expect(reconcileCustomThemes(merged.themes, merged.themes)).toMatchObject({
+      changed: false,
+      push: false,
+    });
+    expect(() =>
+      reconcileCustomThemes([{ ...received, colors: { accent: "broken" } }], merged.themes),
+    ).toThrow();
+    expect(getCustomThemes()).toHaveLength(2);
     vi.unstubAllGlobals();
     invalidateCustomThemes();
   });

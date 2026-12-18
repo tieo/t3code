@@ -41,13 +41,14 @@ const runExecutable = Effect.fn("runExecutable")(function* (
   executable: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  env: Record<string, string> = { HOME: cwd, USERPROFILE: cwd, TMPDIR: cwd, TEMP: cwd },
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
     ChildProcess.make(executable, args, {
       cwd,
       // Isolate system Node and inherited launcher context from the archive smoke check.
-      env: { PATH: "", HOME: cwd, USERPROFILE: cwd, TMPDIR: cwd, TEMP: cwd },
+      env: { PATH: "", ...env },
       extendEnv: false,
     }),
   );
@@ -56,6 +57,56 @@ const runExecutable = Effect.fn("runExecutable")(function* (
     { concurrency: "unbounded" },
   );
   return { stdout, stderr, exitCode };
+});
+
+const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const PROBE_PROVIDER = "replay";
+const REPLAY_AGENT = new URL("../apps/server/scripts/dev-replay-agent.ts", import.meta.url);
+
+/** Mints a probe token with the archive's own CLI and runs `t3 probe` against its server. */
+const probeServer = Effect.fn("probeServer")(function* (
+  executable: string,
+  cwd: string,
+  env: Record<string, string>,
+  port: number,
+) {
+  const issued = yield* runExecutable(
+    executable,
+    [
+      "auth",
+      "session",
+      "issue",
+      "--scope",
+      "orchestration:read",
+      "--scope",
+      "orchestration:operate",
+      "--label",
+      "release probe",
+      "--token-only",
+    ],
+    cwd,
+    env,
+  );
+  if (issued.exitCode !== 0) {
+    return yield* new CliArchiveSmokeError({
+      step: "issuing a probe token",
+      detail: `exit ${String(issued.exitCode)}\n${issued.stdout}${issued.stderr}`,
+    });
+  }
+  return yield* runExecutable(
+    executable,
+    [
+      "probe",
+      "--origin",
+      `http://127.0.0.1:${String(port)}`,
+      "--provider",
+      PROBE_PROVIDER,
+      "--model",
+      "multi-turn",
+    ],
+    cwd,
+    { ...env, T3CODE_PROBE_TOKEN: issued.stdout.trim() },
+  );
 });
 
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
@@ -148,25 +199,38 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+  const serverEnv = {
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: scratch,
+    TEMP: scratch,
+    T3CODE_HOME: home,
+    // The archive has a release channel built in, so its events would
+    // look like a real new install.
+    T3CODE_TELEMETRY_ENABLED: "false",
+  };
+  // The probe's turn runs on the replay agent: free, and no provider account in the build.
+  yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
+  const settings = yield* encodeJsonString({
+    providerInstances: {
+      [PROBE_PROVIDER]: {
+        driver: "acpRegistry",
+        displayName: "Replay",
+        enabled: true,
+        config: {
+          source: "local",
+          commandPath: process.execPath,
+          commandArgs: [yield* path.fromFileUrl(REPLAY_AGENT)],
+        },
+      },
+    },
+  });
+  yield* fs.writeFileString(path.join(home, "userdata/settings.json"), settings);
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,
       ["serve", "--host", "127.0.0.1", "--port", String(port), "--no-browser"],
-      {
-        cwd: contentDir,
-        env: {
-          PATH: "",
-          HOME: home,
-          USERPROFILE: home,
-          TMPDIR: scratch,
-          TEMP: scratch,
-          T3CODE_HOME: home,
-          // The archive has a release channel built in, so its events would
-          // look like a real new install.
-          T3CODE_TELEMETRY_ENABLED: "false",
-        },
-        extendEnv: false,
-      },
+      { cwd: contentDir, env: { PATH: "", ...serverEnv }, extendEnv: false },
     ),
   );
   const output = yield* Effect.forkScoped(
@@ -189,6 +253,8 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     Effect.timeout(Duration.seconds(30)),
     Effect.orElseSucceed(() => false),
   );
+  // The same probe deploy checks run: a client signs in, runs a turn and deletes its thread.
+  const probed = ready ? yield* probeServer(executable, contentDir, serverEnv, port) : undefined;
   yield* server.kill({ killSignal: "SIGTERM" }).pipe(Effect.ignore);
   yield* server.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
   const [stdout, stderr] = yield* Fiber.join(output).pipe(
@@ -201,8 +267,14 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
       detail: `no 200 from / within 30s\n${stdout}${stderr}`,
     });
   }
+  if (probed !== undefined && probed.exitCode !== 0) {
+    return yield* new CliArchiveSmokeError({
+      step: "probing the served archive",
+      detail: `t3 probe exited ${String(probed.exitCode)}\n${probed.stdout}${probed.stderr}\n${stdout}${stderr}`,
+    });
+  }
   yield* Effect.log(
-    `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
+    `[cli-smoke] ${root}: --version and __service-launcher passed, serve answered on ${String(port)} and t3 probe passed:\n${probed?.stdout ?? ""}`,
   );
 });
 

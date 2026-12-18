@@ -410,6 +410,27 @@ const run = Effect.fn("Story.run")(function* (
         }
         return;
       }
+      case "Job": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const endedAt = step.state === "running" ? null : DateTime.formatIso(yield* DateTime.now);
+        yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (job_id TEXT PRIMARY KEY,
+          thread_id TEXT NOT NULL, label TEXT, state TEXT NOT NULL, wake TEXT NOT NULL,
+          ended_at TEXT)`.pipe(Effect.orDie);
+        yield* sql`INSERT OR REPLACE INTO t3_jobs (job_id, thread_id, label, state, wake, ended_at)
+          VALUES (${step.jobId}, ${threadId}, ${step.jobId}, ${step.state}, ${step.wake},
+            ${endedAt})`.pipe(Effect.orDie);
+        if (
+          step.settles &&
+          step.state !== "running" &&
+          (step.wake === "none" || step.wake === "failed")
+        ) {
+          yield* orchestrator
+            .recoverDelegatedTask(threadId)
+            .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        }
+        return yield* settle;
+      }
       case "ResumeQueuedRuns": {
         yield* orchestrator.resumeQueuedRuns.pipe(
           Effect.mapError((cause) => new StepFailed({ message: cause.message })),

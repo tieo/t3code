@@ -73,7 +73,8 @@ export type IdAllocatorV2Error = typeof IdAllocatorV2Error.Type;
 
 export interface IdAllocatorV2Allocate {
   readonly command: (input: {
-    readonly fixtureName: string;
+    /** Groups a caller's commands, such as `delegated-completion`, in the id. */
+    readonly family: string;
     readonly commandName: string;
   }) => Effect.Effect<CommandId, IdAllocatorV2Error>;
   readonly event: (input: {
@@ -352,7 +353,7 @@ const make = Effect.gen(function* () {
         randomId<CommandId, typeof input>({
           kind: "command",
           prefix: "command",
-          parts: ["fixture", input.fixtureName, input.commandName],
+          parts: [input.family, input.commandName],
           make: CommandId.make,
         })(input),
       event: () => allocateEventId,

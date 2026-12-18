@@ -22,6 +22,7 @@ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
+  CHECK_BEFORE_REPEAT_PROMPT,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -30,14 +31,14 @@ import {
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
+  lastTurnOf,
   neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
+  shellsKeptRunning,
+  type WaitContext,
 } from "./RestartBackgroundNote.ts";
-
-const CONTINUE_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -100,6 +101,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
 function hasOpenAwaitedWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
+  wait: WaitContext,
 ): boolean {
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
@@ -110,7 +112,7 @@ function hasOpenAwaitedWork(
       (item.childThreadId !== null || item.remoteChild !== undefined)
     )
       return false;
-    const work = cancelledTurnItemWork(item);
+    const work = cancelledTurnItemWork(item, undefined, wait);
     return (
       work !== undefined &&
       isAwaitedWork(work) &&
@@ -121,7 +123,7 @@ function hasOpenAwaitedWork(
     openItem ||
     (providerThread.ownerNodeId === null &&
       (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        isAwaitedWork(cancelledRosterTaskWork(task)),
+        isAwaitedWork(cancelledRosterTaskWork(task, wait)),
       ))
   );
 }
@@ -184,7 +186,13 @@ export function restartContinuationRun(
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
-  if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
+  if (settled)
+    return hasOpenAwaitedWork(projection, providerThread, {
+      lastTurn: lastTurnOf(run),
+      nowMs: DateTime.toEpochMillis(now),
+    })
+      ? run
+      : undefined;
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
@@ -287,16 +295,17 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.providerTurns,
       projection.attempts,
     );
+    const kept = input.cause !== "provider_exit" && (yield* shellsKeptRunning(input.threadId));
     const noteText =
       note.work.length === 0
         ? undefined
-        : restartCancelledBackgroundWorkNote(note.work, input.cause);
+        : restartCancelledBackgroundWorkNote(note.work, input.cause, kept);
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
+        ? CHECK_BEFORE_REPEAT_PROMPT
         : note.settled
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${CHECK_BEFORE_REPEAT_PROMPT}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -311,7 +320,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
             input.cause === "provider_exit"
               ? "The agent runtime exited and stopped background work"
               : note.settled
-                ? "T3 Code restarted and stopped background work"
+                ? kept
+                  ? "T3 Code restarted; background shells kept running"
+                  : "T3 Code restarted and stopped background work"
                 : "T3 Code restarted and resumed this turn",
           detail: text,
         },

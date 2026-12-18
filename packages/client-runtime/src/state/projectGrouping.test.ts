@@ -222,6 +222,62 @@ describe("buildProjectGroups", () => {
     }
   });
 
+  it("keeps the named projects a Paseo import made on one host apart and named", () => {
+    const desktop = EnvironmentId.make("desktop");
+    const identity = (owner: string, name: string, rootPath: string) => ({
+      ...repositoryIdentity,
+      canonicalKey: `github.com/${owner}/${name.toLowerCase()}`,
+      owner,
+      name,
+      displayName: `${owner}/${name}`,
+      rootPath,
+    });
+    const code = "/work";
+    const projects = [
+      makeProject("cardiag", `${code}/cardiag`, {
+        repositoryIdentity: identity("tieo", "cardiag", `${code}/cardiag`),
+      }),
+      makeProject("repairipedia", `${code}/cardiag-repairipedia`, {
+        title: "Repairipedia",
+        hasCustomTitle: true,
+        repositoryIdentity: identity("tieo", "cardiag", `${code}/cardiag-repairipedia`),
+      }),
+      makeProject("desk-cardiag", `${code}/cardiag`, {
+        environmentId: desktop,
+        repositoryIdentity: identity("tieo", "cardiag", `${code}/cardiag`),
+      }),
+      makeProject("neuland", `${code}/neuland`, {
+        title: "Neuland",
+        hasCustomTitle: true,
+        repositoryIdentity: identity("tieo", "neuland", `${code}/neuland`),
+      }),
+      makeProject("desk-neuland", `${code}/neuland`, {
+        title: "neuland",
+        environmentId: desktop,
+        repositoryIdentity: identity("tieo", "neuland", `${code}/neuland`),
+      }),
+      makeProject("one-search", `${code}/synced-pins`, {
+        title: "One-search",
+        hasCustomTitle: true,
+        repositoryIdentity: identity("nanbiz", "one-search", `${code}/synced-pins`),
+      }),
+      makeProject("desk-one-search", `${code}/one-search`, {
+        title: "one-search",
+        environmentId: desktop,
+        repositoryIdentity: identity("nanbiz", "one-search", `${code}/one-search`),
+      }),
+    ];
+    const groups = buildProjectGroups({ projects, settings: settings("repository") });
+    expect(
+      groups.map((group) => [group.label, group.members.map((member) => member.project.id)]),
+    ).toEqual([
+      ["tieo/cardiag", ["cardiag", "desk-cardiag"]],
+      ["Repairipedia", ["repairipedia"]],
+      ["Neuland", ["neuland", "desk-neuland"]],
+      ["One-search", ["one-search", "desk-one-search"]],
+    ]);
+  });
+
   it("represents a repository group by its root checkout, even when it was added last", () => {
     const remoteEnvironmentId = EnvironmentId.make("remote");
     const local = { ...repositoryIdentity, rootPath: "/work/workspace" };

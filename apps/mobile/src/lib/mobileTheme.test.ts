@@ -18,6 +18,8 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  parseMobileCustomThemes,
+  resolveMobileThemeAppearance,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -206,5 +208,37 @@ describe("mobile themes", () => {
       light: DEFAULT_MOBILE_THEME_ID,
       dark: "grove",
     });
+  });
+
+  it("renders a synced custom palette, on its own appearance when it has only one", () => {
+    const customThemes = parseMobileCustomThemes([
+      {
+        id: "t3-code-copy",
+        label: "T3 Code copy",
+        appearance: "dark",
+        colors: { canvas: "oklch(0.084673 0 0)", text: "oklch(0.950097 0.023644 262.095)" },
+      },
+    ]);
+    const themeIds = resolveMobileThemeIds(
+      { lightThemeId: "t3-code-copy", darkThemeId: "t3-code-copy" },
+      customThemes,
+    );
+    expect(themeIds).toEqual({ light: "t3-code-copy", dark: "t3-code-copy" });
+    expect(resolveMobileThemeAppearance(themeIds.light, "light", customThemes)).toBe("dark");
+    for (const platform of ["ios", "android"]) {
+      const variables = getMobileThemeRuntimeVariables(
+        themeIds.dark,
+        "dark",
+        platform,
+        customThemes,
+      );
+      expect(variables["--color-screen"]).toBe(themeColorToNativeColor("oklch(0.084673 0 0)"));
+      expect(variables["--color-foreground"]).toBe(
+        themeColorToNativeColor("oklch(0.950097 0.023644 262.095)"),
+      );
+    }
+    expect(resolveMobileThemeIds({ lightThemeId: "t3-code-copy" }, []).light).toBe(
+      DEFAULT_MOBILE_THEME_ID,
+    );
   });
 });

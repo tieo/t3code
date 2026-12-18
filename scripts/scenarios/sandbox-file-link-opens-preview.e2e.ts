@@ -14,6 +14,7 @@ test(
   "A labeled sandbox link opens an absolute file in the thread's right panel",
   WEB,
   async ({ t3, app, browser, screen }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
     const project = await t3.project("demo");
     const destination = await runPromise(
       Effect.gen(function* () {
@@ -48,6 +49,25 @@ test(
           }),
         )
         .toContain(CONTENT);
+
+      const sidebar = screen.getByRole("navigation", "Threads");
+      await expect(sidebar).toBeVisible();
+      const bounds = () =>
+        browser.evaluate(() => {
+          const panel = document.querySelector("[data-preview-panel-maximized]");
+          if (!panel) return null;
+          const { left, top, right, bottom } = panel.getBoundingClientRect();
+          return [Math.round(left), Math.round(top), Math.round(right), Math.round(bottom)];
+        });
+      const splitBounds = await bounds();
+      await screen.getByRole("button", "Maximize panel").tap();
+      await expect.poll(bounds).toEqual([0, 0, 1440, 900]);
+      await expect(sidebar).not.toBeVisible();
+      expect(await browser.evaluate(() => document.fullscreenElement === null)).toBe(true);
+      await app.screenshot("sandbox-file-preview-maximized");
+      await screen.getByRole("button", "Restore panel size").tap();
+      await expect(sidebar).toBeVisible();
+      await expect.poll(bounds).toEqual(splitBounds);
     } finally {
       await app.screenshot("sandbox-file-preview");
     }

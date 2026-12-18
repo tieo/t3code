@@ -34,6 +34,7 @@ import {
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { ANTIGRAVITY_INSTRUCTION_SOURCES } from "@t3tools/provider-core/server/userInstructions";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
@@ -47,7 +48,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  type AntigravityAccessObservation,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -144,6 +148,9 @@ export interface AntigravityAdapterOptions {
     cwd: string,
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
+  readonly captureAccess?: Effect.Effect<
+    (observation: AntigravityAccessObservation) => Effect.Effect<void>
+  >;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
@@ -218,7 +225,9 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend: [PULL_REQUEST_LINKING_INSTRUCTIONS, input.userInstructions]
+              .filter((part) => part !== undefined && part !== "")
+              .join("\n\n"),
             eagerMcpServers: ["t3-code"],
           }),
         )
@@ -409,6 +418,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+    sessionCarriesUserInstructions: antigravityAppendsSystemPrompt,
+    nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
@@ -424,6 +435,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
     idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
+    // antigravity-acp pins a conversation's cwd at creation and ignores a new cwd on session/load.
+    pinsSessionCwd: true,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,
@@ -504,7 +517,9 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            Effect.flatMap(options.captureAccess ?? Effect.succeed(() => Effect.void), (observe) =>
+              watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, observe),
+            ),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,

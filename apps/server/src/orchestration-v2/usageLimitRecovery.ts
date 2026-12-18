@@ -1,8 +1,30 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import { CommandId, MessageId, type OrchestrationV2Command, type RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+export const DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE =
+  "The delegated thread is waiting for usage-limit recovery.";
+
+export function pendingLimitRecoveryAutoResume(
+  recovery: ProjectionStore.ProjectionLimitRecoveryCandidate | undefined,
+  autoResume: boolean,
+  nowMs: number,
+  snooze: boolean,
+): "armed" | RunId | null {
+  if (recovery === undefined) return null;
+  if (
+    recovery.limitRecovery?.autoResume &&
+    recovery.limitRecovery.runId === recovery.latestRunId &&
+    recovery.limitRecovery.resetAt === recovery.usageLimitResetAt
+  ) {
+    return "armed";
+  }
+  const arm = limitRecoveryCommand(recovery, autoResume, nowMs, snooze);
+  return arm?.type === "thread.metadata.update" && arm.limitRecovery?.autoResume
+    ? arm.limitRecovery.runId
+    : null;
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

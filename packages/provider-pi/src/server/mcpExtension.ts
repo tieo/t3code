@@ -333,6 +333,16 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const userInstructionsPath = env(piMcpConfig.USER_INSTRUCTIONS_PATH_ENV);
+  let userInstructions = "";
+  let userInstructionsError: string | undefined;
+  if (userInstructionsPath !== undefined) {
+    try {
+      userInstructions = await NodeFSP.readFile(userInstructionsPath, "utf8");
+    } catch (error) {
+      userInstructionsError = error instanceof Error ? error.message : String(error);
+    }
+  }
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
@@ -620,6 +630,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    // T3 Code's tool call guards answer through the same UI channel as approvals, in every mode.
+    if (env(piMcpConfig.TOOL_GUARDS_ENV) === "1" && ctx.hasUI) {
+      const refusal = await ctx.ui.input(
+        piMcpConfig.TOOL_CALL_CHECK_TITLE,
+        JSON.stringify({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input }),
+        { signal: ctx.signal },
+      );
+      if (refusal) return { block: true, reason: refusal };
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
@@ -840,6 +859,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    if (userInstructionsError !== undefined) {
+      ctx.ui.notify(`Instruction files unavailable: ${userInstructionsError}`, "warning");
+      userInstructionsError = undefined;
+    }
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
@@ -847,7 +870,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       orchestration +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
-      (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");
+      (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "") +
+      (userInstructions === "" ? "" : "\n\n" + userInstructions);
     const sections = event.systemPromptOptions?.sections;
     if (
       sections &&

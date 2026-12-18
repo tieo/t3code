@@ -577,6 +577,7 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         modelSelection: expect.objectContaining({ instanceId: claude }),
+        modelPickBasis: state.thread.modelSelection,
       }),
     );
   });
@@ -597,9 +598,12 @@ describe("mobile task permissions", () => {
         text: "/goal clear",
         restoreToDraft: false,
         attachments: [],
-        modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
       }),
+    );
+    // Without a model the command runs on whatever the thread is on when it is delivered.
+    expect(state.enqueue).not.toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: expect.anything() }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");
@@ -927,6 +931,23 @@ describe("mobile handoff preview and submission", () => {
     provider.availability = "available";
     const available = useThreadComposerState(NO_SIDE_CHATS);
     expect(available.pendingHandoff).toEqual({ from: [source], to: selection });
+
+    // A server-stored pending selection (e.g. from MCP t3_thread_configure while busy)
+    // shows the same pending handoff when the composer has no draft pick of its own.
+    state.draft.modelSelection = undefined;
+    state.projection = {
+      ...state.projection!,
+      thread: {
+        ...state.projection!.thread,
+        pendingModelSelection: selection,
+      },
+    };
+    expect(useThreadComposerState(NO_SIDE_CHATS).pendingHandoff).toEqual({
+      from: [source],
+      to: selection,
+    });
+    state.draft.modelSelection = selection;
+
     expect(await available.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

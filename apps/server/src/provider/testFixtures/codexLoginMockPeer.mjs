@@ -1,14 +1,19 @@
 // Mock `codex app-server` for Codex CLI sign-in tests. It ignores its arguments, appends each
 // request to $T3_CODEX_LOGIN_LOG, writes its PID to $T3_CODEX_LOGIN_LOG.pid, and follows
-// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey".
+// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey", "existingAccount".
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 const log = process.env.T3_CODEX_LOGIN_LOG;
 const scenario = process.env.T3_CODEX_LOGIN_SCENARIO ?? "complete";
 NodeFS.writeFileSync(`${log}.pid`, String(process.pid));
 
-let signedIn = false;
+const existingAccount =
+  scenario === "existingAccount"
+    ? NodeFS.readFileSync(NodePath.join(process.env.CODEX_HOME, "fixture-account"), "utf8")
+    : null;
+let signedIn = existingAccount !== null;
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const complete = (loginId) => {
   // A completion for another login comes first; the client must ignore it.
@@ -40,7 +45,9 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return write({
         id,
         result: {
-          account: signedIn ? { type: "chatgpt", email: "a@example.com", planType: "pro" } : null,
+          account: signedIn
+            ? { type: "chatgpt", email: existingAccount ?? "a@example.com", planType: "pro" }
+            : null,
           requiresOpenaiAuth: true,
         },
       });

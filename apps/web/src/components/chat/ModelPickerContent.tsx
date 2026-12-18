@@ -1,14 +1,22 @@
+import { modelPickerSeats, pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
+import { observeResize } from "~/lib/observeResize";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
+  type ServerProvider,
   type EnvironmentId,
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { modelUsageState, nextUsageChange, seatModelSlug } from "@t3tools/shared/usageLimits";
+import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -27,7 +35,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { BanIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react";
+import { Spinner } from "../ui/spinner";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -51,7 +60,8 @@ import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   modelPickerJumpCommandForIndex,
   modelPickerJumpIndexFromCommand,
@@ -88,6 +98,7 @@ type ModelPickerItem = {
   driverKind: ProviderDriverKind;
   instanceDisplayName: string;
   instanceAccentColor?: string | undefined;
+  instanceBadgeIcon?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   continuationGroupKey?: string | undefined;
@@ -138,8 +149,9 @@ function shouldOfferModelPickerSetup(
   return (
     entry.enabled &&
     entry.status !== "disabled" &&
-    hasProviderSetup(entry.snapshot) &&
-    (!isProviderInstancePickerReady(entry) ||
+    (entry.snapshot.accessRecovery !== undefined || hasProviderSetup(entry.snapshot)) &&
+    (entry.snapshot.accessRecovery?.unknownSince !== undefined ||
+      !isProviderInstancePickerReady(entry) ||
       !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
       !options.some((option) => !option.isUnavailable))
@@ -205,13 +217,53 @@ function modelJumpLabelsByKey(
   return mapping.size > 0 ? mapping : EMPTY_MODEL_JUMP_LABELS;
 }
 
+/** An appeal joins a recheck already running, which can take minutes to answer. */
+export function AccessAppealLink({
+  recovery,
+  onRecheck,
+}: {
+  recovery: NonNullable<ServerProvider["accessRecovery"]>;
+  onRecheck: () => Promise<unknown>;
+}) {
+  const [pending, setPending] = useState(false);
+  if (pending) {
+    return (
+      <span
+        role="link"
+        aria-disabled="true"
+        aria-busy="true"
+        className="mt-1 inline-flex items-center gap-1 text-muted-foreground"
+      >
+        <Spinner size="xs" />
+        {recovery.label}
+      </span>
+    );
+  }
+  return (
+    <a
+      href={recovery.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-1 inline-block underline"
+      onClick={() => {
+        setPending(true);
+        void onRecheck().finally(() => setPending(false));
+      }}
+    >
+      {recovery.label}
+    </a>
+  );
+}
+
 function ModelPickerProviderNotices({
+  environmentId,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  environmentId: EnvironmentId | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -225,26 +277,80 @@ function ModelPickerProviderNotices({
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "Recheck provider access",
+  });
+  const accessState = (
+    provider: string,
+    recovery: NonNullable<ServerProvider["accessRecovery"]>,
+  ) => {
+    if (recovery.unknownSince !== undefined) {
+      const time = formatDayAwareTimestamp(recovery.unknownSince, timestampFormat);
+      return (
+        <>
+          <CircleHelpIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="text-foreground">{gt`${{ provider }} access unknown since ${{ time }}`}</span>
+        </>
+      );
+    }
+    if (recovery.kind === "verification") {
+      return (
+        <>
+          <BanIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{gt`${{ provider }} needs account verification`}</span>
+        </>
+      );
+    }
+    return (
+      <>
+        <BanIcon className="size-3.5 shrink-0" aria-hidden />
+        <span>
+          {recovery.deniedAt === undefined
+            ? gt`${{ provider }} access refused`
+            : gt`${{ provider }} access refused, last seen ${{
+                time: formatDayAwareTimestamp(recovery.deniedAt, timestampFormat),
+              }}`}
+        </span>
+      </>
+    );
+  };
   return (
     <>
       {setupEntries.length > 0 ? (
         <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
           {setupEntries.map((entry) => (
             <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
+              {entry.snapshot.accessRecovery ? (
+                <p className="flex items-center gap-1.5 font-medium text-destructive-foreground">
+                  {accessState(entry.displayName, entry.snapshot.accessRecovery)}
+                </p>
+              ) : null}
               <p className="line-clamp-3 text-muted-foreground">
                 {getProviderStatusMessage(entry.snapshot, messages)}
               </p>
-              <InlineButton
-                className="mt-1"
-                onClick={() => {
-                  onRequestClose?.();
-                  onOpenProviderSetup?.(entry.instanceId);
-                }}
-              >
-                {setupEntries.length > 1
-                  ? gt`Set up ${{ provider: entry.displayName }}`
-                  : gt`Open provider setup`}
-              </InlineButton>
+              {entry.snapshot.accessRecovery ? (
+                <AccessAppealLink
+                  recovery={entry.snapshot.accessRecovery}
+                  onRecheck={() =>
+                    environmentId === null
+                      ? Promise.resolve()
+                      : refreshProviders({ environmentId, input: { instanceId: entry.instanceId } })
+                  }
+                />
+              ) : (
+                <InlineButton
+                  className="mt-1"
+                  onClick={() => {
+                    onRequestClose?.();
+                    onOpenProviderSetup?.(entry.instanceId);
+                  }}
+                >
+                  {setupEntries.length > 1
+                    ? gt`Set up ${{ provider: entry.displayName }}`
+                    : gt`Open provider setup`}
+                </InlineButton>
+              )}
             </div>
           ))}
         </div>
@@ -334,6 +440,76 @@ function ModelPickerList({
 }
 
 // Capture gives picker shortcuts priority over the composer.
+/**
+ * Picks one badge form for the list once when it opens and again when the popup resizes, never
+ * per row: full badges when the widest label fits beside every full name in the first rendered
+ * rows, else every badge as its icon alone.
+ */
+function UsageBadgeFormProbe(props: {
+  labels: ReadonlyArray<string>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  onDecide: (compact: boolean) => void;
+}) {
+  const probeRef = useRef<HTMLDivElement>(null);
+  const decide = useEffectEvent((): boolean => {
+    const probe = probeRef.current;
+    const content = props.contentRef.current;
+    if (!probe || !content) return false;
+    const need = Math.max(
+      0,
+      ...[...probe.children].map((badge) => (badge as HTMLElement).offsetWidth),
+    );
+    if (need === 0) {
+      props.onDecide(false);
+      return true;
+    }
+    const slots = content.querySelectorAll<HTMLElement>("[data-model-usage-slot=usage]");
+    if (slots.length === 0) return false;
+    // Measured from the name's natural width, so the answer does not depend on the form shown.
+    const overflows = [...slots].some((slot) => {
+      const info = slot.previousElementSibling as HTMLElement | null;
+      const name = info?.querySelector<HTMLElement>("[data-model-name]");
+      const nameLine = name?.parentElement;
+      if (!info || !name || !nameLine) return false;
+      const fullLine = nameLine.offsetWidth - name.clientWidth + name.scrollWidth;
+      return fullLine + need > info.offsetWidth + slot.offsetWidth;
+    });
+    props.onDecide(overflows);
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the laid out popup before paint, once per list and on resize, to pick one badge form
+  useLayoutEffect(() => {
+    let frame = 0;
+    let tries = 0;
+    const decideOnceRowsExist = () => {
+      tries += 1;
+      if (decide() || tries > 3) return;
+      frame = requestAnimationFrame(decideOnceRowsExist);
+    };
+    decideOnceRowsExist();
+    const content = props.contentRef.current;
+    const stopObserving = content ? observeResize(content, () => decide()) : undefined;
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObserving?.();
+    };
+  }, [props.contentRef]);
+  return (
+    <div
+      ref={probeRef}
+      aria-hidden="true"
+      className="pointer-events-none invisible fixed top-0 left-0 flex w-max flex-col items-start"
+    >
+      {props.labels.map((label) => (
+        <Badge key={label} variant="outline" size="sm">
+          <CircleHelpIcon />
+          <span>{label}</span>
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
 function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
   const view = useOwnerWindow();
   const handleKeyDown = useEffectEvent(onKeyDown);
@@ -350,6 +526,7 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
+  groupSeats: boolean;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
@@ -383,7 +560,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
-    instanceEntries,
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
@@ -391,13 +567,44 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [compactUsageBadges, setCompactUsageBadges] = useState(false);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
-  const { favorites } = useEnvironmentModelPreferences(props.environmentId);
+  const { favorites, settings } = useEnvironmentModelPreferences(props.environmentId);
+  const catalog = props.instanceEntries.map((entry) =>
+    entry.enabled === entry.snapshot.enabled
+      ? entry.snapshot
+      : { ...entry.snapshot, enabled: entry.enabled },
+  );
+  const seatSettings = props.groupSeats ? (settings ?? undefined) : undefined;
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [quotaTime, setQuotaTime] = useState(Date.now);
+  const nextChange = nextUsageChange(catalog, quotaTime);
+  if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
+    setQuotaTime(() => Date.now());
+  }
+  const seats = modelPickerSeats(
+    seatSettings,
+    catalog,
+    {
+      instanceId: props.activeInstanceId,
+      model: props.model,
+    },
+    quotaTime,
+  );
+  const instanceEntries = props.instanceEntries
+    .filter((entry) => seats.visible(entry.instanceId))
+    .map((entry) => {
+      const displayName = seats.labelOf(entry.instanceId);
+      return displayName
+        ? { ...entry, displayName, badgeIcon: undefined, accentColor: undefined }
+        : entry;
+    });
+  const stars = pickerFavorites(seatSettings, props.groupSeats ? catalog : [], favorites);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -435,46 +642,114 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ) &&
     !isProviderInstancePickerReady(activeEntry);
   const activeInstanceNeedsSetup =
-    onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
+    (onOpenProviderSetup !== undefined || activeEntry.snapshot.accessRecovery !== undefined) &&
     shouldOfferModelPickerSetup(
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
-        );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
+  const lockedProvider = props.lockedProvider;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
+
+  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  const formatReset = (resetsAt: string) =>
+    formatUpcomingTimestamp(resetsAt, timestampFormat, quotaTime, undefined, messages);
+  const usageBadgeOf = (snapshot: ServerProvider | undefined, model: string) =>
+    snapshot === undefined
+      ? null
+      : modelUsageBadge(modelUsageState(snapshot, model, quotaTime), formatReset, messages);
+  // A seat move carries the composer's model, so the rail marks seats for that model.
+  const usageBadgeByInstanceId = new Map(
+    instanceEntries.map((entry) => [
+      entry.instanceId,
+      usageBadgeOf(
+        entry.snapshot,
+        seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
+      ),
+    ]),
   );
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean => {
+    if (lockedProvider === null) return true;
+    if (entry.driverKind !== lockedProvider) return false;
+    if (!lockedContinuationGroupKey) return true;
+    return entry.continuationGroupKey === lockedContinuationGroupKey;
+  };
+
+  const flatModels = (() => {
+    const out: ModelPickerItem[] = [];
+    const seenKeys = new Set<string>();
+    for (const [instanceId, models] of modelOptionsByInstance) {
+      const entry = entryByInstanceId.get(instanceId);
+      if (!entry || !matchesLockedProvider(entry)) {
+        continue;
+      }
+      for (const model of models) {
+        const key = modelPickerModelKey(instanceId, model.slug);
+        if (
+          seenKeys.has(key) ||
+          !shouldIncludeModelPickerOption({
+            entry,
+            option: model,
+            activeInstanceId: props.activeInstanceId,
+            activeModel: activeModelSlug,
+          })
+        ) {
+          continue;
+        }
+        seenKeys.add(key);
+        out.push({
+          slug: model.slug,
+          name: model.name,
+          ...(model.shortName ? { shortName: model.shortName } : {}),
+          ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+          ...(model.badge ? { badge: model.badge } : {}),
+          ...(model.isLegacy ? { isLegacy: true } : {}),
+          ...(model.isUnavailable ? { isUnavailable: true } : {}),
+          instanceId,
+          driverKind: entry.driverKind,
+          instanceDisplayName: entry.displayName,
+          ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
+          ...(entry.badgeIcon ? { instanceBadgeIcon: entry.badgeIcon } : {}),
+          ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
+          ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
+          ...(entry.continuationGroupKey
+            ? { continuationGroupKey: entry.continuationGroupKey }
+            : {}),
+        });
+      }
+    }
+    return seats.project(
+      out,
+      (model) => ({ provider: model.instanceId, model: model.slug }),
+      (model) => !!model.isUnavailable || !!getModelDisabledReason?.(model.instanceId, model.slug),
+      (model) => selectedModelKeySet.has(modelPickerModelKey(model.instanceId, model.slug)),
+    );
+  })();
+
+  const favoritesSet = new Set(
+    flatModels
+      .filter((model) => stars.has({ provider: model.instanceId, model: model.slug }))
+      .map((model) => providerModelKey(model.instanceId, model.slug)),
+  );
+  const [selectedTab, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(() => {
+    if (
+      props.lockedProvider !== null ||
+      activeInstanceHasSelectableUnavailableModel ||
+      activeInstanceNeedsSetup
+    ) {
+      return props.activeInstanceId;
+    }
+    return favoritesSet.size > 0 ? "favorites" : props.activeInstanceId;
+  });
+  const selectedInstanceId = selectedTab === "favorites" ? selectedTab : seats.tabOf(selectedTab);
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -496,7 +771,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
-  const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  const toggleFavorite = useToggleEnvironmentModelFavorite(
+    props.environmentId,
+    props.groupSeats ? catalog : undefined,
+  );
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -562,80 +840,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
-  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
-
-  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
-
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
     if (activeInstanceHasSelectableUnavailableModel) {
       instanceIds.add(props.activeInstanceId);
     }
-    if (canOpenProviderSetup) {
-      for (const entry of instanceEntries) {
-        if (
-          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
-        ) {
-          instanceIds.add(entry.instanceId);
-        }
+    for (const entry of instanceEntries) {
+      if (
+        (canOpenProviderSetup || entry.snapshot.accessRecovery !== undefined) &&
+        shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
+      ) {
+        instanceIds.add(entry.instanceId);
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
-  })();
-
-  const flatModels = (() => {
-    const out: ModelPickerItem[] = [];
-    const seenKeys = new Set<string>();
-    for (const [instanceId, models] of modelOptionsByInstance) {
-      const entry = entryByInstanceId.get(instanceId);
-      if (!entry) {
-        continue;
-      }
-      for (const model of models) {
-        const key = modelPickerModelKey(instanceId, model.slug);
-        if (
-          seenKeys.has(key) ||
-          !shouldIncludeModelPickerOption({
-            entry,
-            option: model,
-            activeInstanceId: props.activeInstanceId,
-            activeModel: activeModelSlug,
-          })
-        ) {
-          continue;
-        }
-        seenKeys.add(key);
-        out.push({
-          slug: model.slug,
-          name: model.name,
-          ...(model.shortName ? { shortName: model.shortName } : {}),
-          ...(model.subProvider ? { subProvider: model.subProvider } : {}),
-          ...(model.badge ? { badge: model.badge } : {}),
-          ...(model.isLegacy ? { isLegacy: true } : {}),
-          ...(model.isUnavailable ? { isUnavailable: true } : {}),
-          instanceId,
-          driverKind: entry.driverKind,
-          instanceDisplayName: entry.displayName,
-          ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
-          ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
-          ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
-          ...(entry.continuationGroupKey
-            ? { continuationGroupKey: entry.continuationGroupKey }
-            : {}),
-        });
-      }
-    }
-    return out;
   })();
 
   const subProvidersByInstance = new Map(
@@ -659,13 +877,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     };
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
     for (const model of flatModels) {
-      if (!matchesLockedProvider(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       if (isFavorite) addRow("favorites");
       if (model.isLegacy && !isFavorite) {
-        tabsWithLegacyRow.add(model.instanceId);
+        tabsWithLegacyRow.add(seats.tabOf(model.instanceId));
       } else {
-        addRow(model.instanceId);
+        addRow(seats.tabOf(model.instanceId));
       }
     }
     for (const instanceId of tabsWithLegacyRow) addRow(instanceId);
@@ -687,7 +904,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = instanceEntries.filter(
+      (entry) =>
+        seats.tabOf(entry.instanceId) === entry.instanceId &&
+        isProviderInstancePickerVisible(entry),
+    );
     if (!isLocked) {
       return enabledEntries;
     }
@@ -706,12 +927,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
   const filteredModels = (() => {
-    let result = flatModels;
-
     if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
+      return rankModelPickerSearch(flatModels, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
         ...(model.shortName ? { shortName: model.shortName } : {}),
@@ -722,19 +939,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
-      result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
-    }
-
+    const result = flatModels.filter((model) =>
+      selectedInstanceId === "favorites"
+        ? favoritesSet.has(providerModelKey(model.instanceId, model.slug))
+        : seats.tabOf(model.instanceId) === selectedInstanceId,
+    );
     return sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
@@ -815,20 +1024,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
-  const providerSetupEntries =
-    !isSearching && canOpenProviderSetup
-      ? instanceEntries.filter(
-          (entry) =>
-            matchesLockedProvider(entry) &&
-            shouldOfferModelPickerSetup(
-              entry,
-              modelOptionsByInstance.get(entry.instanceId) ?? [],
-            ) &&
-            (selectedEntry
-              ? entry.instanceId === selectedEntry.instanceId
-              : filteredModels.length === 0),
-        )
-      : [];
+  const providerSetupEntries = !isSearching
+    ? instanceEntries.filter(
+        (entry) =>
+          (canOpenProviderSetup || entry.snapshot.accessRecovery !== undefined) &&
+          matchesLockedProvider(entry) &&
+          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? []) &&
+          (selectedEntry
+            ? entry.instanceId === selectedEntry.instanceId
+            : filteredModels.length === 0),
+      )
+    : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
     const shown = isSearching
@@ -892,9 +1098,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     keybindings,
     props.terminalOpen,
   );
+  const usageBadgeLabels = [
+    ...new Set(
+      [...filteredModelByKey.values()].flatMap((model) => {
+        if (model.isUnavailable) return [];
+        const badge = usageBadgeOf(entryByInstanceId.get(model.instanceId)?.snapshot, model.slug);
+        return badge ? [badge.label] : [];
+      }),
+    ),
+  ].toSorted();
+  const usageBadgeLabelsKey = usageBadgeLabels.join("\n");
+  const widestModelJumpLabel = [...modelJumpLabelByKey.values()].reduce<string | null>(
+    (widest, label) => (widest === null || label.length > widest.length ? label : widest),
+    null,
+  );
   const badgedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .filter(
+        (entry) =>
+          !seats.labelOf(entry.instanceId) && shouldShowInstanceBadge(entry, instanceEntries),
+      )
       .map((entry) => entry.instanceId),
   );
   const badgeTextByInstanceId = new Map(
@@ -908,6 +1131,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const modelListExtraData = {
     badgedInstanceIds,
     badgeTextByInstanceId,
+    compactUsageBadges,
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey,
@@ -999,6 +1223,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             badgeTextByInstanceId={badgeTextByInstanceId}
+            usageBadgeByInstanceId={usageBadgeByInstanceId}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
@@ -1240,6 +1465,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
                     providerAccentColor={model.instanceAccentColor}
+                    providerBadgeIcon={model.instanceBadgeIcon}
                     acpRegistryAgentId={model.acpRegistryAgentId}
                     acpRegistryIconUrl={model.acpRegistryIconUrl}
                     isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
@@ -1253,7 +1479,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}
+                    usageBadge={usageBadgeOf(
+                      entryByInstanceId.get(model.instanceId)?.snapshot,
+                      model.slug,
+                    )}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
+                    jumpLabelReserve={widestModelJumpLabel}
+                    compactUsageBadge={compactUsageBadges}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
                   />
@@ -1261,6 +1493,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
+              environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={
@@ -1277,6 +1510,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           </div>
         </Combobox>
       </div>
+      {/* After the content, so its ref is attached when the probe's layout effect reads it. */}
+      <UsageBadgeFormProbe
+        key={`${selectedInstanceId}\n${usageBadgeLabelsKey}`}
+        labels={usageBadgeLabels}
+        contentRef={pickerContentRef}
+        onDecide={setCompactUsageBadges}
+      />
     </TooltipProvider>
   );
 });

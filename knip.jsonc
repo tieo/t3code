@@ -19,6 +19,8 @@
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
+      // scripts/check.ts and check:changed run its effect-tsgo binary through `vp exec`.
+      "ignoreDependencies": ["@effect/tsgo"],
     },
     "evals": {
       // The grader loads these answers by path, as the server loads a definitions file.
@@ -112,8 +114,13 @@
     },
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
-      // fixtures run under node.
-      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      // fixtures run under node. Browsers load the push service worker by its URL.
+      "entry": [
+        "src/epubPreviewMain.tsx!",
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        "public/web-push-sw.js!",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
@@ -135,8 +142,10 @@
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
+      // vite.config.ts aliases the native modules to the jsdom stand-ins in src/test-support/native-dom by path.
       "entry": [
         "index.ts!",
+        "src/test-support/native-dom/*",
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",

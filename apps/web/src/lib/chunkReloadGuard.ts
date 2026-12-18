@@ -2,10 +2,19 @@
 // Keyed by build and kept across boots: a chunk loaded after boot can fail on every visit.
 const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";
 
+// Builds of one version (a fork's rebuilds, dev) share APP_VERSION, so the hashed entry script names the build.
+function currentBuild(): string {
+  const entry =
+    typeof document === "undefined"
+      ? ""
+      : (document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? "");
+  return `${import.meta.env.APP_VERSION}:${entry}`;
+}
+
 export function reloadOnceForChunkLoadError(
   getStorage: () => Storage = () => window.sessionStorage,
   reload: () => void = () => window.location.reload(),
-  build = import.meta.env.APP_VERSION,
+  build = currentBuild(),
 ): boolean {
   let alreadyReloaded: boolean;
   try {
@@ -77,10 +86,8 @@ export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
   });
 }
 
-function scheduleChunkReload(): boolean {
-  if (!reloadOnceForChunkLoadError()) return false;
-  chunkLoadState.reloadScheduled = true;
-  return true;
+function scheduleChunkReload(): void {
+  if (reloadOnceForChunkLoadError()) chunkLoadState.reloadScheduled = true;
 }
 
 // Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
@@ -96,6 +103,7 @@ export function handleChunkLoadErrors() {
       }, 0);
       return;
     }
-    if (scheduleChunkReload()) event.preventDefault();
+    // Canceling the event makes Vite resolve the import with undefined while React.lazy still awaits it.
+    scheduleChunkReload();
   });
 }

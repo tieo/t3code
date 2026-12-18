@@ -1449,6 +1449,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const records = dispatched.filter((command) => command.type === "secret_request.record");
         expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
         expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
+        // The user steered the run, so they are right there: nothing is posted for later.
+        expect(dispatched.some((command) => command.type === "message.dispatch")).toBe(false);
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -9,19 +9,23 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, EnvironmentId } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as RemoteSpeech from "./RemoteSpeech.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import type { loadNativeSpeechModel } from "./native.ts";
 import { SILERO_VAD } from "./silero.ts";
+import { DEFAULT_SPEECH_MODEL_ID, getSpeechModel } from "./model.ts";
 
 const PRIMARY_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
 const MULTILINGUAL_STREAMING_MODEL_ID = "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf";
 const FALLBACK_MODEL_ID = "handy-computer/canary-180m-flash-gguf";
 
 type LoadedNativeModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
+
+const GPU_HOST = EnvironmentId.make("gpu-host");
 
 const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
   const readyModels = new Set([
@@ -52,12 +56,14 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
       return native;
     },
   );
+  const freeBytes = { value: undefined as number | undefined };
   const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
     Effect.succeed("test.gguf"),
   );
   const store = Layer.succeed(
     SpeechModelStore.SpeechModelStore,
     SpeechModelStore.SpeechModelStore.of({
+      availableBytes: Effect.sync(() => freeBytes.value),
       isReady: (model) => Effect.sync(() => readyModels.has(model.id)),
       installedPath: (model) =>
         Effect.sync(() => (readyModels.has(model.id) ? "test.gguf" : undefined)),
@@ -68,6 +74,28 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
         Effect.sync(() => {
           readyModels.delete(model.id);
         }),
+    }),
+  );
+  const off = () =>
+    Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "off" }));
+  // The linked speech host: each test sets what its recording and requests answer.
+  const remote = {
+    links: vi.fn<() => RemoteSpeech.RemoteSpeech["Service"]["links"]>(() =>
+      Effect.succeed([{ environmentId: GPU_HOST, label: "gpu-box" }]),
+    ),
+    status: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["status"]>(off),
+    openStream: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["openStream"]>(off),
+    transcribe: vi.fn<RemoteSpeech.RemoteSpeech["Service"]["transcribe"]>(off),
+  };
+  const remoteSpeech = Layer.succeed(
+    RemoteSpeech.RemoteSpeech,
+    RemoteSpeech.RemoteSpeech.of({
+      get links() {
+        return remote.links();
+      },
+      status: (environmentId) => remote.status(environmentId),
+      openStream: (environmentId, options, wire) => remote.openStream(environmentId, options, wire),
+      transcribe: (environmentId, pcm, options) => remote.transcribe(environmentId, pcm, options),
     }),
   );
   // The cleanup tagger downloads a model; these tests cover the word-list fallback.
@@ -85,12 +113,18 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
   const layer = SpeechService.layer.pipe(
     Layer.provide(nativeRuntime),
     Layer.provide(store),
+    Layer.provide(remoteSpeech),
     Layer.provide(cleanupTagger),
     Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
     Layer.provide(NodeServices.layer),
   );
-  return { native, loadNative, download, readyModels, layer };
+  return { native, loadNative, download, readyModels, freeBytes, remote, layer };
 };
+
+const useGpuHost = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  yield* settings.updateSettings({ speechHost: GPU_HOST });
+});
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
 
@@ -832,5 +866,307 @@ it.effect("recovers Auto stream finalization on a fresh CPU worker with retained
     ]);
     yield* speech.selectModel(FALLBACK_MODEL_ID);
     expect(cpu.dispose).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(layer));
+});
+
+const installMissingDefault = (
+  harness: Pick<ReturnType<typeof makeHarness>, "readyModels" | "download">,
+  outcome: (modelId: string) => Effect.Effect<string, never>,
+) => {
+  harness.readyModels.delete(DEFAULT_SPEECH_MODEL_ID);
+  harness.download.mockImplementation((model, progress) =>
+    model.id === SILERO_VAD.id
+      ? Effect.succeed("silero.gguf")
+      : Effect.sync(() => progress?.onProgress?.(2)).pipe(Effect.andThen(outcome(model.id))),
+  );
+};
+
+it.effect("installs the missing default on request, reports its progress, and ends ready", () => {
+  const harness = makeHarness(DEFAULT_SPEECH_MODEL_ID);
+  const { readyModels, download, layer } = harness;
+  const defaultModel = getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const release = yield* Deferred.make<void>();
+    installMissingDefault(harness, (id) =>
+      Deferred.await(release).pipe(
+        Effect.tap(() => Effect.sync(() => readyModels.add(id))),
+        Effect.as("test.gguf"),
+      ),
+    );
+    expect(yield* speech.status).toMatchObject({ state: "missing-model" });
+    yield* speech.installModel;
+    yield* TestClock.adjust("1 second");
+    const started = yield* speech.status;
+    expect(started).toMatchObject({
+      state: "missing-model",
+      install: {
+        modelId: DEFAULT_SPEECH_MODEL_ID,
+        phase: "downloading",
+        downloaded: 2,
+        size: defaultModel.size,
+      },
+    });
+    expect(yield* speech.installModel).toMatchObject({ install: { phase: "downloading" } });
+    expect(
+      download.mock.calls.filter(([model]) => model.id === DEFAULT_SPEECH_MODEL_ID),
+    ).toHaveLength(1);
+    yield* Deferred.succeed(release, undefined);
+    yield* TestClock.adjust("1 second");
+    const done = yield* speech.status;
+    expect(done).toMatchObject({ state: "ready", modelId: DEFAULT_SPEECH_MODEL_ID });
+    expect(done).not.toHaveProperty("install");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  ["a transport failure", { _tag: "HttpClientError" }, "offline"],
+  ["a full disk", { _tag: "PlatformError", message: "write: ENOSPC no space left" }, "no-space"],
+  [
+    "a file that fails its hash",
+    { _tag: "SpeechModelDownloadError", reason: "verification" },
+    "verification",
+  ],
+  ["a refused request", { _tag: "SpeechModelDownloadError", reason: "status" }, "rejected"],
+])(
+  "names the reason when the install fails on %s, and a retry starts again",
+  ([, error, failure]) => {
+    const harness = makeHarness(DEFAULT_SPEECH_MODEL_ID);
+    const { readyModels, layer } = harness;
+    return Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      installMissingDefault(harness, () => Effect.fail(error as never));
+      yield* speech.installModel;
+      yield* TestClock.adjust("1 second");
+      expect(yield* speech.status).toMatchObject({
+        state: "missing-model",
+        install: { modelId: DEFAULT_SPEECH_MODEL_ID, phase: "failed", failure },
+      });
+      installMissingDefault(harness, (id) =>
+        Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")),
+      );
+      yield* speech.installModel;
+      yield* TestClock.adjust("1 second");
+      expect(yield* speech.status).toMatchObject({ state: "ready" });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect("installs the smaller stand-in and selects it when the default does not fit", () => {
+  const harness = makeHarness(DEFAULT_SPEECH_MODEL_ID);
+  const { readyModels, freeBytes, layer } = harness;
+  const defaultModel = getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
+  const fallbackModel = getSpeechModel(FALLBACK_MODEL_ID)!;
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    readyModels.delete(FALLBACK_MODEL_ID);
+    // The default is larger than the room; the stand-in fits.
+    freeBytes.value = Math.ceil(fallbackModel.size * 1.05);
+    installMissingDefault(harness, (id) =>
+      Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")),
+    );
+    yield* speech.installModel;
+    expect(yield* speech.installModel).toMatchObject({
+      install: { modelId: FALLBACK_MODEL_ID, replaces: defaultModel.name },
+    });
+    yield* TestClock.adjust("1 second");
+    expect(yield* speech.status).toMatchObject({ state: "ready", modelId: FALLBACK_MODEL_ID });
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("leaves an explicitly chosen model alone when there is little room", () => {
+  const harness = makeHarness(DEFAULT_SPEECH_MODEL_ID);
+  const { readyModels, freeBytes, layer } = harness;
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    yield* speech.selectModel(FALLBACK_MODEL_ID);
+    readyModels.delete(FALLBACK_MODEL_ID);
+    freeBytes.value = 1;
+    installMissingDefault(harness, (id) =>
+      Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")),
+    );
+    expect(yield* speech.installModel).toMatchObject({
+      install: { modelId: FALLBACK_MODEL_ID, phase: "downloading" },
+    });
+  }).pipe(Effect.provide(layer));
+});
+
+const remoteStream = (
+  remote: ReturnType<typeof makeHarness>["remote"],
+  feeds: ReadonlyArray<
+    Effect.Effect<RemoteSpeech.RemoteSpeechUpdate, RemoteSpeech.RemoteSpeechError>
+  >,
+  finish: Effect.Effect<string, RemoteSpeech.RemoteSpeechError> = Effect.succeed("remote text"),
+) => {
+  const sent: Array<Uint8Array> = [];
+  let index = 0;
+  const stream: RemoteSpeech.RemoteSpeechStream = {
+    feed: (chunk) =>
+      Effect.suspend(() => {
+        sent.push(chunk);
+        return feeds[index++] ?? Effect.die("unexpected feed");
+      }),
+    finish,
+  };
+  remote.openStream.mockImplementation(() => Effect.succeed(stream));
+  return sent;
+};
+const chunk = (value: number) => new Uint8Array(new Float32Array([value, value]).buffer);
+const remoteText = (tentative: string) => ({ committed: "", tentative });
+
+it.effect(
+  "sends a recording to the linked speech host and leaves this machine's model unloaded",
+  () => {
+    const { remote, loadNative, layer } = makeHarness();
+    return Effect.gen(function* () {
+      yield* useGpuHost;
+      const sent = remoteStream(remote, [
+        Effect.succeed({ revision: 1, text: remoteText("remote") }),
+        Effect.succeed({ revision: 2, text: remoteText("remote text") }),
+      ]);
+      const speech = yield* SpeechService.SpeechService;
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+        audioEncoding: "float32",
+        partialText: true,
+      });
+      expect(yield* stream.feed(chunk(0.1))).toEqual({ revision: 1, text: remoteText("remote") });
+      expect(yield* stream.feed(chunk(0.2))).toEqual({
+        revision: 2,
+        text: remoteText("remote text"),
+      });
+      expect(yield* stream.finish).toBe("remote text");
+      expect(remote.openStream.mock.calls[0]?.[0]).toBe(GPU_HOST);
+      expect(sent).toEqual([chunk(0.1), chunk(0.2)]);
+      expect(loadNative).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect.each(["fails", "stops answering"] as const)(
+  "finishes a recording on this machine with every chunk when the speech host %s mid-recording",
+  (mode) => {
+    const { remote, native, layer } = makeHarness();
+    return Effect.gen(function* () {
+      yield* useGpuHost;
+      remoteStream(remote, [
+        Effect.succeed({ revision: 4, text: remoteText("remote") }),
+        mode === "fails"
+          ? Effect.fail(
+              new RemoteSpeech.RemoteSpeechError({ reason: "unavailable", message: "gone" }),
+            )
+          : Effect.never,
+      ]);
+      native.feed
+        .mockResolvedValueOnce({ revision: 1, text: remoteText("local") })
+        .mockResolvedValueOnce({ revision: 2, text: remoteText("local text") });
+      native.finish.mockResolvedValueOnce("local text");
+      const speech = yield* SpeechService.SpeechService;
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      expect(yield* stream.feed(chunk(0.1))).toEqual({ revision: 4, text: remoteText("remote") });
+      const second = yield* stream.feed(chunk(0.2)).pipe(Effect.forkChild);
+      if (mode === "stops answering") yield* TestClock.adjust("10 seconds");
+      // Revisions keep rising across the switch, and the local model heard all of the audio.
+      expect(yield* Fiber.join(second)).toEqual({ revision: 6, text: remoteText("local text") });
+      expect(native.feed.mock.calls.map(([pcm]) => Array.from(pcm))).toEqual([
+        Array.from(new Float32Array([0.1, 0.1])),
+        Array.from(new Float32Array([0.2, 0.2])),
+      ]);
+      expect(yield* stream.finish).toBe("local text");
+      expect(yield* speech.status).toMatchObject({
+        host: { environmentId: GPU_HOST, label: "gpu-box", state: "unreachable" },
+      });
+      remote.status.mockImplementation(() =>
+        Effect.succeed({ label: "gpu-box", status: { supported: false, reason: "none" } }),
+      );
+      // A host is asked again once its last answer is 15 s old.
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* speech.status).toMatchObject({
+        host: {
+          environmentId: GPU_HOST,
+          label: "gpu-box",
+          state: "fallback",
+          recent: ["local"],
+        },
+        hosts: [{ environmentId: GPU_HOST, state: "fallback" }],
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect("starts on this machine when the speech host cannot open a recording", () => {
+  const { remote, native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    yield* useGpuHost;
+    remote.openStream.mockImplementation(() => Effect.never);
+    const speech = yield* SpeechService.SpeechService;
+    const opening = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("30 seconds");
+    const stream = yield* Fiber.join(opening);
+    yield* stream.feed(chunk(0.3));
+    expect(native.feed).toHaveBeenCalledOnce();
+    expect(yield* stream.finish).toBe("hello");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("transcribes an upload on the speech host, and on this machine when it fails", () => {
+  const { remote, loadNative, native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    yield* useGpuHost;
+    remote.transcribe.mockImplementationOnce(() => Effect.succeed("remote upload"));
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe(
+      "remote upload",
+    );
+    expect(remote.transcribe.mock.calls[0]?.[1]).toEqual(pcm());
+    expect(loadNative).not.toHaveBeenCalled();
+    expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
+    expect(native.transcribe).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("lists linked hosts with their state and keeps the choice to linked ones", () => {
+  const { remote, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const other = EnvironmentId.make("laptop");
+    remote.links.mockImplementation(() =>
+      Effect.succeed([
+        { environmentId: GPU_HOST, label: "gpu-box" },
+        { environmentId: other, label: "laptop" },
+      ]),
+    );
+    remote.status.mockImplementation((environmentId) =>
+      environmentId === GPU_HOST
+        ? Effect.succeed({
+            label: "gpu-box",
+            status: {
+              supported: true,
+              state: "ready",
+              modelId: PRIMARY_MODEL_ID,
+              model: "test",
+              size: 4,
+              supportsStreaming: true,
+              supportsTranslation: true,
+              acceleration: "auto",
+              benchmarkTier: "accelerated",
+              modelUnloadTimeout: "min_15",
+              gpuDevices: [],
+            },
+          })
+        : Effect.fail(new RemoteSpeech.RemoteSpeechError({ reason: "refused", message: "code" })),
+    );
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* speech.updateHost(GPU_HOST)).toMatchObject({
+      host: { environmentId: GPU_HOST, state: "remote", model: "test", accelerated: true },
+      hosts: [
+        { environmentId: GPU_HOST, label: "gpu-box", state: "remote" },
+        { environmentId: other, label: "laptop", state: "needs-access" },
+      ],
+    });
+    const unknown = yield* Effect.result(speech.updateHost(EnvironmentId.make("gone")));
+    expect(Result.isFailure(unknown)).toBe(true);
+    const cleared = yield* speech.updateHost(null);
+    expect("host" in cleared).toBe(false);
   }).pipe(Effect.provide(layer));
 });

@@ -1,4 +1,14 @@
-import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/contracts";
+import type {
+  DefaultReasoningLevel,
+  ProviderOptionChoice,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t3tools/contracts";
+import {
+  isLowReasoning,
+  isReasoningOptionId,
+  nearestReasoningOption,
+} from "@t3tools/shared/reasoningDefault";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 export interface AcpSessionMode {
@@ -97,7 +107,10 @@ export const isAcpThoughtLevelOption = (
   option: Pick<EffectAcpSchema.SessionConfigOption, "category" | "type">,
 ): boolean =>
   option.category === "thought_level" ||
-  (option.category === "thinking" && option.type === "select");
+  (option.type === "select" &&
+    (option.category === "thinking" ||
+      ((option.category == null || option.category === "model_config") &&
+        isReasoningOptionId(option.id))));
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
@@ -250,4 +263,41 @@ export function acpProviderOptionDescriptors(input: {
   }
 
   return descriptors.slice(0, MAX_OPTION_DESCRIPTORS);
+}
+
+/**
+ * The value a session's reasoning option takes when the thread names none: the advertised
+ * choice nearest `level`. Undefined when the agent offers no ranked choice, or the option is
+ * already at that choice.
+ */
+export function acpReasoningDefaultSelection(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  level: DefaultReasoningLevel,
+  selections: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ownedIds?: ReadonlyArray<string>,
+): { readonly id: string; readonly value: string } | undefined {
+  const option = configOptions.find(
+    (candidate) =>
+      candidate.type === "select" &&
+      isAcpThoughtLevelOption(candidate) &&
+      !ownedIds?.includes(candidate.id),
+  );
+  if (option?.type !== "select") return undefined;
+  // A flavor can store the level under a different id from the live ACP control.
+  if (
+    selections?.some(
+      ({ id, value }) => (id === option.id || isReasoningOptionId(id)) && !isLowReasoning(value),
+    )
+  )
+    return undefined;
+  const chosen = nearestReasoningOption(
+    flattenSelectChoices(option.options).map((choice) => ({
+      id: choice.value,
+      label: choice.name,
+    })),
+    level,
+  );
+  return chosen === undefined || chosen.id === option.currentValue
+    ? undefined
+    : { id: option.id, value: chosen.id };
 }

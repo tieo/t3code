@@ -143,6 +143,16 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(shell).length).toBeLessThan(2_000);
   });
 
+  it("keeps the Zen decision receipt without copying arbitrary tool output", () => {
+    const receipt = { itemId: "info:one", state: "stored", text: "omitted" };
+    for (const output of [receipt, { content: JSON.stringify(receipt) }]) {
+      const item = { ...base, toolName: "t3-code.tell_user", output };
+      expect(projectTurnItemForWire(item)).toMatchObject({ output: { itemId: receipt.itemId } });
+      expect(projectTurnItemForWire(item)).not.toHaveProperty("output.text");
+      expect(projectTurnItemForWire({ ...base, output })).not.toHaveProperty("output");
+    }
+  });
+
   it("omits even small dynamic tool results while retaining input", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });

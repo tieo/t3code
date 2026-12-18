@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import * as NodeURL from "node:url";
 
 import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@t3tools/contracts";
@@ -406,7 +407,7 @@ export function parseOpenCodeModelSlug(
 
 export function openCodeVariant(selection: ModelSelection): string | undefined {
   const variant = getModelSelectionStringOptionValue(selection, "variant");
-  return variant === DEFAULT_VARIANT_CHOICE_ID ? undefined : variant;
+  return variant === DEFAULT_VARIANT_CHOICE_ID || isLowReasoning(variant) ? undefined : variant;
 }
 
 export function openCodeQuestionId(

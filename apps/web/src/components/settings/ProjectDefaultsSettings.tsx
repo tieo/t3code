@@ -1,6 +1,8 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_REASONING_LEVEL_CHOICES,
+  type DefaultReasoningLevel,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -23,6 +25,7 @@ import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { ModelChainList } from "./ModelChainSettings";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -100,15 +103,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
-  const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
-  const fallbackSelection = settings.fallbackModelSelection ?? selection;
-  const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
-  const fallbackModelOptions = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    fallbackSelection?.instanceId,
-    fallbackSelection?.model,
-  );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -279,86 +273,97 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
-  const fallbackRow = !isProjectScope ? (
+  const mixedChain = useScopedSettingsMixed(["modelChain"]);
+  const chainModelOptions = getCustomModelOptionsByInstance(settings, providers, null, null);
+  const chainRow = (
     <SettingsRow
       serverScoped
-      settingKeys={["fallbackModelSelection"]}
-      mixed={mixedFallback}
-      {...searchableSetting("fallback-model")}
-      description={gt`Used for new threads when the default model's provider is out of usage.`}
+      settingKeys={["modelChain"]}
+      mixed={mixedChain}
+      {...searchableSetting("model-chain")}
       resetAction={
-        mixedFallback || settings.fallbackModelSelection !== null ? (
+        mixedChain || settings.modelChain.length > 0 ? (
           <SettingResetButton
-            ariaLabel={gt`Reset fallback model to default`}
-            onClick={() => updateSettings({ fallbackModelSelection: null })}
+            ariaLabel={gt`Reset models, in order, to default`}
+            onClick={() => updateSettings({ modelChain: [] })}
+          />
+        ) : null
+      }
+    >
+      <ModelChainList
+        chain={mixedChain ? [] : settings.modelChain}
+        entries={entries}
+        environmentId={representative?.environmentId ?? null}
+        modelOptionsByInstance={chainModelOptions}
+        getModelDisabledReason={modelDisabledReason}
+        groupOf={(instanceId) => settings.providerInstances[instanceId]?.seatGroup}
+        onChange={(modelChain) => updateSettings({ modelChain })}
+        onOpenSeat={(instanceId) => {
+          if (representative)
+            void navigate({
+              to: "/settings/providers",
+              search: { environmentId: representative.environmentId, instanceId },
+            });
+        }}
+      />
+    </SettingsRow>
+  );
+
+  const mixedReasoning = useScopedSettingsMixed(["defaultReasoningLevel"]);
+  const reasoningLevelLabels: Record<DefaultReasoningLevel, string> = {
+    medium: gt`Medium`,
+    high: gt`High`,
+    xhigh: gt`Extra High`,
+    max: gt`Max`,
+    ultra: gt`Ultra`,
+  };
+  const reasoningRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultReasoningLevel"]}
+      mixed={mixedReasoning}
+      {...searchableSetting("default-reasoning-level")}
+      description={gt`The reasoning level a model starts on when a thread has none picked. A model without it starts on the nearest level it offers.`}
+      resetAction={
+        mixedReasoning ||
+        settings.defaultReasoningLevel !== DEFAULT_SERVER_SETTINGS.defaultReasoningLevel ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default reasoning level to default`}
+            onClick={() =>
+              updateSettings({
+                defaultReasoningLevel: DEFAULT_SERVER_SETTINGS.defaultReasoningLevel,
+              })
+            }
           />
         ) : null
       }
       control={
-        fallbackSelection ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              environmentId={representative?.environmentId ?? null}
-              activeInstanceId={fallbackSelection.instanceId}
-              model={fallbackSelection.model}
-              lockedProvider={null}
-              instanceEntries={entries}
-              modelOptionsByInstance={fallbackModelOptions}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt`Fallback model`}
-              {...(mixedFallback
-                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
-                : settings.fallbackModelSelection === null
-                  ? { triggerLabel: gt({ context: "no fallback model" })`None` }
-                  : {})}
-              getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
-                const reason = modelDisabledReason(instanceId, model);
-                if (reason) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Fallback model not saved`,
-                    description: reason,
-                  });
-                  return;
-                }
-                updateSettings({
-                  fallbackModelSelection: pickModelSelection(
-                    mixedFallback ? null : settings.fallbackModelSelection,
-                    instanceId,
-                    model,
-                  ),
-                });
-              }}
-            />
-            {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
-              <TraitsPicker
-                provider={fallbackEntry.driverKind}
-                models={fallbackEntry.models}
-                model={fallbackSelection.model}
-                modelOptions={fallbackSelection.options ?? []}
-                allowPromptInjectedEffort={false}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onModelOptionsChange={(options) =>
-                  updateSettings({
-                    fallbackModelSelection: createModelSelection(
-                      fallbackSelection.instanceId,
-                      fallbackSelection.model,
-                      options,
-                    ),
-                  })
-                }
-              />
-            ) : null}
-          </div>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            <T>No providers available</T>
-          </span>
-        )
+        <Select
+          value={mixedReasoning ? null : settings.defaultReasoningLevel}
+          onValueChange={(value) => {
+            if (value) updateSettings({ defaultReasoningLevel: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Default reasoning level`}>
+            <SelectValue>
+              {(value: DefaultReasoningLevel | null) =>
+                value === null
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : reasoningLevelLabels[value]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {DEFAULT_REASONING_LEVEL_CHOICES.map((level) => (
+              <SelectItem key={level} value={level}>
+                {reasoningLevelLabels[level]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
       }
     />
-  ) : null;
+  );
 
   return (
     <SettingsSection
@@ -367,14 +372,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     >
       {category === "project" ? (
         <>
-          {modelRow}
-          {fallbackRow}
+          {isProjectScope ? modelRow : chainRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
-          {modelRow}
-          {fallbackRow}
+          {isProjectScope ? modelRow : chainRow}
+          {isProjectScope ? null : reasoningRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

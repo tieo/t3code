@@ -15,6 +15,7 @@ import {
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
+  type ProjectId,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -111,6 +112,12 @@ const GIT_FILE_READ_CONCURRENCY = 16;
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
 
+/** Where WSL mounts the Windows drives, one folder per drive letter. */
+export const WslDrivesRoot = Context.Reference<string>(
+  "t3/project/AgentSessionScanner/WslDrivesRoot",
+  { defaultValue: () => "/mnt" },
+);
+
 const TranscriptContentBlock = Schema.Struct({
   type: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
@@ -137,6 +144,8 @@ const TranscriptRecord = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   aiTitle: Schema.optional(Schema.String),
   customTitle: Schema.optional(Schema.String),
+  // How Claude Code was started; "t3-code" marks a session T3 ran itself.
+  entrypoint: Schema.optional(Schema.String),
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
@@ -250,6 +259,9 @@ export interface AgentSessionThread {
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
   readonly omittedMessageCount: number;
+  /** User messages the person typed, over the whole transcript; see `typedText`. */
+  readonly typedMessageCount: number;
+  readonly firstTypedMessage: string | null;
 }
 
 export type AgentSessionRecentThread =
@@ -259,6 +271,8 @@ export type AgentSessionRecentThread =
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+      /** A Windows agent in WSL recorded the cwd by its UNC or drive path. */
+      readonly windowsCwd: boolean;
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
@@ -271,6 +285,12 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      options?: {
+        /** Sessions of any age, in one pass: no transcript cap, and only imports cost bytes. */
+        readonly includeOlder?: boolean;
+        /** No byte budget either, so a count covers what repeated imports would bring in. */
+        readonly unbounded?: boolean;
+      },
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -391,6 +411,11 @@ interface ClaudeFields {
   readonly title: string | undefined;
   readonly customTitle: string | null;
   readonly model: string | undefined;
+  /** The first record's, so a session T3 resumed after another client started it stays theirs. */
+  readonly entrypoint: string | undefined;
+  // Counted here because the history window holds only part of a long session.
+  readonly typedMessageCount: number;
+  readonly firstTypedMessage: string | undefined;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -398,15 +423,31 @@ const emptyClaudeFields: ClaudeFields = {
   title: undefined,
   customTitle: null,
   model: undefined,
+  entrypoint: undefined,
+  typedMessageCount: 0,
+  firstTypedMessage: undefined,
 };
+
+/** Claude Code's entrypoint for the sessions T3 runs: its threads and their context handoffs. */
+const T3_CLAUDE_ENTRYPOINT = "t3-code";
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
 const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
 function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord): ClaudeFields {
-  if (isHiddenClaudeRecord(record)) return fields;
+  const entrypoint = fields.entrypoint ?? record.entrypoint;
+  if (isHiddenClaudeRecord(record)) {
+    return entrypoint === fields.entrypoint ? fields : { ...fields, entrypoint };
+  }
   const model = record.message?.model?.trim();
+  const typed =
+    record.type === "user"
+      ? typedText("claudeAgent", claudeUserText(extractText(record.message?.content)).text)
+      : null;
   return {
+    entrypoint,
+    typedMessageCount: fields.typedMessageCount + (typed === null ? 0 : 1),
+    firstTypedMessage: fields.firstTypedMessage ?? typed ?? undefined,
     sessionId: record.sessionId?.trim() || fields.sessionId,
     title: claudeTitle(record.aiTitle) ?? fields.title,
     // Claude flushes the AI title after the user's rename; an empty rename clears it.
@@ -424,6 +465,23 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
 // a title; imported messages keep them.
 const CODEX_TITLE_PREAMBLE =
   /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image|user_action)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:))+/;
+
+/**
+ * A user message as the person typed it, or null for one written in their turn by something
+ * else: slash commands, automatic messages, T3's own wrapper messages and agents' markup.
+ * A session a person held has at least two; one prompt alone is how tools, hooks, schedules
+ * and tests run an agent (`claude -p`, `codex exec`).
+ */
+function typedText(source: AgentSessionSource, text: string): string | null {
+  const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).trim();
+  return request === "" ||
+    request.startsWith("/") ||
+    request.startsWith("<") ||
+    request.startsWith("Automatic message") ||
+    request.startsWith("[T3 Code")
+    ? null
+    : request;
+}
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
@@ -749,12 +807,21 @@ function parseAgentSessionRecords(
   }
 
   let conversationMessageCount = 0;
+  let typedMessageCount = 0;
+  let firstTypedMessage: string | null = null;
+  const typedMessage = (message: AgentSessionThreadMessage) =>
+    message.role === "user" ? typedText(input.source, message.text) : null;
   const retainMessage = (
     message: AgentSessionThreadMessage & { readonly codexResponseUser: boolean },
     titleText = message.text,
   ) => {
     if (firstUserMessage === undefined && message.role === "user") {
       firstUserMessage = message;
+    }
+    const typed = typedMessage(message);
+    if (typed !== null) {
+      typedMessageCount += 1;
+      firstTypedMessage ??= typed;
     }
     if (derivedTitle === undefined && message.role === "user") {
       derivedTitle = deriveTitle(input.source, titleText);
@@ -842,6 +909,7 @@ function parseAgentSessionRecords(
           if (firstUserMessage === message) firstUserMessage = undefined;
           messages.splice(index, 1);
           conversationMessageCount -= 1;
+          if (typedMessage(message) !== null) typedMessageCount -= 1;
           break;
         }
       }
@@ -911,6 +979,12 @@ function parseAgentSessionRecords(
     updatedAt: fallbackTimestamp,
     messages: retainedMessages,
     omittedMessageCount: conversationMessageCount + droppedMessageCount - retainedMessages.length,
+    ...(input.source === "claudeAgent"
+      ? {
+          typedMessageCount: claudeFields.typedMessageCount,
+          firstTypedMessage: claudeFields.firstTypedMessage ?? null,
+        }
+      : { typedMessageCount, firstTypedMessage }),
   };
 }
 
@@ -1120,6 +1194,32 @@ export const make = Effect.gen(function* () {
   const foldWorktreeCase = isWindows;
   const hostEnvironment = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
+  const wslDistro = platform === "linux" ? hostEnvironment.WSL_DISTRO_NAME?.trim() : undefined;
+  // Services started by systemd lack WSL_DISTRO_NAME; the kernel release still names WSL.
+  const isWsl =
+    !!wslDistro ||
+    (platform === "linux" &&
+      (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft"));
+  const wslDrivesRoot = (yield* WslDrivesRoot).replace(/\/+$/, "");
+  // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
+  // Windows folders by drive letter; both name a folder this server reaches. Without the
+  // distro's name any distro's UNC path is taken, and a folder this distro lacks is skipped.
+  const mappedWindowsCwd = (cwd: string): string | null => {
+    if (!isWsl) return null;
+    const trimmed = cwd.trim();
+    const unc = /^\\\\wsl(?:\.localhost|\$)\\([^\\]+)(\\.*)?$/i.exec(trimmed);
+    if (unc !== null && (!wslDistro || unc[1]!.toLowerCase() === wslDistro.toLowerCase())) {
+      return (unc[2] ?? "\\").replaceAll("\\", "/");
+    }
+    const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
+    if (drive !== null) {
+      return `${wslDrivesRoot}/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
+    }
+    return null;
+  };
+  const localCwd = (cwd: string): string =>
+    // Elsewhere a recorded working directory is a literal path, edge spaces included.
+    mappedWindowsCwd(cwd) ?? expandHomePath(cwd, homeDir);
   // `/private/tmp` is what macOS reports for sessions started in `/tmp`.
   const excludedProjectRoots = new Set(
     [homeDir, NodeOS.tmpdir(), "/tmp", "/private/tmp"].map((directory) =>
@@ -1157,6 +1257,23 @@ export const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
+
+  // Claude Code and Codex for Windows keep their sessions in the Windows profile, not in WSL's
+  // home, so in WSL every profile on a mounted drive that holds the agent's folder is read too.
+  const windowsProfileHomes = Effect.fnUntraced(function* (agentFolder: ".claude" | ".codex") {
+    if (!isWsl) return [];
+    const homes: Array<string> = [];
+    for (const drive of yield* listDirectory(wslDrivesRoot)) {
+      if (!/^[a-z]$/i.test(drive)) continue;
+      const usersDir = path.join(wslDrivesRoot, drive, "Users");
+      for (const user of yield* listDirectory(usersDir)) {
+        const home = path.join(usersDir, user, agentFolder);
+        const info = yield* fileSystem.stat(home).pipe(Effect.option);
+        if (Option.isSome(info) && info.value.type === "Directory") homes.push(home);
+      }
+    }
+    return homes;
+  });
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
@@ -1552,7 +1669,7 @@ export const make = Effect.gen(function* () {
           }),
         ),
       ),
-    ).pipe(Effect.orElseSucceed(() => null));
+    );
   });
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
@@ -1862,7 +1979,7 @@ export const make = Effect.gen(function* () {
     projectRoots: ReadonlyArray<string> | undefined,
   ) {
     if (projectRoots === undefined) return cwd;
-    const resolved = path.resolve(expandHomePath(cwd, homeDir));
+    const resolved = path.resolve(localCwd(cwd));
     if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
@@ -2001,6 +2118,40 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  // A transcript's cwd changes only with its content, so each collection reuses what an earlier
+  // one read and spends no read budget on it. Imports collect again for every project, and
+  // reading every transcript each time made a bulk import cost minutes per project.
+  const knownCwds = new Map<
+    string,
+    {
+      readonly identity: TranscriptIdentity;
+      readonly cwd: string | false | null;
+      collection: number;
+    }
+  >();
+  let collection = 0;
+  // Untraced: it runs once per transcript, thousands of times a collection.
+  const readCwdOnce = Effect.fnUntraced(function* (
+    source: AgentSessionSource,
+    transcript: TranscriptCandidate,
+    budget: MetadataReadBudget,
+  ) {
+    const key = `${source}\0${transcript.filePath}`;
+    const known = knownCwds.get(key);
+    if (known !== undefined && sameTranscriptIdentity(known.identity, transcript.identity)) {
+      known.collection = collection;
+      return known.cwd;
+    }
+    // An unreadable transcript reads as having no cwd, and is read again next time.
+    const cwd = yield* readCwd(source, transcript, budget).pipe(Effect.option);
+    if (Option.isNone(cwd)) return null;
+    // A null once the budget ran out says nothing about the transcript.
+    if (cwd.value !== null || !budget.truncated) {
+      knownCwds.set(key, { identity: transcript.identity, cwd: cwd.value, collection });
+    }
+    return cwd.value;
+  });
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -2033,7 +2184,7 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        )?.cwd ?? (yield* readCwdOnce(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2154,6 +2305,17 @@ export const make = Effect.gen(function* () {
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
       }
+      const defaultInstance = instances[0];
+      if (defaultInstance !== undefined && source !== "pi") {
+        for (const homePath of yield* windowsProfileHomes(
+          source === "claudeAgent" ? ".claude" : ".codex",
+        )) {
+          const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+          if (seenHomes.has(homeKey)) continue;
+          seenHomes.add(homeKey);
+          homes.push({ homePath, providerInstanceId: defaultInstance.instanceId });
+        }
+      }
 
       bySource.set(source, homes);
     }
@@ -2161,6 +2323,7 @@ export const make = Effect.gen(function* () {
   });
 
   const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+    collection += 1;
     const homesBySource = yield* resolveHomes();
     const runtimeRows = yield* runtimes
       .list()
@@ -2257,6 +2420,9 @@ export const make = Effect.gen(function* () {
     const truncated = results.some((result) => result.truncated);
     const metadataTruncated = results.some((result) => result.metadataTruncated);
 
+    for (const [key, known] of knownCwds) {
+      if (known.collection !== collection) knownCwds.delete(key);
+    }
     return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
   });
 
@@ -2278,13 +2444,13 @@ export const make = Effect.gen(function* () {
     >();
     const directoryProjects = yield* resolveDirectoryProjects(
       raw.flatMap((candidate) => {
-        const expanded = expandHomePath(candidate.cwd, homeDir);
+        const expanded = localCwd(candidate.cwd);
         return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
       }),
     );
 
     for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd, homeDir);
+      const expanded = localCwd(candidate.cwd);
       if (!path.isAbsolute(expanded)) continue;
       const project = directoryProjects.get(path.resolve(expanded));
       if (project === undefined || project === null) continue;
@@ -2325,6 +2491,18 @@ export const make = Effect.gen(function* () {
       importedProjectsByRoot.set(normalizeProjectPathForComparison(projectRoot), project);
       importedProjectsByRoot.set(yield* directoryIdentity(projectRoot), project);
     }
+    // Another clone of a project's repository holds that project's work, under its origin remote.
+    const projectRoots = importedProjects.map((project) =>
+      path.resolve(expandHomePath(project.workspaceRoot, homeDir)),
+    );
+    const projectRepositories = yield* resolveDirectoryProjects(projectRoots);
+    const projectIdsByRemote = new Map<string, ProjectId>();
+    importedProjects.forEach((project, index) => {
+      const remoteKey = projectRepositories.get(projectRoots[index] ?? "")?.git?.remoteKey;
+      if (remoteKey != null && !projectIdsByRemote.has(remoteKey)) {
+        projectIdsByRemote.set(remoteKey, project.id);
+      }
+    });
 
     const candidates: Array<AgentSessionProjectCandidate> = [];
     for (const [key, entry] of merged.entries()) {
@@ -2337,6 +2515,10 @@ export const make = Effect.gen(function* () {
           : undefined) ?? importedProjectsByRoot.get(key);
       if (!storedPath && importedProject === undefined) continue;
       const candidatePath = importedProject?.workspaceRoot ?? entry.path;
+      const repositoryProjectId =
+        importedProject === undefined && entry.git?.remoteKey != null
+          ? projectIdsByRemote.get(entry.git.remoteKey)
+          : undefined;
       candidates.push({
         path: candidatePath,
         title: path.basename(candidatePath) || candidatePath,
@@ -2349,6 +2531,7 @@ export const make = Effect.gen(function* () {
             : DateTime.formatIso(DateTime.makeUnsafe(entry.lastActiveAtMs)),
         alreadyImported: importedProject !== undefined,
         git: entry.git,
+        ...(repositoryProjectId === undefined ? {} : { repositoryProjectId }),
       });
     }
 
@@ -2369,6 +2552,8 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    includeOlder: boolean,
+    unbounded: boolean,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2377,7 +2562,7 @@ export const make = Effect.gen(function* () {
     }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
+    const cutoffMs = includeOlder ? 0 : nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     const cached = cachedCandidates;
@@ -2400,7 +2585,7 @@ export const make = Effect.gen(function* () {
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
-      const expanded = expandHomePath(candidate.cwd, homeDir);
+      const expanded = localCwd(candidate.cwd);
       return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
     });
     const directoryProjects = yield* resolveDirectoryProjects(candidateDirectories);
@@ -2457,7 +2642,7 @@ export const make = Effect.gen(function* () {
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
-      const expanded = expandHomePath(candidate.cwd, homeDir);
+      const expanded = localCwd(candidate.cwd);
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       if (!(yield* belongsToRoot(resolved))) continue;
@@ -2487,9 +2672,10 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
-    let bytesRemaining = MAX_IMPORT_BYTES;
-    const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
-    let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
+    let bytesRemaining = unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_BYTES;
+    const decompressionBudget = { bytesRemaining };
+    let transcriptsRemaining =
+      includeOlder || unbounded ? Number.POSITIVE_INFINITY : MAX_IMPORT_TRANSCRIPTS;
     const codexRolloutPaths = new Map<ProviderInstanceId, ReadonlyMap<string, string>>();
     const codexArchivedRolloutPaths = new Map<string, ReadonlyMap<string, string>>();
     const indexCodexRollouts = (filePaths: ReadonlyArray<string>) =>
@@ -2598,7 +2784,7 @@ export const make = Effect.gen(function* () {
               source.provider === candidate.source && sameTranscriptIdentity(source, identity),
           );
           if (completedSource !== undefined) {
-            const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
+            const sessionKey = `${completedSource.provider}\0${completedSource.providerSessionId}`;
             if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
             importedSessions.add(sessionKey);
             return Option.some<AgentSessionRecentThread>({
@@ -2615,6 +2801,20 @@ export const make = Effect.gen(function* () {
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
+          const budgetBefore = {
+            bytes: bytesRemaining,
+            decompressed: decompressionBudget.bytesRemaining,
+          };
+          // A bulk import reads every older transcript once; one it rejects must not use up the
+          // budget, or a later batch rereads it and can stop with conversations still left.
+          const reject = (outcome: Option.Option<AgentSessionRecentThread>) => {
+            if (includeOlder) {
+              bytesRemaining = budgetBefore.bytes;
+              decompressionBudget.bytesRemaining = budgetBefore.decompressed;
+            }
+            return outcome;
+          };
+          const skipped = Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           bytesRemaining -= identity.size;
           const snapshot = yield* readTranscript(
             transcript.filePath,
@@ -2623,18 +2823,20 @@ export const make = Effect.gen(function* () {
             decompressionBudget,
           );
           if (snapshot === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
 
           if (Option.isNone(snapshot.cwd)) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
-          const expandedCwd = expandHomePath(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
-            homeDir,
-          );
+          // T3's own sessions are its threads already, or context handed to one.
+          if (includeOlder && snapshot.claudeFields.entrypoint === T3_CLAUDE_ENTRYPOINT) {
+            return reject(Option.none());
+          }
+          const recordedCwd = yield* projectCwd(snapshot.cwd.value, transcript.projectRoots);
+          const expandedCwd = localCwd(recordedCwd);
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
           const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
@@ -2668,15 +2870,19 @@ export const make = Effect.gen(function* () {
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.
             if (candidate.source === "codex" && inheritedRecords === null) {
-              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              return reject(skipped);
             }
-            return Option.none<AgentSessionRecentThread>();
+            return reject(Option.none());
           }
           if (parsedThread === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            return reject(skipped);
           }
-          // Unusable transcripts still cost bytes, but charging a slot would block older
-          // sessions on every retry because those files are never recorded as imported.
+          // The bulk import of older sessions takes only conversations, never tool runs.
+          if (includeOlder && parsedThread.typedMessageCount < 2) {
+            return reject(Option.none());
+          }
+          // Outside the bulk import unusable transcripts still cost bytes, but charging a slot
+          // would block older sessions on every retry because they are never recorded as imported.
           transcriptsRemaining -= 1;
           let savedTitle: string | undefined;
           if (candidate.source === "codex") {
@@ -2693,7 +2899,8 @@ export const make = Effect.gen(function* () {
             providerInstanceId: parsedThread.providerInstanceId,
             providerSessionId: parsedThread.providerSessionId,
           };
-          const sessionKey = `${parsedThread.providerInstanceId}\0${parsedThread.providerSessionId}`;
+          // Seat homes can share one projects folder, so one session shows under several instances.
+          const sessionKey = `${parsedThread.source}\0${parsedThread.providerSessionId}`;
           if (importedSessions.has(sessionKey)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
           }
@@ -2704,6 +2911,7 @@ export const make = Effect.gen(function* () {
               savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
             source,
             worktree,
+            windowsCwd: mappedWindowsCwd(recordedCwd) !== null,
           });
         }).pipe(importReadLock.withPermits(1)),
       ),
@@ -2715,7 +2923,16 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    options,
+  ) =>
+    Stream.unwrap(
+      prepareRecentThreads(
+        workspaceRoot,
+        completedSources,
+        options?.includeOlder === true,
+        options?.unbounded === true,
+      ),
+    );
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

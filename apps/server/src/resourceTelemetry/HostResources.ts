@@ -204,6 +204,8 @@ export interface PressureSample {
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
   readonly cpuSome: number | null;
   readonly ioFull: number | null;
+  /** The agents slice's own io stalls; other services' disk waits do not slow the agents. */
+  readonly agentsIoFull: number | null;
   /** One-minute load average per CPU, where PSI is missing. */
   readonly loadPerCpu: number | null;
   /** Share of CPU time idle since the previous sample. */
@@ -315,7 +317,8 @@ export function nextPressureLevels(
             sample.cpuIdle,
           )
         : previous.cpu;
-  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const ioStall = sample.agentsIoFull ?? sample.ioFull;
+  const io = ioStall === null ? previous.io : grade(previous.io, ioStall, 10, 30);
   const disk =
     sample.diskFreeBytes === null || sample.diskTotalBytes === null
       ? previous.disk
@@ -1105,6 +1108,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       serverCgroupPath !== null
         ? yield* cgroupMemoryAvailableShare(serverCgroupPath, root)
         : { hasLimit: false, availableShare: null };
+    const agentsIoPsi =
+      agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/io.pressure`);
     const meminfo = linux ? yield* readFile("/proc/meminfo") : "";
     const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
@@ -1168,6 +1173,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
+      agentsIoFull: psiAverage(agentsIoPsi, "full", "avg60"),
       loadPerCpu,
       cpuIdle,
       diskFreeBytes: disk?.free ?? null,
@@ -1182,7 +1188,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           ? counts.memory + 1
           : 0,
       cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
-      io: sample.ioFull === null ? counts.io + 1 : 0,
+      io: sample.ioFull === null && sample.agentsIoFull === null ? counts.io + 1 : 0,
       disk: disk === null ? counts.disk + 1 : 0,
     }));
     const graded = nextPressureLevels(previous, sample);

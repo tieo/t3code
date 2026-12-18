@@ -89,12 +89,16 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
       `subagent command ${command} must be in the child thread`,
     );
   }
-  const continuationStartIndex = result.domainEvents.findIndex(
+  // The wake's run can start while run 1's capture runs, before the replay's burst of child
+  // frames is stored; what counts is that the subagent's work is stored before the woken root says
+  // anything, so the root and the user read it in full.
+  const wakeOutputIndex = result.domainEvents.findIndex(
     (event) =>
-      event.type === "run.updated" &&
-      event.payload.id === projection.runs[1]?.id &&
-      event.payload.status === "starting",
+      event.type === "message.updated" &&
+      event.payload.threadId === projection.thread.id &&
+      event.payload.text.trim() === "ROOT_WAKE_DONE",
   );
+  assert.isAtLeast(wakeOutputIndex, 0);
   assert.isAtLeast(continuationStartIndex, 0);
   // Only the ended subagent's owed wake is pending, and only until its continuation runs.
   const continuationEndIndex = result.domainEvents.findIndex(
@@ -124,7 +128,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   ) => {
     const index = result.domainEvents.findIndex(matches);
     assert.isAtLeast(index, 0, `${label} is stored`);
-    assert.isBelow(index, continuationStartIndex, `${label} is stored before the root wakes`);
+    assert.isBelow(index, wakeOutputIndex, `${label} is stored before the woken root answers`);
   };
   for (const text of SUBAGENT_TEXTS) {
     assertStoredWhileIdle(
@@ -157,7 +161,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   }
   assert.isFalse(
     result.domainEvents
-      .slice(continuationStartIndex)
+      .slice(wakeOutputIndex)
       .some(
         (event) =>
           (event.type === "message.updated" || event.type === "turn-item.updated") &&

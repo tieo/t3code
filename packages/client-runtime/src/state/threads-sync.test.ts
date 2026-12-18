@@ -101,6 +101,7 @@ type TestThreadInput = OrchestrationV2ThreadStreamItem | Error | typeof TEST_DEF
 function testSession(
   client: WsRpcProtocolClient,
   initialConfig: Effect.Effect<object> = Effect.succeed({}),
+  inboundFrames: Effect.Effect<number> = Effect.succeed(0),
 ): RpcSession.RpcSession {
   return {
     client,
@@ -108,7 +109,7 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
+    inboundFrames,
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
@@ -143,6 +144,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
+  readonly inboundFrames?: Effect.Effect<number>;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
@@ -159,6 +161,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const loaderCalls = yield* Ref.make(0);
   const lastSubscribeAfterSequence = yield* Ref.make<number | undefined>(undefined);
   const lastRequestCompletionMarker = yield* Ref.make(false);
+  const lastRequestAck = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
@@ -182,6 +185,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
       readonly afterSequence?: number;
       readonly requestCompletionMarker?: true;
+      readonly acceptRequestAck?: true;
       readonly acceptBoundedSnapshot?: true;
       readonly acceptCompactTurnItems?: true;
     }) =>
@@ -189,6 +193,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         Effect.all([
           Ref.set(lastSubscribeAfterSequence, input.afterSequence),
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
+          Ref.set(lastRequestAck, input.acceptRequestAck === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
         ]).pipe(
@@ -209,7 +214,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+    Option.some(testSession(client, sessionConfig, options?.inboundFrames)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -356,6 +361,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       return Context.get(context, EnvironmentThreads.EnvironmentThreads);
     }),
     backgroundSaves,
+    retrySync: historyController.retrySync(TARGET.environmentId, THREAD_ID),
     inputs,
     observed,
     latest,
@@ -364,6 +370,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     loaderCalls,
     lastSubscribeAfterSequence,
     lastRequestCompletionMarker,
+    lastRequestAck,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
     supervisorState,
@@ -373,7 +380,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     wakeups,
     replaceSession: SubscriptionRef.set(
       supervisorSession,
-      Option.some(testSession(client, sessionConfig)),
+      Option.some(testSession(client, sessionConfig, options?.inboundFrames)),
     ),
   };
 });
@@ -2535,7 +2542,80 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect("publishes a 20-event catch-up as one state change at its marker", () =>
+  it.effect("restarts once when the user retries during the automatic wait after a defect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offer(harness.inputs, TEST_DEFECT);
+      const failed = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+      expect(failed.sync?.current.at(-1)).toMatchObject({ step: "failed", failure: "apply" });
+
+      yield* harness.retrySync;
+      yield* awaitSubscriptionCount(harness, 2);
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+    }),
+  );
+
+  it.effect("ignores a retry while an attempt is still waiting for its answer", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* harness.retrySync;
+      yield* harness.retrySync;
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+    }),
+  );
+
+  it.effect("keeps a large thread waiting while unrelated server frames arrive", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        completionMarker: true,
+        inboundFrames: Ref.get(frames),
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* TestClock.adjust("1 second");
+      yield* Ref.set(frames, 10);
+      yield* TestClock.adjust("8 seconds");
+      const waiting = yield* Ref.get(harness.latest);
+      expect(waiting.sync?.current.map((mark) => mark.step)).toEqual(["request"]);
+      expect(waiting.status).toBe("synchronizing");
+
+      yield* Queue.offer(harness.inputs, { kind: "accepted" });
+      yield* awaitThreadState(
+        harness.observed,
+        (state) => state.sync?.current.at(-1)?.step === "accepted",
+      );
+    }),
+  );
+
+  it.effect("marks the host as loading when it acknowledges the request, before any data", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      expect(yield* Ref.get(harness.lastRequestAck)).toBe(true);
+      yield* Queue.take(harness.observed);
+      yield* Queue.clear(harness.observed);
+      yield* Queue.offer(harness.inputs, { kind: "accepted" });
+      const acknowledged = yield* Queue.take(harness.observed);
+      expect(acknowledged.sync?.current.map((mark) => mark.step)).toEqual(["request", "accepted"]);
+      expect(acknowledged.status).toBe("synchronizing");
+      yield* Queue.offer(harness.inputs, titleUpdated("Title 1", CACHED_SNAPSHOT_SEQUENCE + 1));
+      const arrived = yield* Queue.take(harness.observed);
+      expect(arrived.sync?.current.map((mark) => mark.step)).toEqual([
+        "request",
+        "accepted",
+        "apply",
+      ]);
+    }),
+  );
+
+  it.effect("publishes a 20-event catch-up as its first arrival and one change at its marker", () =>
     Effect.gen(function* () {
       // Replayed events can predate a backward host clock correction, so only live ones
       // may raise the recorded offset.
@@ -2558,6 +2638,10 @@ describe("EnvironmentThreads", () => {
         );
         yield* Effect.yieldNow;
       }
+      // The first frame records that the host answered, so the client can show it is loading.
+      const arrived = yield* Queue.take(harness.observed);
+      expect(arrived.status).toBe("synchronizing");
+      expect(arrived.sync?.current.map((mark) => mark.step)).toEqual(["request", "apply"]);
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* Queue.take(harness.observed);
       expect(live.status).toBe("live");

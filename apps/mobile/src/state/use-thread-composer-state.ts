@@ -54,6 +54,8 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
+import { queuedRunEditModelPick } from "@t3tools/client-runtime/queued-run-edit";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -81,6 +83,7 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
+import { queuedMessagePickBasis } from "./thread-outbox-model";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
@@ -341,11 +344,20 @@ export function useThreadComposerState(input: {
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const pendingHandoffSelection =
+    selectedDraft.modelSelection ??
+    selectedThreadProjection?.projection.thread.pendingModelSelection ??
+    selectedThread?.pendingModelSelection ??
+    threadModelSelection;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
-    isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
+    isModelSelectionUnavailable(
+      serverConfig,
+      pendingHandoffSelection,
+      selectedThread?.projectId ?? null,
+    )
       ? null
-      : modelSelection,
+      : pendingHandoffSelection,
     serverConfig?.providers ?? [],
     selectedDraft.freshContext === true,
   );
@@ -607,7 +619,11 @@ export function useThreadComposerState(input: {
         runId: edit.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
-          ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
+          ? queuedRunEditModelPick({
+              edited: draft.modelSelection ?? thread.modelSelection,
+              original: edit.modelSelection,
+              basis: edit.modelPickBasis,
+            })
           : {}),
         edit: {
           messageId: edit.messageId,
@@ -936,7 +952,19 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
+      ...(draft.modelSelection || modelSelection !== thread.modelSelection
+        ? {
+            modelSelection,
+            modelPickBasis: queuedMessagePickBasis(
+              selectedThreadQueuedMessages,
+              draft.modelSelection
+                ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
+                : thread.modelSelection,
+              serverConfig?.providers,
+            ),
+          }
+        : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1040,7 +1068,7 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
+      // Without a model the command runs on whatever the thread is on when it is delivered.
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
@@ -1115,6 +1143,12 @@ export function useThreadComposerState(input: {
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,
     modelSelection,
+    /** The composer's own pick; without one a resumed run keeps the thread's model. */
+    pickedModelSelection: selectedDraft.modelSelection ?? null,
+    pickedModelPickBasis:
+      selectedDraft.modelSelection && selectedThread
+        ? sentModelPickBasis(selectedDraft.modelSelection, selectedDraft.modelPickBasis)
+        : null,
     pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,

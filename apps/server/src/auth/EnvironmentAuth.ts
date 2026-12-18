@@ -1,7 +1,9 @@
 import {
+  EnvironmentId,
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
+  AuthMcpClientSubject,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
@@ -11,7 +13,7 @@ import {
   type AuthClientSession,
   type AuthConnectDevice,
   type AuthCreatePairingCredentialInput,
-  type AuthEnvironmentScope,
+  AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AuthSessionId,
@@ -86,7 +88,7 @@ export interface IssuedBearerSession {
 }
 
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
-const MCP_CLIENT_SUBJECT = "mcp-client";
+const MCP_CLIENT_SUBJECT = AuthMcpClientSubject;
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 // A peer link's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
@@ -104,6 +106,9 @@ export interface McpClientSession {
   readonly access: AuthMcpClientAccess;
   /** Another T3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
+  /** The environment a peer link named when its owner approved it; absent for older links. */
+  readonly peerEnvironmentId?: EnvironmentId;
+  readonly verifiedPeer?: true;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
 }
@@ -223,6 +228,17 @@ export class ServerAuthSessionsListError extends Schema.TaggedError<ServerAuthSe
 ) {
   override get message(): string {
     return "Failed to list sessions.";
+  }
+}
+
+export class ServerAuthAgentAccessChangeError extends Schema.TaggedError<ServerAuthAgentAccessChangeError>()(
+  "ServerAuthAgentAccessChangeError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change an agent client's access.";
   }
 }
 
@@ -385,6 +401,7 @@ export const ServerAuthInternalError = Schema.Union([
   ServerAuthSessionTokenIssueError,
   ServerAuthSessionsListError,
   ServerAuthSessionRevocationError,
+  ServerAuthAgentAccessChangeError,
   ServerAuthOtherSessionsRevocationError,
   ServerAuthWebSocketTokenIssueError,
   ServerAuthDpopReplayStateRecordError,
@@ -452,6 +469,16 @@ export class ServerAuthInvalidScopeError extends Schema.TaggedError<ServerAuthIn
 ) {
   override get message(): string {
     return "The requested authentication scope is invalid.";
+  }
+}
+
+/** Handing an agent client a level takes holding every scope the level carries, and access:write. */
+export class ServerAuthClientAccessScopeRequiredError extends Schema.TaggedError<ServerAuthClientAccessScopeRequiredError>()(
+  "ServerAuthClientAccessScopeRequiredError",
+  { requiredScope: AuthEnvironmentScope },
+) {
+  override get message(): string {
+    return `Changing a client's access needs ${this.requiredScope}.`;
   }
 }
 
@@ -655,6 +682,16 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /**
+     * Changes what an agent client (an outside app or a linked environment's link) may do here.
+     * Its next request runs at the new level. False when no active agent client has that session.
+     * The caller must hold access:write and every scope of the level, lowering included.
+     */
+    readonly setClientAccess: (
+      callerScopes: Iterable<AuthEnvironmentScope>,
+      sessionId: AuthSessionId,
+      access: AuthMcpClientAccess,
+    ) => Effect.Effect<boolean, ServerAuthClientAccessScopeRequiredError | ServerAuthInternalError>;
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
@@ -671,6 +708,8 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<string, ServerAuthInternalError>;
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
+      /** False reads a peer link without counting as use, so its session is not renewed. */
+      options?: { readonly renew?: boolean },
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
     /** Ends the MCP client session `token` belongs to. False when it is no live MCP client token. */
     readonly revokeMcpClientToken: (
@@ -682,7 +721,10 @@ export class EnvironmentAuth extends Context.Service<
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
+      readonly peerEnvironmentId?: string;
+      readonly verifiedPeer?: true;
       readonly client: AuthClientMetadata;
+      readonly ttl?: Duration.Duration;
       /**
        * `otherSessionRevocationCount` read before the sign-in was approved. The session is
        * refused when "revoke all others" has run since.
@@ -808,16 +850,16 @@ function parseDpopToken(request: HttpServerRequest.HttpServerRequest): string | 
   return token.length > 0 ? token : null;
 }
 
+/**
+ * An Authorization header wins over the session cookie: a browser sends this origin's cookie on
+ * every request, including those a client addresses to a forwarded environment under this origin
+ * with a session of its own.
+ */
 export function selectRequestCredential(
   request: HttpServerRequest.HttpServerRequest,
   cookieName: string,
   legacyCookieName: string | undefined,
 ) {
-  const cookieToken = request.cookies[cookieName];
-  if (cookieToken) {
-    return { token: cookieToken, source: "cookie" } as const;
-  }
-
   const bearerToken = parseBearerToken(request);
   if (bearerToken !== null) {
     return { token: bearerToken, source: "bearer" } as const;
@@ -826,6 +868,11 @@ export function selectRequestCredential(
   const dpopToken = parseDpopToken(request);
   if (dpopToken !== null) {
     return { token: dpopToken, source: "dpop" } as const;
+  }
+
+  const cookieToken = request.cookies[cookieName];
+  if (cookieToken) {
+    return { token: cookieToken, source: "cookie" } as const;
   }
 
   const legacyToken = legacyCookieName ? request.cookies[legacyCookieName] : undefined;
@@ -838,7 +885,7 @@ export function selectRequestCredential(
 
 type RequestCredentialSource = NonNullable<ReturnType<typeof selectRequestCredential>>["source"];
 
-export const isBrowserCookieCredential = (source: RequestCredentialSource | "dev-cookie") =>
+const isBrowserCookieCredential = (source: RequestCredentialSource | "dev-cookie") =>
   source === "cookie" || source === "legacy-cookie" || source === "dev-cookie";
 
 function firstHeaderValue(value: string | undefined): string | undefined {
@@ -1589,6 +1636,27 @@ export const make = Effect.gen(function* () {
     return yield* revokeClient(targetSessionId);
   });
 
+  const setClientAccess: EnvironmentAuth["Service"]["setClientAccess"] = Effect.fn(
+    "EnvironmentAuth.setClientAccess",
+  )(function* (callerScopes, sessionId, access) {
+    const held = new Set(callerScopes);
+    const missing = [AuthAccessWriteScope, ...mcpClientScopes(access)].find(
+      (scope) => !held.has(scope),
+    );
+    if (missing !== undefined) {
+      return yield* new ServerAuthClientAccessScopeRequiredError({ requiredScope: missing });
+    }
+    const target = (yield* sessions
+      .listActive()
+      .pipe(Effect.mapError((cause) => new ServerAuthAgentAccessChangeError({ cause })))).find(
+      (session) => session.sessionId === sessionId,
+    );
+    if (target === undefined || target.subject !== MCP_CLIENT_SUBJECT) return false;
+    return yield* sessions
+      .setAgentAccess(sessionId, { access, scopes: mcpClientScopes(access), onlyIfUnset: false })
+      .pipe(Effect.mapError((cause) => new ServerAuthAgentAccessChangeError({ cause })));
+  });
+
   const revokeOtherClientSessions: EnvironmentAuth["Service"]["revokeOtherClientSessions"] =
     Effect.fn("EnvironmentAuth.revokeOtherClientSessions")(function* (currentSessionId) {
       const currentProofKey = yield* sessions
@@ -1728,7 +1796,10 @@ export const make = Effect.gen(function* () {
     return current.value;
   });
 
-  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
+  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (
+    request,
+    options,
+  ) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
@@ -1747,8 +1818,18 @@ export const make = Effect.gen(function* () {
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
             peerLink: session.peerLink === true,
+            ...(session.verifiedPeer ? { verifiedPeer: true as const } : {}),
+            ...(session.peerEnvironmentId !== undefined
+              ? { peerEnvironmentId: EnvironmentId.make(session.peerEnvironmentId) }
+              : {}),
           } satisfies McpClientSession;
-          if (session.peerLink !== true || session.expiresAt === undefined) return client;
+          if (
+            session.peerLink !== true ||
+            session.expiresAt === undefined ||
+            options?.renew === false
+          ) {
+            return client;
+          }
           return {
             ...client,
             linkExpiresAt: yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
@@ -1783,9 +1864,14 @@ export const make = Effect.gen(function* () {
         subject: MCP_CLIENT_SUBJECT,
         method: "bearer-access-token",
         scopes: mcpClientScopes(input.access),
-        ttl: MCP_CLIENT_SESSION_TTL,
+        ttl: input.ttl ?? MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
+        agentAccess: input.access,
         peerLink: input.peerLink,
+        ...(input.verifiedPeer ? { verifiedPeer: true as const } : {}),
+        ...(input.peerEnvironmentId !== undefined
+          ? { peerEnvironmentId: input.peerEnvironmentId }
+          : {}),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(
@@ -1858,6 +1944,7 @@ export const make = Effect.gen(function* () {
     listClientSessions,
     revokeClient,
     revokeClientSession,
+    setClientAccess,
     revokeOtherClientSessions,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,

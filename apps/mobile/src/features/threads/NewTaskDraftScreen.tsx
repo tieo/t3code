@@ -92,12 +92,7 @@ import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
 } from "./new-task-context-presentation";
-import {
-  handedShareIdAtom,
-  incomingShareImports,
-  noHandedShareIdAtom,
-  useIncomingShare,
-} from "../sharing/IncomingShareProvider";
+import { incomingShareImports, useIncomingShare } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -323,8 +318,7 @@ export function NewTaskDraftScreen(props: {
     !incomingShare &&
     !hasImportedIncomingShare,
   );
-  // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
-  const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
+  const importTargetFor = (share: typeof incomingShare) => {
     if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
     if (
       share.attachments.some((attachment) => attachment.type === "file") &&
@@ -335,7 +329,6 @@ export function NewTaskDraftScreen(props: {
     const initialEnvironmentId = props.initialProjectRef?.environmentId;
     const initialProjectId = props.initialProjectRef?.projectId;
     if (
-      requireInitialProject &&
       initialEnvironmentId &&
       initialProjectId &&
       (selectedProject.environmentId !== initialEnvironmentId ||
@@ -354,21 +347,7 @@ export function NewTaskDraftScreen(props: {
       shareId: share.id,
     };
   };
-  const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare, true) : null;
-  const handedShareId = useAtomValue(
-    flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
-  );
-  // A share handed to this open draft merges in once the route's own share has finished. Not while
-  // submitting: the post-submit clear would drop content the queued message doesn't contain.
-  const handedShareImportTarget =
-    handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
-      ? importTargetFor(getShare(handedShareId), false)
-      : null;
-  useAtomValue(
-    handedShareImportTarget === null
-      ? idleShareImportPhaseAtom
-      : incomingShareImports.phaseAtom(handedShareImportTarget),
-  );
+  const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare) : null;
   const shareImportPhase = useAtomValue(
     shareImportTarget === null
       ? idleShareImportPhaseAtom

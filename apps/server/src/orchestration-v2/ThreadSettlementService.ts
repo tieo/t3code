@@ -1,6 +1,8 @@
 import {
+  backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
+  shellLastTurn,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
@@ -55,6 +57,10 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+import {
+  DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+  pendingLimitRecoveryAutoResume,
+} from "./usageLimitRecovery.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt">;
 
@@ -240,7 +246,9 @@ export function isAutoSettlementCandidate(
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
-  if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
+  // Settling ends the session's work, so a wait the last turn left running holds the thread.
+  const lastTurn = shellLastTurn(thread);
+  if (pendingTasks.some((task) => backgroundTaskOwesWake(task, lastTurn, nowMs))) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
@@ -298,7 +306,8 @@ export function resolveAutoSettlementAt(input: {
     return DateTime.makeUnsafe(activityAtMs);
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
-  if (isSnoozed(thread, input.nowMs)) return null;
+  // A subagent's request never ends that deferral: the parent must not settle while it waits.
+  if (isSnoozed(thread, input.nowMs, false)) return null;
   const hasPullRequest =
     links.length > 0 ||
     pullRequest !== null ||
@@ -430,22 +439,65 @@ export const make = Effect.gen(function* () {
         isAutoSettlementCandidate(thread, nowMs),
     );
 
+    const isWaitingForLimitRecovery = Effect.fnUntraced(function* (candidateThreadId: ThreadId) {
+      const currentSettings = yield* settingsService.getSettings;
+      const decisionNow = yield* DateTime.now;
+      const recoveries = yield* projections.getLimitRecoveryCandidates({
+        threadId: candidateThreadId,
+        now: decisionNow,
+        autoResume: currentSettings.autoResumeLimitedThreads,
+        snooze: currentSettings.snoozeLimitedThreads,
+        includePendingResumes: true,
+      });
+      const waiting = pendingLimitRecoveryAutoResume(
+        recoveries.find((candidate) => candidate.id === candidateThreadId),
+        currentSettings.autoResumeLimitedThreads,
+        DateTime.toEpochMillis(decisionNow),
+        currentSettings.snoozeLimitedThreads,
+      );
+      return (
+        waiting === "armed" ||
+        (waiting !== null &&
+          !(yield* projections.hasRunInterruptRequest(candidateThreadId, waiting)))
+      );
+    });
+
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
         if (settlesWithoutTimer(thread)) {
-          if (isSnoozed(thread, nowMs)) return null;
+          if (isSnoozed(thread, nowMs, false)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+          if (
+            (thread.status === "failed" ||
+              thread.status === "cancelled" ||
+              thread.status === "queued") &&
+            (yield* isWaitingForLimitRecovery(thread.id))
+          ) {
+            return null;
+          }
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
           const uuid = yield* random.uuidV4();
-          yield* orchestrator.dispatch({
-            type: "thread.auto-settle",
-            commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
-            threadId: thread.id,
-            snapshotAt: thread.updatedAt,
-          });
+          yield* orchestrator
+            .dispatch({
+              type: "thread.auto-settle",
+              commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
+              threadId: thread.id,
+              snapshotAt: thread.updatedAt,
+            })
+            .pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "OrchestratorDispatchError" &&
+                  error.cause === DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+                () =>
+                  Effect.logDebug("automatic thread settlement deferred for usage-limit recovery", {
+                    threadId: thread.id,
+                  }),
+              ),
+            );
           return null;
         }
         // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.

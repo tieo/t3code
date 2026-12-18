@@ -26,6 +26,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
@@ -97,8 +98,12 @@ const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ${input.driver}
-        AND provider.provider_instance_id = ${input.instanceId}
-        -- Must match Migration 164's index expression or SQLite scans every provider thread.
+        ${
+          ProjectionStore.isSessionScopedToInstance(input.driver)
+            ? sql`AND provider.provider_instance_id = ${input.instanceId}`
+            : sql``
+        }
+        -- Must match 174_ProviderThreadNativeIdIndex's index expression or SQLite scans every provider thread.
         AND (
           CASE
             WHEN json_valid(provider.payload_json)

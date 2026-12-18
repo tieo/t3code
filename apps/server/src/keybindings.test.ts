@@ -324,7 +324,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const custom = { key: "mod+j", command: "script.custom-action.run", note: "mine" };
-      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify([custom]));
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([{ key: "mod+b", command: "sidebar.toggle" }, custom]),
+      );
 
       const keybindings = yield* Keybindings.Keybindings;
       yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -339,6 +342,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message.includes("skipping default keybinding due to shortcut conflict"),
         ),
       );
+      assert.isFalse(
+        messages.some((message) =>
+          message.includes("default keybinding rule already defined in user config"),
+        ),
+      );
+      assert.strictEqual(persisted.filter((entry) => entry.command === "sidebar.toggle").length, 1);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(layerKeybindings(), Logger.layer([logger], { mergeWithExisting: false })),

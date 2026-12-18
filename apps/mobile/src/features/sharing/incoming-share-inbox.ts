@@ -159,7 +159,8 @@ export class IncomingShareInbox {
       if (target.destination) {
         if (
           target.destination.environmentId !== destination.environmentId ||
-          target.destination.projectId !== destination.projectId
+          target.destination.projectId !== destination.projectId ||
+          target.destination.threadId !== destination.threadId
         ) {
           throw new Error(
             m(msg("The shared content is already reserved for another project draft.")),
@@ -191,7 +192,8 @@ export class IncomingShareInbox {
       }
       if (
         target.destination.environmentId !== expectedDestination.environmentId ||
-        target.destination.projectId !== expectedDestination.projectId
+        target.destination.projectId !== expectedDestination.projectId ||
+        target.destination.threadId !== expectedDestination.threadId
       ) {
         throw new Error(
           (await getMessages())(

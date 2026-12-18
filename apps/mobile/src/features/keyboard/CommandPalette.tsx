@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -84,6 +85,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
+import { openAgenda } from "../agenda/openAgenda";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -107,6 +109,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  zenOverview: Platform.OS === "android" ? "checklist" : "water.waves",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -405,6 +408,16 @@ export function CommandPalette(props: {
         title: gt({ context: "command, opens usage settings" })`Usage`,
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openSettings(navigation, "SettingsUsage"),
+      },
+      {
+        key: "zenOverview",
+        kind: "action",
+        title:
+          Platform.OS === "android"
+            ? gt`Agenda`
+            : gt({ context: "command, opens the overview of every session" })`Zen overview`,
+        searchTerms: ["zen", "results", "requests", "needs you", "owed", "status", "eta"],
+        run: openAgenda,
       },
       {
         key: "archive",

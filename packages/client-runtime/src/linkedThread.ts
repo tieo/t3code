@@ -1,14 +1,20 @@
 import type {
+  ModelSelection,
+  ServerProviderModel,
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
   PeerLinkClientPairingResult,
+  PeerLinkForwardPairingResult,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
+import { createModelSelection, getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { isReasoningSelect, selectableProviderOptionChoices } from "./modelTraits.ts";
+import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
@@ -18,6 +24,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { subscriptionRetryDelay } from "./rpc/client.ts";
+import { reportClientError } from "./errorReporting.ts";
 import {
   deriveRunlessWorkStartedAt,
   deriveThreadStructureRuntime,
@@ -71,23 +78,112 @@ export function resolveLinkedThreadOpen(input: {
   return input.own === undefined ? "unavailable" : "direct";
 }
 
+/**
+ * Why no forward was used, as a closed code a report can carry: the address of the linking
+ * environment is missing or already a forward, the client had no way to ask, the ask failed, or the
+ * linking environment answered `forward_unsupported:<its reason>`.
+ */
+export type LinkedForwardSkip =
+  | "no_via_url"
+  | "via_is_forward"
+  | "forward_not_requested"
+  | "forward_null"
+  | `forward_unsupported:${Exclude<PeerLinkForwardPairingResult, { type: "credential" }>["reason"]}`;
+
 export type LinkedEnvironmentConnection =
   /** This client paired with the linked environment and saved it. */
   | { readonly type: "connected" }
-  /** No address the linking environment knows answers from this device. */
-  | { readonly type: "unreachable"; readonly label: string }
-  /** The user pairs with a code of their own, in the add-environment flow, with this filled in. */
-  | { readonly type: "manual"; readonly label: string; readonly host: string | null };
+  /**
+   * No address the linking environment knows answers from this device, and it forwards none.
+   * `reason` is the step that skipped the forward; `probes` how many addresses were tried.
+   */
+  | {
+      readonly type: "unreachable";
+      readonly label: string;
+      readonly reason: LinkedForwardSkip;
+      readonly probes: number;
+    }
+  /**
+   * The user pairs with a code of their own, in the add-environment flow, with this filled in.
+   * `reason` is set when the linking environment gave no pairing at all.
+   */
+  | {
+      readonly type: "manual";
+      readonly label: string;
+      readonly host: string | null;
+      readonly reason?: "pairing_null" | "permission";
+    }
+  /**
+   * The linking environment forwards it once given a pairing code minted on the linked machine;
+   * `refused` when the code given was not taken.
+   */
+  | { readonly type: "forward_code"; readonly label: string; readonly refused: boolean };
+
+export function linkedConnectState(outcome: LinkedEnvironmentConnection) {
+  switch (outcome.type) {
+    case "connected":
+      return { phase: "idle" } as const;
+    case "forward_code":
+      return { phase: outcome.refused ? "code_refused" : "code", label: outcome.label } as const;
+    case "manual":
+      if (outcome.reason === "permission")
+        return { phase: "blocked", label: outcome.label } as const;
+      return outcome.host
+        ? ({ phase: "manual", label: outcome.label, host: outcome.host } as const)
+        : ({ phase: "failed", label: outcome.label } as const);
+    case "unreachable":
+      if (
+        outcome.reason === "forward_unsupported:client_access" ||
+        outcome.reason === "forward_unsupported:refused"
+      ) {
+        return { phase: "blocked", label: outcome.label } as const;
+      }
+      return {
+        phase:
+          outcome.reason === "forward_unsupported:unreachable" ||
+          outcome.reason === "forward_not_requested"
+            ? "unreachable"
+            : "failed",
+        label: outcome.label,
+      } as const;
+  }
+}
+
+export type LinkedEnvironmentConnectState =
+  | ReturnType<typeof linkedConnectState>
+  | { readonly phase: "connecting" };
 
 /**
- * Connects this client to a linked environment. The linking environment asks it for a one-time
- * pairing over a full-access link, and the client redeems that at an address it can reach itself.
- * Anything short of that leaves the user to pair by hand.
+ * Where the linking environment forwards `path` for this client: on the origin the client reaches
+ * it at. Null when the client reaches the linking environment through a forward itself, since
+ * that one forwards only its own links.
+ */
+function linkedEnvironmentForwardUrl(viaHttpBaseUrl: string, path: string): string | null {
+  const via = new URL(viaHttpBaseUrl);
+  if (environmentBasePath(via.pathname) !== "/") return null;
+  return new URL(path, via.origin).toString();
+}
+
+/**
+ * Connects this client to a linked environment: at an address of its own when this device reaches
+ * one, else, or when the user gave a code for the forward, at the path where the linking
+ * environment forwards it. Anything short of that leaves the user to pair by hand.
  */
 export async function connectLinkedEnvironment(options: {
   readonly label: string;
   /** Asks the linking environment for a pairing; null when it could not answer. */
   readonly requestPairing: () => Promise<PeerLinkClientPairingResult | null>;
+  /**
+   * Asks the linking environment for a pairing at its forward, giving it `pairingCode` from the
+   * linked machine when set; null when it could not answer.
+   */
+  readonly requestForwardPairing?: (
+    pairingCode?: string,
+  ) => Promise<PeerLinkForwardPairingResult | null>;
+  /** A pairing code from the linked machine for the forward, which the user typed. */
+  readonly forwardPairingCode?: string;
+  /** Where this client reaches the linking environment. */
+  readonly viaHttpBaseUrl?: string | null;
   /** Whether an address answers this device as the linked environment. */
   readonly reaches: (host: string) => Promise<boolean>;
   /** Pairs at `host` with the one-time credential and saves the environment. */
@@ -96,8 +192,14 @@ export async function connectLinkedEnvironment(options: {
     readonly pairingCode: string;
   }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
+  if (options.forwardPairingCode !== undefined) {
+    const forwarded = await connectThroughForward(options);
+    if ("outcome" in forwarded) return forwarded.outcome;
+  }
   const pairing = await options.requestPairing();
-  if (pairing === null) return { type: "manual", label: options.label, host: null };
+  if (pairing === null) {
+    return { type: "manual", label: options.label, host: null, reason: "pairing_null" };
+  }
   const { label, urls } = pairing;
   // Asked together, taken in the linking environment's order of preference.
   const probes = urls.map((url) =>
@@ -111,13 +213,192 @@ export async function connectLinkedEnvironment(options: {
     host = await probe;
     if (host !== null) break;
   }
+  let skipped: LinkedForwardSkip = "forward_null";
+  if (host === null) {
+    const forwarded = await connectThroughForward(options);
+    if ("outcome" in forwarded) return forwarded.outcome;
+    skipped = forwarded.skipped;
+  }
   if (pairing.type === "unsupported") {
     return { type: "manual", label, host: host ?? urls[0] ?? null };
   }
-  if (host === null) return { type: "unreachable", label };
+  if (host === null) return { type: "unreachable", label, reason: skipped, probes: urls.length };
   return (await options.pair({ host, pairingCode: pairing.credential }))
     ? { type: "connected" }
     : { type: "manual", label, host };
+}
+
+/**
+ * Tells where a session sees it which step ended a connect press short of a connection. The
+ * message is only the bounded reason code, with no label or environment id in it; a press that
+ * connected or hands over to a code the user types reports nothing.
+ */
+export function reportLinkedConnectOutcome(
+  outcome: LinkedEnvironmentConnection,
+  viaEnvironmentId: EnvironmentId,
+): void {
+  if (outcome.type === "unreachable") {
+    reportClientError(
+      {
+        kind: "linked-connect",
+        level: "warning",
+        state: true,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+        message: `linked connect unreachable: ${outcome.reason}`,
+        tags: { reason: outcome.reason, probes: String(outcome.probes) },
+        fingerprint: ["unreachable", outcome.reason],
+      },
+      viaEnvironmentId,
+    );
+  } else if (outcome.type === "manual" && outcome.reason !== undefined) {
+    reportClientError(
+      {
+        kind: "linked-connect",
+        level: "warning",
+        state: true,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+        message: `linked connect manual: ${outcome.reason}`,
+        tags: { reason: outcome.reason },
+        fingerprint: ["manual", outcome.reason],
+      },
+      viaEnvironmentId,
+    );
+  }
+}
+
+/** How long a press waits for the linking environment's connection to be ready. */
+export const LINKED_VIA_WAIT_MS = 3_000;
+
+/**
+ * `read()` once it is not null, else the first non-null value `subscribe` announces within
+ * `waitMs`; null when none comes. A connection that reconnects right after a server restart has no
+ * address for a moment, which a press made then must not mistake for one that never will.
+ */
+export function waitForPresent<T>(
+  read: () => T | null,
+  subscribe: (notify: () => void) => () => void,
+  waitMs = LINKED_VIA_WAIT_MS,
+): Promise<T | null> {
+  const now = read();
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const finish = (value: T | null) => {
+      clearTimeout(timer);
+      stop();
+      resolve(value);
+    };
+    // oxlint-disable-next-line effecttsgo/global-timers -- Called from event handlers, outside an Effect runtime.
+    const timer = setTimeout(() => finish(read()), waitMs);
+    stop = subscribe(() => {
+      const value = read();
+      if (value !== null) finish(value);
+    });
+  });
+}
+
+/** A command's settled result as far as connecting reads it. */
+export type LinkedCommandResult<T> =
+  | { readonly _tag: "Success"; readonly value: T }
+  | { readonly _tag: "Failure" };
+
+/**
+ * Connects a client to the environment `target` lives in and reports a press that did not
+ * end in a connection. Shared by the apps, which supply only how a command runs: the
+ * forward's pairing code reaches the linking environment, and its address is waited for.
+ */
+export async function connectLinkedThread(input: {
+  readonly target: Pick<LinkedThreadTarget, "viaEnvironmentId" | "environmentId" | "label">;
+  /** A pairing code minted on the linked machine, for the forward. */
+  readonly forwardPairingCode?: string;
+  /** Whether this client may ask the linking environment for pairings. */
+  readonly mayPair: boolean;
+  /** Where this client reaches the linking environment, waited for while it is not ready. */
+  readonly viaHttpBaseUrl: () => Promise<string | null>;
+  readonly pairClient: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly environmentId: EnvironmentId };
+  }) => Promise<LinkedCommandResult<PeerLinkClientPairingResult>>;
+  readonly pairForward: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly environmentId: EnvironmentId; readonly pairingCode?: string };
+  }) => Promise<LinkedCommandResult<PeerLinkForwardPairingResult>>;
+  readonly reaches: (host: string) => Promise<boolean>;
+  readonly pair: (request: {
+    readonly host: string;
+    readonly pairingCode: string;
+  }) => Promise<boolean>;
+}): Promise<LinkedEnvironmentConnection> {
+  const { target } = input;
+  if (!input.mayPair)
+    return { type: "manual", label: target.label, host: null, reason: "permission" };
+  const viaHttpBaseUrl = await input.viaHttpBaseUrl();
+  const outcome = await connectLinkedEnvironment({
+    label: target.label,
+    ...(input.forwardPairingCode === undefined
+      ? {}
+      : { forwardPairingCode: input.forwardPairingCode }),
+    requestPairing: async () => {
+      const result = await input.pairClient({
+        environmentId: target.viaEnvironmentId,
+        input: { environmentId: target.environmentId },
+      });
+      return result._tag === "Success" ? result.value : null;
+    },
+    requestForwardPairing: async (pairingCode) => {
+      const result = await input.pairForward({
+        environmentId: target.viaEnvironmentId,
+        input: {
+          environmentId: target.environmentId,
+          ...(pairingCode === undefined ? {} : { pairingCode }),
+        },
+      });
+      return result._tag === "Success" ? result.value : null;
+    },
+    viaHttpBaseUrl,
+    reaches: input.reaches,
+    pair: input.pair,
+  });
+  reportLinkedConnectOutcome(outcome, target.viaEnvironmentId);
+  return outcome;
+}
+
+/** Pairs at the linking environment's forward, or says which step skipped it. */
+async function connectThroughForward(options: {
+  readonly requestForwardPairing?: (
+    pairingCode?: string,
+  ) => Promise<PeerLinkForwardPairingResult | null>;
+  readonly forwardPairingCode?: string;
+  readonly viaHttpBaseUrl?: string | null;
+  readonly pair: (input: {
+    readonly host: string;
+    readonly pairingCode: string;
+  }) => Promise<boolean>;
+}): Promise<
+  { readonly outcome: LinkedEnvironmentConnection } | { readonly skipped: LinkedForwardSkip }
+> {
+  if (options.requestForwardPairing === undefined) return { skipped: "forward_not_requested" };
+  if (!options.viaHttpBaseUrl) return { skipped: "no_via_url" };
+  const forward = await options.requestForwardPairing(options.forwardPairingCode).catch(() => null);
+  if (forward === null) return { skipped: "forward_null" };
+  if (forward.type === "unsupported") {
+    return forward.reason === "needs_code" || forward.reason === "code_refused"
+      ? {
+          outcome: {
+            type: "forward_code",
+            label: forward.label,
+            refused: forward.reason === "code_refused",
+          },
+        }
+      : { skipped: `forward_unsupported:${forward.reason}` };
+  }
+  const host = linkedEnvironmentForwardUrl(options.viaHttpBaseUrl, forward.path);
+  if (host === null) return { skipped: "via_is_forward" };
+  return {
+    outcome: (await options.pair({ host, pairingCode: forward.credential }))
+      ? { type: "connected" }
+      : { type: "manual", label: forward.label, host: null },
+  };
 }
 
 const hasStringField = <K extends string>(value: unknown, key: K): value is Record<K, string> =>
@@ -133,6 +414,7 @@ const isLinkedThreadUnreachable = (error: unknown): boolean =>
   error.reason === "unreachable";
 
 export interface LinkedThreadFailure {
+  readonly missingLink?: true;
   readonly title: string;
   readonly detail: string;
   /** Whether reading again can succeed without the user changing something first. */
@@ -177,6 +459,7 @@ export function linkedThreadFailure(
       };
     case "unknown_link":
       return {
+        missingLink: true,
         title: resolve(msg`${{ via }} is no longer linked to ${{ label }}`),
         detail: resolve(
           msg`Link it again in ${{ via }}'s Settings → Connections to read its threads from here.`,
@@ -556,3 +839,60 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       );
     }),
   );
+
+/** Only the environment reading this thread can accept a proposal naming itself. */
+export function linkedHandoffProposal(
+  projection: OrchestrationV2ThreadProjection | null,
+  target: Pick<LinkedThreadTarget, "threadId" | "environmentId" | "viaEnvironmentId">,
+) {
+  if (
+    !projection ||
+    projection.thread.id !== target.threadId ||
+    target.environmentId === target.viaEnvironmentId ||
+    projection.thread.archivedAt !== null ||
+    projection.thread.deletedAt !== null ||
+    (projection.thread.handoff && projection.thread.handoff.state !== "failed")
+  )
+    return;
+  const row = projection.visibleTurnItems.findLast(
+    ({ item, visibility, sourceThreadId }) =>
+      visibility === "local" &&
+      sourceThreadId === target.threadId &&
+      item.type === "handoff_request" &&
+      item.threadId === target.threadId &&
+      item.handoffStatus === "pending",
+  );
+  if (
+    row?.item.type !== "handoff_request" ||
+    row.item.environmentId !== target.viaEnvironmentId ||
+    isLinkedThreadWorking(projection)
+  )
+    return;
+  return row.item;
+}
+
+// Pin the effort shown at pick time so a changed provider default cannot change the first turn.
+export function linkedHandoffModel(picked: ModelSelection, models: readonly ServerProviderModel[]) {
+  const model = models.find((candidate) => candidate.slug === picked.model);
+  if (!model) return null;
+  const descriptors = model.capabilities?.optionDescriptors ?? [];
+  const options = [...(picked.options ?? [])];
+  for (const descriptor of descriptors) {
+    if (!isReasoningSelect(descriptor) || options.some((option) => option.id === descriptor.id))
+      continue;
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (value === undefined) return null;
+    options.push({ id: descriptor.id, value });
+  }
+  for (const { id, value } of options) {
+    const descriptor = descriptors.find((candidate) => candidate.id === id);
+    if (
+      !descriptor ||
+      (descriptor.type === "boolean"
+        ? typeof value !== "boolean"
+        : !selectableProviderOptionChoices(descriptor).some((choice) => choice.id === value))
+    )
+      return null;
+  }
+  return createModelSelection(picked.instanceId, picked.model, options);
+}

@@ -2479,6 +2479,49 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    // Frames as agy 1.5.26 sent them: the step that starts a command ends with usage_update before
+    // the tool_call, the command goes to the background, and the next step reads the steer with no
+    // user_message echo. The run is then stopped long before agy answers the steer's prompt.
+    it.effect("marks a steer read once the next step starts, so a later stop leaves it read", () =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            agentVersion: "1.5.26",
+            holdsFirstPrompt: true,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        const steerId = MessageId.make("message-antigravity-read-steer");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.send(u.thought("The command outlasts the synchronous threshold."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send({ sessionUpdate: "tool_call", ...agy.command, status: "in_progress" });
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+
+        yield* turn.steer("Use the CAD model for the LED positions", { messageId: steerId });
+        yield* agy.send(u.thought("The CAD model contradicts the LED placement."));
+        const stopFiber = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* agy.releaseSteer;
+        yield* Fiber.join(stopFiber);
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
+          [
+            [steerId, "pending", false],
+            [steerId, "completed", true],
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect.each([
       { label: "settles an absorbed steer in place", stop: false },
       {
@@ -3970,6 +4013,120 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
             : [],
         );
         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter cwd resume", () => {
+  it.effect(
+    "rejects resume when cwd changed so recovery opens a fresh session in the new cwd",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-cwd-a-" });
+        const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-cwd-b-" });
+        const resolvedA = path.resolve(workspaceA);
+        const resolvedB = path.resolve(workspaceB);
+        const runtimeCwds: Array<string> = [];
+        let nextSessionNumber = 0;
+
+        const instanceId = ProviderInstanceId.make("antigravity-resume-cwd-test");
+        const adapter = yield* makeAntigravityAdapter({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          makeRuntime: (input) =>
+            Effect.gen(function* () {
+              runtimeCwds.push(input.cwd);
+              const assignedSessionId = `agy-session-${++nextSessionNumber}`;
+              const sessionId = input.resumeSessionId ?? assignedSessionId;
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId,
+                initializeResult: agyInit(),
+                configOptions: agyConfigOptions(),
+                modes: agyModes(),
+                models: agyModels(),
+                onStart: () => Effect.succeed({ ...agyStartResult(), sessionId }),
+                onPrompt: () => Effect.succeed(END_TURN),
+              });
+              return fake.attach(input);
+            }),
+        });
+
+        const threadId = ThreadId.make("thread-antigravity-resume-cwd");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const policyA = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: `${workspaceA}${path.sep}.`,
+        });
+        const policyB = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspaceB,
+        });
+
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-cwd"),
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        const created = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        assert.equal(created.nativeMetadata?.acpSessionCwd, resolvedA);
+        assert.equal(created.nativeThreadRef?.nativeId, "agy-session-1");
+
+        // Same directory with a different relative/trailing spelling resumes normally.
+        const resumedSame = yield* session.resumeThread({
+          providerThread: created,
+          threadId,
+          modelSelection,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: `${resolvedA}${path.sep}..${path.sep}${path.basename(resolvedA)}`,
+          }),
+        });
+        assert.equal(resumedSame.nativeThreadRef?.nativeId, "agy-session-1");
+        assert.deepEqual(runtimeCwds, [`${workspaceA}${path.sep}.`]);
+
+        // Different directory fails resume so ProviderTurnStartService opens a fresh session.
+        const failure = yield* Effect.flip(
+          session.resumeThread({
+            providerThread: created,
+            threadId,
+            modelSelection,
+            runtimePolicy: policyB,
+          }),
+        );
+        assert.equal(failure._tag, "ProviderAdapterResumeThreadError");
+
+        // Recovery on the same live session restarts the runtime in workspaceB with a fresh session.
+        const replacement = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policyB,
+          existingProviderThread: { ...created, nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        assert.equal(replacement.nativeThreadRef?.nativeId, "agy-session-2");
+        assert.equal(replacement.nativeMetadata?.acpSessionCwd, resolvedB);
+        assert.equal(runtimeCwds.at(-1), workspaceB);
+
+        // Legacy threads without a recorded acpSessionCwd still resume without a mismatch error.
+        const resumedLegacy = yield* session.resumeThread({
+          providerThread: { ...replacement, nativeMetadata: null },
+          threadId,
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        assert.equal(resumedLegacy.nativeThreadRef?.nativeId, "agy-session-2");
       }).pipe(Effect.provide(layerSession)),
   );
 });

@@ -10,6 +10,7 @@ import {
 } from "./baseSchemas.ts";
 import { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { ServerProviderUsageLimits } from "./providerUsageLimits.ts";
 
 const AcpRegistryAgentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(128),
@@ -304,6 +305,8 @@ export const AcpRegistryProbeResult = Schema.Struct({
   modelOptionIds: Schema.optionalKey(
     Schema.Array(AcpRegistryProbeText).check(Schema.isMaxLength(16)),
   ),
+  /** Usage windows the agent reported under `initialize._meta["t3code/usageLimits"]`. */
+  usageLimits: Schema.optionalKey(ServerProviderUsageLimits),
   sessionManagement: Schema.Struct({
     canList: Schema.Boolean,
     canLoad: Schema.Boolean,

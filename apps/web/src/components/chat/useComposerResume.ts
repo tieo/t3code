@@ -7,6 +7,7 @@ import {
   type RunId,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -16,6 +17,8 @@ import {
 import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
+import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { hasExplicitComposerModelSelection } from "../../lib/chatThreadActions";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -39,6 +42,7 @@ interface ComposerResumeInput {
   readonly runtimeMode: RuntimeMode;
   readonly localCheckoutBranchMismatch: { readonly currentBranch: string } | null;
   readonly composerRef: ComposerHandleRef;
+  readonly composerDraftTarget: ComposerThreadTarget;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: EnvironmentThreadShell["id"];
     createdAt: string;
@@ -72,6 +76,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     runtimeMode,
     localCheckoutBranchMismatch,
     composerRef,
+    composerDraftTarget,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
     scrollToEnd,
@@ -112,8 +117,12 @@ export function useComposerResume(input: ComposerResumeInput) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
-      // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      // threads it holds the other thread's model. Without a pick the run continues on the
+      // thread's own model, also after a seat move.
+      const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const modelSelection = hasExplicitComposerModelSelection(draft)
+        ? composerRef.current?.getSendContext().selectedModelSelection
+        : undefined;
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -130,7 +139,12 @@ export function useComposerResume(input: ComposerResumeInput) {
         input: {
           threadId,
           manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
+          ...(modelSelection
+            ? {
+                modelSelection,
+                modelPickBasis: sentModelPickBasis(modelSelection, draft?.modelPickBasis),
+              }
+            : {}),
           message: {
             messageId: newMessageId(),
             role: "user",

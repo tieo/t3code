@@ -57,7 +57,9 @@ const ANSI_ESCAPE = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[ 
 const HTTPS_TOKEN = /https:\/\/\S+/gu;
 const TRAILING_URL_PUNCTUATION = /[.,;:!?)>\]"']+$/u;
 
-const AuthStatus = Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean }));
+const AuthStatus = Schema.fromJsonString(
+  Schema.Struct({ loggedIn: Schema.Boolean, email: Schema.optional(Schema.String) }),
+);
 const decodeAuthStatus = Schema.decodeUnknownOption(AuthStatus);
 
 /** A sign-in page link the CLI printed or opened; anything else is ignored. */
@@ -167,6 +169,18 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
         Option.exists(decodeAuthStatus(result.stdout), (status) => status.loggedIn),
     ),
     Effect.orElseSucceed(() => false),
+  );
+
+  const accountEmail = runAuthCommand(["auth", "status", "--json"]).pipe(
+    Effect.map((result) =>
+      result === undefined || result.exitCode !== 0
+        ? undefined
+        : Option.getOrUndefined(decodeAuthStatus(result.stdout)),
+    ),
+    Effect.map((status) =>
+      status?.loggedIn === true && status.email?.trim() ? status.email.trim() : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
   );
 
   const authenticate = Effect.fn("ClaudeAuth.authenticate")(function* (
@@ -382,6 +396,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     defaultMethodId: "claudeai",
     authenticate,
     logout,
+    accountEmail,
   });
   return controller;
 });

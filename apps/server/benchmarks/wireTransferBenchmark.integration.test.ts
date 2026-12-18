@@ -89,13 +89,27 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
+import * as WebPush from "../src/webPush/WebPush.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ShellThreadReads from "../src/orchestration-v2/ShellThreadReads.ts";
+import * as LinkerInbound from "../src/peer/LinkerInbound.ts";
+import * as PeerEnvironmentForward from "../src/peer/PeerEnvironmentForward.ts";
+import * as ThreadPull from "../src/peer/handoff/ThreadPull.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
+import * as PersonalSettings from "../src/personalSettings/PersonalSettings.ts";
+import { PersonalSettingsSync } from "../src/personalSettings/PersonalSettingsSync.ts";
+import * as SessionEditor from "../src/sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "../src/sessionEditor/SessionEditorPending.ts";
+import { TextGeneration } from "../src/textGeneration/TextGeneration.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
+import * as AgendaAssistant from "../src/agenda/Assistant.ts";
+import * as DecisionMocks from "../src/agenda/DecisionMocks.ts";
+import * as Notices from "../src/agenda/Notices.ts";
+import * as Requests from "../src/agenda/Requests.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
@@ -170,6 +184,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
+  acceptRequestAck: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -933,7 +948,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       } satisfies PullRequestDiffResult;
       const reviewDiffFixture = makeReviewDiffPreviewFixture(BENCH_WORKSPACE_ROOT);
 
-      const layerAllServices = makeWireBenchmarkServicesLayer({
+      const layerBaseServices = makeWireBenchmarkServicesLayer({
         mode,
         sessionSubject,
         terminalCwd,
@@ -956,6 +971,21 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         fixedTime: FIXED_TIME,
       });
 
+      const layerAllServices = Layer.mergeAll(
+        Layer.mock(SessionEditor.SessionEditor)({}),
+        Layer.mock(SessionEditorPending.SessionEditorPending)({}),
+        Layer.mock(WebPush.WebPush)({}),
+        Layer.mock(LinkerInbound.LinkerInbound)({}),
+        Layer.mock(PeerEnvironmentForward.PeerEnvironmentForward)({}),
+        Layer.mock(ThreadPull.ThreadPull)({}),
+        Notices.layerProvided.pipe(Layer.provideMerge(Requests.layer)),
+        Layer.mock(AgendaAssistant.AgendaAssistant)({}),
+        Layer.mock(DecisionMocks.DecisionMocks)({}),
+        Layer.mock(PersonalSettings.PersonalSettings)({}),
+        Layer.mock(TextGeneration)({}),
+        Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
+        ShellThreadReads.layer,
+      ).pipe(Layer.provideMerge(layerBaseServices));
       class BenchmarkHttpApi extends HttpApi.make("environment")
         .add(EnvironmentHttpApi.groups.orchestration)
         .add(EnvironmentHttpApi.groups.pullRequests) {}
@@ -2042,7 +2072,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       assert.deepEqual(
         idleItems.map((item) => item.kind),
-        ["synchronized"],
+        ["accepted", "synchronized"],
       );
       yield* wsIdleResume.recorder.awaitFlushed;
       scenarios.push(
@@ -2234,6 +2264,44 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
       yield* wsVcs.close;
+
+      // The thread list's badge holds the open-items stream open all day.
+      // Idle, they send nothing; the window runs from one received frame to the next, which
+      // with no change is one round of the protocol's own ping, the traffic every open socket
+      // pays whatever it subscribes to.
+      const wsBadge = yield* openWs();
+      const badgeOpen = yield* Queue.unbounded<unknown>();
+      yield* wsBadge.client[WS_METHODS.openItemsSubscribe]({}).pipe(
+        Stream.runForEach((event) => Queue.offer(badgeOpen, event)),
+        Scope.provide(wsBadge.scope),
+        Effect.forkIn(wsBadge.scope),
+      );
+      yield* Queue.take(badgeOpen);
+      yield* wsBadge.recorder.awaitFlushed;
+      yield* wsBadge.recorder.awaitRxMessages(wsBadge.recorder.totals().rxMessages + 1);
+      const beforeBadgeIdle = wsBadge.recorder.totals();
+      const idleStartedAt = yield* Clock.currentTimeMillis;
+      yield* wsBadge.recorder.awaitRxMessages(beforeBadgeIdle.rxMessages + 1);
+      const idleMs = (yield* Clock.currentTimeMillis) - idleStartedAt;
+      yield* wsBadge.recorder.awaitFlushed;
+      const badgeIdleTotals = diffWebSocketTransferTotals(
+        wsBadge.recorder.totals(),
+        beforeBadgeIdle,
+      );
+      // Nothing changed, so the stream sent nothing: the window's bytes are the ping's.
+      assert.equal(yield* Queue.size(badgeOpen), 0);
+      yield* Effect.logInfo(
+        `badge idle: ${Math.round((badgeIdleTotals.totalWireBytes * 60_000) / idleMs)} wire bytes per minute over ${idleMs} ms, all protocol ping, none from the streams (${mode})`,
+      );
+      scenarios.push(
+        wsScenarioInput({
+          bucket: "active-streaming-ws",
+          id: "zen-badge-idle",
+          label: "WS open items held idle, one ping round",
+          totals: badgeIdleTotals,
+        }),
+      );
+      yield* wsBadge.close;
 
       // Multi-file review diff preview (exercises splitLargeSocketFrames + joinSocketFrameParts) and workspace entries.
       const wsWorkspace = yield* openWs();

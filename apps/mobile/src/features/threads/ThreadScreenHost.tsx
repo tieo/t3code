@@ -13,7 +13,7 @@ import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetail
 
 type ThreadScreenContent =
   | { readonly props: ThreadDetailScreenProps; readonly header?: ReactNode }
-  | { readonly fallback: ReactNode; readonly header?: ReactNode };
+  | { readonly fallback: ReactNode; readonly header?: ReactNode; readonly fullPane?: boolean };
 
 type Handler = (...args: never[]) => unknown;
 
@@ -115,6 +115,7 @@ function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
   if (content === null) return null;
+  if ("fallback" in content && content.fullPane) return content.fallback;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
   return (
@@ -157,14 +158,16 @@ export function ThreadScreenBinding({
 export function ThreadScreenFallback({
   children,
   header,
+  fullPane = false,
 }: {
   readonly children: ReactNode;
   readonly header?: ReactNode;
+  readonly fullPane?: boolean;
 }) {
   const store = useContext(ThreadScreenContext)!;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store the outlet reads
   useLayoutEffect(() => {
-    store.publish({ fallback: children, header });
+    store.publish({ fallback: children, header, fullPane });
   });
   return null;
 }

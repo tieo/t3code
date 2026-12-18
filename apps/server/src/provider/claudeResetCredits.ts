@@ -19,12 +19,18 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const Credentials = Schema.Struct({
-  claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
+  claudeAiOauth: Schema.optional(
+    Schema.Struct({
+      accessToken: Schema.optional(Schema.String),
+      rateLimitTier: Schema.optional(Schema.String),
+    }),
+  ),
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
     Schema.Struct({
       organizationUuid: Schema.optional(Schema.String),
+      organizationRateLimitTier: Schema.optional(Schema.String),
       accountUuid: Schema.optional(Schema.Unknown),
     }),
   ),
@@ -239,6 +245,25 @@ export const readClaudeOrganizationId = (accountConfigPath: string) =>
   readClaudeOauthAccount(accountConfigPath).pipe(
     Effect.map((account) => account?.organizationUuid?.trim() || undefined),
   );
+
+/**
+ * Claude Code rewrites the account file when the plan changes, while the credentials keep the tier
+ * of the token's issue until the next sign-in.
+ */
+export const readClaudeRateLimitTier = Effect.fn("claudeResetCredits.readRateLimitTier")(function* (
+  configDir: string,
+  accountConfigPath: string,
+) {
+  const account = yield* readClaudeOauthAccount(accountConfigPath);
+  const organizationTier = account?.organizationRateLimitTier?.trim();
+  if (organizationTier) return organizationTier;
+  if ((yield* HostProcess.Platform) === "darwin") return undefined;
+  const path = yield* Path.Path;
+  return yield* readJson(Credentials, path.join(configDir, ".credentials.json")).pipe(
+    Effect.map((credentials) => credentials.claudeAiOauth?.rateLimitTier?.trim() || undefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
 
 export const claudeAccountConfigPath = Effect.fn("claudeAccountConfigPath")(function* (
   configDir: string | undefined,

@@ -55,6 +55,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** How long a linked environment waits for this answer (`T3-Answer-Within`), in milliseconds. */
+  readonly answerWithinMs?: number | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -74,6 +76,12 @@ export const MODE_LIMIT_HEADER = "t3-mode-limit";
 export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
 
 /**
+ * `T3-Link-Access: <access level>` answers a peer link's request with what the link may do now,
+ * which this side's Settings can change after linking. The linking side keeps it.
+ */
+export const LINK_ACCESS_HEADER = "t3-link-access";
+
+/**
  * `T3-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
  * thread another environment makes a request for, so what it sends here can name
  * it. Read only from a linked client.
@@ -84,11 +92,28 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
 /**
+ * `T3-Answer-Within: <milliseconds>`: how long a linked environment waits for the answer, so what
+ * this side asks further machines for while answering fits inside that wait. Read only from a
+ * linked client.
+ */
+export const ANSWER_WITHIN_HEADER = "t3-answer-within";
+
+/**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
  * session keeps the name it had when it paired, so a rename reaches here this way.
  * Read only from a linked client.
  */
 export const LINK_LABEL_HEADER = "t3-link-label";
+
+/**
+ * `T3-Client-Label: <URI-encoded name>`: what this request's answers are named after, so the
+ * CLI can answer as an agent's thread on the one session it keeps. Read only from a client that
+ * is not linked; a client names itself when it signs in, so this grants nothing more.
+ */
+export const CLIENT_LABEL_HEADER = "t3-client-label";
+
+/** How much of either label header is kept; the same bound as a client name at registration. */
+export const LABEL_HEADER_MAX_LENGTH = 100;
 
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;

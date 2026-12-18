@@ -18,7 +18,7 @@ const sharedInputs = [
   `${app}/app.json`,
   `${app}/Modules`,
   // A Debug app draws imported SVGs from the resources its build packaged, by content hash.
-  // The dev server sends bitmaps and fonts itself.
+  // The dev server sends bitmaps and iOS fonts.
   `:(glob)${app}/src/**/*.svg`,
   "patches/nitro-*",
   // Modules/T3Markdown/scripts/vendor.sh unpacks these into the module.
@@ -30,6 +30,8 @@ const sharedInputs = [
 const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
   ios: [`${app}/ios`],
   android: [
+    `:(glob)${app}/src/**/*.ttf`,
+    `:(glob)${app}/src/**/*.otf`,
     `${app}/android`,
     // android/app/build.gradle.kts and Modules/T3Terminal/android/nitro-ui.cmake.
     "apps/mobile/modules/t3-terminal/android/src/main/jniLibs",

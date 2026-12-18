@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -465,7 +466,13 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                     ? undefined
                     : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
                   provider.compatibilityAdvisory?.message,
-                  provider.unavailableReason ?? provider.message,
+                  provider.unknownSince === undefined
+                    ? (provider.unavailableReason ?? provider.message)
+                    : m(
+                        msg`Status unknown since ${{
+                          time: formatMessageTimestamp(provider.unknownSince),
+                        }}`,
+                      ),
                   provider.versionAdvisory?.status === "behind_latest" &&
                   !provider.versionAdvisory.canUpdate
                     ? m(msg("Update this provider on the environment's machine."))

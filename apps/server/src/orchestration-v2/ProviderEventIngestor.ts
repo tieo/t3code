@@ -44,6 +44,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { makeTurnOutputTracker, timingOfEndedTurn } from "./turnTiming.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -258,6 +259,8 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
 const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
 
+const TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+
 const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
   status === "completed" ||
   status === "interrupted" ||
@@ -302,6 +305,38 @@ export const layer: Layer.Layer<
     const completedTurnAnalytics = new Set<string>();
     // Events built here pass the domain schema; events assembled elsewhere (rewind retirements) do not.
     const decodedEvents = new WeakSet<OrchestrationV2DomainEvent>();
+    const lastUsageRefreshAttemptAt = new Map<ProviderInstanceId, number>();
+    const turnOutput = makeTurnOutputTracker();
+
+    // The model the run asked for, for a provider that does not name the one it ran.
+    const requestedModel = Effect.fn("ProviderEventIngestor.requestedModel")(
+      function* (input: ProviderEventIngestInput) {
+        const { runs } =
+          input.runId === undefined
+            ? { runs: [] }
+            : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [input.runId],
+              });
+        return (
+          runs[0]?.modelSelection ?? (yield* projections.getThread(input.threadId)).modelSelection
+        ).model;
+      },
+      Effect.orElseSucceed(() => undefined),
+    );
+
+    const withTurnTiming = Effect.fn("ProviderEventIngestor.withTurnTiming")(function* (
+      input: ProviderEventIngestInput,
+      providerTurn: OrchestrationV2ProviderTurn,
+    ) {
+      const span = turnOutput.get(providerTurn.id);
+      if (span === undefined) return providerTurn;
+      const timing = timingOfEndedTurn({
+        turn: providerTurn,
+        span,
+        model: providerTurn.model ?? (yield* requestedModel(input)),
+      });
+      return timing === undefined ? providerTurn : { ...providerTurn, timing };
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -705,8 +740,9 @@ export const layer: Layer.Layer<
                     })),
                   ];
             }
-            case "provider_turn.updated":
+            case "provider_turn.updated": {
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
+              const providerTurn = yield* withTurnTiming(input, input.event.providerTurn);
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
                   ? yield* dismissNativeRequests(
@@ -719,10 +755,11 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.providerTurn,
-                  nodeId: input.event.providerTurn.nodeId,
+                  payload: providerTurn,
+                  nodeId: providerTurn.nodeId,
                 }),
               ];
+            }
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
@@ -758,6 +795,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated":
+              turnOutput.observe(input.event.turnItem, DateTime.formatIso(yield* DateTime.now));
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -857,7 +895,8 @@ export const layer: Layer.Layer<
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
               ];
-              if (input.event.status !== "failed") {
+              // Run execution owns the failure row for a provider that never started.
+              if (input.event.status !== "failed" || input.event.startFailed === true) {
                 return ended;
               }
               const occurredAt = yield* DateTime.now;
@@ -1017,10 +1056,47 @@ export const layer: Layer.Layer<
                       : event.type === "turn.terminal"
                         ? event
                         : undefined;
-                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
-                    return;
+                  const isUsageLimitFailure =
+                    terminal?.status === "failed" && terminal.failure.class === "usage_limit";
+                  // ACP and Codex persist the ended provider_turn.updated before turn.terminal,
+                  // leaving turn.terminal with no stored events on normal completion.
+                  const endedTurn =
+                    event.type === "turn.terminal" ||
+                    (event.type === "provider_turn.updated" &&
+                      storedEvents.some(
+                        ({ event: stored }) =>
+                          stored.type === "provider-turn.updated" &&
+                          isEndedProviderTurn(stored.payload.status),
+                      ));
+                  if (!endedTurn && !isUsageLimitFailure) return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
+                  const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+                  if (!isUsageLimitFailure) {
+                    const attemptedRecently = () => {
+                      const at = lastUsageRefreshAttemptAt.get(input.providerInstanceId);
+                      return (
+                        at !== undefined && nowMs - at < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                      );
+                    };
+                    if (attemptedRecently()) return;
+                    const { usageLimits } = yield* instance.snapshot.getSnapshot;
+                    if (usageLimits === undefined) return;
+                    // A failed read may succeed later; a missing capability or access will not.
+                    if (
+                      usageLimits.unavailable !== undefined &&
+                      usageLimits.unavailable.reason !== "probeFailed"
+                    )
+                      return;
+                    const checkedAtMs = Date.parse(usageLimits.checkedAt);
+                    if (
+                      !Number.isFinite(checkedAtMs) ||
+                      nowMs - checkedAtMs < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                    )
+                      return;
+                    if (attemptedRecently()) return;
+                  }
+                  lastUsageRefreshAttemptAt.set(input.providerInstanceId, nowMs);
                   yield* instance.snapshot
                     .refreshUsage()
                     .pipe(

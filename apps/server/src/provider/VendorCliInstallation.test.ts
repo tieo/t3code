@@ -37,8 +37,14 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   // Only the tools the fixtures use, so a real CLI on this machine never answers the verify.
   const tools = `${home}/tools`;
   yield* fs.makeDirectory(tools);
+  // Each tool is linked from this process's PATH; NixOS keeps none of them in /bin or /usr/bin.
+  const searched = ((yield* HostProcess.Environment).PATH ?? "").split(":").filter(Boolean);
   for (const tool of ["cat", "chmod", "mkdir", "sleep", "touch"]) {
-    const target = (yield* fs.exists(`/bin/${tool}`)) ? `/bin/${tool}` : `/usr/bin/${tool}`;
+    let target: string | undefined;
+    for (const dir of [...searched, "/bin", "/usr/bin"]) {
+      if (target === undefined && (yield* fs.exists(`${dir}/${tool}`))) target = `${dir}/${tool}`;
+    }
+    if (target === undefined) return yield* Effect.die(new Error(`${tool} is not on PATH`));
     yield* fs.symlink(target, `${tools}/${tool}`);
   }
   const env = yield* withVendorCliInstallPath({ HOME: home, PATH: tools }).pipe(

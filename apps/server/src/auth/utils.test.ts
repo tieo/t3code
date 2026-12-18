@@ -4,6 +4,7 @@ import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
   isTailscalePeerRequest,
+  resolveLegacySessionCookieName,
   resolveSessionCookieName,
 } from "./utils.ts";
 
@@ -104,6 +105,28 @@ describe("isDirectRouteRequest", () => {
 });
 
 describe("session cookie isolation", () => {
+  it("only accepts an explicitly configured previous loopback web cookie for the same port", () => {
+    const previousCookieName = "t3_session_5775_0123456789ab";
+    const input = {
+      mode: "web",
+      port: 5775,
+      host: "127.0.0.1",
+      development: false,
+      previousCookieName,
+    } as const;
+    expect(resolveLegacySessionCookieName(input)).toBe(previousCookieName);
+    expect(
+      resolveLegacySessionCookieName({ ...input, previousCookieName: undefined }),
+    ).toBeUndefined();
+    expect(resolveLegacySessionCookieName({ ...input, port: 5776 })).toBeUndefined();
+    expect(
+      resolveLegacySessionCookieName({ ...input, previousCookieName: "t3_session" }),
+    ).toBeUndefined();
+    expect(resolveLegacySessionCookieName({ ...input, mode: "desktop" })).toBeUndefined();
+    expect(resolveLegacySessionCookieName({ ...input, development: true })).toBeUndefined();
+    expect(resolveLegacySessionCookieName({ ...input, host: "0.0.0.0" })).toBe("t3_session");
+  });
+
   it("isolates loopback web servers by port and server state", () => {
     const first = resolveSessionCookieName({
       mode: "web",

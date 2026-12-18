@@ -29,6 +29,7 @@ function resolvePendingUserInputOptionValue(
   question: PendingUserInputQuestion,
   value: string,
 ): string | null {
+  if (typeof value !== "string") return null;
   if (question.options.some((option) => option.value === value)) {
     return value;
   }

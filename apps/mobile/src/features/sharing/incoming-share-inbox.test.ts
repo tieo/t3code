@@ -176,3 +176,14 @@ describe("IncomingShareInbox", () => {
     ]);
   });
 });
+
+it("reserves shared content for one thread even inside the same project", async () => {
+  const { inbox, persisted } = createHarness();
+  persisted.set("share-stable", draft("share-stable"));
+  const first = { environmentId: "environment", projectId: "project", threadId: "first" };
+  const second = { ...first, threadId: "second" };
+  await inbox.reserve("share-stable", first);
+  await expect(inbox.reserve("share-stable", second)).rejects.toThrow();
+  await expect(inbox.releaseReservation("share-stable", second)).rejects.toThrow();
+  expect(persisted.get("share-stable")?.destination).toEqual(first);
+});
