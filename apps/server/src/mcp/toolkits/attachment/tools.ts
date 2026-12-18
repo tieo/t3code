@@ -4,10 +4,12 @@ import {
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
   MessageId,
+  OrchestrationV2RunStatus,
+  OrchestratorMcpClientRequestId,
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
   RunId,
   ThreadId,
-  OrchestrationV2RunStatus,
-  OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -35,30 +37,42 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
     "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send via `t3_thread_send_attachments` with the returned `attachmentId`.",
-  parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    upload: AgentAttachmentCreateUploadUrlInput,
+  }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
+    relativeUrl: Schema.String.check(
+      Schema.isMaxLength(4096),
+      Schema.isPattern(/^(?:\/peers\/[^/?#]+)?\/api\/attachments\/upload\/(?!\.{1,2}$)[\w.-]+$/u),
+    ),
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
   description: "Discard a pending upload (not a sent attachment).",
-  parameters: AttachmentDeleteInput,
+  parameters: Schema.Struct({
+    ...AttachmentDeleteInput.fields,
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText],
   description:
-    "Send uploaded attachments as a new message to a thread. No retry key. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
+    "Send uploaded attachments as a new message to a thread. On error or lost reply, reuse `clientRequestId`. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
     attachments: Schema.Array(McpAttachmentInput).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(8),
     ),
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

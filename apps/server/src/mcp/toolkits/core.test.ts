@@ -1127,7 +1127,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       { attachmentId },
       { ...scope, requestNamespace: "mcp-core-session-2" },
     );
-    expect(discarded.isError).toBe(false);
+    expect(discarded).toMatchObject({ isError: false });
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
@@ -1145,6 +1145,134 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
     ),
   ),
 );
+
+it.effect("attachment tools route to a linked environment and rewrite upload URLs", () => {
+  const remoteEnv = EnvironmentId.make("env-remote");
+  const forwardedCalls: Array<{
+    readonly name: string;
+    readonly environmentId: EnvironmentId;
+    readonly params: unknown;
+  }> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (
+      name: string,
+      args: Record<string, unknown>,
+      invocation: McpInvocationContext.McpInvocationScope,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    const preparedWithOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: "https://hub.example" },
+    );
+    expect(preparedWithOrigin).toMatchObject({ isError: false });
+    expect(preparedWithOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "https://hub.example/peers/env-remote/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const preparedWithoutOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: undefined },
+    );
+    expect(preparedWithoutOrigin).toMatchObject({ isError: false });
+    expect(preparedWithoutOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const sent = yield* call(
+      "t3_thread_send_attachments",
+      {
+        environmentId: remoteEnv,
+        threadId: ThreadId.make("remote-thread"),
+        clientRequestId: "retry-key-1",
+        attachments: [
+          {
+            type: "image",
+            id: "pending-remote-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+          },
+        ],
+      },
+      scope,
+    );
+    expect(sent).toMatchObject({ isError: false });
+
+    const discarded = yield* call(
+      "t3_attachment_discard",
+      { environmentId: remoteEnv, attachmentId: "pending-remote-1" },
+      scope,
+    );
+    expect(discarded).toMatchObject({ isError: false });
+
+    expect(forwardedCalls.map((entry) => [entry.name, entry.environmentId])).toEqual([
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_thread_send_attachments", remoteEnv],
+      ["t3_attachment_discard", remoteEnv],
+    ]);
+    expect(forwardedCalls[2]?.params).toMatchObject({ clientRequestId: "retry-key-1" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(PeerForwarding.PeerForwarding)({
+            call: (_scope, tool, environmentId, params) => {
+              forwardedCalls.push({ name: tool.name, environmentId, params });
+              if (tool.name === "t3_attachment_prepare_upload") {
+                return Effect.succeed({
+                  attachmentId: "pending-remote-1",
+                  relativeUrl: "/api/attachments/upload/tok.sig",
+                  uploadUrl: "http://127.0.0.1:9999/api/attachments/upload/tok.sig",
+                  expiresAt: 1797595200000,
+                } as never);
+              }
+              if (tool.name === "t3_thread_send_attachments") {
+                return Effect.succeed({
+                  threadId: ThreadId.make("remote-thread"),
+                  messageId: MessageId.make("msg-1"),
+                  runId: RunId.make("run-1"),
+                  status: "queued",
+                } as never);
+              }
+              return Effect.succeed({} as never);
+            },
+          }),
+        ),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
+});
 
 it.effect(
   "t3_thread_configure queues pending modelSelection on busy threads including itself and applies before the next run",
