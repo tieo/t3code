@@ -15,6 +15,8 @@ export interface PendingChanges {
   readonly edits: ReadonlyMap<string, string>;
   readonly deletes: ReadonlySet<string>;
   readonly inserts: ReadonlyArray<PendingInsert>;
+  /** First entry a Go back to here deleted, while every entry after it is still going. */
+  readonly cutFrom?: string;
 }
 
 export const NO_CHANGES: PendingChanges = { edits: new Map(), deletes: new Set(), inserts: [] };
@@ -47,7 +49,11 @@ export const toOperations = (changes: PendingChanges): ReadonlyArray<SessionEdit
   ...[...changes.edits]
     .filter(([id]) => !changes.deletes.has(id))
     .map(([uuid, text]) => ({ _tag: "edit" as const, uuid, text })),
-  ...[...changes.deletes].map((uuid) => ({ _tag: "delete" as const, uuid })),
+  ...[...changes.deletes].map((uuid) =>
+    uuid === changes.cutFrom
+      ? { _tag: "delete" as const, uuid, andLater: true }
+      : { _tag: "delete" as const, uuid },
+  ),
   ...changes.inserts.map(({ afterUuid, role, text }) => ({
     _tag: "insert" as const,
     afterUuid,
@@ -75,12 +81,15 @@ export function restoreChanges(
   const edits = new Map<string, string>();
   const deletes = new Set<string>();
   const inserts: PendingInsert[] = [];
+  let cutFrom: string | undefined;
   for (const operation of operations) {
     const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
     if (!operation.expected || operation.expected !== rows.get(id)?.fingerprint) return null;
     if (operation._tag === "edit") edits.set(id, operation.text);
-    else if (operation._tag === "delete") deletes.add(id);
-    else
+    else if (operation._tag === "delete") {
+      deletes.add(id);
+      if (operation.andLater) cutFrom = id;
+    } else
       inserts.push({
         key: "restored-" + inserts.length,
         afterUuid: id,
@@ -88,7 +97,7 @@ export function restoreChanges(
         text: operation.text,
       });
   }
-  return { edits, deletes, inserts };
+  return { edits, deletes, inserts, ...(cutFrom === undefined ? {} : { cutFrom }) };
 }
 
 export async function recoverBatch(

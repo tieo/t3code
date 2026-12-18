@@ -97,6 +97,9 @@ export type EditorAction =
 
 const PAST_LIMIT = 200;
 
+/** A row kept back inside a cut makes the cut a list of single deletes again. */
+const withoutCut = ({ cutFrom: _, ...changes }: PendingChanges): PendingChanges => changes;
+
 export function editorReducer(state: EditorChanges, action: EditorAction): EditorChanges {
   const push = (current: PendingChanges): EditorChanges => ({
     current,
@@ -122,7 +125,13 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
         action.uuids.every((id) => current.deletes.has(id))
       )
         return state;
-      return push({ ...current, inserts, deletes: new Set([...current.deletes, ...after]) });
+      const cutFrom = action.uuids[0];
+      return push({
+        ...current,
+        inserts,
+        deletes: new Set([...current.deletes, ...after]),
+        ...(cutFrom === undefined ? {} : { cutFrom }),
+      });
     }
     case "delete": {
       // Every picked row is going, or, when all of them already are, none is.
@@ -135,7 +144,7 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
         if (allGoing) deletes.delete(uuid);
         else deletes.add(uuid);
       }
-      return push({ ...current, deletes });
+      return push(allGoing ? { ...withoutCut(current), deletes } : { ...current, deletes });
     }
     case "insert":
       if (current.deletes.has(action.afterUuid)) return state;
@@ -164,7 +173,7 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
       const deletes = new Set(current.deletes);
       deletes.delete(action.uuid);
       if (action.pairUuid) deletes.delete(action.pairUuid);
-      return push({ ...current, edits, deletes });
+      return push({ ...withoutCut(current), edits, deletes });
     }
     case "undoInsert":
       return push({

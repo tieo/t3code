@@ -82,7 +82,12 @@ export const SessionEditorOperation = Schema.Union([
     uuid: Schema.String,
     text: Schema.String,
   }),
-  Schema.TaggedStruct("delete", { expected: Schema.optional(Schema.String), uuid: Schema.String }),
+  Schema.TaggedStruct("delete", {
+    expected: Schema.optional(Schema.String),
+    uuid: Schema.String,
+    /** Go back to here: entries written after the read that follow this one go as well. */
+    andLater: Schema.optional(Schema.Boolean),
+  }),
   Schema.TaggedStruct("insert", {
     afterUuid: Schema.String,
     expected: Schema.optional(Schema.String),

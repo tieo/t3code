@@ -313,6 +313,61 @@ it.effect("an armed edit cannot follow a line id onto different content at turn 
   }),
 );
 
+it.effect("an entry appended after the read does not refuse changes verified per entry", () =>
+  Effect.gen(function* () {
+    const { home, path } = yield* Effect.promise(() => setup("claudeAgent"));
+    yield* Effect.gen(function* () {
+      const editor = yield* SessionEditor.SessionEditor;
+      const before = yield* editor.read({ threadId });
+      yield* Effect.promise(() =>
+        NodeFSP.appendFile(
+          path,
+          `{"parentUuid":"u1","type":"user","uuid":"u2","message":{"role":"user","content":"retry notice"}}\n`,
+        ),
+      );
+      const unguarded = yield* editor
+        .apply({
+          threadId,
+          revision: before.revision,
+          operations: [{ _tag: "edit", uuid: "u1", text: "changed" }],
+        })
+        .pipe(Effect.flip);
+      expect(unguarded.reason).toBe("conflict");
+      yield* editor.apply({
+        threadId,
+        revision: before.revision,
+        operations: [
+          { _tag: "edit", uuid: "u1", text: "changed", expected: before.rows[0]!.fingerprint! },
+        ],
+      });
+      const written = yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"));
+      expect(written).toContain('"changed"');
+      expect(written).toContain("retry notice");
+
+      const read = yield* editor.read({ threadId });
+      const notice = read.rows.find((row) => row.uuid === "u2")!;
+      yield* Effect.promise(() =>
+        NodeFSP.appendFile(
+          path,
+          `{"parentUuid":"u2","type":"user","uuid":"u3","message":{"role":"user","content":"second notice"}}\n`,
+        ),
+      );
+      yield* editor.apply({
+        threadId,
+        revision: read.revision,
+        operations: [{ _tag: "delete", uuid: "u2", expected: notice.fingerprint!, andLater: true }],
+      });
+      const cut = yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"));
+      expect(cut).toContain('"changed"');
+      expect(cut).not.toContain("retry notice");
+      expect(cut).not.toContain("second notice");
+    }).pipe(
+      Effect.provide(editorLayer(home, [], false, "claudeAgent")),
+      Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
+    );
+  }),
+);
+
 it("preserves Unicode line separators in snapshots and rejects missing records", async () => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-copy-"));
   try {

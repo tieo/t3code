@@ -155,9 +155,10 @@ const make = Effect.gen(function* () {
     "SessionEditorPending.arm",
   )(function* (input) {
     const { running, revision } = yield* editor.status(input.threadId);
+    const verifiedByEntry = input.operations.every((operation) => operation.expected);
     if (
-      (!running && revision !== input.revision) ||
-      (running && input.operations.some((operation) => !operation.expected))
+      (!running && revision !== input.revision && !verifiedByEntry) ||
+      (running && !verifiedByEntry)
     )
       return yield* new SessionEditorError({
         reason: "conflict",
@@ -170,7 +171,7 @@ const make = Effect.gen(function* () {
         changes: input.operations,
         ...(input.expectedArmId !== undefined ? { expectedArmId: input.expectedArmId } : {}),
         baseRevision:
-          input.mode === "after_turn" && running
+          (input.mode === "after_turn" && running) || verifiedByEntry
             ? PendingApply.REVISION_AT_TURN_END
             : input.revision,
       })

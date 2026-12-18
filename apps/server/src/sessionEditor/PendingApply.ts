@@ -12,8 +12,9 @@ import * as Semaphore from "effect/Semaphore";
 export type ApplyMode = "after_turn" | "now";
 
 /**
- * Base revision of changes armed while a turn runs: the turn appends to the file, and the changes
- * address entries by id, so the file's revision at turn end is the one to apply against.
+ * Base revision of changes that carry a fingerprint per entry: a turn or notice appends to the
+ * file, and the changes address entries by id, so the file's revision when they fire is the one
+ * to apply against.
  */
 export const REVISION_AT_TURN_END = "at-turn-end";
 

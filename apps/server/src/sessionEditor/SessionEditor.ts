@@ -81,6 +81,32 @@ const encodeChanges = Schema.encodeSync(ChangesJson);
 const decodeChanges = Schema.decodeUnknownOption(ChangesJson);
 
 // A turn that is starting, running or waiting on an approval may still write the transcript.
+/**
+ * Go back to here removes the end of the conversation as it stands when the changes are applied:
+ * entries a turn or a notice wrote after the read go with the ones the user saw.
+ */
+const withLaterEntries = (
+  rows: ReadonlyArray<SessionEditorRow>,
+  operations: ReadonlyArray<SessionEditorOperation>,
+  fingerprintOf: (row: SessionEditorRow) => string,
+): ReadonlyArray<SessionEditorOperation> => {
+  const named = new Set(operations.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])));
+  const later: SessionEditorOperation[] = [];
+  for (const op of operations) {
+    if (op._tag !== "delete" || !op.andLater) continue;
+    const index = rows.findIndex((row) => row.uuid === op.uuid);
+    if (index < 0) continue;
+    // Timeline rows and native rows describe the same entries, as uuidsAfter keeps them apart.
+    const timeline = rows[index]!.itemId !== undefined;
+    for (const row of rows.slice(index + 1)) {
+      if (timeline !== (row.itemId !== undefined) || named.has(row.uuid)) continue;
+      named.add(row.uuid);
+      later.push({ _tag: "delete", uuid: row.uuid, expected: fingerprintOf(row) });
+    }
+  }
+  return later.length ? [...operations, ...later] : operations;
+};
+
 const ACTIVE_RUN_STATUSES = ["preparing", "starting", "running", "waiting"] as const;
 
 const failure = (reason: SessionEditorError["reason"], detail: string) =>
@@ -597,19 +623,23 @@ const make = Effect.gen(function* () {
       const location = yield* locate(threadId);
       const { path, nativeId, writer } = location;
       const current = yield* conversation(location);
-      if (current.revision !== input.revision)
+      // Entries appended after the read (a turn, a retry notice) change the revision but none of
+      // the entries the changes name; those are checked one by one against their fingerprints.
+      const verifiedByEntry = input.operations.every((op) => op.expected !== undefined);
+      if (current.revision !== input.revision && !verifiedByEntry)
         return yield* failure("conflict", "The conversation changed since it was read.");
+      const requested = withLaterEntries(current.rows, input.operations, (row) =>
+        fingerprint(location, row),
+      );
       const originals = new Map<string, string>();
       const byId = new Map(current.rows.map((row) => [row.uuid, row]));
       const operations: SessionEditorOperation[] = [];
-      const deleted = new Set(
-        input.operations.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])),
-      );
-      if (input.operations.some((op) => op._tag === "insert" && deleted.has(op.afterUuid)))
+      const deleted = new Set(requested.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])));
+      if (requested.some((op) => op._tag === "insert" && deleted.has(op.afterUuid)))
         return yield* failure("not-editable", "An inserted message needs its original anchor.");
       let portable = path === null;
       let nativeOnly = false;
-      for (const operation of input.operations) {
+      for (const operation of requested) {
         const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
         const row = byId.get(id);
         if (!row) return yield* failure("unknown-entry", "The selected entry no longer exists.");
@@ -668,8 +698,8 @@ const make = Effect.gen(function* () {
           : (yield* attempt("Writing the transcript", (signal) => {
               const values = {
                 path,
-                expectedRevision: input.revision,
-                operations: input.operations,
+                expectedRevision: current.revision,
+                operations: requested,
                 makeCopy,
                 signal,
               };
