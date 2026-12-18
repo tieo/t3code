@@ -12476,6 +12476,7 @@
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
   "81d62ef87a847a55": "Dividido",
   "81db114dcfa23e26": "Comentarios de agentes",
+  "81f473568aa60ee9": ["Microphone ", ["number"]],
   "81f6e90eef5f263d": ["No se pudo llegar al entorno: ", ["detail"]],
   "8203f2f0724e25c3": "Comentar el texto seleccionado",
   "82173f0a0b6a56f2": ["This connection may not use voice on ", ["destination"], "."],

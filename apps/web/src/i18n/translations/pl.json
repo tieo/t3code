@@ -13279,6 +13279,7 @@
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
   "81d62ef87a847a55": "Poziomo",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
+  "81f473568aa60ee9": ["Microphone ", ["number"]],
   "81f6e90eef5f263d": ["Nie udało się uzyskać połączenia ze środowiskiem: ", ["detail"]],
   "8203f2f0724e25c3": "Skomentuj zaznaczony tekst",
   "82173f0a0b6a56f2": ["This connection may not use voice on ", ["destination"], "."],
