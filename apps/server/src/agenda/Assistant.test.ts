@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type AgendaAssistantPack, TextGenerationError, ThreadId } from "@t3tools/contracts";
+import {
+  type AgendaAssistantPack,
+  ProviderInstanceId,
+  TextGenerationError,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -445,6 +450,35 @@ it.effect("pauses once on a model this host cannot use, naming it, and keeps the
   }),
 );
 
+it.effect("records ranOn on pause when text generation failed on a fallback seat", () =>
+  Effect.gen(function* () {
+    const fallback = {
+      instanceId: ProviderInstanceId.make("fallback-seat"),
+      model: "claude-haiku-5-5",
+    };
+    const { layer } = yield* setup(
+      () =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: "generateAgendaText",
+            detail: "You've hit your weekly limit",
+            ranOn: fallback,
+          }),
+        ),
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      const status = yield* (yield* AgendaAssistant.AgendaAssistant).status();
+      assert.strictEqual(status.paused?.reason, "model");
+      assert.strictEqual(status.paused?.instance, fallback.instanceId);
+      assert.strictEqual(status.paused?.model, fallback.model);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("drops a late result when a newer pass already moved the offset", () =>
   Effect.gen(function* () {
     const newer = "2026-12-16T00:05:00.000Z";
@@ -472,18 +506,34 @@ it.effect("drops a late result when a newer pass already moved the offset", () =
   }),
 );
 
-it.effect("refuses an invalid answer whole and fails its row", () =>
+it.effect("refuses an invalid answer, keeps raw output, retries once and then fails", () =>
   Effect.gen(function* () {
-    const { layer } = yield* setup(["nope"], yield* packOn());
+    const rawFirst = '{"evidence":[{"item":"i9","line":1,"message":"m2","quote":"hi"}]}';
+    const { layer } = yield* setup([rawFirst, "nope"], yield* packOn());
     yield* Effect.gen(function* () {
       yield* seed;
       yield* queueTurn;
       yield* drain;
+      const firstRow = yield* rowOf;
+      assert.strictEqual(firstRow?.state, "waiting");
+      assert.strictEqual(firstRow?.attempts, 1);
+      assert.isNotNull(firstRow?.nextAt);
+      const sql = yield* SqlClient.SqlClient;
+      const storedFirst = yield* sql<{ readonly raw: string | null }>`
+        SELECT result_json AS raw FROM agenda_assistant_calls ORDER BY call_id`;
+      assert.deepStrictEqual(storedFirst, [{ raw: rawFirst }]);
+
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
       assert.strictEqual((yield* rowOf)?.state, "failed");
+      assert.strictEqual((yield* rowOf)?.attempts, 2);
       assert.deepStrictEqual(
         (yield* callsOf).map((call) => call.state),
-        ["invalid"],
+        ["invalid", "invalid"],
       );
+      const storedAll = yield* sql<{ readonly raw: string | null }>`
+        SELECT result_json AS raw FROM agenda_assistant_calls ORDER BY call_id`;
+      assert.deepStrictEqual(storedAll, [{ raw: rawFirst }, { raw: "nope" }]);
       assert.strictEqual(yield* offsetOf, undefined);
     }).pipe(Effect.provide(layer));
   }),

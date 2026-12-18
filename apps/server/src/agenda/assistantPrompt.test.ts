@@ -526,6 +526,31 @@ describe("Agenda assistant answers", () => {
     assert.isAbove(resolved.errors.length, 0);
   });
 
+  it("drops evidence with an empty item while keeping the rest, and still rejects unknown items", () => {
+    const kept = resolveAnswer(
+      {
+        evidence: [
+          { item: "", line: 1, message: "m2", quote: "Should I" },
+          { item: null, line: 1, message: "m2", quote: "Should I" },
+          { line: 1, message: "m2", quote: "Should I" },
+        ],
+        findings: [{ message: "m2", quote: "Should I" }],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(kept.errors, []);
+    assert.strictEqual(kept.warnings.length, 3);
+    assert.deepStrictEqual(kept.result?.evidence, []);
+    assert.strictEqual(kept.result?.findings.length, 1);
+
+    const unknown = resolveAnswer(
+      { evidence: [{ item: "i9", line: 1, message: "m2", quote: "Should I" }] },
+      ctx(),
+    );
+    assert.strictEqual(unknown.result, null);
+    assert.include(unknown.errors[0] ?? "", 'unknown item "i9"');
+  });
+
   it("holds a new question of the ask pass for the turn pass; a repeat of an item counts at once", () => {
     const resolved = resolveAnswer(
       {

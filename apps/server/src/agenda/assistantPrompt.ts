@@ -810,6 +810,10 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
   });
   entries(body.evidence).forEach((entry, index) => {
     const where = `evidence[${index}]`;
+    if (entry.item === undefined || entry.item === null || entry.item === "") {
+      warnings.push(`${where}: empty item, left out`);
+      return;
+    }
     const itemId = id(ctx.items, entry.item, where, "item");
     const lineId = typeof entry.line === "number" ? entry.line : String(entry.line);
     const said = entry.verdict ?? "done";
