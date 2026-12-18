@@ -85,7 +85,7 @@ const printText = (readout: ProvidersReadout) =>
         ? ""
         : [
             provider.accessRecovery.deniedAt
-              ? `\n  access denied, last seen ${provider.accessRecovery.deniedAt}`
+              ? `\n  ${provider.accessRecovery.kind === "verification" ? "account verification required" : "access denied"}, last seen ${provider.accessRecovery.deniedAt}`
               : "",
             provider.accessRecovery.unknownSince
               ? `\n  access unknown since ${provider.accessRecovery.unknownSince}: rechecks got no answer`

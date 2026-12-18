@@ -6656,4 +6656,130 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "rejects resume when cwd changed so recovery opens a fresh session in the new cwd",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-cwd-a-" });
+        const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-cwd-b-" });
+        const resolvedA = path.resolve(workspaceA);
+        const resolvedB = path.resolve(workspaceB);
+        const runtimeCwds: Array<string> = [];
+        let nextSessionNumber = 0;
+
+        const instanceId = ProviderInstanceId.make("antigravity-resume-cwd-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          makeRuntime: (input) =>
+            Effect.gen(function* () {
+              runtimeCwds.push(input.cwd);
+              const assignedSessionId = `agy-session-${++nextSessionNumber}`;
+              const runtime = yield* makeAntigravityAcpRuntime({
+                ...input,
+                childProcessSpawner,
+                spawn: {
+                  command: process.execPath,
+                  args: [mockAgentPath],
+                  cwd: input.cwd,
+                  env: { T3_ACP_ANTIGRAVITY: "1" },
+                },
+              }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+              return {
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      sessionId: input.resumeSessionId ?? assignedSessionId,
+                    })),
+                  ),
+              };
+            }),
+        });
+
+        const threadId = ThreadId.make("thread-antigravity-resume-cwd");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const policyA = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: `${workspaceA}${path.sep}.`,
+        });
+        const policyB = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspaceB,
+        });
+
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-cwd"),
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        const created = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        assert.equal(created.nativeMetadata?.acpSessionCwd, resolvedA);
+        assert.equal(created.nativeThreadRef?.nativeId, "agy-session-1");
+
+        // Same directory with a different relative/trailing spelling resumes normally.
+        const resumedSame = yield* session.resumeThread({
+          providerThread: created,
+          threadId,
+          modelSelection,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: `${resolvedA}${path.sep}..${path.sep}${path.basename(resolvedA)}`,
+          }),
+        });
+        assert.equal(resumedSame.nativeThreadRef?.nativeId, "agy-session-1");
+        assert.deepEqual(runtimeCwds, [`${workspaceA}${path.sep}.`]);
+
+        // Different directory fails resume so ProviderTurnStartService opens a fresh session.
+        const failure = yield* Effect.flip(
+          session.resumeThread({
+            providerThread: created,
+            threadId,
+            modelSelection,
+            runtimePolicy: policyB,
+          }),
+        );
+        assert.equal(failure._tag, "ProviderAdapterResumeThreadError");
+
+        // Recovery on the same live session restarts the runtime in workspaceB with a fresh session.
+        const replacement = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policyB,
+          existingProviderThread: { ...created, nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        assert.equal(replacement.nativeThreadRef?.nativeId, "agy-session-2");
+        assert.equal(replacement.nativeMetadata?.acpSessionCwd, resolvedB);
+        assert.equal(runtimeCwds.at(-1), workspaceB);
+
+        // Legacy threads without a recorded acpSessionCwd still resume without a mismatch error.
+        const resumedLegacy = yield* session.resumeThread({
+          providerThread: { ...replacement, nativeMetadata: null },
+          threadId,
+          modelSelection,
+          runtimePolicy: policyA,
+        });
+        assert.equal(resumedLegacy.nativeThreadRef?.nativeId, "agy-session-2");
+      }).pipe(Effect.provide(layerSession)),
+  );
 });

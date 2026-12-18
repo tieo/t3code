@@ -260,7 +260,7 @@ class GlobalVoiceSession {
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
     this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
-      this.controller?.cancel();
+      this.controller?.transcriberChanged();
     });
     this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
       if (!enabled && this.controller?.currentState.phase === "preparing") this.controller.cancel();

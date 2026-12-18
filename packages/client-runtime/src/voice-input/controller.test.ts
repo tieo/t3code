@@ -480,6 +480,47 @@ describe("VoiceInputController", () => {
     await next.controller.interruptRecording();
   });
 
+  it("keeps recording when the live connection drops and uploads the kept audio on stop", async () => {
+    const transcript = deferred<string>();
+    const transcribe = vi.fn(async () => "uploaded words");
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          start: () => transcript.promise,
+        }),
+      }),
+    });
+    await harness.controller.start();
+    transcript.reject(new Error("The voice connection closed."));
+    await Promise.resolve();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    expect(harness.recorder.stop).not.toHaveBeenCalled();
+    await harness.controller.stop();
+    expect(transcribe).toHaveBeenCalledTimes(1);
+    expect(harness.commits.at(-1)?.text).toBe("hello uploaded words");
+  });
+
+  it("keeps recording through a reconnect and transcribes on the new connection", async () => {
+    const stale = vi.fn(async () => "lost words");
+    const fresh = vi.fn(async () => "fresh words");
+    let transcribe = stale;
+    const harness = createHarness({
+      getTranscriber: () => {
+        const current = transcribe;
+        return { prepare: async () => preparedTranscription(current) };
+      },
+    });
+    await harness.controller.start();
+    transcribe = fresh;
+    harness.controller.transcriberChanged();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+    expect(stale).not.toHaveBeenCalled();
+    expect(fresh).toHaveBeenCalledTimes(1);
+    expect(harness.commits.at(-1)?.text).toBe("hello fresh words");
+  });
+
   it("ignores a late transcript after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();

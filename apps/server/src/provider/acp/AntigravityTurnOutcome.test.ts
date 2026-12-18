@@ -532,19 +532,22 @@ describe("watchAntigravityPromptOutcome", () => {
         ],
         ["https://accounts.google.com/v3/signin/continue?plt=fixture\u0007", false, false],
       ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, verificationError(url, compact)],
+        ]);
+        // The seat itself needs the account verified, so a thread moves off it.
         assert.deepEqual(
-          yield* turn([
-            [USER_INPUT, input],
-            [ERROR_MESSAGE, verificationError(url, compact)],
-          ]),
+          { failure: outcome?.failure, threadDisposition: outcome?.threadDisposition },
           reusable({
-            class: "permission_error",
+            class: "seat_unavailable",
             message: "Verify your Google account, then retry this turn.",
             code: "VALIDATION_REQUIRED",
             retryable: false,
             ...(accepted && url !== undefined ? { verificationUrl: url } : {}),
           }),
         );
+        assert.equal(outcome?.verification?.message, "Verify your account to continue.");
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
       // A saved thinking block without a valid signature fails every later prompt.

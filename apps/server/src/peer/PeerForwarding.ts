@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  type OrchestrationV2LinkedSender,
   type PeerLinkError,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -17,12 +18,16 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Claims from "../orchestration-v2/AttachmentClaims.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -37,6 +42,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as LinkerOutbox from "./LinkerOutbox.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import type { PeerCallLimits } from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -92,7 +98,18 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
 
+/** The fields of an attachment that a carried upload needs; any others travel on unchanged. */
+interface CarriedAttachment {
+  readonly type: "image" | "file";
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
 const isRuntimeMode = Schema.is(RuntimeMode);
+const PreparedUpload = Schema.Struct({ attachmentId: Schema.String, relativeUrl: Schema.String });
+const NoResult = Schema.Struct({});
 const decodeSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 
 /** Marks an outbox row's id, so a send can read a queued message back by the id it was given. */
@@ -127,6 +144,8 @@ const make = Effect.gen(function* () {
   const crypto = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
   // Optional so a build without the linked side's outbox keeps only links it holds itself.
   const linkerOutbox = yield* Effect.serviceOption(LinkerOutbox.LinkerOutbox);
 
@@ -181,6 +200,90 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /**
+   * A pending upload lives here, so its bytes go first to a signed URL the peer issues and the
+   * attachment takes the peer's id; an id with no file here is the peer's own and passes on.
+   * Nothing is sent unless every file arrived, and uploads already made are discarded on failure.
+   */
+  const carryAttachments = Effect.fn("PeerForwarding.carryAttachments")(function* (
+    environmentId: EnvironmentId,
+    attachments: ReadonlyArray<CarriedAttachment>,
+    limits: PeerCallLimits,
+    sender: OrchestrationV2LinkedSender | undefined,
+  ) {
+    const uploaded: string[] = [];
+    const callPeer = <S extends Schema.Decoder<unknown>>(
+      tool: string,
+      args: Record<string, unknown>,
+      success: S,
+    ) =>
+      peers.call({
+        environmentId,
+        tool,
+        arguments: args,
+        limits,
+        ...(sender === undefined ? {} : { sender }),
+        success,
+      });
+    return yield* Effect.forEach(attachments, (attachment) =>
+      Effect.gen(function* () {
+        const path = Claims.attachmentIsPendingUpload(attachment as never)
+          ? resolveAttachmentPathById({
+              attachmentsDir: config.attachmentsDir,
+              attachmentId: attachment.id,
+            })
+          : null;
+        if (path === null) return attachment;
+        const size = Number(
+          (yield* fileSystem.stat(path).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: `The upload "${attachment.name}" cannot be read here, so nothing was sent: ${cause.message}`,
+                }),
+            ),
+          )).size,
+        );
+        if (size !== attachment.sizeBytes) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The upload "${attachment.name}" holds ${size} bytes but the attachment says ${attachment.sizeBytes}, so nothing was sent.`,
+          });
+        }
+        const prepared = yield* callPeer(
+          "t3_attachment_prepare_upload",
+          {
+            upload: {
+              type: attachment.type,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              sizeBytes: attachment.sizeBytes,
+            },
+          },
+          PreparedUpload,
+        );
+        uploaded.push(prepared.attachmentId);
+        yield* peers.upload({
+          environmentId,
+          relativeUrl: prepared.relativeUrl,
+          bytes: fileSystem.stream(path),
+          sizeBytes: size,
+        });
+        return { ...attachment, id: prepared.attachmentId };
+      }),
+    ).pipe(
+      Effect.onError(() =>
+        Effect.forEach(
+          uploaded,
+          (attachmentId) =>
+            callPeer("t3_attachment_discard", { attachmentId }, NoResult).pipe(Effect.ignore),
+          { discard: true },
+        ),
+      ),
+    );
+  });
+
   /** Tool and contract schemas are plain data: they encode and decode without services. */
   const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
     scope: Scope,
@@ -197,13 +300,6 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
-    // A pending upload lives here, so it cannot go with the call.
-    if (Array.isArray(args.attachments) && args.attachments.length > 0) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "A launch in a linked environment cannot carry attachments yet.",
-      });
-    }
     if (typeof args.clientRequestId === "string") {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }
@@ -216,6 +312,14 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    if (Array.isArray(args.attachments) && args.attachments.length > 0) {
+      args.attachments = yield* carryAttachments(
+        environmentId,
+        args.attachments as ReadonlyArray<CarriedAttachment>,
+        limits,
+        sender,
+      );
+    }
     return yield* peers.call({
       environmentId,
       tool: toolName,

@@ -241,6 +241,8 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
 const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
 
+const TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+
 const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
   status === "completed" ||
   status === "interrupted" ||
@@ -283,6 +285,7 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    const lastUsageRefreshAttemptAt = new Map<ProviderInstanceId, number>();
     const turnOutput = makeTurnOutputTracker();
 
     // The model the run asked for, for a provider that does not name the one it ran.
@@ -1003,15 +1006,44 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
-                  if (
-                    storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
-                  )
-                    return;
+                  if (storedEvents.length === 0) return;
+                  const isUsageLimitFailure =
+                    input.event.type === "turn.terminal" &&
+                    input.event.status === "failed" &&
+                    input.event.failure.class === "usage_limit";
+                  // ACP and Codex persist the ended provider_turn.updated before turn.terminal,
+                  // leaving turn.terminal with no stored events on normal completion.
+                  const endedTurn =
+                    input.event.type === "turn.terminal" ||
+                    (input.event.type === "provider_turn.updated" &&
+                      storedEvents.some(
+                        ({ event }) =>
+                          event.type === "provider-turn.updated" &&
+                          isEndedProviderTurn(event.payload.status),
+                      ));
+                  if (!endedTurn) return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
+                  const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+                  if (!isUsageLimitFailure) {
+                    const attemptedRecently = () => {
+                      const at = lastUsageRefreshAttemptAt.get(input.providerInstanceId);
+                      return (
+                        at !== undefined && nowMs - at < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                      );
+                    };
+                    if (attemptedRecently()) return;
+                    const { usageLimits } = yield* instance.snapshot.getSnapshot;
+                    if (usageLimits === undefined || usageLimits.unavailable !== undefined) return;
+                    const checkedAtMs = Date.parse(usageLimits.checkedAt);
+                    if (
+                      !Number.isFinite(checkedAtMs) ||
+                      nowMs - checkedAtMs < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                    )
+                      return;
+                    if (attemptedRecently()) return;
+                  }
+                  lastUsageRefreshAttemptAt.set(input.providerInstanceId, nowMs);
                   yield* instance.snapshot
                     .refreshUsage()
                     .pipe(

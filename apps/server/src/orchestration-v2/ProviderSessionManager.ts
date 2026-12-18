@@ -950,16 +950,48 @@ export const layerWithOptions = (
               }
               dropMcpCredentialReservation(threadId, existing.providerSessionId);
             }
-            // The old bearer's gateway routes end with it, before routing the new one can be
-            // interrupted, so its open relays don't outlive the revocation.
-            yield* mcpSessionRegistry
-              .revokeThread(threadId)
-              .pipe(
-                Effect.andThen(
-                  Option.isSome(mcpGateway) ? mcpGateway.value.forgetThread(threadId) : Effect.void,
-                ),
-                Effect.uninterruptible,
+            const currentSessions = yield* Ref.get(sessions);
+            const hasLiveCredentialHolder =
+              Array.from(currentSessions.values()).some((other) =>
+                other.mcpCredentialIdByThread.has(threadId),
+              ) ||
+              Array.from(mcpCredentialReservations.keys()).some((key) =>
+                key.startsWith(`${threadId}\0`),
               );
+            if (!hasLiveCredentialHolder) {
+              // The old bearer's gateway routes end with it, before routing the new one can be
+              // interrupted, so its open relays don't outlive the revocation.
+              yield* mcpSessionRegistry
+                .revokeThread(threadId)
+                .pipe(
+                  Effect.andThen(
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.forgetThread(threadId)
+                      : Effect.void,
+                  ),
+                  Effect.uninterruptible,
+                );
+            } else if (
+              existing !== undefined &&
+              !isMcpCredentialReserved(threadId, existing.providerSessionId) &&
+              !Array.from(currentSessions.values()).some(
+                (other) =>
+                  other.mcpCredentialIdByThread.get(threadId) === existing.providerSessionId,
+              )
+            ) {
+              // Keep other live sessions' credentials valid across provider switches; each
+              // session revokes its own credential when it closes.
+              yield* mcpSessionRegistry
+                .revokeProviderSession(existing.providerSessionId)
+                .pipe(
+                  Effect.andThen(
+                    Option.isSome(mcpGateway)
+                      ? mcpGateway.value.revokeCredential(existing.providerSessionId)
+                      : Effect.void,
+                  ),
+                  Effect.uninterruptible,
+                );
+            }
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,

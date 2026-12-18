@@ -51,6 +51,7 @@ import {
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 import type { AntigravityAccessObservation } from "./acp/AntigravityTurnOutcome.ts";
 import { type AntigravityUsageRead, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
+import type { AntigravityVerification } from "./antigravityVerification.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -244,6 +245,8 @@ interface AccessDenial {
   readonly deniedAt: string | undefined;
   /** Rechecks since `deniedAt` could not tell served from refused. */
   readonly unknownSince: string | undefined;
+  /** Set when the account is refused until it verifies itself with Google, not for a violation. */
+  readonly verification?: AntigravityVerification;
 }
 
 interface AntigravityProviderState {
@@ -283,6 +286,7 @@ interface AntigravityProviderOptions {
     readonly email: string;
     readonly message: string;
     readonly deniedAt?: string;
+    readonly verification?: AntigravityVerification;
   };
   /** Sends the smallest generation that tells a served account from a refused one. */
   readonly probeAccess?: Effect.Effect<AntigravityAccessProbeResult>;
@@ -372,6 +376,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             message: options.deniedAccount.message,
             deniedAt: options.deniedAccount.deniedAt,
             unknownSince: undefined,
+            ...(options.deniedAccount.verification
+              ? { verification: options.deniedAccount.verification }
+              : {}),
           }
         : undefined,
   });
@@ -417,20 +424,32 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.map((snapshot): ServerProvider => {
         const denial = state.accessDenied;
         if (denial === undefined) return snapshot;
-        const { message, deniedAt, unknownSince } = denial;
-        const accessRecovery = {
-          label: "Submit Appeal",
-          url: "https://antigravity.google.com/appeal",
+        const { message, deniedAt, unknownSince, verification } = denial;
+        const times = {
           ...(deniedAt ? { deniedAt } : {}),
           ...(unknownSince ? { unknownSince } : {}),
-        } as const;
+        };
+        const accessRecovery = verification
+          ? verification.url === undefined
+            ? undefined
+            : ({
+                kind: "verification",
+                label: verification.linkText ?? "Verify your account",
+                url: verification.url,
+                ...times,
+              } as const)
+          : ({
+              label: "Submit Appeal",
+              url: "https://antigravity.google.com/appeal",
+              ...times,
+            } as const);
         // A recheck that got no answer shows neither refused nor ready.
         if (unknownSince !== undefined) {
           return {
             ...snapshot,
             status: snapshot.status === "error" ? "error" : "warning",
             message,
-            accessRecovery,
+            ...(accessRecovery ? { accessRecovery } : {}),
           };
         }
         return {
@@ -440,7 +459,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           unavailableReason: message,
           message,
           supportsTextGeneration: false,
-          accessRecovery,
+          ...(accessRecovery ? { accessRecovery } : {}),
         };
       }),
     );
@@ -476,6 +495,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           message: observation.message,
           deniedAt: now,
           unknownSince: undefined,
+          ...(observation.verification ? { verification: observation.verification } : {}),
         };
         return [true, { ...state, accessDenied }] as const;
       }
@@ -565,6 +585,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       withUsageAccess(
         usageAccess,
         probeUsage.pipe(
+          Effect.tap((read) =>
+            read.verification === undefined
+              ? Effect.void
+              : SubscriptionRef.get(metadata).pipe(
+                  Effect.flatMap(({ accountGeneration }) =>
+                    observeAccess(accountGeneration, {
+                      _tag: "Denied",
+                      message: read.verification!.message,
+                      verification: read.verification!,
+                    }),
+                  ),
+                ),
+          ),
           Effect.map((read) => {
             usageModelNames = read;
             return read.limits;

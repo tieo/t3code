@@ -1122,6 +1122,19 @@ export function ProviderInstanceCard({
         ? gt`Unsupported`
         : gt`Limited support`
     : summary.detail;
+  const verification = enabled ? liveProvider?.accessRecovery : undefined;
+  const verificationLink =
+    verification?.kind === "verification" ? (
+      <a
+        href={verification.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 underline"
+      >
+        {verification.label}
+        <ExternalLinkIcon className="size-3" aria-hidden />
+      </a>
+    ) : null;
   const editorStatusNode =
     isAuthenticated && authEmail ? (
       <>
@@ -1138,6 +1151,7 @@ export function ProviderInstanceCard({
         {inlineStatusDetail ? (
           <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
         ) : null}
+        {verificationLink}
       </>
     ) : (
       <>
@@ -1146,6 +1160,7 @@ export function ProviderInstanceCard({
         {inlineStatusDetail ? (
           <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
         ) : null}
+        {verificationLink}
       </>
     );
   const versionAdvisoryNode = versionAdvisory ? (

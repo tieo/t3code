@@ -36,6 +36,12 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import {
+  ATTACHMENT_UPLOAD_ROUTE_PREFIX,
+  issueAttachmentUploadUrl,
+  validateAttachmentUploadToken,
+} from "../assets/AttachmentUpload.ts";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
@@ -59,6 +65,7 @@ const NoTools = Toolkit.make();
 
 const LARGE_CHUNK = new Uint8Array(64 * 1024).map((_, index) => index % 251);
 const LARGE_CHUNKS = 256;
+const PENDING_IMAGE = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
 class BoxAuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
@@ -221,7 +228,7 @@ const forwardCode = (b: { readonly auth: EnvironmentAuth.EnvironmentAuth["Servic
 /** Links the hub to the box below full access and gives the hub its forward code. */
 const linkAndForward = Effect.fn("test.linkAndForward")(function* (
   h: Effect.Success<typeof makeHub>,
-  b: Effect.Success<ReturnType<typeof serveBox>>,
+  b: Pick<Effect.Success<ReturnType<typeof serveBox>>, "auth" | "url">,
   owner: { readonly sessionId: AuthSessionId },
 ) {
   yield* linkTo(h.links, b, "approval-required");
@@ -303,6 +310,58 @@ it.live("a client without the forward's access spends no code and stores nothing
       expect(yield* listed(h, AuthStandardClientScopes)).toEqual([
         { environmentId: box.environmentId, label: "Box" },
       ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("streams signed attachment uploads over the forward as on the direct route", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const signing = yield* AssetSigner.layer.pipe(
+        Layer.provideMerge(layerEnvironmentAuth("t3-peer-forward-attachments-")),
+        Layer.build,
+      );
+      const { routes } = yield* boxRoutes;
+      const uploadRoute = HttpRouter.add(
+        "POST",
+        `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/*`,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const token = request.url.slice(ATTACHMENT_UPLOAD_ROUTE_PREFIX.length + 1);
+          const claims = yield* validateAttachmentUploadToken(token).pipe(
+            Effect.provideContext(signing),
+          );
+          if (!claims) return HttpServerResponse.empty({ status: 404 });
+          const body = yield* request.arrayBuffer;
+          expect(new Uint8Array(body)).toEqual(PENDING_IMAGE);
+          expect(request.headers.authorization).toBeUndefined();
+          return HttpServerResponse.empty({ status: 204 });
+        }),
+        { redactedParams: ["*"] },
+      );
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(NoTools, McpToolAccess.toLayer(NoTools, {})),
+        Layer.mergeAll(routes, uploadRoute),
+      );
+      const h = yield* makeHub;
+      const owner = yield* h.auth.issueSession({ scopes: AuthStandardClientScopes });
+      yield* linkAndForward(h, b, owner);
+      const base = `${h.url}/peers/${box.environmentId}`;
+      const mint = issueAttachmentUploadUrl({
+        name: "fixture.png",
+        mimeType: "image/png",
+        sizeBytes: PENDING_IMAGE.length,
+      }).pipe(Effect.provideContext(signing));
+      const { relativeUrl: directUrl } = yield* mint;
+      const { relativeUrl: forwardedUrl } = yield* mint;
+      const upload = (url: string) => send(url, { method: "POST", body: PENDING_IMAGE });
+      expect((yield* upload(`${b.url}${directUrl}`)).status).toBe(204);
+      expect((yield* upload(`${base}${forwardedUrl}`)).status).toBe(204);
+      expect((yield* upload(`${base}${forwardedUrl}invalid`)).status).toBe(404);
+      expect((yield* upload(`${base}${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/unsigned`)).status).toBe(401);
+      expect(yield* statusOf(`${base}${forwardedUrl}`)).toBe(401);
+      expect((yield* upload(`${base}/api/test/upload`)).status).toBe(401);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

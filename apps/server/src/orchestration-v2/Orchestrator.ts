@@ -4652,18 +4652,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               completed.userMessageId,
             )
           : undefined;
-      const blockedSessions = new Set<ProviderThreadId>();
+      const blockedSessions = new Map<ProviderThreadId, ProviderInstanceId>();
       if (freshMessage === undefined || freshMessage.scheduledTaskId !== undefined) {
         for (const session of sessions) {
-          if (yield* oversizedPromptRun(threadId, session)) blockedSessions.add(session);
+          const oversized = yield* oversizedPromptRun(threadId, session);
+          if (oversized !== undefined) {
+            blockedSessions.set(session, oversized.providerInstanceId);
+          }
         }
       }
-      const released = releasable.filter(
-        (run) =>
-          run.queueHoldReason !== "failure" ||
-          run.providerThreadId === null ||
-          !blockedSessions.has(run.providerThreadId),
-      );
+      const released = releasable.filter((run) => {
+        if (run.queueHoldReason !== "failure" || run.providerThreadId === null) return true;
+        const blockedInstanceId = blockedSessions.get(run.providerThreadId);
+        return (
+          blockedInstanceId === undefined ||
+          queuedRunModelSelection(projection, run).instanceId !== blockedInstanceId
+        );
+      });
       if (released.length === 0) return;
       yield* writeSystemEvents(
         released.map((run) => ({
@@ -9540,6 +9545,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
         source === undefined ||
+        // Another path already gave the declined steer a run of its own, such as a delegated wake's redelivery.
+        source.userMessageId === command.messageId ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,

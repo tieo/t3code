@@ -30,6 +30,10 @@ import {
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
+import {
+  findAntigravityVerification,
+  type AntigravityVerification,
+} from "./antigravityVerification.ts";
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
@@ -80,6 +84,8 @@ type UsageModel = Pick<ServerProviderModel, "slug" | "name">;
 export interface AntigravityUsageRead {
   readonly limits: ServerProviderUsageLimits;
   readonly modelNames: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** Google refused the read until the account verifies itself. */
+  readonly verification?: AntigravityVerification;
 }
 
 /** A group description lists its models' display names: "Models within this group: A, B". */
@@ -121,6 +127,8 @@ export function withAntigravityModelIds(
 function antigravityUsageOutputToLimits(stdout: string, checkedAt: string): AntigravityUsageRead {
   const decoded = decodeUsageOutput(stdout.trim());
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
+    const verification = findAntigravityVerification(stdout);
+    if (verification !== undefined) return verificationRead(checkedAt, verification);
     return unread(
       makeUnavailableUsageLimits({
         checkedAt,
@@ -170,6 +178,16 @@ function antigravityUsageOutputToLimits(stdout: string, checkedAt: string): Anti
         }),
       );
 }
+
+const verificationRead = (
+  checkedAt: string,
+  verification: AntigravityVerification,
+): AntigravityUsageRead => ({
+  ...unread(
+    makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: verification.message }),
+  ),
+  verification,
+});
 
 const unread = (limits: ServerProviderUsageLimits): AntigravityUsageRead => ({
   limits,
@@ -266,6 +284,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       { concurrency: "unbounded" },
     );
     if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    const verification = findAntigravityVerification(`${stdout.text}\n${stderr.text}`);
+    if (verification !== undefined) return verificationRead(checkedAt, verification);
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,

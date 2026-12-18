@@ -23,6 +23,7 @@ import {
   KeybindingWhen,
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
+import { GoogleAccountVerificationUrl } from "./googleAccount.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
@@ -340,8 +341,13 @@ export const ServerProvider = Schema.Struct({
   availability: Schema.optional(ServerProviderAvailability),
   accessRecovery: Schema.optionalKey(
     Schema.Struct({
+      /** `verification`: the account is refused until it verifies itself; otherwise an appeal. */
+      kind: Schema.optionalKey(Schema.Literal("verification")),
       label: TrimmedNonEmptyString,
-      url: Schema.Literal("https://antigravity.google.com/appeal"),
+      url: Schema.Union([
+        Schema.Literal("https://antigravity.google.com/appeal"),
+        GoogleAccountVerificationUrl,
+      ]),
       /** When the provider last refused the account; absent from servers that did not record it. */
       deniedAt: Schema.optionalKey(IsoDateTime),
       /** Set while rechecks since the last refusal could not tell whether access is back. */

@@ -1,5 +1,6 @@
 import { modelPickerSeats, pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
+import { observeResize } from "~/lib/observeResize";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -292,6 +293,14 @@ function ModelPickerProviderNotices({
         </>
       );
     }
+    if (recovery.kind === "verification") {
+      return (
+        <>
+          <BanIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{gt`${{ provider }} needs account verification`}</span>
+        </>
+      );
+    }
     return (
       <>
         <BanIcon className="size-3.5 shrink-0" aria-hidden />
@@ -429,6 +438,76 @@ function ModelPickerList({
 }
 
 // Capture gives picker shortcuts priority over the composer.
+/**
+ * Picks one badge form for the list once when it opens and again when the popup resizes, never
+ * per row: full badges when the widest label fits beside every full name in the first rendered
+ * rows, else every badge as its icon alone.
+ */
+function UsageBadgeFormProbe(props: {
+  labels: ReadonlyArray<string>;
+  contentRef: RefObject<HTMLDivElement | null>;
+  onDecide: (compact: boolean) => void;
+}) {
+  const probeRef = useRef<HTMLDivElement>(null);
+  const decide = useEffectEvent((): boolean => {
+    const probe = probeRef.current;
+    const content = props.contentRef.current;
+    if (!probe || !content) return false;
+    const need = Math.max(
+      0,
+      ...[...probe.children].map((badge) => (badge as HTMLElement).offsetWidth),
+    );
+    if (need === 0) {
+      props.onDecide(false);
+      return true;
+    }
+    const slots = content.querySelectorAll<HTMLElement>("[data-model-usage-slot=usage]");
+    if (slots.length === 0) return false;
+    // Measured from the name's natural width, so the answer does not depend on the form shown.
+    const overflows = [...slots].some((slot) => {
+      const info = slot.previousElementSibling as HTMLElement | null;
+      const name = info?.querySelector<HTMLElement>("[data-model-name]");
+      const nameLine = name?.parentElement;
+      if (!info || !name || !nameLine) return false;
+      const fullLine = nameLine.offsetWidth - name.clientWidth + name.scrollWidth;
+      return fullLine + need > info.offsetWidth + slot.offsetWidth;
+    });
+    props.onDecide(overflows);
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the laid out popup before paint, once per list and on resize, to pick one badge form
+  useLayoutEffect(() => {
+    let frame = 0;
+    let tries = 0;
+    const decideOnceRowsExist = () => {
+      tries += 1;
+      if (decide() || tries > 3) return;
+      frame = requestAnimationFrame(decideOnceRowsExist);
+    };
+    decideOnceRowsExist();
+    const content = props.contentRef.current;
+    const stopObserving = content ? observeResize(content, () => decide()) : undefined;
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObserving?.();
+    };
+  }, [props.contentRef]);
+  return (
+    <div
+      ref={probeRef}
+      aria-hidden="true"
+      className="pointer-events-none invisible fixed top-0 left-0 flex w-max flex-col items-start"
+    >
+      {props.labels.map((label) => (
+        <Badge key={label} variant="outline" size="sm">
+          <CircleHelpIcon />
+          <span>{label}</span>
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
 function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
   const view = useOwnerWindow();
   const handleKeyDown = useEffectEvent(onKeyDown);
@@ -486,6 +565,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [compactUsageBadges, setCompactUsageBadges] = useState(false);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
@@ -1016,6 +1096,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     keybindings,
     props.terminalOpen,
   );
+  const usageBadgeLabels = [
+    ...new Set(
+      [...filteredModelByKey.values()].flatMap((model) => {
+        if (model.isUnavailable) return [];
+        const badge = usageBadgeOf(entryByInstanceId.get(model.instanceId)?.snapshot, model.slug);
+        return badge ? [badge.label] : [];
+      }),
+    ),
+  ].toSorted();
+  const usageBadgeLabelsKey = usageBadgeLabels.join("\n");
+  const widestModelJumpLabel = [...modelJumpLabelByKey.values()].reduce<string | null>(
+    (widest, label) => (widest === null || label.length > widest.length ? label : widest),
+    null,
+  );
   const badgedInstanceIds = new Set(
     instanceEntries
       .filter(
@@ -1026,6 +1120,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const modelListExtraData = {
     badgedInstanceIds,
+    compactUsageBadges,
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey,
@@ -1376,6 +1471,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       model.slug,
                     )}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
+                    jumpLabelReserve={widestModelJumpLabel}
+                    compactUsageBadge={compactUsageBadges}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
                   />
@@ -1400,6 +1497,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           </div>
         </Combobox>
       </div>
+      {/* After the content, so its ref is attached when the probe's layout effect reads it. */}
+      <UsageBadgeFormProbe
+        key={`${selectedInstanceId}\n${usageBadgeLabelsKey}`}
+        labels={usageBadgeLabels}
+        contentRef={pickerContentRef}
+        onDecide={setCompactUsageBadges}
+      />
     </TooltipProvider>
   );
 });

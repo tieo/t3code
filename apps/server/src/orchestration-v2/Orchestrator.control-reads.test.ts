@@ -4313,3 +4313,330 @@ it.effect.each(["thread.model-selection.set", "provider.switch"] as const)(
       assert.deepEqual(picked.thread.modelSelection, modelSelection);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("drops a steer follow-up when the message already owns its run", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:steer-follow-up-already-owns-run");
+    const wakeMessageId = MessageId.make("message:steer-follow-up-wake");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-steer-follow-up-owner"),
+      threadId,
+      projectId: ProjectId.make("project:steer-follow-up-owner"),
+      title: "Steer follow-up owner",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-wake-own-run"),
+      threadId,
+      messageId: wakeMessageId,
+      text: "STEER_RACE_RESULT",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const afterWake = yield* projections.getThreadProjection(threadId);
+    assert.equal(afterWake.runs.length, 1);
+    const wakeRun = afterWake.runs[0]!;
+    assert.equal(wakeRun.userMessageId, wakeMessageId);
+
+    // Late steer refusal after redelivery already gave the message its own run must not queue it again.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:steer-follow-up:late-refusal"),
+      threadId,
+      messageId: wakeMessageId,
+      steerFollowUpOfRunId: wakeRun.id,
+      text: "STEER_RACE_RESULT",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const afterFollowUp = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      afterFollowUp.runs.map((run) => run.id),
+      [wakeRun.id],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "releases a held followsThreadSelection run behind an oversized prompt when the thread moves instances",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const claudeInstance = ProviderInstanceId.make("claudeAgent");
+      const claudeSelection = { instanceId: claudeInstance, model: "claude-opus-5-5" };
+      const now = yield* DateTime.now;
+
+      const setupOversizedHeld = Effect.fn("setupOversizedHeld")(function* (suffix: string) {
+        const threadId = ThreadId.make(`thread:oversized-release:${suffix}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-oversized-${suffix}`),
+          threadId,
+          projectId: ProjectId.make(`project:oversized-release:${suffix}`),
+          title: `Oversized release ${suffix}`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch-oversized-active-${suffix}`),
+          threadId,
+          messageId: MessageId.make(`message:oversized-active:${suffix}`),
+          text: "First turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const queuedMessageId = MessageId.make(`message:oversized-queued:${suffix}`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch-oversized-queued-${suffix}`),
+          threadId,
+          messageId: queuedMessageId,
+          text: "Queued follow-up",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const beforeFail = yield* projections.getThreadProjection(threadId);
+        const activeRun = beforeFail.runs.find((run) => run.status === "starting")!;
+        const queuedMessage = beforeFail.messages.find((msg) => msg.id === queuedMessageId)!;
+        assert.isTrue(queuedMessage.followsThreadSelection);
+
+        const afterSeq = yield* eventSink.latestSequence({ threadId });
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`oversized-error:${suffix}`),
+              type: "turn-item.updated",
+              threadId,
+              runId: activeRun.id,
+              nodeId: activeRun.rootNodeId!,
+              providerInstanceId: activeRun.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`oversized-error:${suffix}`),
+                type: "error",
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: activeRun.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: activeRun.ordinal * 100 + 50,
+                status: "failed",
+                title: "Provider failure",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "Request too large.",
+                  code: "api_error_413",
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make(`oversized-failed:${suffix}`),
+              type: "run.updated",
+              threadId,
+              runId: activeRun.id,
+              providerInstanceId: activeRun.providerInstanceId,
+              occurredAt: now,
+              payload: { ...activeRun, status: "failed", completedAt: now },
+            },
+          ],
+        });
+        yield* eventSink
+          .stream({ threadId, afterSequence: afterSeq, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.userMessageId === queuedMessageId &&
+                event.payload.queueHeld === true,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        return { threadId, queuedMessageId };
+      });
+
+      // Thread 1 stays on the oversized instance; a buffered wake completing must leave its queued run held.
+      const same = yield* setupOversizedHeld("same");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("provider-continuation:oversized-same-wake"),
+        threadId: same.threadId,
+        messageId: MessageId.make("message:oversized-same-wake"),
+        text: "Background wake",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background wake",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "provider",
+      });
+      const sameWakeRun = (yield* projections.getThreadProjection(same.threadId)).runs.find(
+        (run) => run.status === "starting",
+      )!;
+
+      // Thread 2 moves to another instance; a completed run there releases its following run
+      // without releasing a run explicitly pinned to the oversized instance.
+      const switched = yield* setupOversizedHeld("switched");
+      const pinnedMessageId = MessageId.make("message:oversized-switched-pinned");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch-oversized-switched-pinned"),
+        threadId: switched.threadId,
+        messageId: pinnedMessageId,
+        text: "Pinned follow-up",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch-oversized-switched-move"),
+        threadId: switched.threadId,
+        messageId: MessageId.make("message:oversized-switched-move"),
+        text: "Move to another instance",
+        attachments: [],
+        modelSelection: claudeSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const switchedBeforeComplete = yield* projections.getThreadProjection(switched.threadId);
+      const switchedActiveRun = switchedBeforeComplete.runs.find(
+        (run) => run.status === "starting",
+      )!;
+      assert.deepEqual(switchedActiveRun.modelSelection, claudeSelection);
+      assert.isTrue(
+        switchedBeforeComplete.runs.find((run) => run.userMessageId === switched.queuedMessageId)
+          ?.queueHeld,
+      );
+      assert.isTrue(
+        switchedBeforeComplete.runs.find((run) => run.userMessageId === pinnedMessageId)?.queueHeld,
+      );
+
+      // Complete same-instance wake first; the single sequential completion listener processes it
+      // before switchedActiveRun's completion below.
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("oversized-same-wake-done"),
+            type: "run.updated",
+            threadId: same.threadId,
+            runId: sameWakeRun.id,
+            providerInstanceId: sameWakeRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...sameWakeRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+
+      const beforeSwitchedComplete = yield* eventSink.latestSequence({
+        threadId: switched.threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("oversized-switched-move-done"),
+            type: "run.updated",
+            threadId: switched.threadId,
+            runId: switchedActiveRun.id,
+            providerInstanceId: switchedActiveRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...switchedActiveRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({
+          threadId: switched.threadId,
+          afterSequence: beforeSwitchedComplete,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === switched.queuedMessageId &&
+              event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+
+      const switchedAfter = yield* projections.getThreadProjection(switched.threadId);
+      const releasedRun = switchedAfter.runs.find(
+        (run) => run.userMessageId === switched.queuedMessageId,
+      )!;
+      assert.equal(releasedRun.status, "starting");
+      assert.deepEqual(releasedRun.modelSelection, claudeSelection);
+      const pinnedRun = switchedAfter.runs.find((run) => run.userMessageId === pinnedMessageId)!;
+      assert.equal(pinnedRun.status, "queued");
+      assert.isTrue(pinnedRun.queueHeld);
+
+      const sameAfter = yield* projections.getThreadProjection(same.threadId);
+      const sameQueuedRun = sameAfter.runs.find(
+        (run) => run.userMessageId === same.queuedMessageId,
+      )!;
+      assert.equal(sameQueuedRun.status, "queued");
+      assert.isTrue(sameQueuedRun.queueHeld);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "oversized-release" },
+            ProviderAdapterRegistry.layerFromAdapters([
+              adapter,
+              {
+                ...adapter,
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                driver: ProviderDriverKind.make("claudeAgent"),
+              },
+            ]),
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+    ),
+);

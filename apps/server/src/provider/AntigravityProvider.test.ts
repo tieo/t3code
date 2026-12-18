@@ -410,6 +410,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
       }),
   );
+  it.effect(
+    "shows an account Google asks to verify as unavailable with its verification link",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        const url = "https://accounts.google.com/v3/signin/continue?plt=fixture";
+        yield* (yield* harness.provider.captureAccess)({
+          _tag: "Denied",
+          message: "Verify your account to continue.",
+          verification: {
+            message: "Verify your account to continue.",
+            url,
+            linkText: "Verify your account",
+          },
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          status: "error",
+          availability: "unavailable",
+          message: "Verify your account to continue.",
+          accessRecovery: { kind: "verification", label: "Verify your account", url },
+        });
+      }),
+  );
   it.effect("rechecks a denial and goes ready once the service serves again", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

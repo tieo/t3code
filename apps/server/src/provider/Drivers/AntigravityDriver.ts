@@ -1178,6 +1178,15 @@ export const AntigravityDriver: ProviderDriver<
               ...(cachedStatus.accessRecovery.deniedAt
                 ? { deniedAt: cachedStatus.accessRecovery.deniedAt }
                 : {}),
+              ...(cachedStatus.accessRecovery.kind === "verification"
+                ? {
+                    verification: {
+                      message: cachedStatus.message,
+                      url: cachedStatus.accessRecovery.url,
+                      linkText: cachedStatus.accessRecovery.label,
+                    },
+                  }
+                : {}),
             },
           }
         : {}),

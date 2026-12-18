@@ -36,6 +36,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
   /** What the instance's usage readings say about this model; picking it stays possible. */
   usageBadge?: ModelUsageBadge | null;
   jumpLabel?: string | null;
+  /** The widest shortcut in the list, so rows without one keep the same trailing width. */
+  jumpLabelReserve?: string | null;
+  /** The list shows every usage badge as its icon alone when one full label does not fit. */
+  compactUsageBadge?: boolean;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
@@ -73,18 +77,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left">
-        <div className="min-w-0 max-w-full text-sm font-normal leading-snug wrap-anywhere">
-          {getDisplayModelName(model)}
-          {props.isSelected ? (
-            // The word joiner keeps the check with the name's last word when the name wraps.
-            <span className="whitespace-nowrap" aria-hidden="true">
-              {"\u2060"}
-              <CheckIcon className="ml-1.5 inline size-3.5 align-[-0.125em]" />
-            </span>
-          ) : null}
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-left">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          <div className="min-w-0 truncate text-sm font-normal leading-snug" data-model-name>
+            {getDisplayModelName(model)}
+            {/* The logo is decorative, so name the provider for screen readers. */}
+            <span className="sr-only">, {props.providerDisplayName}</span>
+          </div>
+          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         </div>
         {props.subProvider ? (
           <span className="min-w-0 max-w-full text-xs wrap-anywhere text-muted-foreground/70">
@@ -100,36 +100,34 @@ export const ModelListRow = memo(function ModelListRow(props: {
           </span>
         ) : null}
       </div>
-      {props.unavailable || props.usageBadge ? (
-        // A column of its own, so the badge stays one line at the row end whatever the name's length.
-        <div className="flex min-w-0 max-w-3/5 shrink-0 justify-end">
-          {props.unavailable ? (
-            <Badge variant="outline" size="sm">
+      <div
+        className="flex min-w-6 flex-1 justify-end"
+        data-model-usage-slot={props.usageBadge && !props.unavailable ? "usage" : undefined}
+      >
+        {props.unavailable ? (
+          <Badge variant="outline" size="sm" className="min-w-0">
+            <span className="truncate">
               <T context="badge on a model that cannot be selected">Unavailable</T>
-            </Badge>
-          ) : props.usageBadge?.tone === "limited" ? (
-            <Badge
-              variant="warning"
-              size="sm"
-              className="min-w-0 max-w-full"
-              title={props.usageBadge.label}
-            >
+            </span>
+          </Badge>
+        ) : props.usageBadge ? (
+          <Badge
+            variant={props.usageBadge.tone === "limited" ? "warning" : "outline"}
+            size="sm"
+            className="min-w-0"
+            title={props.usageBadge.label}
+          >
+            {props.usageBadge.tone === "limited" ? (
               <CircleAlertIcon aria-hidden />
-              <span className="truncate">{props.usageBadge.label}</span>
-            </Badge>
-          ) : props.usageBadge?.tone === "unknown" ? (
-            <Badge
-              variant="outline"
-              size="sm"
-              className="min-w-0 max-w-full"
-              title={props.usageBadge.label}
-            >
+            ) : (
               <CircleHelpIcon aria-hidden />
-              <span className="truncate">{props.usageBadge.label}</span>
-            </Badge>
-          ) : null}
-        </div>
-      ) : null}
+            )}
+            <span className={props.compactUsageBadge ? "sr-only" : "truncate"}>
+              {props.usageBadge.label}
+            </span>
+          </Badge>
+        ) : null}
+      </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <SharedTooltipTrigger
@@ -160,7 +158,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
           label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
-        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {props.jumpLabelReserve ? (
+          // Every row reserves the widest shortcut, so badges share one right edge.
+          <span className="grid justify-items-end">
+            <Kbd className="invisible col-start-1 row-start-1" aria-hidden="true">
+              {props.jumpLabelReserve}
+            </Kbd>
+            {props.jumpLabel ? (
+              <Kbd className="col-start-1 row-start-1">{props.jumpLabel}</Kbd>
+            ) : null}
+          </span>
+        ) : props.jumpLabel ? (
+          <Kbd>{props.jumpLabel}</Kbd>
+        ) : null}
       </div>
     </ComboboxItem>
   );

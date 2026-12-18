@@ -122,9 +122,9 @@ addresses first and pair at the forward only when none answers.
   scopes, and a client session holding fewer is refused, so the forward never grants more than
   either side allows. When the linked environment refuses the session, the forward asks for a new
   code.
-- **Only the descriptor and signed asset URLs pass without a session**, since each environment
-  serves them publicly. The client's cookies, tickets and DPoP proofs end at the forwarding
-  environment; nothing of them goes on.
+- **The descriptor and signed asset transfers pass without a session.** The linked environment
+  verifies each signed download or attachment upload itself. Client cookies, tickets and DPoP
+  proofs end at the forwarding environment.
 - **Session endpoints answer at the path too.** Token exchange, renewal, session state and socket
   tickets are the forwarding environment's own, served again under the prefix, so a client treats
   the forward as any environment at a base URL. DPoP proofs are checked against the path the client
