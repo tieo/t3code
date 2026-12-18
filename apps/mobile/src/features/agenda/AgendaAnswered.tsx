@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useHardwareBack } from "../../lib/backHandler";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -62,12 +63,15 @@ export function AgendaAnswered(props: {
       {phase === "failed" ? (
         <Pressable
           accessibilityRole="button"
-          className="min-h-[48px] justify-center px-4"
+          className="mx-4 mt-2 mb-1 flex-row items-center gap-2 rounded-xl border px-3 py-2.5"
+          style={{ backgroundColor: colors.panel, borderColor: colors.line }}
           onPress={() => loadMore()}
         >
-          <Text
-            style={{ color: colors.gold }}
-          >{gt`The answered decisions could not be read. Retry`}</Text>
+          <SymbolView name="exclamationmark.triangle" size={16} tintColor={colors.gold} />
+          <Text className="flex-1" style={{ color: colors.ink, fontSize: 13 }}>
+            {gt`The answered decisions could not be read. Retry`}
+          </Text>
+          <SymbolView name="arrow.clockwise" size={14} tintColor={colors.muted} />
         </Pressable>
       ) : null}
       <LegendList

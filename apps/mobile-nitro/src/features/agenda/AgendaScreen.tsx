@@ -22,6 +22,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { GestureRecognizerState, PanGestureRecognizer, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
@@ -150,7 +151,17 @@ function RowView(props: {
               layout={{ flexShrink: 1 }}
             >
               <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-                {[props.project, row.title, age].filter(Boolean).join(" · ")}
+                {[
+                  props.project,
+                  row.title &&
+                  (!props.project ||
+                    row.title.trim().toLowerCase() !== props.project.trim().toLowerCase())
+                    ? row.title
+                    : null,
+                  age,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
             </Pressable>
             {request?.state === "in_progress" && (
@@ -515,9 +526,30 @@ export function AgendaScreen() {
             onScroll={setOffset}
           >
             {unavailableHost && (
-              <Text fontSize={13} color={theme.warningForeground}>
-                {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
-              </Text>
+              <Pressable
+                onPress={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  marginTop: 6,
+                  marginBottom: 4,
+                  borderWidth: 1,
+                }}
+                style={{
+                  background: theme.card,
+                  borderColor: theme.border,
+                  cornerRadius: 12,
+                }}
+              >
+                <Icon name="wifi.slash" size={16} color={theme.warningForeground} />
+                <Text fontSize={13} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+                  {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
+                </Text>
+                <Icon name="chevron.right" size={14} color={theme.muted} />
+              </Pressable>
             )}
             {empty && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>

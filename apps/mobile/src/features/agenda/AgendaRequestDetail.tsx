@@ -65,7 +65,11 @@ export function AgendaRequestDetail(props: {
   const { row } = props;
   const [open, setOpen] = useState(false);
   return (
-    <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+    <ScrollView
+      className="flex-1"
+      contentContainerStyle={{ paddingBottom: 16 }}
+      keyboardShouldPersistTaps="handled"
+    >
       <AgendaSwipeNav swipe={props.swipe}>
         <View className="gap-2 px-4 pb-2 pt-1">
           <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
@@ -150,9 +154,11 @@ export function AgendaRequestDetail(props: {
           <Text className="px-4" style={{ color: colors.muted, fontSize: 13 }}>
             {gt`Asked`}
           </Text>
-          {props.asks.map((ask) => (
-            <TextButton key={ask.at} label={ask.label} onPress={ask.open} />
-          ))}
+          <View className="px-2">
+            {props.asks.map((ask) => (
+              <TextButton key={ask.at} label={ask.label} onPress={ask.open} />
+            ))}
+          </View>
         </View>
       ) : null}
       {row.thread.state === "none" ? <StartThreadButton request={row} /> : null}

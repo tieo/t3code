@@ -184,6 +184,7 @@ export default defineConfig({
           include: ["src/**/*.dom.test.tsx"],
           environment: "jsdom",
           setupFiles: [
+            "./src/i18n/testing.ts",
             "../../packages/shared/src/testing/providerEnv.ts",
             "../../packages/shared/src/testing/gitEnv.ts",
           ],

@@ -379,6 +379,19 @@ export function AgendaRowView(
   const hover = row.subject;
   const chips = agendaRowChips(row, props.eta, props.blockedTarget);
   const open = useScreenReaderFocus(props.focus === true, props.onFocused);
+  const normalizedProject = props.project?.trim().toLowerCase() || null;
+  const normalizedTitle = row.title?.trim().toLowerCase() || null;
+  const normalizedThreadName =
+    row.kind === "request" && row.thread.state !== "none"
+      ? row.thread.name?.trim().toLowerCase() || null
+      : null;
+  const showProject =
+    Boolean(props.project) &&
+    (normalizedProject === null || normalizedThreadName !== normalizedProject);
+  const showTitle =
+    row.kind !== "request" &&
+    Boolean(row.title) &&
+    (normalizedProject === null || normalizedTitle !== normalizedProject);
   const body = (
     <View style={{ backgroundColor: props.lit ? colors.selected : colors.bg }}>
       <View className="flex-row items-start">
@@ -410,7 +423,7 @@ export function AgendaRowView(
             ) : null}
           </Pressable>
           <View className="flex-row items-center gap-x-2 overflow-hidden">
-            {props.project ? (
+            {showProject ? (
               <Text
                 numberOfLines={1}
                 onPress={props.onOpen}
@@ -419,7 +432,7 @@ export function AgendaRowView(
                 {props.project}
               </Text>
             ) : null}
-            {row.kind !== "request" && row.title ? (
+            {showTitle ? (
               <Text
                 numberOfLines={1}
                 onPress={props.onOpen}

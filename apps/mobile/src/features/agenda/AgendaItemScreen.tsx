@@ -21,7 +21,6 @@ import { View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { uuidv4 } from "../../lib/uuid";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -207,42 +206,36 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
     <View className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
         title={position ? `${position.index} / ${position.total}` : gt`Agenda`}
-        titleContent={
-          <View className="flex-row items-center gap-2">
-            <Text onPress={() => navigation.goBack()} style={{ color: colors.ink }}>
-              {position ? `${position.index} / ${position.total}` : gt`Agenda`}
-            </Text>
-            <AgendaScopeSegments
-              selected={list.scope}
-              segments={list.segments}
-              iconOnly
-              onSelect={select}
-            />
-          </View>
-        }
         onBack={() => navigation.goBack()}
-        actions={
-          view ? [{ accessibilityLabel: gt`Later`, icon: "chevron.right", onPress: goLater }] : []
-        }
+        actions={[
+          {
+            accessibilityLabel: gt`Previous`,
+            icon: "chevron.left",
+            disabled: previous === null,
+            onPress: () => previous && setActiveKey(previous),
+          },
+          {
+            accessibilityLabel: gt`Next`,
+            icon: "chevron.right",
+            disabled: next === null,
+            onPress: () => next && setActiveKey(next),
+          },
+        ]}
         menus={[
           {
             title: gt`More`,
             icon: "ellipsis",
             items: [
-              {
-                id: "previous",
-                title: gt`Previous`,
-                icon: "chevron.up",
-                disabled: previous === null,
-                onPress: () => previous && setActiveKey(previous),
-              },
-              {
-                id: "next",
-                title: gt`Next`,
-                icon: "chevron.down",
-                disabled: next === null,
-                onPress: () => next && setActiveKey(next),
-              },
+              ...(view
+                ? [
+                    {
+                      id: "later",
+                      title: gt`Later`,
+                      icon: "clock" as const,
+                      onPress: goLater,
+                    },
+                  ]
+                : []),
               {
                 id: "list",
                 title: gt`List`,
@@ -253,6 +246,14 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
           },
         ]}
       />
+      <View className="px-4 pt-1 pb-0.5">
+        <AgendaScopeSegments
+          selected={list.scope}
+          segments={list.segments}
+          iconOnly={false}
+          onSelect={select}
+        />
+      </View>
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <AgendaTrack
           ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}

@@ -125,9 +125,9 @@ export function createAgendaAtom(
           backlog: result.value.assistantBacklog,
         });
         hosts.set(environmentId, host);
-      } else {
+      } else if (result === null || AsyncResult.isFailure(result)) {
         unavailable.push({ environmentId, host });
-        if (result && AsyncResult.isFailure(result)) last.delete(environmentId);
+        if (result !== null) last.delete(environmentId);
       }
       for (const item of last.get(environmentId)?.items ?? [])
         rows.push({
