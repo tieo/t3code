@@ -605,6 +605,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  readonly stageDir: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -642,7 +643,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   );
 
   const stem = cliArchiveStem(input.version, input.platform, input.arch);
-  const stageRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-archive-" });
+  const stageRoot = Option.isSome(input.stageDir)
+    ? input.stageDir.value
+    : yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-archive-" });
   const contentDir = path.join(stageRoot, stem);
   yield* fs.makeDirectory(contentDir, { recursive: true });
 
@@ -681,6 +684,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   }
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);
+  }
+  if (Option.isSome(input.stageDir)) {
+    yield* Effect.log(`[cli-archive] Staged ${contentDir}.`);
+    return contentDir;
   }
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
@@ -742,6 +749,10 @@ const command = Command.make(
       Flag.withDescription(
         "macOS: submit for notarization without waiting and write the submission id here. Publish only after await-notarization succeeds.",
       ),
+      Flag.optional,
+    ),
+    stageDir: Flag.String("stage-dir").pipe(
+      Flag.withDescription("Write the staged directory here and skip compressing an archive."),
       Flag.optional,
     ),
   },
