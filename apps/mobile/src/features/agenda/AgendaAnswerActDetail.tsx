@@ -33,13 +33,21 @@ export function AgendaAnswerDetail(props: {
   const answer = useAgendaAnswerText(props.environmentId, props.answerQuote);
   return (
     <View className="flex-1">
-      <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled"
+      >
         <AgendaSwipeNav swipe={props.swipe}>
           <View className="gap-2 px-4 pb-2 pt-1">
             <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
               {props.row.subject}
             </Text>
             <ThreadLine {...props.thread} />
+          </View>
+        </AgendaSwipeNav>
+        <AgendaSwipeNav swipe={props.swipe} horizontalOnly>
+          <View className="flex-1 gap-2 px-4 pb-2">
             {props.answerQuote && answer.state.phase === "loading" ? (
               <AppActivityIndicator />
             ) : null}
@@ -137,7 +145,7 @@ export function AgendaActDetail(props: {
   const source = useAgendaSource(props.raw, { initialOpen: !props.raw.context });
   return (
     <View className="flex-1">
-      <ScrollView className="flex-1">
+      <ScrollView className="flex-1" contentContainerStyle={{ flexGrow: 1 }}>
         <AgendaSwipeNav swipe={props.swipe}>
           <View className="gap-2 px-4 pb-2 pt-1">
             <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
@@ -146,36 +154,46 @@ export function AgendaActDetail(props: {
             <ThreadLine {...props.thread} />
           </View>
         </AgendaSwipeNav>
-        {props.raw.context ? (
-          <Text className="px-4 pb-2" style={{ color: colors.ink }}>
-            {props.raw.context}
-          </Text>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: source.text !== undefined }}
-          className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl border px-3 py-2.5"
-          style={{ backgroundColor: colors.panel, borderColor: colors.line }}
-          onPress={source.toggle}
-        >
-          <SymbolView name="doc.text" size={16} tintColor={colors.zen} />
-          <Text numberOfLines={1} className="flex-1" style={{ color: colors.ink, fontSize: 14 }}>
-            {gt`Full message from ${{ thread: props.row.title ?? gt`the thread` }}`}
-          </Text>
-          <SymbolView
-            name={source.text !== undefined ? "chevron.up" : "chevron.down"}
-            size={14}
-            tintColor={colors.muted}
-          />
-        </Pressable>
-        {source.text !== undefined ? (
-          <View className="px-4 pb-3 pt-2">
-            <Text selectable style={{ color: source.text ? colors.ink : colors.muted }}>
-              {source.text === null ? gt`Source unavailable` : source.text || gt`Loading…`}
-            </Text>
-            {source.text === null ? <TextButton label={gt`Retry`} onPress={source.retry} /> : null}
+        <AgendaSwipeNav swipe={props.swipe} horizontalOnly>
+          <View className="flex-1">
+            {props.raw.context ? (
+              <Text className="px-4 pb-2" style={{ color: colors.ink }}>
+                {props.raw.context}
+              </Text>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: source.text !== undefined }}
+              className="mx-4 mt-1 flex-row items-center gap-2 rounded-xl border px-3 py-2.5"
+              style={{ backgroundColor: colors.panel, borderColor: colors.line }}
+              onPress={source.toggle}
+            >
+              <SymbolView name="doc.text" size={16} tintColor={colors.zen} />
+              <Text
+                numberOfLines={1}
+                className="flex-1"
+                style={{ color: colors.ink, fontSize: 14 }}
+              >
+                {gt`Full message from ${{ thread: props.row.title ?? gt`the thread` }}`}
+              </Text>
+              <SymbolView
+                name={source.text !== undefined ? "chevron.up" : "chevron.down"}
+                size={14}
+                tintColor={colors.muted}
+              />
+            </Pressable>
+            {source.text !== undefined ? (
+              <View className="px-4 pb-3 pt-2">
+                <Text selectable style={{ color: source.text ? colors.ink : colors.muted }}>
+                  {source.text === null ? gt`Source unavailable` : source.text || gt`Loading…`}
+                </Text>
+                {source.text === null ? (
+                  <TextButton label={gt`Retry`} onPress={source.retry} />
+                ) : null}
+              </View>
+            ) : null}
           </View>
-        ) : null}
+        </AgendaSwipeNav>
       </ScrollView>
       {props.onOpenHost ? (
         <View className="border-t px-3 py-2" style={{ borderColor: colors.line }}>
