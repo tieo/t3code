@@ -3150,7 +3150,6 @@
   ],
   "20bcb51b72f81d18": "Cargar de todos modos",
   "20c5f881388e0d08": "No se pudo terminar de activar las notificaciones",
-  "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "20de429f218cecde": [
     [
       "name"
@@ -7823,6 +7822,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",

@@ -3149,7 +3149,6 @@
   ],
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "20c5f881388e0d08": "Não foi possível concluir a ativação das notificações",
-  "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
   "20de429f218cecde": [
     [
       "name"
@@ -7811,6 +7810,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -25555,6 +25555,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Não foi possível fixar a thread",
   "f83fff3235bb65ae": [
     "A resposta não chegou ao thread: ",

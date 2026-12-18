@@ -196,13 +196,16 @@ const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 
 const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
-  const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+  const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate & {
+    readonly latestRunModel: string;
+  } = {
     id: ThreadId.make("thread:limited"),
     providerInstanceId: ProviderInstanceId.make("claudeAgent"),
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
     latestRunId: RunId.make("run:limited"),
+    latestRunModel: "test-model",
     latestRunCompletedAt: failedAt,
     updatedAt: failedAt,
     archivedAt: null,
@@ -1978,7 +1981,8 @@ const delegateSweep = (input: {
               work.pipe(Effect.orDie),
           }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getLimitRecoveryCandidates: () => Effect.succeed([input.thread]),
+            getLimitRecoveryCandidates: () =>
+              Effect.succeed([{ ...input.thread, latestRunModel: "test-model" }]),
             getLimitRecoveryWakeAt: () => Effect.succeed(null),
             getSeatMoveContext: () => Effect.succeed(input.seatMoveContext ?? null),
             getThreadRecords: (threadId: string) =>
@@ -2878,6 +2882,7 @@ describe("a thread whose every seat is full", () => {
     const failedAt = DateTime.makeUnsafe(failedAtMs);
     const thread: ProjectionStore.ProjectionLimitRecoveryCandidate = {
       id: ThreadId.make(`thread:${instanceId}`),
+      providerInstanceId: ProviderInstanceId.make(instanceId),
       status: "failed",
       lastErrorClass: "usage_limit",
       usageLimitResetAt: resetAt,

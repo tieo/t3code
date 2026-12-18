@@ -761,17 +761,14 @@ export const OpenCodeDriver: ProviderDriver<
           )
         : serverOwner.withServer((server) =>
             openCodeRuntime
-              .createOpenCodeSdkClient(
-                {
-                  baseUrl: server.url,
-                  directory: cwd,
-                  ...(server.serverPassword !== undefined
-                    ? { serverPassword: server.serverPassword }
-                    : {}),
-                },
-                catalogOnly,
-              )
-              .pipe(Effect.flatMap(loadWorkspaceInventory)),
+              .createOpenCodeSdkClient({
+                baseUrl: server.url,
+                directory: cwd,
+                ...(server.serverPassword !== undefined
+                  ? { serverPassword: server.serverPassword }
+                  : {}),
+              })
+              .pipe(Effect.flatMap((client) => loadWorkspaceInventory(client, catalogOnly))),
           );
 
     const serverUrl = effectiveConfig.serverUrl.trim();

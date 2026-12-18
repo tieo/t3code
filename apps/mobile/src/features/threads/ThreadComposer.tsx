@@ -150,6 +150,7 @@ import {
   ComposerDictationButton,
   ComposerDictationError,
   ComposerDictationLevelPill,
+  VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
@@ -648,6 +649,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isRecordingDictation ||
     voiceInput.state.phase === "transcribing" ||
     voiceInput.state.phase === "post-processing";
+  const dictationCoversDraft = !voiceInput.draftHadText && showDictationLevel;
+  const firstLineHeight = Math.ceil(bodyText.lineHeight);
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;

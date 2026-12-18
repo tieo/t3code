@@ -15,7 +15,7 @@ import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { peerLinkEnvironment } from "~/state/peerLinks";
-import { useThreadShells } from "~/state/entities";
+import { useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -256,7 +256,7 @@ function AddThread({
   readonly onAdd: (threadId: string) => void;
 }) {
   const gt = useGT();
-  const shells = useThreadShells();
+  const shells = useVisibleThreadShells();
   const filter = useComboboxFilter();
   const candidates = shells
     .filter(

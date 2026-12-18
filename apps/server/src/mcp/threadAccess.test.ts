@@ -147,9 +147,16 @@ it.effect("names a thread an item is handed to only when it exists", () =>
       assertThreadExists(threadId).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, client),
         Effect.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(id === bareId ? liveThreadShell(bareId) : null),
-          }),
+          Layer.effect(
+            ThreadManagement.ThreadManagementService,
+            Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+              ThreadManagement.ThreadManagementService.of({
+                ...real,
+                getThreadShell: (id) =>
+                  Effect.succeed(id === bareId ? liveThreadShell(bareId) : null),
+              }),
+            ),
+          ).pipe(Layer.provide(makeThreadsLayer())),
         ),
       );
     yield* check(bareId);

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- the default clock formatter reads the local time zone.
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
@@ -200,7 +200,7 @@ export function limitedThreadStatusLabel(input: {
   readonly formatClock?: ((iso: string) => string) | undefined;
   readonly resolve?: M | undefined;
 }): string {
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const clock = input.resetAheadAt
     ? (input.formatClock ?? defaultFormatClock)(input.resetAheadAt)
     : "";

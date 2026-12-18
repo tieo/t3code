@@ -1,4 +1,5 @@
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { AuthPreviewOperateScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg, mSource, type M } from "gt-react";
 
@@ -26,6 +27,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   buildSidebarProjectSnapshots,
+  pickableProjectGroups,
   resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
@@ -177,7 +179,12 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         });
         if (scopedProjectRef) {
           claim(event);
-          void handleNewThread(scopedProjectRef);
+          void handleNewThread(
+            scopeProjectRef(
+              EnvironmentId.make(scopedProjectRef.environmentId),
+              ProjectId.make(scopedProjectRef.projectId),
+            ),
+          );
           return;
         }
         if (

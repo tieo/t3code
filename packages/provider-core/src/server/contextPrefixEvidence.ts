@@ -12,7 +12,7 @@ import type {
 import * as Effect from "effect/Effect";
 
 import type { EventNdjsonLogger } from "./ProviderEventLoggers.ts";
-import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
+import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
 const MAX_COMPONENT_BYTES = 512 * 1_024;
 const MAX_COMPONENT_PARTS = 128;
@@ -61,14 +61,14 @@ interface ContextPrefixIdentity {
   readonly reportedContextTokenKind?: "provider-estimate";
 }
 
-export function isFreshContextPrefixTurn(turn: ProviderAdapterV2TurnInput): boolean {
+export function isFreshContextPrefixTurn(turn: ProviderAdapterTurnInput): boolean {
   return (
     turn.providerTurnOrdinal === 1 && turn.nativeThreadHasTurns !== true && turn.resume !== true
   );
 }
 
 export function observeSubmittedHandoff(
-  turn: ProviderAdapterV2TurnInput,
+  turn: ProviderAdapterTurnInput,
   submittedTexts: ReadonlyArray<string>,
 ): ContextPrefixObservation | undefined {
   const length = turn.inlineContextLength;

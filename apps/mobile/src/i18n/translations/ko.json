@@ -2858,7 +2858,6 @@
   ],
   "20bcb51b72f81d18": "그래도 불러오기",
   "20c5f881388e0d08": "알림 사용 설정을 완료할 수 없습니다",
-  "20c621ed2ec3ba9a": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "20de429f218cecde": [
     [
       "name"
@@ -7004,6 +7003,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -22722,6 +22722,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "스레드를 고정할 수 없습니다",
   "f83fff3235bb65ae": [
     "답변이 스레드에 전달되지 않았습니다: ",

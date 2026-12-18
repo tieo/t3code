@@ -2879,7 +2879,6 @@
   ],
   "20bcb51b72f81d18": "仍要加载",
   "20c5f881388e0d08": "无法完成启用通知",
-  "20c621ed2ec3ba9a": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“仅最终回答”还会隐藏智能体在最终回复之前的消息。审批、提问和错误始终显示。",
   "20de429f218cecde": [
     [
       "name"
@@ -7043,6 +7042,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -22844,6 +22844,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "无法置顶会话",
   "f83fff3235bb65ae": [
     "回答未送达会话：",

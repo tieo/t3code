@@ -6187,6 +6187,12 @@
   "2a61b633ec5035a5": "No agents yet",
   "2a69e5a7c987613a": "Computer use",
   "2a6e1b1f209c3888": "This file is empty.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Music",
   "2a84feba2a5a0f50": "Could not start T3 Chat linking:",
   "2a87380f9cfca8b4": "Signed in. Share this computer so the app can reach it.",
@@ -16894,6 +16900,7 @@
   "6b1b2a61ea19e415": "Disable all",
   "6b1b95bae924cf54": "Retry or remove failed file uploads before stashing this prompt",
   "6b24800eb19dce6d": "Rotated logs",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Provider instance added",
   "6b283ade3bc91978": "Checks passing",
   "6b3d4217064fa954": [
@@ -19162,13 +19169,6 @@
   "786cf46a0c226dc5": "Background activity",
   "786e36352b17e2bf": "Previous",
   "78807d2cfb173b59": "Automations",
-  "7888632a130a083d": [
-    "Last push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "T3 Connect settings",
   "78a1a02732fc74e8": "Sign out",
   "78a3c5c5e2ef4710": "This connection cannot change threads or projects.",
@@ -20728,6 +20728,12 @@
   "81cddad25a0e45f4": "An archive path is too long to preview.",
   "81d62ef87a847a55": "Split",
   "81db114dcfa23e26": "Agent feedback",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "Could not reach the environment: ",
     [
@@ -26061,6 +26067,12 @@
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "a38e1ea592180dcf": "Order",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Needs you",
   "a39c8877c3a33fbc": [
     "The chosen login is no longer signed in, so the active ",
@@ -32117,6 +32129,13 @@
   ],
   "c893707203cb6aee": "Connect an environment first.",
   "c89526a757823139": "This server cannot install it for you. Install it in a terminal here.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

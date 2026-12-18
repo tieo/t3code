@@ -349,6 +349,8 @@ function makeSendResult(
     run: makeRun({ id: runId, threadId: input.threadId, ordinal: 1, status: "queued" }),
     turnItem: null,
     delivery: "started",
+    queuePosition: null,
+    queueLength: 0,
   };
 }
 

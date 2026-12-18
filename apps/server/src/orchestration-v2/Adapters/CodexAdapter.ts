@@ -2654,7 +2654,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const userInstructionsByThread = new Map<string, ReadonlyArray<UserInstructionFile>>();
         const userInstructionsFor = Effect.fn("CodexAdapterV2.userInstructionsFor")(function* (
           nativeThreadId: string,
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
         ) {
           const cached = userInstructionsByThread.get(nativeThreadId);
           if (cached !== undefined || input.userInstructions === undefined) return cached ?? [];

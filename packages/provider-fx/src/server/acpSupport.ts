@@ -19,6 +19,7 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
 import {
   FX_DEFAULT_EFFORT,

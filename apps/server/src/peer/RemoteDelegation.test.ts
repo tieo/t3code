@@ -645,6 +645,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               : runOf("running", boxLaterRunId, 2, input.messageId),
           turnItem: null,
           delivery: input.mode === "queue" ? ("queued" as const) : ("started" as const),
+          queuePosition: input.mode === "queue" ? 1 : null,
+          queueLength: input.mode === "queue" ? 1 : 0,
         }),
       ),
   } satisfies Partial<Threads>;

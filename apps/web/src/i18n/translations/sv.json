@@ -6177,6 +6177,12 @@
   "2a61b633ec5035a5": "Inga agenter än",
   "2a69e5a7c987613a": "Datoranvändning",
   "2a6e1b1f209c3888": "Den här filen är tom.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Musik",
   "2a84feba2a5a0f50": "Kunde inte starta länkning av T3 Chat:",
   "2a87380f9cfca8b4": "Inloggad. Dela den här datorn så att appen kan nå den.",
@@ -16861,6 +16867,7 @@
   "6b1b2a61ea19e415": "Inaktivera alla",
   "6b1b95bae924cf54": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
   "6b24800eb19dce6d": "Roterade loggar",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "6b283ade3bc91978": "Kontroller godkända",
   "6b3d4217064fa954": [
@@ -19120,13 +19127,6 @@
   "786cf46a0c226dc5": "Bakgrundsaktivitet",
   "786e36352b17e2bf": "Föregående",
   "78807d2cfb173b59": "Automatiseringar",
-  "7888632a130a083d": [
-    "Senaste push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "T3 Connect-inställningar",
   "78a1a02732fc74e8": "Logga ut",
   "78a3c5c5e2ef4710": "Den här anslutningen kan inte ändra trådar eller projekt.",
@@ -20687,6 +20687,12 @@
   "81cddad25a0e45f4": "En sökväg i arkivet är för lång för att förhandsvisas.",
   "81d62ef87a847a55": "Delad",
   "81db114dcfa23e26": "Återkoppling från agenter",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "Kunde inte nå miljön: ",
     [
@@ -26035,6 +26041,12 @@
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a38602a0ece3f34d": "Miljön avvisade den förnyade sessionsauktoriseringen.",
   "a38e1ea592180dcf": "Ordning",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Behöver dig",
   "a39c8877c3a33fbc": [
     "Den valda inloggningen är inte längre inloggad, så den aktiva ",
@@ -32044,6 +32056,13 @@
   ],
   "c893707203cb6aee": "Anslut en miljö först.",
   "c89526a757823139": "Den här servern kan inte installera den åt dig. Installera den här i en terminal.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

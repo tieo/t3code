@@ -1,4 +1,4 @@
-import { mFallback, msg, part, select, type M } from "gt-i18n";
+import { mSource, msg, part, select, type M } from "gt-i18n";
 import type {
   SessionEditorChangePlace,
   SessionEditorCopy,
@@ -11,7 +11,7 @@ const place = ({ role, number }: SessionEditorChangePlace) => ({ role, number })
 export function describeChange(
   change: SessionEditorCopyChange,
   formatTime: (iso: string) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (change._tag) {
     case "edited": {
@@ -84,7 +84,7 @@ export function describePutBack(
   copies: ReadonlyArray<SessionEditorCopy>,
   index: number,
   formatTime: (iso: string) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly title: string; readonly undoes: ReadonlyArray<string> | null } {
   const copy = copies[index];
   const time = copy ? formatTime(copy.createdAt) : "";

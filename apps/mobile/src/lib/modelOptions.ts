@@ -614,7 +614,11 @@ function computeModelOptions(
             ...option,
             providerKey: seats.tabOf(id),
             providerLabel: label,
-            providerBadge: { displayName: label, showBadge: false },
+            providerBadge: {
+              displayName: label,
+              showBadge: false,
+              initials: option.providerBadge?.initials ?? "",
+            },
           }
         : option;
     });

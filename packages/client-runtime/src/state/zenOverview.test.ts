@@ -9,7 +9,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -1188,7 +1188,7 @@ it("keeps live suggestion windows across native stack transitions and isolates e
   expect(session.snapshot().detail?.source).toBe(env);
   const render = (write: boolean) =>
     suggestionControls(
-      mFallback,
+      mSource,
       session,
       session.snapshot(),
       feeds,

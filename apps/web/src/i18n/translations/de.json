@@ -6225,6 +6225,12 @@
   "2a61b633ec5035a5": "Noch keine Agenten",
   "2a69e5a7c987613a": "Computersteuerung",
   "2a6e1b1f209c3888": "Diese Datei ist leer.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Musik",
   "2a84feba2a5a0f50": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden:",
   "2a87380f9cfca8b4": "Angemeldet. Gib diesen Computer frei, damit die App ihn erreichen kann.",
@@ -16903,6 +16909,7 @@
   "6b1b2a61ea19e415": "Alle deaktivieren",
   "6b1b95bae924cf54": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
   "6b24800eb19dce6d": "Rotierte Logs",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Anbieterinstanz hinzugefügt",
   "6b283ade3bc91978": "Checks erfolgreich",
   "6b3d4217064fa954": [
@@ -19161,13 +19168,6 @@
   "786cf46a0c226dc5": "Hintergrundaktivität",
   "786e36352b17e2bf": "Zurück",
   "78807d2cfb173b59": "Automatisierungen",
-  "7888632a130a083d": [
-    "Letzter Push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "T3-Connect-Einstellungen",
   "78a1a02732fc74e8": "Abmelden",
   "78a3c5c5e2ef4710": "Diese Verbindung kann keine Threads oder Projekte ändern.",
@@ -20713,6 +20713,12 @@
   "81cddad25a0e45f4": "Ein Pfad im Archiv ist zu lang für die Vorschau.",
   "81d62ef87a847a55": "Nebeneinander",
   "81db114dcfa23e26": "Agenten-Feedback",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "Umgebung nicht erreichbar: ",
     [
@@ -26072,6 +26078,12 @@
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a38602a0ece3f34d": "Die Umgebung hat die erneuerte Sitzungsautorisierung abgelehnt.",
   "a38e1ea592180dcf": "Reihenfolge",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Braucht dich",
   "a39c8877c3a33fbc": [
     "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird die aktive ",
@@ -32116,6 +32128,13 @@
   ],
   "c893707203cb6aee": "Verbinde zuerst eine Umgebung.",
   "c89526a757823139": "Dieser Server kann es nicht für dich installieren. Installiere es hier in einem Terminal.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

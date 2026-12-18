@@ -7174,6 +7174,12 @@
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
   "2a69e5a7c987613a": "Sterowanie komputerem",
   "2a6e1b1f209c3888": "Ten plik jest pusty.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Muzyka",
   "2a84feba2a5a0f50": "Nie udało się rozpocząć powiązania T3 Chat:",
   "2a87380f9cfca8b4": "Zalogowano. Udostępnij ten komputer, aby aplikacja miała do niego dostęp.",
@@ -19793,6 +19799,7 @@
   "6b1b2a61ea19e415": "Wyłącz wszystkie",
   "6b1b95bae924cf54": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
   "6b24800eb19dce6d": "Rotowane logi",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Dodano instancję dostawcy",
   "6b283ade3bc91978": "Kontrole przechodzą",
   "6b3d4217064fa954": [
@@ -22473,13 +22480,6 @@
   "786cf46a0c226dc5": "Aktywność w tle",
   "786e36352b17e2bf": "Poprzednie",
   "78807d2cfb173b59": "Automatyzacje",
-  "7888632a130a083d": [
-    "Ostatni push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "Ustawienia T3 Connect",
   "78a1a02732fc74e8": "Wyloguj się",
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
@@ -24348,6 +24348,12 @@
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
   "81d62ef87a847a55": "Poziomo",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "Nie udało się uzyskać połączenia ze środowiskiem: ",
     [
@@ -30610,6 +30616,12 @@
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a38602a0ece3f34d": "Środowisko odrzuciło odnowioną autoryzację sesji.",
   "a38e1ea592180dcf": "Kolejność",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Potrzebuje Ciebie",
   "a39c8877c3a33fbc": [
     "Wybrany login nie jest już zalogowany, więc aktywny login ",
@@ -37971,6 +37983,13 @@
   ],
   "c893707203cb6aee": "Najpierw połącz środowisko.",
   "c89526a757823139": "Ten serwer nie może go zainstalować za ciebie. Zainstaluj go tutaj w terminalu.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

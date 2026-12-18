@@ -248,7 +248,7 @@ export interface ModelUsageBadge {
 export function modelUsageBadge(
   usage: ModelUsageState,
   formatReset: (resetsAt: string) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ModelUsageBadge | null {
   switch (usage.state) {
     case "room":

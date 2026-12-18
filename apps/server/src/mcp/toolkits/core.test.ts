@@ -1396,28 +1396,34 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
       McpHttpServer.layerAttachmentToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
-          Layer.mock(PeerForwarding.PeerForwarding)({
-            call: (_scope, tool, environmentId, params) => {
-              forwardedCalls.push({ name: tool.name, environmentId, params });
-              if (tool.name === "t3_attachment_prepare_upload") {
-                return Effect.succeed({
-                  attachmentId: "pending-remote-1",
-                  relativeUrl: "/api/attachments/upload/tok.sig",
-                  uploadUrl: "http://127.0.0.1:9999/api/attachments/upload/tok.sig",
-                  expiresAt: 1797595200000,
-                } as never);
-              }
-              if (tool.name === "t3_thread_send_attachments") {
-                return Effect.succeed({
-                  threadId: ThreadId.make("remote-thread"),
-                  messageId: MessageId.make("msg-1"),
-                  runId: RunId.make("run-1"),
-                  status: "queued",
-                } as never);
-              }
-              return Effect.succeed({} as never);
-            },
-          }),
+          Layer.effect(
+            PeerForwarding.PeerForwarding,
+            Effect.map(PeerForwarding.PeerForwarding, (real) =>
+              PeerForwarding.PeerForwarding.of({
+                ...real,
+                call: (_scope, tool, environmentId, params) => {
+                  forwardedCalls.push({ name: tool.name, environmentId, params });
+                  if (tool.name === "t3_attachment_prepare_upload") {
+                    return Effect.succeed({
+                      attachmentId: "pending-remote-1",
+                      relativeUrl: "/api/attachments/upload/tok.sig",
+                      uploadUrl: "http://127.0.0.1:9999/api/attachments/upload/tok.sig",
+                      expiresAt: 1797595200000,
+                    } as never);
+                  }
+                  if (tool.name === "t3_thread_send_attachments") {
+                    return Effect.succeed({
+                      threadId: ThreadId.make("remote-thread"),
+                      messageId: MessageId.make("msg-1"),
+                      runId: RunId.make("run-1"),
+                      status: "queued",
+                    } as never);
+                  }
+                  return Effect.succeed({} as never);
+                },
+              }),
+            ),
+          ),
         ),
         Layer.provide(AssetSigner.layer),
         Layer.provideMerge(

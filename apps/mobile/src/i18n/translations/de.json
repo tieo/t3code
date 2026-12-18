@@ -3130,7 +3130,6 @@
   ],
   "20bcb51b72f81d18": "Trotzdem laden",
   "20c5f881388e0d08": "Aktivieren der Benachrichtigungen konnte nicht abgeschlossen werden",
-  "20c621ed2ec3ba9a": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "20de429f218cecde": [
     [
       "name"
@@ -7792,6 +7791,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -25464,6 +25464,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Thread konnte nicht angeheftet werden",
   "f83fff3235bb65ae": [
     "Die Antwort ist nicht im Thread angekommen: ",

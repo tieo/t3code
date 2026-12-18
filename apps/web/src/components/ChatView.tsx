@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/composer-shortcut-context";
 import { ChatConversation } from "./chat/ChatConversation";
 import { AgendaButton } from "./agenda/AgendaButton";
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1026,7 +1025,6 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   }
-  const nowMinute = useNowMinute();
   const rememberedSelection = useComposerDraftStore((store) =>
     draftThread ? rememberedModelSelection(store) : null,
   );

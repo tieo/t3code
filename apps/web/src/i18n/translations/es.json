@@ -6179,6 +6179,12 @@
   "2a61b633ec5035a5": "Aún no hay agentes",
   "2a69e5a7c987613a": "Uso del ordenador",
   "2a6e1b1f209c3888": "Este archivo está vacío.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Música",
   "2a84feba2a5a0f50": "No se pudo iniciar la vinculación de T3 Chat:",
   "2a87380f9cfca8b4": "Sesión iniciada. Comparte este equipo para que la app pueda acceder a él.",
@@ -16881,6 +16887,7 @@
   "6b1b2a61ea19e415": "Desactivar todos",
   "6b1b95bae924cf54": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "6b24800eb19dce6d": "Registros rotados",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Instancia del proveedor añadida",
   "6b283ade3bc91978": "Comprobaciones superadas",
   "6b3d4217064fa954": [
@@ -19151,13 +19158,6 @@
   "786cf46a0c226dc5": "Actividad en segundo plano",
   "786e36352b17e2bf": "Anterior",
   "78807d2cfb173b59": "Automatizaciones",
-  "7888632a130a083d": [
-    "Último push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "Ajustes de T3 Connect",
   "78a1a02732fc74e8": "Cerrar sesión",
   "78a3c5c5e2ef4710": "Esta conexión no puede cambiar hilos ni proyectos.",
@@ -20719,6 +20719,12 @@
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
   "81d62ef87a847a55": "Dividido",
   "81db114dcfa23e26": "Comentarios de agentes",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "No se pudo llegar al entorno: ",
     [
@@ -26073,6 +26079,12 @@
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a38602a0ece3f34d": "El entorno rechazó la autorización de sesión renovada.",
   "a38e1ea592180dcf": "Orden",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Te necesitan",
   "a39c8877c3a33fbc": [
     "El inicio de sesión elegido ya no está activo, así que se usa el inicio de sesión activo de ",
@@ -32113,6 +32125,13 @@
   ],
   "c893707203cb6aee": "Primero conecta un entorno.",
   "c89526a757823139": "Este servidor no puede instalarlo por ti. Instálalo aquí en una terminal.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

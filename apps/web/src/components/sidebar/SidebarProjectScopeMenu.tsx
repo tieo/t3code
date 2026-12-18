@@ -22,7 +22,6 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
-import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
@@ -442,33 +441,29 @@ export function SidebarProjectScopeMenu({
                   />
                 ) : null}
                 {project ? (
-                  <ProjectRowActions
-                    pin={
-                      canPinProjectGroup(project) ? (
-                        <ProjectPinButton
-                          name={project.displayName}
-                          pinned={project.pinned}
-                          shortcutLabel={pinShortcutLabel}
-                          onToggle={() => toggleProjectGroupPin(project)}
-                        />
-                      ) : null
-                    }
-                    settings={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          handleProjectSettings(event, project);
-                        }}
-                      >
-                        <SettingsIcon className="size-3.5" />
-                      </Button>
-                    }
-                  />
+                  <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                    {canPinProjectGroup(project) ? (
+                      <ProjectPinButton
+                        name={project.displayName}
+                        pinned={project.pinned}
+                        shortcutLabel={pinShortcutLabel}
+                        onToggle={() => toggleProjectGroupPin(project)}
+                      />
+                    ) : null}
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      title={gt`Project settings for ${{ project: project.displayName }}`}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        handleProjectSettings(event, project);
+                      }}
+                    >
+                      <SettingsIcon className="size-3.5" />
+                    </Button>
+                  </div>
                 ) : (
                   // Keeps "All projects" as tall as the project rows.
                   <span className="ml-auto size-7 shrink-0 sm:size-6" />

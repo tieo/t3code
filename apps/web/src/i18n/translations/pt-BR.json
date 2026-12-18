@@ -6187,6 +6187,12 @@
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "2a69e5a7c987613a": "Uso do computador",
   "2a6e1b1f209c3888": "Este arquivo está vazio.",
+  "2a75a0477e58f02c": [
+    "Projects: ",
+    [
+      "projects"
+    ]
+  ],
   "2a76ba4c4696a120": "Música",
   "2a84feba2a5a0f50": "Não foi possível iniciar a vinculação com o T3 Chat:",
   "2a87380f9cfca8b4": "Conectado. Compartilhe este computador para que o app consiga acessá-lo.",
@@ -16886,6 +16892,7 @@
   "6b1b2a61ea19e415": "Desativar todos",
   "6b1b95bae924cf54": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "6b24800eb19dce6d": "Logs rotacionados",
+  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Instância do provedor adicionada",
   "6b283ade3bc91978": "Verificações passando",
   "6b3d4217064fa954": [
@@ -19145,13 +19152,6 @@
   "786cf46a0c226dc5": "Atividade em segundo plano",
   "786e36352b17e2bf": "Anterior",
   "78807d2cfb173b59": "Automações",
-  "7888632a130a083d": [
-    "Último push ",
-    {
-      "i": 1,
-      "v": "rt"
-    }
-  ],
   "789f6d23627d33da": "Configurações do T3 Connect",
   "78a1a02732fc74e8": "Sair",
   "78a3c5c5e2ef4710": "Esta conexão não pode alterar threads nem projetos.",
@@ -20706,6 +20706,12 @@
   "81cddad25a0e45f4": "Um caminho do arquivo compactado é longo demais para pré-visualizar.",
   "81d62ef87a847a55": "Lado a lado",
   "81db114dcfa23e26": "Feedback dos agentes",
+  "81f473568aa60ee9": [
+    "Microphone ",
+    [
+      "number"
+    ]
+  ],
   "81f6e90eef5f263d": [
     "Não foi possível acessar o ambiente: ",
     [
@@ -26055,6 +26061,12 @@
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a38602a0ece3f34d": "O ambiente rejeitou a autorização da sessão renovada.",
   "a38e1ea592180dcf": "Ordem",
+  "a39800db88f2d5c6": [
+    "Project settings for ",
+    [
+      "project"
+    ]
+  ],
   "a39bd5adbd093b60": "Precisam de você",
   "a39c8877c3a33fbc": [
     "O login escolhido não está mais conectado, então o login ",
@@ -32086,6 +32098,13 @@
   ],
   "c893707203cb6aee": "Conecte um ambiente primeiro.",
   "c89526a757823139": "Este servidor não pode instalá-lo para você. Instale-o aqui em um terminal.",
+  "c89750cac80dfa3e": [
+    "Last push ",
+    {
+      "t": "RelativeTime",
+      "i": 1
+    }
+  ],
   "c8b06dca3b7a562b": [
     [
       "count",

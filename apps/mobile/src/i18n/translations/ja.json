@@ -2827,7 +2827,6 @@
   ],
   "20bcb51b72f81d18": "そのまま読み込む",
   "20c5f881388e0d08": "通知の有効化を完了できませんでした",
-  "20c621ed2ec3ba9a": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。",
   "20de429f218cecde": [
     [
       "name"
@@ -6947,6 +6946,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -22519,6 +22519,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "スレッドをピン留めできませんでした",
   "f83fff3235bb65ae": [
     "回答がスレッドに届きませんでした: ",

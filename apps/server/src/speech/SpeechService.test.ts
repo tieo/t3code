@@ -34,6 +34,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     FALLBACK_MODEL_ID,
   ]);
   const native = {
+    pid: undefined as number | undefined,
     backend: "Vulkan0",
     supportsStreaming: true,
     supportsLongForm: false,

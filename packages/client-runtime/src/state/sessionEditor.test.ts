@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import { it, expect, vi } from "vite-plus/test";
 import { EnvironmentRegistry } from "../connection/registry.ts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { createNativeSessionEditor, sessionEditorControls } from "./sessionEditor.ts";
 
 const rpc = vi.hoisted(() => vi.fn());
@@ -97,7 +97,7 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     if (state?.field && !state.busy) ready.resolve();
   });
   const view = () =>
-    sessionEditorControls(editor, registry.get(editor.atom)!, mFallback, true, vi.fn());
+    sessionEditorControls(editor, registry.get(editor.atom)!, mSource, true, vi.fn());
   let found = false;
   rpc.mockImplementation((method: string, input: { before?: number }) => {
     if (method === WS_METHODS.sessionEditorRead)
@@ -143,11 +143,11 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     throw new Error(method);
   });
   try {
-    editor.open("id", mFallback);
+    editor.open("id", mSource);
     expect(view().actions.map((a) => a.label)).toEqual(["Cancel"]);
     view().actions[0]!.onPress();
     expect(registry.get(editor.atom)).toBeNull();
-    editor.open("id", mFallback);
+    editor.open("id", mSource);
     await missing.promise;
     found = true;
     view()

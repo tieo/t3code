@@ -44,6 +44,7 @@ const withSource = (
       stream: () => Stream.empty,
       wordTiming: Effect.undefined,
       align: () => Effect.succeed([]),
+      workerPid: Effect.undefined,
     }),
   );
   return SpeechSynthesisStreams.layer.pipe(

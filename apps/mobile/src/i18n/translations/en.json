@@ -3136,7 +3136,6 @@
   ],
   "20bcb51b72f81d18": "Load anyway",
   "20c5f881388e0d08": "Couldn't finish enabling notifications",
-  "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "20de429f218cecde": [
     [
       "name"
@@ -7802,6 +7801,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -25513,6 +25513,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Could not pin thread",
   "f83fff3235bb65ae": [
     "The answer did not reach the thread: ",

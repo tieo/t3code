@@ -15,14 +15,13 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { msg } from "gt-react";
+import { getMessages, msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { CONVERSATION_PLAYBACK_PREFIX } from "~/speech/readAloud";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -60,6 +59,7 @@ async function playAloud(
     await readAloudController.start(playbackId, spokenForm(text), settings);
     const state = readAloudController.getSnapshot();
     if (state.id === playbackId && state.status === "error") {
+      const m = await getMessages();
       throw new CallPortError({
         kind: "voice_unavailable",
         message: state.error ?? m(msg("Playback unavailable")),
@@ -78,6 +78,7 @@ export function useAgendaCall(input: {
   readonly environmentId: EnvironmentId | null;
   readonly projectId?: ProjectId | null;
 }) {
+  const m = useMessages();
   const { environmentId } = input;
   const preferences = useClientSettings((settings) => settings.readAloud);
   const { openScratchProject } = useScratchProject();

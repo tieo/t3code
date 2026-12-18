@@ -35,7 +35,6 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -859,6 +858,7 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         capabilities: new Set(["orchestration"]),
       });
       const token = issued.config.authorizationHeader.slice("Bearer ".length);
+      const scope = yield* registry.resolve(token);
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Reports success.",
@@ -952,10 +952,10 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
           type: "context_prefix.advertised",
           version: 1,
           scope: "t3-mcp-advertisement",
-          receiptCorrelationId: scope.thread?.providerSessionId,
-          threadId: scope.thread?.threadId,
-          providerSessionId: scope.thread?.providerSessionId,
-          instanceId: scope.thread?.providerInstanceId,
+          receiptCorrelationId: scope?.thread.providerSessionId,
+          threadId: scope?.thread.threadId,
+          providerSessionId: scope?.thread.providerSessionId,
+          instanceId: scope?.thread.providerInstanceId,
           components: {
             advertisedToolSchemas: observeContextPrefixComponent(
               [JSON.stringify(tools.result.tools)],
@@ -1024,6 +1024,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         capabilities: new Set(["orchestration"]),
       });
       const providerToken = providerIssued.config.authorizationHeader.slice("Bearer ".length);
+      const providerScope = yield* registry.resolve(providerToken);
       const clientToken = "client-payload.client-signature";
       const clientScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
@@ -1060,7 +1061,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           Layer.mock(EventSink.EventSinkV2)({
             takeQueuedMessageIntake: (threadId) =>
               Effect.succeed(
-                threadId === providerScope.thread?.threadId
+                threadId === providerScope?.thread.threadId
                   ? [RunId.make("queued-correction")]
                   : [],
               ),

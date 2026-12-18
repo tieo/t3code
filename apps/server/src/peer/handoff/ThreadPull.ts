@@ -214,7 +214,7 @@ const make = Effect.gen(function* () {
         ...continuation,
         messages: data.messages,
         messageAttachments,
-        workspace,
+        workspace: () => workspace,
         linkOrigin: undefined,
       })
       .pipe(
@@ -350,7 +350,7 @@ const make = Effect.gen(function* () {
           linkOrigin: undefined,
           messages: [],
           // Only replay an existing import. A failed projection read must not create an empty thread.
-          workspace: Effect.fail(failed()),
+          workspace: () => Effect.fail(failed()),
         })
         .pipe(Effect.mapError(failed));
       if (resumed.runId === null)

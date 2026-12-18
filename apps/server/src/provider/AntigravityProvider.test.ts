@@ -162,7 +162,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     };
     /** Answers access rechecks; absent means the profile cannot run one. */
     readonly probeAccess?: Effect.Effect<AntigravityAccessProbeResult>;
-    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;

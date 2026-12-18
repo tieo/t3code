@@ -546,7 +546,7 @@ export const layerWithOptions = (
         yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
       )?.canonical;
       const reportUnobservedPrefix = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         input: Pick<
           Parameters<typeof contextPrefixEvidence>[0],
           | "threadId"
@@ -1899,12 +1899,17 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
+          readonly onlyIfEntry?: LiveSessionEntry;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
           const key = sessionKey(input.providerSessionId);
           const candidate = (yield* Ref.get(sessions)).get(key);
-          if (candidate === undefined) {
+          if (
+            candidate === undefined ||
+            (input.onlyIfEntry !== undefined &&
+              (candidate !== input.onlyIfEntry || candidate.busyTurns.size > 0))
+          ) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
           const remove = (keepRequested: boolean) =>
@@ -1912,7 +1917,14 @@ export const layerWithOptions = (
               Ref.modify(sessions, (current) => {
                 const existing = current.get(key);
                 if (existing !== candidate) {
-                  return [existing === undefined ? "gone" : "changed", current] as const;
+                  return [
+                    existing === undefined
+                      ? "gone"
+                      : input.onlyIfEntry !== undefined
+                        ? "kept"
+                        : "changed",
+                    current,
+                  ] as const;
                 }
                 if (
                   input.onlyIfIdleFiber !== undefined &&
@@ -1999,6 +2011,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
+        readonly onlyIfEntry?: LiveSessionEntry;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -2940,8 +2953,6 @@ export const layerWithOptions = (
         "ProviderSessionManager.releaseWhenNothingWouldBeLost",
       )(function* (entry: LiveSessionEntry, detail: string) {
         const providerSessionId = entry.runtime.providerSessionId;
-        // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation = entry.idleGeneration;
         const hasPendingWork =
           entry.runtime.hasPendingBackgroundWork === undefined
             ? false
@@ -2976,7 +2987,7 @@ export const layerWithOptions = (
           providerSessionId,
           reason: "idle_timeout",
           detail,
-          onlyIfIdleGeneration: generation,
+          onlyIfEntry: entry,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
       });
@@ -3186,8 +3197,8 @@ export const layerWithOptions = (
           );
         const withReasoningReceipt = <
           Input extends
-            | ProviderAdapter.ProviderAdapterV2TurnInput
-            | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+            | ProviderAdapter.ProviderAdapterTurnInput
+            | ProviderAdapter.ProviderAdapterResumeTurnInput,
           E,
         >(
           input: Input,

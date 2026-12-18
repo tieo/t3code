@@ -132,7 +132,7 @@ describe("connection routes", () => {
     ];
     const forwarded = direct("desktop", "http://localhost:3773/peers/desktop/");
     expect(routeForwarder(forwarded, saved)).toEqual({ via: "staging" });
-    expect(connectionRouteLabelText(forwarded, mFallback, "staging")).toBe("Through staging");
+    expect(connectionRouteLabelText(forwarded, mSource, "staging")).toBe("Through staging");
     expect(
       routeForwarder(direct("desktop", "https://desk.example.com/peers/desktop/"), saved),
     ).toEqual({
@@ -150,7 +150,7 @@ describe("connection routes", () => {
     // A route straight to its machine keeps the name of its kind.
     expect(routeForwarder(direct("hub", "http://localhost:3773/"), saved)).toBeNull();
     expect(routeForwarder(RELAY, saved)).toBeNull();
-    expect(connectionRouteLabelText(LAN, mFallback, "staging")).toBe("LAN");
+    expect(connectionRouteLabelText(LAN, mSource, "staging")).toBe("LAN");
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {

@@ -36,7 +36,7 @@ export interface ThreadSyncPresentation {
   readonly view: ThreadSyncView;
   readonly sync: ThreadSyncRecord | undefined;
   /** The thread's error, shown in its own words when no step explains the failure. */
-  readonly error: string | null;
+  readonly error: Parameters<typeof threadErrorText>[0] | null;
 }
 
 /** The thread's sync steps; it does not tick, only the seconds and the open sheet do. */

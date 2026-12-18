@@ -3141,7 +3141,6 @@
   ],
   "20bcb51b72f81d18": "Charger quand même",
   "20c5f881388e0d08": "Impossible de terminer l’activation des notifications",
-  "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
   "20de429f218cecde": [
     [
       "name"
@@ -7778,6 +7777,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -25442,6 +25442,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Impossible d’épingler le fil",
   "f83fff3235bb65ae": [
     "La réponse n'est pas arrivée dans le fil : ",

@@ -3134,7 +3134,6 @@
   ],
   "20bcb51b72f81d18": "Läs in ändå",
   "20c5f881388e0d08": "Kunde inte slutföra aktiveringen av aviseringar",
-  "20c621ed2ec3ba9a": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "20de429f218cecde": [
     [
       "name"
@@ -7809,6 +7808,7 @@
       }
     ]
   ],
+  "4fd2650e76e97386": "Transcribing",
   "4fd533f92a56594a": [
     [
       "kind",
@@ -25522,6 +25522,7 @@
       }
     ]
   ],
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Kunde inte fästa tråden",
   "f83fff3235bb65ae": [
     "Svaret nådde inte tråden: ",

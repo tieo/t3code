@@ -479,11 +479,7 @@ export class VoiceInputController {
         const retry = this.retryRecording;
         if (!retry.transcription) {
           if (!transcriber) {
-            this.setError(
-              this.text(msg("Voice transcription is not available.")),
-              "retry",
-              "unavailable",
-            );
+            this.setError(msg("Voice transcription is not available."), "retry", "unavailable");
             return;
           }
           try {
@@ -497,7 +493,7 @@ export class VoiceInputController {
                 error,
                 tags: { kept: "true" },
               });
-              this.setFailure(preparationFailure(error, this.resolve), "retry");
+              this.setFailure(preparationFailure(error), "retry");
             }
             return;
           }

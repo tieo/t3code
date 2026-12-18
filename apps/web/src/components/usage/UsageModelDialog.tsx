@@ -1,5 +1,5 @@
 import type { RequestTimingStat } from "@t3tools/contracts";
-import { T, useGT, useLocale, Var, plural, part } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
@@ -9,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/state/usage-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { m } from "../../i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -203,6 +202,7 @@ function ModelRequestTimingStats({
   readonly environments: readonly EnvironmentUsageStatus[];
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useLocale();
   const source = environments.find((env) => env.isConnected && env.canReadDiagnostics);
   const { data } = useEnvironmentQuery(

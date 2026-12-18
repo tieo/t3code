@@ -110,6 +110,7 @@ const makeLocalSpeechSynthesis = (
       stream: () => Stream.empty,
       wordTiming: Effect.undefined,
       align: () => Effect.succeed([]),
+      workerPid: Effect.undefined,
       ...overrides,
     }),
   );
@@ -132,6 +133,8 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
     SpeechService.SpeechService,
     SpeechService.SpeechService.of({
       status: Effect.succeed({ supported: false as const, reason: "test" }),
+      installModel: Effect.succeed({ supported: false as const, reason: "test" }),
+      updateHost: () => Effect.succeed({ supported: false as const, reason: "test" }),
       prepareModel: Effect.void,
       unloadModel: () => Effect.void,
       models: () => Effect.succeed({ models: [] }),

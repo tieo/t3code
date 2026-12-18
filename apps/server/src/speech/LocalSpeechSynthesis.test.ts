@@ -52,6 +52,7 @@ const withService = <A, E>(
               link: () => Effect.succeed([]),
               linkedFrom: () => Effect.undefined,
               remove: () => Effect.void,
+              availableBytes: Effect.undefined,
               ...store,
             }),
           ),

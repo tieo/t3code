@@ -7499,9 +7499,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly payload_json: string;
           readonly run_id: string;
           readonly completed_at: string | null;
+          readonly run_model: string;
           readonly failure_payload_json: string;
         }>`
-          SELECT t.payload_json, r.run_id, r.completed_at, item.payload_json AS failure_payload_json
+          SELECT t.payload_json, r.run_id, r.completed_at,
+            json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
+            item.payload_json AS failure_payload_json
           FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
             SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -7560,15 +7563,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
           ORDER BY t.thread_id
         `;
-        const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
+        const candidates: Array<LimitRecoveryRow> = [];
         for (const row of rows) {
           const thread = yield* decodeThreadPayload(row.payload_json);
           candidates.push({
             id: thread.id,
+            providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: "seat_unavailable",
             usageLimitResetAt: null,
             latestRunId: RunId.make(row.run_id),
+            latestRunModel: row.run_model,
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,
@@ -7576,6 +7581,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
+            limitContinuation: thread.limitContinuation ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
             ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),
           });

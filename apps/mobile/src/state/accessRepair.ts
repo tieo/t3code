@@ -7,12 +7,11 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { AuthEnvironmentScope, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
 import * as Dialog from "../components/ui/Dialog";
 import { connectPairingUrl } from "../connection/onboarding";
 import { buildPairingUrl } from "../features/connection/pairing";
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { peerLinkEnvironment } from "./peerLinks";
 import { environmentPresentations } from "./presentation";
@@ -92,32 +91,34 @@ export function askForEnvironmentAccess(input: {
   readonly label: string;
   readonly onBusy?: (busy: boolean) => void;
 }) {
-  const run = async (pairingCode: string) => {
-    input.onBusy?.(true);
-    const outcome = await repairAccess({
-      environmentId: input.environmentId,
-      pairingCode,
-      missing: missingNow(input.environmentId),
+  void getMessages().then((m) => {
+    const run = async (pairingCode: string) => {
+      input.onBusy?.(true);
+      const outcome = await repairAccess({
+        environmentId: input.environmentId,
+        pairingCode,
+        missing: missingNow(input.environmentId),
+      });
+      input.onBusy?.(false);
+      if (outcome.type === "paired") return;
+      Dialog.alert(
+        outcome.type === "code_refused"
+          ? m(msg`${{ label: input.label }} did not take that code`)
+          : m(msg`Could not pair ${{ environment: input.label }} again`),
+      );
+    };
+    Dialog.prompt({
+      title: m(msg`Get full access to ${{ environment: input.label }}`),
+      message: m(
+        msg`Create a pairing code on ${{ environment: input.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`,
+      ),
+      placeholder: m(msg`Pairing code from ${{ label: input.label }}`),
+      initialValue: "",
+      confirmText: m(msg("Pair again")),
+      onConfirm: (value) => {
+        const code = value.trim();
+        if (code !== "") void run(code);
+      },
     });
-    input.onBusy?.(false);
-    if (outcome.type === "paired") return;
-    Dialog.alert(
-      outcome.type === "code_refused"
-        ? m(msg`${{ label: input.label }} did not take that code`)
-        : m(msg`Could not pair ${{ environment: input.label }} again`),
-    );
-  };
-  Dialog.prompt({
-    title: m(msg`Get full access to ${{ environment: input.label }}`),
-    message: m(
-      msg`Create a pairing code on ${{ environment: input.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`,
-    ),
-    placeholder: m(msg`Pairing code from ${{ label: input.label }}`),
-    initialValue: "",
-    confirmText: m(msg("Pair again")),
-    onConfirm: (value) => {
-      const code = value.trim();
-      if (code !== "") void run(code);
-    },
   });
 }

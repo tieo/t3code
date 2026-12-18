@@ -30,7 +30,7 @@ const keepFocus = (event: PointerEvent) => event.preventDefault();
 /** The environment installing its transcription model on first use; size 0 while it is unknown. */
 function speechInstallStatus(
   progress: NonNullable<DownloadProgress>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return progress.total > 0
     ? resolve(
@@ -282,7 +282,7 @@ function ComposerSpeechDownload(props: {
 /** Why voice input cannot record here, as the popover over the microphone says it. */
 function voiceUnavailableReasonText(
   unavailable: VoiceUnavailable,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const destination = unavailable.destinationLabel ?? resolve(msg("the chosen environment"));
   switch (unavailable.reason) {

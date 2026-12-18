@@ -411,13 +411,11 @@ describe("ACP Registry probe", () => {
 
   it.live("probes the dev replay agent's usage windows: its usage-limit scenarios full", () =>
     Effect.gen(function* () {
+      const realCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
-        search: () => Effect.die("unused search"),
-        prepare: () => Effect.die("unused prepare"),
+        ...realCatalog,
         refreshIndex: () => Effect.succeed(false),
         invalidateIndex: () => Effect.void,
-        inspect: () => Effect.die("unused inspect"),
-        uninstallManagedBinary: () => Effect.die("unused uninstall"),
         resolve: () =>
           Effect.succeed({
             agent: {
@@ -442,7 +440,7 @@ describe("ACP Registry probe", () => {
         100,
       );
       expect(windows.find((window) => window.modelIds?.includes("showcase"))?.usedPercent).toBe(10);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
   it.live.each([

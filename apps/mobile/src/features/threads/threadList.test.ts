@@ -489,7 +489,7 @@ describe("buildThreadListItems", () => {
       makeThread({ id: ThreadId.make("mention-" + i), title: "Discussion " + i }),
     );
     const search = (extra: EnvironmentThreadShell[]) =>
-      buildThreadListV2Items({
+      buildThreadListItems({
         threads: [moved, ...hits, ...extra],
         environmentId: null,
         searchQuery: "powerp",

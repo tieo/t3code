@@ -2586,7 +2586,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.flatMap((records) =>
           Effect.map(
-            holdRunAwaitingCapture(records.runs, records.messages, startingQueue),
+            holdRunAwaitingCapture(
+              records.runs,
+              records.messages,
+              startingQueue === undefined
+                ? undefined
+                : { ...startingQueue, thread: records.thread },
+            ),
             (runs): OrchestrationV2ThreadProjection => ({
               ...records,
               runs,
@@ -2607,7 +2613,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const holdRunAwaitingCapture = Effect.fn("Orchestrator.holdRunAwaitingCapture")(function* (
     runs: ReadonlyArray<OrchestrationV2Run>,
     messages: OrchestrationV2ThreadProjection["messages"],
-    startingQueue?: { readonly queuedRunId?: RunId | undefined },
+    startingQueue?:
+      | {
+          readonly thread: OrchestrationV2ThreadProjection["thread"];
+          readonly queuedRunId?: RunId | undefined;
+        }
+      | undefined,
   ) {
     const latest = latestStartedRun(runs);
     if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return runs;
@@ -2615,7 +2626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       startingQueue === undefined
         ? undefined
         : startingQueue.queuedRunId === undefined
-          ? nextQueuedRun({ runs, messages })
+          ? nextQueuedRun({ thread: startingQueue.thread, runs, messages })
           : runs.find((run) => run.id === startingQueue.queuedRunId && run.status === "queued");
     if (next !== undefined && isProviderWakeRun({ messages }, next)) return runs;
     return runs.map((run) =>
