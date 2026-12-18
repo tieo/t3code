@@ -324,9 +324,12 @@ export const layer = Layer.effectDiscard(
       const output = (yield* Fiber.join(stderr)).trim();
       if (isInhibitorDenied(output)) {
         yield* Ref.set(denied, true);
-        return yield* Effect.logInfo("keep-awake sleep inhibitor denied by the host; not retrying", {
-          stderr: output,
-        });
+        return yield* Effect.logInfo(
+          "keep-awake sleep inhibitor denied by the host; not retrying",
+          {
+            stderr: output,
+          },
+        );
       }
       return yield* new KeepAwakeInhibitorExited({ exitCode: Number(exitCode), stderr: output });
     }).pipe(Effect.scoped);

@@ -10,7 +10,9 @@ const levelsOf = (run: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const levels: Array<string> = [];
     yield* run.pipe(
-      Effect.provide(Logger.layer([Logger.make<unknown, void>(({ logLevel }) => void levels.push(logLevel))])),
+      Effect.provide(
+        Logger.layer([Logger.make<unknown, void>(({ logLevel }) => void levels.push(logLevel))]),
+      ),
     );
     return levels;
   });
@@ -21,7 +23,9 @@ it.effect("a failure while the server is stopping logs at info, otherwise at its
     expect(yield* levelsOf(failure)).toEqual(["Warn"]);
     expect(yield* levelsOf(Shutdown.logFailure("Error")("start failed"))).toEqual(["Error"]);
     process.emit("SIGTERM");
-    yield* Effect.scoped(Shutdown.watchServerShutdown.pipe(Effect.andThen(Effect.sync(() => process.emit("SIGINT")))));
+    yield* Effect.scoped(
+      Shutdown.watchServerShutdown.pipe(Effect.andThen(Effect.sync(() => process.emit("SIGINT")))),
+    );
     expect(yield* levelsOf(failure)).toEqual(["Info"]);
     expect(yield* levelsOf(Shutdown.logFailure("Error")("start failed"))).toEqual(["Info"]);
   }),
