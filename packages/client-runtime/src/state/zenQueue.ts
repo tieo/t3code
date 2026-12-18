@@ -90,7 +90,8 @@ export type ZenQueueThread = Pick<
   | "runtime"
   | "updatedAt"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> &
+    Partial<Pick<EnvironmentThreadShell["source"], "latestRunQuiet">>;
 };
 
 const threadKeyOf = (environmentId: string, threadId: string) => `${environmentId}:${threadId}`;

@@ -89,6 +89,7 @@ import {
   useSelectedQuietThreadStructure,
   useSelectedThreadDetailError,
   useSelectedThreadDetailHistory,
+  useSelectedThreadDetailState,
   useSelectedThreadDetailStatus,
 } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -820,6 +821,7 @@ function ThreadRouteContent(
     AuthTerminalOperateScope,
   );
   const selectedThreadDetail = useSelectedQuietThreadStructure()?.projection ?? null;
+  const selectedThreadDetailState = useSelectedThreadDetailState();
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();

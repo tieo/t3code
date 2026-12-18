@@ -77,6 +77,7 @@ const layerFixedPeerLink = (
         }),
       recordOutcome: () => Effect.void,
       recordExpiry: () => Effect.void,
+      recordAccess: () => Effect.void,
       ...overrides,
     }),
   );

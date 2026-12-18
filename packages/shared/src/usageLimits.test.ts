@@ -152,7 +152,10 @@ describe("new thread model fallback", () => {
     const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
     const result = resolveNewThreadModelSelection({
       defaultSelection: fallback,
-      fallbackSelection: selection,
+      modelChain: [
+        { ...fallback, driver: ProviderDriverKind.make("claudeAgent") },
+        { ...selection, driver: ProviderDriverKind.make("codex") },
+      ],
       providers: [claude, provider({})],
       now,
     });

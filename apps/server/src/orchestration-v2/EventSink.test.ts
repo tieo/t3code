@@ -8,7 +8,6 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
-  MessageId,
   EventId,
   MessageId,
   NodeId,

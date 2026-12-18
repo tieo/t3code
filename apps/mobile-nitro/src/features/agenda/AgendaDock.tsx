@@ -126,15 +126,17 @@ export function DecisionDock(props: {
   }, [flow.phase]);
 
   const dictation = useDictation({
+    disabled: !editable,
     ownerKey: `agenda:${view.flowKey}`,
+    recordingHandler: null,
     environmentId: view.environmentId,
     label: m(msg("Agenda answer")),
-    read: () => ({
+    readDraft: () => ({
       ownerKey: `agenda:${view.flowKey}`,
       text: note.current,
       selection: { start: note.current.length, end: note.current.length },
     }),
-    commit: (text, selection) => {
+    commitDraft: (text, selection) => {
       send({ type: "note", text });
       editor.current?.setDocument(
         { text, selectionStart: selection.start, selectionEnd: selection.end },
@@ -329,7 +331,13 @@ export function DecisionDock(props: {
           onFocusChange={props.onFocusChange}
           onPasteImages={(fileURLs) => {
             if (editable)
-              void addPastedImages({ key: draftKey, environmentId: view.environmentId, fileURLs });
+              void addPastedImages({
+                key: draftKey,
+                environmentId: view.environmentId,
+                fileURLs,
+                providerFailed: false,
+                onFailure: () => {},
+              });
           }}
           layout={{ flex: 1, minHeight: 48, maxHeight: 120 }}
           placeholder={flow.pick ? m(msg("Add a note")) : m(msg("Your own answer"))}

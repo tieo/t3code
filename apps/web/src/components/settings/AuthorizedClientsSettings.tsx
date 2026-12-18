@@ -568,6 +568,7 @@ function ClientAgentAccessSelect({
   readonly onRefusal: (message: string | null) => void;
 }) {
   const gt = useGT();
+  const resolveMessage = useMessages();
   const setClientAccess = useAtomCommand(authEnvironment.setClientAccess, {
     reportFailure: false,
   });

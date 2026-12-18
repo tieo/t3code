@@ -47,7 +47,13 @@ export function HandoffRequestCard(props: {
   const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
   const display = handoffRequestDisplay(props.item, props.visibility, canMove, m);
   if (display.kind === "pending") {
-    return <PendingHandoffRequest environmentId={props.environmentId} item={props.item} />;
+    return (
+      <PendingHandoffRequest
+        environmentId={props.environmentId}
+        item={props.item}
+        canMove={canMove}
+      />
+    );
   }
   const Icon = display.kind !== "answered" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
   return (
@@ -66,10 +72,11 @@ export function HandoffRequestCard(props: {
 function PendingHandoffRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: HandoffRequestItem;
+  readonly canMove: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { item } = props;
+  const { item, canMove } = props;
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: props.environmentId,

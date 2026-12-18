@@ -1216,7 +1216,7 @@ describe("Antigravity forwarded child tool updates", () => {
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
         },
         hasPendingSteers: true,
-        hasCompletedPreSteerReply: true,
+        hasCompletedPreSteerStep: true,
         isKnownToolCall: false,
       }),
     ).toBe("none");

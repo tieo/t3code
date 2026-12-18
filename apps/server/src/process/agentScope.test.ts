@@ -47,15 +47,14 @@ const withFakeSystemd = <A, E>(
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
-    noBinSh = false,
-    noScopes = false,
-    relativePath = false,
+    stopFails = false,
     onCall,
     prepare,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly stopFails?: boolean;
     readonly noBinSh?: boolean;
     readonly noScopes?: boolean;
     readonly relativePath?: boolean;

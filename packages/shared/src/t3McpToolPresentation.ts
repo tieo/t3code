@@ -493,6 +493,22 @@ const T3_MCP_TOOL_DEFINITIONS = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  agenda_answer: tool(["Answer", "Answering", "Answered", "an Agenda item"], "question-respond"),
+  agenda_focus: tool(["Focus", "Focusing", "Focused", "an Agenda item"], "question-read"),
+  agenda_read: tool(["Read", "Reading", "Read", "the Agenda"], "question-read"),
+  t3_job_start: tool(["Start", "Starting", "Started", "a background job"], "schedule-run"),
+  t3_job_stop: tool(["Stop", "Stopping", "Stopped", "a background job"], "task-cancel"),
+  t3_thread_activity: tool(["Read", "Reading", "Read", "thread activity"], "thread-read"),
+  t3_provider_add: tool(["Add", "Adding", "Added", "a provider instance"], "environment-update"),
+  t3_provider_sign_in: tool(
+    ["Sign in", "Signing in", "Signed in", "to a provider instance"],
+    "environment-update",
+  ),
+  t3_providers_read: tool(["Read", "Reading", "Read", "provider status"], "environment-read"),
+  t3_project_scan_sessions: tool(
+    ["Scan", "Scanning", "Scanned", "project sessions"],
+    "project-read",
+  ),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */

@@ -227,6 +227,8 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
               run: makeRun(input.threadId, "running"),
               turnItem: null,
               delivery: "started" as const,
+              queuePosition: null,
+              queueLength: 0,
             }),
           ),
         dispatch: (command) =>
@@ -585,11 +587,21 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
     Layer.provide(seedLaptopThreads),
     Layer.provide(FetchHttpClient.layer),
+    Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(layerLaptopCore),
-    Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(config)),
-    Layer.provide(Layer.mock(AgentSessionImporter.AgentSessionImporter)({})),
+    Layer.provide(
+      Layer.succeed(
+        AgentSessionImporter.AgentSessionImporter,
+        AgentSessionImporter.AgentSessionImporter.of({
+          importRecentAgentThreads: () => Effect.succeed({ importedCount: 0, skippedCount: 0 }),
+          importNativeHistory: () => Effect.succeed(0),
+          countFolderSessions: () => Effect.succeed({ importedCount: 0, skippedCount: 0 }),
+          scan: Effect.succeed({ candidates: [], scannedAt: "2026-01-01T00:00:00.000Z" }),
+        }),
+      ),
+    ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.fresh,
   );
@@ -857,7 +869,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, b, seen } = yield* setupLinked("full-access");
+      const { a, seen } = yield* setupLinked("full-access");
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
       const launch = (caller: string, args: Record<string, unknown> = {}) =>
         a.call(caller, "t3_thread_launch", {

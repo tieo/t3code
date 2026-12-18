@@ -9,13 +9,12 @@ import {
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { mSource, msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { onThreadUndo } from "~/hooks/showThreadUndoNotice";
 import { topOfPinnedRunOrderKey } from "~/hooks/useThreadActions";
-import { m } from "~/i18n/messages";
 import { useServerConfigs } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
@@ -50,7 +49,7 @@ function resultOf(result: Result): ZenSendResult {
     error,
     interrupted: isAtomCommandInterrupted(result),
     outcomeUnknown: isAtomCommandOutcomeUnknown(result),
-    message: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+    message: thrownErrorMessage(error, mSource) ?? mSource(msg("An error occurred.")),
   };
 }
 
@@ -153,6 +152,7 @@ async function readStore() {
 
 /** Runs what Zen's machine returns: commands, the shared outbox, toasts and the message box. */
 export function ZenEffects() {
+  const m = useMessages();
   const connected = useConnectedEnvironmentIds();
   const configs = useServerConfigs();
   // Each command goes as its own call; outbox steps repeat under their command ids.

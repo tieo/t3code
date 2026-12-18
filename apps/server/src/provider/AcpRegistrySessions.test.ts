@@ -291,6 +291,8 @@ it.effect(
             importRecentAgentThreads: () => Effect.die("unused"),
             importNativeHistory: ({ threadId, workspaceRoot }) =>
               Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
+            countFolderSessions: () => Effect.succeed({ importedCount: 0, skippedCount: 0 }),
+            scan: Effect.succeed({ candidates: [], scannedAt: "2026-01-01T00:00:00.000Z" }),
           }),
         ),
       ).pipe(Layer.provideMerge(baseLayer));

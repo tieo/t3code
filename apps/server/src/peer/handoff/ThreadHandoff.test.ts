@@ -61,6 +61,7 @@ import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
@@ -420,30 +421,32 @@ const makeLaptop = (
         Layer.provide(HandoffImport.layer),
         Layer.provide(ThreadImportService.layer),
         Layer.provide(
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-            list: () => Effect.succeed([modelSelection.instanceId]),
-          }),
+          Layer.unwrap(
+            Effect.map(Ref.make<ReadonlyArray<CapturedTurn>>([]), (captured) =>
+              ProviderAdapterRegistry.layerSingle(
+                makeCapturingCodexAdapter(captured, { response: "", modelSelection }),
+              ),
+            ),
+          ),
         ),
         Layer.provide(
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([
-              {
-                instanceId: modelSelection.instanceId,
-                driver: ProviderDriverKind.make("codex"),
-                enabled: true,
-                installed: true,
-                version: null,
-                status: "ready" as const,
-                auth: { status: "authenticated" as const },
-                checkedAt: "2026-10-01T00:00:00.000Z",
-                models: [
-                  { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: null },
-                ],
-                slashCommands: [],
-                skills: [],
-              },
-            ]),
-          }),
+          ProviderRegistryMock.layer([
+            {
+              instanceId: modelSelection.instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready" as const,
+              auth: { status: "authenticated" as const },
+              checkedAt: "2026-10-01T00:00:00.000Z",
+              models: [
+                { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: null },
+              ],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
         ),
       ),
     ).pipe(

@@ -53,6 +53,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -194,6 +195,17 @@ const makeTestLayer = () => {
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerSeed),
     Layer.provide(layerLaunches),
+    Layer.provide(
+      Layer.succeed(
+        AgentSessionImporter.AgentSessionImporter,
+        AgentSessionImporter.AgentSessionImporter.of({
+          importRecentAgentThreads: () => Effect.succeed({ importedCount: 0, skippedCount: 0 }),
+          importNativeHistory: () => Effect.succeed(0),
+          countFolderSessions: () => Effect.succeed({ importedCount: 0, skippedCount: 0 }),
+          scan: Effect.succeed({ candidates: [], scannedAt: "2026-01-01T00:00:00.000Z" }),
+        }),
+      ),
+    ),
     Layer.provideMerge(layerSupport),
   );
 };

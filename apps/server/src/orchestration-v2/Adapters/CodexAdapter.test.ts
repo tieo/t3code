@@ -6513,6 +6513,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       let interrupts = 0;
       const archive = ending === "no-rollout-to-archive";
       const unload = archive || ending === "unloaded";
+      let getNativeThreadId: () => string = () => "fake-codex-thread-1";
       const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: `unconfirmed-stop-${ending}`,
         client: {
@@ -6527,7 +6528,11 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
             }
             if (archive && method === "thread/archive") {
               return Effect.fail(
-                codexRpcError(method, -32600, `no rollout found for thread id ${nativeThreadId()}`),
+                codexRpcError(
+                  method,
+                  -32600,
+                  `no rollout found for thread id ${getNativeThreadId()}`,
+                ),
               );
             }
             if (method === "thread/unsubscribe") {
@@ -6537,6 +6542,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           },
         },
       });
+      getNativeThreadId = nativeThreadId;
       const turn = yield* thread.startTurn("work");
       yield* turn.awaitStarted();
       const stopping = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);

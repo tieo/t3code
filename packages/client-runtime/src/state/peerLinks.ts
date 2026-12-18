@@ -3,7 +3,6 @@ import type { HandoffRequestItem } from "../handoffRequest.ts";
 import { offersLinkedEnvironments } from "../linkRequest.ts";
 import {
   type EnvironmentId,
-  type ServerConfig,
   type ModelSelection,
   type ProjectId,
   AuthAccessReadScope,

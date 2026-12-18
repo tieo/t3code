@@ -576,6 +576,7 @@ describe("delegated limit recovery sweep", () => {
     overrides: Partial<ProjectionStore.ProjectionLimitRecoveryCandidate> = {},
   ): ProjectionStore.ProjectionLimitRecoveryCandidate => ({
     id: childId,
+    providerInstanceId: ProviderInstanceId.make("codex"),
     status: "failed",
     lastErrorClass: "usage_limit",
     latestRunId: runId,
@@ -586,6 +587,7 @@ describe("delegated limit recovery sweep", () => {
     latestRunCompletedAt: at(-60_000),
     updatedAt: at(-60_000),
     limitRecovery: null,
+    limitContinuation: null,
     snoozedUntil: null,
     delegate: true,
     ...overrides,
@@ -653,7 +655,7 @@ describe("delegated limit recovery sweep", () => {
             has: () => false,
             track: () => (effect) => effect,
             unstarted: [],
-            enqueue: () => Effect.void,
+            enqueue: () => Effect.succeed(false),
             settle: () => Effect.void,
           }),
         );

@@ -149,7 +149,6 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "cmd-new",
         runId: "run-2",
         description: "still pending",
-        runId: "run-2",
         kind: "command",
       },
     ]);

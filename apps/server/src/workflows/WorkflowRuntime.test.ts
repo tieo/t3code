@@ -581,7 +581,8 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
       yield* fileSystem.writeFileString(at("hold.ts"), greet("bye").replace('"greet"', '"bye"'));
       yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
       // Wait for the reload while the engine is still down, then wait for recovery before signaling.
-      yield* problem(
+      yield* waitForProblem(
+        workflows,
         (text) =>
           text?.includes("hold@1 is no longer defined") === true &&
           text.includes("engine did not start"),

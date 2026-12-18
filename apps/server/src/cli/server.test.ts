@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
-import { withholdServerNodeOptions } from "./server.ts";
+import { withholdServerNodeOptions } from "./serverCommand.ts";
 
 const printNodeOptions = (options?: ChildProcess.CommandOptions) =>
   ChildProcess.make("sh", ["-c", 'printf %s "$NODE_OPTIONS"'], options);

@@ -44,7 +44,11 @@ export function useThreadSyncStatus(
   return { view, label: syncLabel(view, error, m) };
 }
 
-function syncLabel(view: ThreadSyncView, error: string | null, m: MessageResolver): string {
+function syncLabel(
+  view: ThreadSyncView,
+  error: Parameters<typeof threadErrorText>[0] | null,
+  m: MessageResolver,
+): string {
   switch (view.kind) {
     case "connecting":
       return m(msg("Connecting"));

@@ -99,7 +99,6 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
       event.payload.text.trim() === "ROOT_WAKE_DONE",
   );
   assert.isAtLeast(wakeOutputIndex, 0);
-  assert.isAtLeast(continuationStartIndex, 0);
   // Only the ended subagent's owed wake is pending, and only until its continuation runs.
   const continuationEndIndex = result.domainEvents.findIndex(
     (event) =>

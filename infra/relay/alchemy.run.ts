@@ -51,11 +51,13 @@ export default Alchemy.Stack(
         workerName: api.workerName,
       });
     }
-    yield* AnnotateDeploy({
-      stage,
-      versionId: api.versionId,
-      datasets: [observability.traces.name],
-    });
+    if (observability !== undefined) {
+      yield* AnnotateDeploy({
+        stage,
+        versionId: api.versionId,
+        datasets: [observability.traces.name],
+      });
+    }
     yield* PublishClientConfig({
       url: api.url,
       ...(observability === undefined

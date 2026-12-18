@@ -22,7 +22,11 @@ import * as Requests from "./Requests.ts";
 const noBrowser = Layer.succeed(
   PreviewBrowser.PreviewBrowser,
   PreviewBrowser.PreviewBrowser.of({
-    executable: Effect.die("This test has no preview browser."),
+    executable: Effect.fail(
+      new PreviewBrowser.PreviewBrowserInstallError({
+        detail: "This test has no preview browser.",
+      }),
+    ),
     installed: Effect.succeedNone,
   }),
 );
