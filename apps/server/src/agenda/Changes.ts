@@ -1,14 +1,48 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-// A sliding wake can cover several commits. Keep only the newest sequence per identity,
-// including removals, so an idle subscriber can catch up without replaying every write.
-export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function* (
+/** The change log and the assistant's own tables in it, which the assistant installs without the Agenda's. */
+export const installAssistantChanges = Effect.fn("Agenda.installAssistantChanges")(function* (
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`CREATE TABLE IF NOT EXISTS agenda_changes (
    sequence INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL UNIQUE
  )`;
+  // The assistant's store: a row of the Agenda changes with its item, line, ask or entry.
+  for (const [table, key] of [
+    ["agenda_assistant_shadow_items", "item_id"],
+    ["agenda_assistant_shadow_lines", "item_id"],
+    ["agenda_assistant_shadow_asks", "item_id"],
+    ["agenda_assistant_shadow_evidence", "item_id"],
+  ] as const) {
+    for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+      const ref = operation === "DELETE" ? "OLD" : "NEW";
+      yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
+    AFTER ${operation} ON ${table} BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(${ref}.${key})
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+    }
+  }
+  // One Agenda row holds every question a deciding message asked.
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const ref = operation === "DELETE" ? "OLD" : "NEW";
+    yield* sql.unsafe(`DROP TRIGGER IF EXISTS agenda_agenda_assistant_shadow_entries_${operation}`);
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_shadow_entries_${operation}
+    AFTER ${operation} ON agenda_assistant_shadow_entries BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(CASE WHEN ${ref}.kind IN ('decide','act')
+       THEN 'shadow:'||${ref}.message_id ELSE ${ref}.entry_id END)
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+  }
+});
+
+// A sliding wake can cover several commits. Keep only the newest sequence per identity,
+// including removals, so an idle subscriber can catch up without replaying every write.
+export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* installAssistantChanges(sql);
   yield* sql`CREATE INDEX IF NOT EXISTS open_items_source_anchor_idx ON open_items(COALESCE(source_thread_id,asker_thread_id),source_message_id)`;
   yield* sql`CREATE TABLE IF NOT EXISTS agenda_jobs (
    item_id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,label TEXT NOT NULL,state TEXT NOT NULL,
@@ -16,7 +50,7 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX IF NOT EXISTS agenda_jobs_thread ON agenda_jobs(thread_id)`;
   yield* sql`CREATE INDEX IF NOT EXISTS agenda_jobs_retention ON agenda_jobs(ended_at) WHERE ended_at IS NOT NULL`;
-  for (const table of ["open_items", "info_items", "info_answer_outbox", "agenda_jobs"]) {
+  for (const table of ["open_items", "info_items", "agenda_jobs"]) {
     for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
       const ref = operation === "DELETE" ? "OLD" : "NEW";
       yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_${table}_${operation}
@@ -25,6 +59,14 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
        ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
     END`);
     }
+  }
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const ref = operation === "DELETE" ? "OLD" : "NEW";
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_decision_mock_${operation}
+    AFTER ${operation} ON agenda_decision_mocks BEGIN
+     INSERT INTO agenda_changes(item_id) VALUES(${ref}.entry_id)
+       ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
   }
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
@@ -83,14 +125,35 @@ export const installAgendaChanges = Effect.fn("Agenda.installChanges")(function*
     ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
    END`;
   // Opening a thread reads the results it holds.
-  yield* sql`CREATE TRIGGER IF NOT EXISTS agenda_thread_visit
+  // The assistant's answers leave the same way; decisions stay until answered.
+  yield* sql`DROP TRIGGER IF EXISTS agenda_thread_visit`;
+  yield* sql`CREATE TRIGGER agenda_thread_visit
    AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
    WHEN json_extract(OLD.payload_json,'$.lastVisitedAt') IS NOT json_extract(NEW.payload_json,'$.lastVisitedAt')
    BEGIN
     INSERT INTO agenda_changes(item_id)
     SELECT item_id FROM info_items WHERE thread_id=NEW.thread_id AND kind IN ('result','failure') AND seen_at IS NULL
+    UNION SELECT entry_id FROM agenda_assistant_shadow_entries
+     WHERE thread_id=NEW.thread_id AND kind='answer' AND decision_state='open'
     ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
    END`;
+  // A thread that handed itself to another environment: what waited on it follows there, and what
+  // was read from its messages here no longer describes anything this environment holds.
+  yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_thread_departed
+    AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
+    WHEN json_extract(NEW.payload_json,'$.handoff.state')='departed'
+      AND json_extract(OLD.payload_json,'$.handoff.state') IS NOT 'departed'
+    BEGIN
+      UPDATE open_items SET blocked_on_thread_id=NULL,
+        remote_blocker=json_object('environmentId',json_extract(NEW.payload_json,'$.handoff.environmentId'),
+          'threadId',json_extract(NEW.payload_json,'$.handoff.threadId'))
+      WHERE closed_at IS NULL AND blocked_on_thread_id=NEW.thread_id
+        AND json_extract(NEW.payload_json,'$.handoff.environmentId') IS NOT NULL
+        AND json_extract(NEW.payload_json,'$.handoff.threadId') IS NOT NULL;
+      DELETE FROM agenda_intake WHERE thread_id=NEW.thread_id;
+      DELETE FROM agenda_visual_events WHERE thread_id=NEW.thread_id;
+      DELETE FROM agenda_extraction_progress WHERE thread_id=NEW.thread_id;
+    END`);
 });
 
 // The Zen status slot is shared by a thread. Agenda follows each attempt independently.

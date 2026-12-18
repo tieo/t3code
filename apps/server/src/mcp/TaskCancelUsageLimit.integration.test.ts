@@ -189,9 +189,7 @@ const makeLayer = (
         }),
         ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
         layerSettings,
-        Layer.mock(Notices.Notices)({
-          listLive: () => Effect.succeed({ items: [] } as never),
-        }),
+        Layer.mock(Notices.Notices)({}),
       ),
     ),
   );

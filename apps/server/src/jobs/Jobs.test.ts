@@ -244,7 +244,7 @@ it.live("wakes once for a job that outlives the server that started it", () =>
 );
 
 it.effect(
-  "tracks labeled work across restart without replacing manual status or waking for status",
+  "tracks labeled work across restart without writing a status card or waking for status",
   () =>
     Effect.gen(function* () {
       const stateDir = tempDir();
@@ -266,7 +266,7 @@ it.effect(
         assert.isEmpty(yield* active);
         const one = yield* start("Build");
         const two = yield* start("Test");
-        assert.deepEqual(yield* active, [{ text: "Build" }]);
+        assert.isEmpty(yield* active);
         const infos = yield* Notices.Notices;
         const initial = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
         const running = Array.from(initial).flatMap((page) => page.items);
@@ -287,20 +287,13 @@ it.effect(
       yield* Effect.gen(function* () {
         const jobs = yield* Jobs.Jobs;
         yield* jobs.sweep;
-        assert.deepEqual(yield* active, [{ text: "Test" }]);
+        assert.isEmpty(yield* active);
         const infos = yield* Notices.Notices;
-        const repeated = yield* infos.tell({
-          threadId,
-          input: { kind: "status", text: "Test", eta: "2099-01-01T00:00:00.000Z" },
-        });
-        assert.equal(repeated.itemId, "info:job:" + second.jobId);
-        assert.isUndefined(repeated.eta);
-        yield* infos.tell({ threadId, input: { kind: "status", text: "Deployment" } });
         yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
         finish(second.outputPath, 1);
         yield* jobs.sweep;
         yield* jobs.sweep;
-        assert.deepEqual(yield* active, [{ text: "Deployment" }]);
+        assert.isEmpty(yield* active);
         const delivered = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
         const rows = Array.from(delivered).flatMap((page) => page.items);
         assert.isFalse(rows.some((row) => row.id.startsWith("info:job:")));

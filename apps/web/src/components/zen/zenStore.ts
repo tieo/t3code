@@ -11,10 +11,6 @@ import {
 
 interface ZenState {
   readonly machine: ZenMachine;
-  /** Which question of a message the phone shows, by request id. */
-  readonly parts: Readonly<Record<string, number>>;
-  /** The pin whose note field takes focus when it shows. */
-  readonly focusPin: string | null;
 }
 
 // Names this window's sends and entries, so it keeps trying its own while other windows wait
@@ -31,8 +27,6 @@ export const ZEN_OFFLINE = true;
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
 export const useZenStore = create<ZenState>(() => ({
   machine: zenMachine(WINDOW_ID, { offline: ZEN_OFFLINE }),
-  parts: {},
-  focusPin: null,
 }));
 
 let runner: ((effect: ZenEffect) => void) | null = null;
@@ -60,12 +54,4 @@ export function setZenRunner(run: (effect: ZenEffect) => void) {
   return () => {
     if (runner === run) runner = null;
   };
-}
-
-export function setZenPart(requestId: string, part: number) {
-  useZenStore.setState((state) => ({ parts: { ...state.parts, [requestId]: part } }));
-}
-
-export function setZenFocusPin(focusPin: string | null) {
-  useZenStore.setState({ focusPin });
 }

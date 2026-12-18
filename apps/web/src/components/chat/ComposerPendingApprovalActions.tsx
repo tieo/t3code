@@ -24,7 +24,7 @@ interface ComposerPendingApprovalActionsProps {
   ) => Promise<unknown>;
 }
 
-export const DEFAULT_APPROVAL_OPTIONS = [
+const DEFAULT_APPROVAL_OPTIONS = [
   {
     decision: "cancel",
     label: msg({ context: "verb, response to an approval request" })`Cancel`,

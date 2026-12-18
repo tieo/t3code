@@ -79,6 +79,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as AgendaAssistant from "../agenda/Assistant.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as DecisionMocks from "../agenda/DecisionMocks.ts";
 import * as Requests from "../agenda/Requests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -464,7 +465,12 @@ export const layerProduction = Layer.mergeAll(
   // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
   Requests.layer,
   Notices.layerProvided,
-  AgendaAssistant.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  AgendaAssistant.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerOrchestratorProvided, Notices.layerProvided, DecisionMocks.layer),
+    ),
+  ),
+  DecisionMocks.layer,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),

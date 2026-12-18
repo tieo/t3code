@@ -345,6 +345,50 @@ describe("Agenda assistant answers", () => {
     assert.isNull(resolveAnswer({ states: [{ item: "i1", state: "done" }] }, ctx()).result);
   });
 
+  it("keeps the agent's promises, findings and what it says of a line, from its own messages only", () => {
+    const { result, errors, warnings } = resolveAnswer(
+      {
+        promises: [
+          { message: "m4", quote: "Asking the dealer" },
+          { message: "m1", quote: "ask dealer" },
+        ],
+        evidence: [
+          { item: "i1", line: 1, message: "m4", quote: "blocked", verdict: "deferred" },
+          { item: "i1", line: 1, message: "m4", quote: "blocked", verdict: "maybe" },
+          { item: "i1", line: 1, message: "m4", quote: "about 2 h" },
+        ],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(warnings.length, 2);
+    assert.deepStrictEqual(result?.promises, [{ messageId: "msg-work", start: 0, end: 17 }]);
+    assert.deepStrictEqual(
+      result?.evidence.map((entry) => entry.verdict ?? "done"),
+      ["deferred", "done"],
+    );
+    assert.strictEqual(
+      resolveAnswer({ promises: [{ message: "m4", quote: "Asking the dealer" }] }, ctx("ask"))
+        .result?.promises.length,
+      0,
+    );
+    const found = resolveAnswer(
+      {
+        findings: [
+          { message: "m4", quote: "blocked until the shop opens" },
+          { message: "m1", quote: "ask dealer" },
+        ],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(found.result?.findings, [{ messageId: "msg-work", start: 35, end: 63 }]);
+    assert.strictEqual(
+      resolveAnswer({ findings: [{ message: "m4", quote: "blocked" }] }, ctx("ask")).result
+        ?.findings.length,
+      0,
+    );
+  });
+
   it("reads an item's state the way the owning session left it", () => {
     const at = "2026-12-17T12:00:00.000Z";
     const base = {
@@ -356,6 +400,7 @@ describe("Agenda assistant answers", () => {
       etaSince: null,
     };
     assert.strictEqual(itemStateText(base, at), "open");
+    assert.strictEqual(itemStateText({ ...base, origin: "promise" }, at), "promised, open");
     assert.strictEqual(
       itemStateText({ ...base, waitUntil: "2026-12-18T09:30:00.000Z" }, at),
       "waiting until 2026-12-18 09:30 UTC",
@@ -479,6 +524,31 @@ describe("Agenda assistant answers", () => {
     const resolved = resolveAnswer(answer, ctx());
     assert.strictEqual(resolved.result, null);
     assert.isAbove(resolved.errors.length, 0);
+  });
+
+  it("drops evidence with an empty item while keeping the rest, and still rejects unknown items", () => {
+    const kept = resolveAnswer(
+      {
+        evidence: [
+          { item: "", line: 1, message: "m2", quote: "Should I" },
+          { item: null, line: 1, message: "m2", quote: "Should I" },
+          { line: 1, message: "m2", quote: "Should I" },
+        ],
+        findings: [{ message: "m2", quote: "Should I" }],
+      },
+      ctx(),
+    );
+    assert.deepStrictEqual(kept.errors, []);
+    assert.strictEqual(kept.warnings.length, 3);
+    assert.deepStrictEqual(kept.result?.evidence, []);
+    assert.strictEqual(kept.result?.findings.length, 1);
+
+    const unknown = resolveAnswer(
+      { evidence: [{ item: "i9", line: 1, message: "m2", quote: "Should I" }] },
+      ctx(),
+    );
+    assert.strictEqual(unknown.result, null);
+    assert.include(unknown.errors[0] ?? "", 'unknown item "i9"');
   });
 
   it("holds a new question of the ask pass for the turn pass; a repeat of an item counts at once", () => {
@@ -646,6 +716,8 @@ describe("Agenda assistant match step", () => {
     pending: [],
     done: [],
     evidence: [],
+    promises: [],
+    findings: [],
     ends: [],
     waits: [],
     states: [],

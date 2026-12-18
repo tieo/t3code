@@ -10,6 +10,12 @@
     "./state/sessionEditorChanges": "./src/state/sessionEditorChanges.ts",
     "./state/sessionEditorHistory": "./src/state/sessionEditorHistory.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./conversation/callMachine": "./src/conversation/callMachine.ts",
+    "./conversation/turnDetector": "./src/conversation/turnDetector.ts",
+    "./conversation/callDriver": "./src/conversation/callDriver.ts",
+    "./conversation/callText": "./src/conversation/callText.ts",
+    "./conversation/agendaCallAdapter": "./src/conversation/agendaCallAdapter.ts",
+    "./conversation/awaitValue": "./src/conversation/awaitValue.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./personal-settings-sync": {
       "types": "./src/personalSettingsSync.ts",
@@ -615,9 +621,41 @@
       "types": "./src/state/infoItems.ts",
       "default": "./src/state/infoItems.ts"
     },
+    "./state/agendaAnswerFlow": {
+      "types": "./src/state/agendaAnswerFlow.ts",
+      "default": "./src/state/agendaAnswerFlow.ts"
+    },
+    "./state/agendaV3": {
+      "types": "./src/state/agendaV3.ts",
+      "default": "./src/state/agendaV3.ts"
+    },
+    "./state/agendaAnswered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
+    },
     "./state/agenda": {
       "types": "./src/state/agenda.ts",
       "default": "./src/state/agenda.ts"
+    },
+    "./state/agenda-answer-dismiss": {
+      "types": "./src/state/agendaAnswerDismiss.ts",
+      "default": "./src/state/agendaAnswerDismiss.ts"
+    },
+    "./state/agenda-v3": {
+      "types": "./src/state/agendaV3.ts",
+      "default": "./src/state/agendaV3.ts"
+    },
+    "./state/agenda-answered": {
+      "types": "./src/state/agendaAnswered.ts",
+      "default": "./src/state/agendaAnswered.ts"
+    },
+    "./state/agenda-answer-flow": {
+      "types": "./src/state/agendaAnswerFlow.ts",
+      "default": "./src/state/agendaAnswerFlow.ts"
+    },
+    "./state/agenda-stage-v3": {
+      "types": "./src/state/agendaStageV3.ts",
+      "default": "./src/state/agendaStageV3.ts"
     },
     "./state/zen-overview": {
       "types": "./src/state/zenOverview.ts",
@@ -875,6 +913,7 @@
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "fast-check": "4.11.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",

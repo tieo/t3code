@@ -18,7 +18,6 @@ import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
-import { Route as ChatZenRouteImport } from './routes/_chat.zen'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
@@ -27,8 +26,6 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
-import { Route as ChatZenPlaygroundRouteImport } from './routes/_chat.zen_.playground'
-import { Route as ChatZenOverviewRouteImport } from './routes/_chat.zen_.overview'
 import { Route as ChatViewsViewIdRouteImport } from './routes/_chat.views.$viewId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -106,11 +103,6 @@ const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
   path: '/projects/$projectKey',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ChatZenRoute = ChatZenRouteImport.update({
-  id: '/zen',
-  path: '/zen',
-  getParentRoute: () => ChatRoute,
-} as any)
 const ChatWorkflowsRoute = ChatWorkflowsRouteImport.update({
   id: '/workflows',
   path: '/workflows',
@@ -152,16 +144,6 @@ const ThreadsEnvironmentIdThreadIdRoute =
     path: '/threads/$environmentId/$threadId',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ChatZenPlaygroundRoute = ChatZenPlaygroundRouteImport.update({
-  id: '/zen_/playground',
-  path: '/zen/playground',
-  getParentRoute: () => ChatRoute,
-} as any)
-const ChatZenOverviewRoute = ChatZenOverviewRouteImport.update({
-  id: '/zen_/overview',
-  path: '/zen/overview',
-  getParentRoute: () => ChatRoute,
-} as any)
 const ChatViewsViewIdRoute = ChatViewsViewIdRouteImport.update({
   id: '/views/$viewId',
   path: '/views/$viewId',
@@ -346,7 +328,6 @@ export interface FileRoutesByFullPath {
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
-  '/zen': typeof ChatZenRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -379,8 +360,6 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/views/$viewId': typeof ChatViewsViewIdRoute
-  '/zen/overview': typeof ChatZenOverviewRoute
-  '/zen/playground': typeof ChatZenPlaygroundRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
@@ -398,7 +377,6 @@ export interface FileRoutesByTo {
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
-  '/zen': typeof ChatZenRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
@@ -432,8 +410,6 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/views/$viewId': typeof ChatViewsViewIdRoute
-  '/zen/overview': typeof ChatZenOverviewRoute
-  '/zen/playground': typeof ChatZenPlaygroundRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
@@ -453,7 +429,6 @@ export interface FileRoutesById {
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
-  '/_chat/zen': typeof ChatZenRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
@@ -487,8 +462,6 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/_chat/views/$viewId': typeof ChatViewsViewIdRoute
-  '/_chat/zen_/overview': typeof ChatZenOverviewRoute
-  '/_chat/zen_/playground': typeof ChatZenPlaygroundRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
@@ -509,7 +482,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/usage'
     | '/workflows'
-    | '/zen'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
@@ -542,8 +514,6 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/views/$viewId'
-    | '/zen/overview'
-    | '/zen/playground'
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
@@ -561,7 +531,6 @@ export interface FileRouteTypes {
     | '/settings'
     | '/usage'
     | '/workflows'
-    | '/zen'
     | '/projects/$projectKey'
     | '/'
     | '/$environmentId/$threadId'
@@ -595,8 +564,6 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/views/$viewId'
-    | '/zen/overview'
-    | '/zen/playground'
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
@@ -615,7 +582,6 @@ export interface FileRouteTypes {
     | '/_chat/settings'
     | '/_chat/usage'
     | '/_chat/workflows'
-    | '/_chat/zen'
     | '/projects/$projectKey'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
@@ -649,8 +615,6 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/_chat/views/$viewId'
-    | '/_chat/zen_/overview'
-    | '/_chat/zen_/playground'
     | '/threads/$environmentId/$threadId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
@@ -732,13 +696,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_chat/zen': {
-      id: '/_chat/zen'
-      path: '/zen'
-      fullPath: '/zen'
-      preLoaderRoute: typeof ChatZenRouteImport
-      parentRoute: typeof ChatRoute
-    }
     '/_chat/workflows': {
       id: '/_chat/workflows'
       path: '/workflows'
@@ -794,20 +751,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/threads/$environmentId/$threadId'
       preLoaderRoute: typeof ThreadsEnvironmentIdThreadIdRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_chat/zen_/playground': {
-      id: '/_chat/zen_/playground'
-      path: '/zen/playground'
-      fullPath: '/zen/playground'
-      preLoaderRoute: typeof ChatZenPlaygroundRouteImport
-      parentRoute: typeof ChatRoute
-    }
-    '/_chat/zen_/overview': {
-      id: '/_chat/zen_/overview'
-      path: '/zen/overview'
-      fullPath: '/zen/overview'
-      preLoaderRoute: typeof ChatZenOverviewRouteImport
-      parentRoute: typeof ChatRoute
     }
     '/_chat/views/$viewId': {
       id: '/_chat/views/$viewId'
@@ -1110,13 +1053,10 @@ interface ChatRouteChildren {
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
-  ChatZenRoute: typeof ChatZenRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatViewsViewIdRoute: typeof ChatViewsViewIdRoute
-  ChatZenOverviewRoute: typeof ChatZenOverviewRoute
-  ChatZenPlaygroundRoute: typeof ChatZenPlaygroundRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1128,13 +1068,10 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,
-  ChatZenRoute: ChatZenRoute,
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
   ChatViewsViewIdRoute: ChatViewsViewIdRoute,
-  ChatZenOverviewRoute: ChatZenOverviewRoute,
-  ChatZenPlaygroundRoute: ChatZenPlaygroundRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

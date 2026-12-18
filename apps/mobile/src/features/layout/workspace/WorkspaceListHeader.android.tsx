@@ -11,7 +11,7 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
-import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
+import { openAgenda } from "../../agenda/openAgenda";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -98,7 +98,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
             accessibilityLabel={gt`Agenda`}
             icon="water.waves"
             iconScale={20 / 24}
-            onPress={openZenOverview}
+            onPress={openAgenda}
           />
         ) : undefined
       }

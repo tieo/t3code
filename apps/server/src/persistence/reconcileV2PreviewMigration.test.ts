@@ -124,6 +124,7 @@ describe("V2 preview upgrade", () => {
         [143, "DropUnusedNodeAndTurnItemIndexes"],
         [144, "ProjectionProjectsNamedAtCreation"],
         [145, "SeatFailureIndexByCode"],
+        [146, "DropTellUserTurnCheck"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

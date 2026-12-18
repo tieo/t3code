@@ -54,6 +54,7 @@ export * from "./openItems.ts";
 export * from "./cardAnswer.ts";
 export * from "./infoItems.ts";
 export * from "./agendaAssistant.ts";
+export * from "./agendaConversation.ts";
 export * from "./peerLink.ts";
 export * from "./peerLinkOutbox.ts";
 export * from "./threadMetadataMcp.ts";

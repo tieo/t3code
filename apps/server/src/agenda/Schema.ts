@@ -64,13 +64,17 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     scanned_units INTEGER NOT NULL
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_run ON agenda_intake(thread_id,run_id,role,sequence) WHERE run_id IS NOT NULL`;
-      // The assistant's turn offset per thread: the committed position and message time it read up to.
+      // The assistant's turn offset per thread: the committed position, and the time and id of the last
+      // message it read, which order messages as the passes read them.
       const progress = yield* sql<{
         readonly name: string;
       }>`PRAGMA table_info(agenda_extraction_progress)`;
       if (!progress.some((column) => column.name === "assistant_sequence")) {
         yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_sequence INTEGER`;
         yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_at TEXT`;
+      }
+      if (!progress.some((column) => column.name === "assistant_message_id")) {
+        yield* sql`ALTER TABLE agenda_extraction_progress ADD COLUMN assistant_message_id TEXT`;
       }
       // Rows are written in the commit only while the assistant is on (an 'assistant' checkpoint),
       // and a worker drains them after it. An ask is keyed by its message, a turn by its run.
@@ -156,6 +160,21 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       if (!entryColumns.has("answer_option_id")) {
         yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_option_id TEXT`;
       }
+      if (!entryColumns.has("answer_start")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_start INTEGER`;
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_end INTEGER`;
+      }
+      // The user may answer in another thread than the one that asked.
+      if (!entryColumns.has("answer_thread_id")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN answer_thread_id TEXT`;
+      }
+      // The words of the question an answer entry answers, shown beside the answer's own quote.
+      if (!entryColumns.has("question_quote")) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_start INTEGER`;
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_end INTEGER`;
+        yield* sql`ALTER TABLE agenda_assistant_shadow_entries ADD COLUMN question_quote TEXT`;
+      }
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_message ON agenda_assistant_shadow_entries(message_id)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_close_misses (
     item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,
     reopened_by_message_id TEXT NOT NULL
@@ -179,6 +198,14 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     AND NOT EXISTS (SELECT 1 FROM agenda_intake other
       WHERE other.thread_id=p.thread_id AND other.run_id=p.run_id AND other.role='user'
         AND other.sequence<p.sequence AND other.message_id!=u.message_id)`;
+
+      // One stored mock per option of a decide entry, or the reason there is none. The href is what
+      // the session wrote, so a changed link is told from a re-read one.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_decision_mocks (
+    entry_id TEXT NOT NULL, option_id TEXT NOT NULL, href TEXT NOT NULL,
+    attachment_id TEXT, title TEXT, bytes INTEGER, height INTEGER, thumbnail_attachment_id TEXT,
+    missing TEXT, reason TEXT, PRIMARY KEY(entry_id,option_id)
+  ) WITHOUT ROWID`;
 
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_thread_position ON agenda_intake(thread_id,sequence DESC)`;
       // Each position identifies a single committed event in this environment.

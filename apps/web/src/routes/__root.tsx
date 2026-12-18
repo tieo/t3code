@@ -26,7 +26,6 @@ import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ZenEffects } from "../components/zen/ZenEffects";
-import { InfoItemsDelivery } from "../components/infoItems/InfoItemsDelivery";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
@@ -224,7 +223,6 @@ function RootRouteBranch() {
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
       <ZenEffects />
-      <InfoItemsDelivery />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );

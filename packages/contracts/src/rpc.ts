@@ -563,23 +563,27 @@ import {
   AgendaAssistantError,
   AgendaAssistantReplayInput,
   AgendaAssistantReplayResult,
+  AgendaAssistantScan,
 } from "./agendaAssistant.ts";
 import {
-  InfoItemsAck,
-  InfoItemsAnswerInput,
   InfoItemsError,
-  InfoItemsItemInput,
   AgendaPage,
   AgendaSubscribeInput,
+  AgendaAnsweredInput,
+  AgendaAnsweredPage,
+  AgendaAnswerDismissInput,
   AgendaCandidateScope,
   AgendaCandidateRead,
   AgendaCandidatePage,
   AgendaCandidateDecision,
   AgendaCandidateReceipt,
   AgendaSourceInput,
-  InfoItemsLiveEvent,
-  InfoItemsMarkInput,
-  InfoItemsSubscribeInput,
+  AgendaStartRequestThreadInput,
+  AgendaStartRequestThreadResult,
+  AgendaRetryDecisionMockInput,
+  AgendaRetryDecisionMockResult,
+  AgendaAnswerTextInput,
+  AgendaAnswerTextResult,
 } from "./infoItems.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
@@ -812,19 +816,14 @@ export const WS_METHODS = {
   agendaCandidateRead: "agenda.candidateRead",
   agendaCandidateDecide: "agenda.candidateDecide",
   agendaSource: "agenda.source",
+  agendaStartRequestThread: "agenda.startRequestThread",
+  agendaRetryDecisionMock: "agenda.retryDecisionMock",
+  agendaAnswerText: "agenda.answerText",
   agendaSubscribe: "agenda.subscribe",
   agendaAssistantReplay: "agenda.assistant.replay",
-  infoItemsSubscribe: "infoItems.subscribe",
-  infoItemsMarkDelivered: "infoItems.markDelivered",
-  infoItemsMarkSeen: "infoItems.markSeen",
-  infoItemsMarkDone: "infoItems.markDone",
-  infoItemsExplain: "infoItems.explain",
-  infoItemsAnswer: "infoItems.answer",
-  infoItemsNotAResult: "infoItems.notAResult",
-  infoItemsRetrySecret: "infoItems.retrySecret",
-  infoItemsDismissKey: "infoItems.dismissKey",
-  infoItemsWithdraw: "infoItems.withdraw",
-  infoItemsRestore: "infoItems.restore",
+  agendaAssistantScan: "agenda.assistant.scan",
+  agendaAnswered: "agenda.answered",
+  agendaAnswerDismiss: "agenda.answerDismiss",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2970,10 +2969,46 @@ const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
   error: infoItemsError,
 });
 
+const WsAgendaStartRequestThreadRpc = Rpc.make(WS_METHODS.agendaStartRequestThread, {
+  payload: AgendaStartRequestThreadInput,
+  success: AgendaStartRequestThreadResult,
+  error: infoItemsError,
+});
+const WsAgendaRetryDecisionMockRpc = Rpc.make(WS_METHODS.agendaRetryDecisionMock, {
+  payload: AgendaRetryDecisionMockInput,
+  success: AgendaRetryDecisionMockResult,
+  error: infoItemsError,
+});
+const WsAgendaAnswerTextRpc = Rpc.make(WS_METHODS.agendaAnswerText, {
+  payload: AgendaAnswerTextInput,
+  success: AgendaAnswerTextResult,
+  error: infoItemsError,
+});
+
 const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
   payload: AgendaAssistantReplayInput,
   success: AgendaAssistantReplayResult,
   error: AgendaAssistantError,
+});
+
+/** Starts a scan, or joins the one running, and streams its state until it ends. */
+const WsAgendaAssistantScanRpc = Rpc.make(WS_METHODS.agendaAssistantScan, {
+  payload: Schema.Struct({}),
+  success: AgendaAssistantScan,
+  error: AgendaAssistantError,
+  stream: true,
+});
+
+const WsAgendaAnsweredRpc = Rpc.make(WS_METHODS.agendaAnswered, {
+  payload: AgendaAnsweredInput,
+  success: AgendaAnsweredPage,
+  error: infoItemsError,
+});
+
+const WsAgendaAnswerDismissRpc = Rpc.make(WS_METHODS.agendaAnswerDismiss, {
+  payload: AgendaAnswerDismissInput,
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  error: infoItemsError,
 });
 
 const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
@@ -2981,73 +3016,6 @@ const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
   success: AgendaPage,
   error: infoItemsError,
   stream: true,
-});
-
-const WsInfoItemsSubscribeRpc = Rpc.make(WS_METHODS.infoItemsSubscribe, {
-  payload: InfoItemsSubscribeInput,
-  success: InfoItemsLiveEvent,
-  error: infoItemsError,
-  stream: true,
-});
-
-const WsInfoItemsMarkDeliveredRpc = Rpc.make(WS_METHODS.infoItemsMarkDelivered, {
-  payload: InfoItemsMarkInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsMarkSeenRpc = Rpc.make(WS_METHODS.infoItemsMarkSeen, {
-  payload: InfoItemsMarkInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsMarkDoneRpc = Rpc.make(WS_METHODS.infoItemsMarkDone, {
-  payload: InfoItemsMarkInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsExplainRpc = Rpc.make(WS_METHODS.infoItemsExplain, {
-  payload: InfoItemsItemInput,
-  success: Schema.Struct({ text: Schema.String, model: Schema.String }),
-  error: infoItemsError,
-});
-
-const WsInfoItemsAnswerRpc = Rpc.make(WS_METHODS.infoItemsAnswer, {
-  payload: InfoItemsAnswerInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsNotAResultRpc = Rpc.make(WS_METHODS.infoItemsNotAResult, {
-  payload: InfoItemsItemInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsRetrySecretRpc = Rpc.make(WS_METHODS.infoItemsRetrySecret, {
-  payload: InfoItemsItemInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsWithdrawRpc = Rpc.make(WS_METHODS.infoItemsWithdraw, {
-  payload: InfoItemsItemInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsRestoreRpc = Rpc.make(WS_METHODS.infoItemsRestore, {
-  payload: InfoItemsItemInput,
-  success: InfoItemsAck,
-  error: infoItemsError,
-});
-
-const WsInfoItemsDismissKeyRpc = Rpc.make(WS_METHODS.infoItemsDismissKey, {
-  payload: Schema.Struct({ key: Schema.String }),
-  success: InfoItemsAck,
-  error: infoItemsError,
 });
 
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
@@ -3262,19 +3230,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgendaCandidateReadRpc,
   WsAgendaCandidateDecideRpc,
   WsAgendaSourceRpc,
+  WsAgendaStartRequestThreadRpc,
+  WsAgendaRetryDecisionMockRpc,
+  WsAgendaAnswerTextRpc,
   WsAgendaSubscribeRpc,
   WsAgendaAssistantReplayRpc,
-  WsInfoItemsSubscribeRpc,
-  WsInfoItemsMarkDeliveredRpc,
-  WsInfoItemsMarkSeenRpc,
-  WsInfoItemsMarkDoneRpc,
-  WsInfoItemsExplainRpc,
-  WsInfoItemsAnswerRpc,
-  WsInfoItemsNotAResultRpc,
-  WsInfoItemsRetrySecretRpc,
-  WsInfoItemsDismissKeyRpc,
-  WsInfoItemsWithdrawRpc,
-  WsInfoItemsRestoreRpc,
+  WsAgendaAssistantScanRpc,
+  WsAgendaAnsweredRpc,
+  WsAgendaAnswerDismissRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

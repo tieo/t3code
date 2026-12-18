@@ -1,0 +1,298 @@
+import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
+import {
+  agendaBlockedTarget,
+  agendaEtaDisplay,
+  agendaQueueLater,
+  agendaQueuePosition,
+  agendaQueueStep,
+} from "@t3tools/client-runtime/state/agenda-stage-v3";
+import type { AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  isWebUrl,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppBar } from "../../components/ui/AppBar";
+import { AppText as Text } from "../../components/ui/AppText";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { uuidv4 } from "../../lib/uuid";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { useCompactAge } from "./useCompactAge";
+import { useZenColors } from "../zen-overview/ZenStyle";
+import { agendaStreamKeys } from "./agendaFlatItems";
+import { agendaCall, useAgendaCall } from "./agendaCall";
+import { agendaCallHost, agendaCallView } from "./agendaModel";
+import { useCallLevels } from "./useCallLevels";
+import { agendaTargetRef, useOpenAgendaThread } from "./AgendaNavigation";
+import { AgendaActDetail, AgendaAnswerDetail } from "./AgendaAnswerActDetail";
+import { AgendaDecisionView } from "./AgendaDecisionView";
+import { AgendaCallFailureRow, AgendaCallRow, AgendaCallTypeRow } from "./AgendaOrb";
+import { AgendaRequestDetail } from "./AgendaRequestDetail";
+import { AgendaScopeSegments } from "./AgendaScopeSegments";
+import { AgendaTrack } from "./AgendaTrack";
+import { formatClock } from "./agendaModel";
+import "./agendaServerActionsLive";
+import { useAgendaV3 } from "./useAgendaV3";
+import { Linking } from "react-native";
+
+export type AgendaItemParams = {
+  readonly key: string;
+  readonly current: ScopedThreadRef | null;
+};
+
+/**
+ * An opened item in the stream of the list's rows. The item stays as the user found it while
+ * he reads, answers or types: nothing that arrives replaces or moves it.
+ */
+export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const age = useCompactAge();
+  const call = useAgendaCall();
+  const callView = agendaCallView(call);
+  const levels = useCallLevels(call.phase === "listening" || call.phase === "hearing");
+  const [typed, setTyped] = useState("");
+  const openThread = useOpenAgendaThread();
+  const { current } = route.params;
+  const [activeKey, setActiveKey] = useState(route.params.key);
+  const [later, setLater] = useState<readonly string[]>([]);
+  const { list, rows, now, select, data, host } = useAgendaV3({ current, query: "" });
+  const callHost = agendaCallHost({
+    filter: host,
+    chat: current?.environmentId ?? null,
+    connected: [...data.hosts.keys()],
+  });
+
+  const streamKeys = agendaStreamKeys(list.sections);
+  const keys = later.reduce(agendaQueueLater, streamKeys);
+  const view: AgendaRowViewV3 | undefined = list.sections
+    .flatMap((section) => section.rows)
+    .find((row) => row.key === activeKey);
+  const raw = rows.get(activeKey);
+  const position = agendaQueuePosition(keys, activeKey);
+  const next = agendaQueueStep(keys, activeKey, 1);
+  const previous = agendaQueueStep(keys, activeKey, -1);
+  const subjectOf = (key: string) =>
+    list.sections.flatMap((s) => s.rows).find((r) => r.key === key)?.subject ?? "";
+
+  const threadLine = (row: AgendaRowViewV3) => ({
+    threadTitle: row.title,
+    age: age((now - Date.parse(row.at)) / 60000),
+    absoluteTime: formatClock(row.at, now),
+    onOpenThread: row.threadId
+      ? () => openThread(EnvironmentId.make(row.environmentId), row.threadId ?? "")
+      : null,
+  });
+  const goLater = () => {
+    if (!view) return;
+    const target = next ?? keys.find((key) => key !== activeKey) ?? null;
+    setLater([...later.filter((key) => key !== activeKey), activeKey]);
+    if (target) setActiveKey(target);
+  };
+
+  let body = (
+    <EmptyState
+      variant="plain"
+      title={gt`This item is gone`}
+      detail={gt`The assistant no longer lists it.`}
+      actionLabel={gt`Back to the list`}
+      onAction={() => navigation.goBack()}
+    />
+  );
+  if (view && raw) {
+    const swipe = {
+      onNext: () => next && setActiveKey(next),
+      onPrevious: () => previous && setActiveKey(previous),
+    };
+    const base = { thread: threadLine(view), swipe };
+    if (view.kind === "decide")
+      body = <AgendaDecisionView key={view.key} row={view} raw={raw} {...base} />;
+    else if (view.kind === "request") {
+      const blockedTarget = agendaBlockedTarget(raw.blockedOn);
+      body = (
+        <AgendaRequestDetail
+          key={view.key}
+          row={view}
+          eta={
+            view.state === "in_progress" || view.state === "blocked"
+              ? agendaEtaDisplay(raw.etaState)
+              : null
+          }
+          blockedTarget={blockedTarget}
+          now={now}
+          asks={(raw.asks ?? []).map((ask) => ({
+            at: ask.at,
+            label: formatClock(ask.at, now),
+            open: () =>
+              openThread(
+                EnvironmentId.make(view.environmentId),
+                ask.quote.threadId,
+                ask.quote.messageId,
+              ),
+          }))}
+          onEta={() => {
+            const quote = raw.etaState?.quote;
+            if (quote) {
+              openThread(EnvironmentId.make(view.environmentId), quote.threadId, quote.messageId);
+            }
+          }}
+          onBlocked={(target) => {
+            const ref = agendaTargetRef(target);
+            if (ref) {
+              openThread(EnvironmentId.make(view.environmentId), ref.threadId, ref.messageId);
+            }
+          }}
+          onOpenThread={(threadId) => openThread(EnvironmentId.make(view.environmentId), threadId)}
+          onOpenSource={(threadId, messageId) =>
+            openThread(EnvironmentId.make(view.environmentId), threadId, messageId)
+          }
+          {...base}
+        />
+      );
+    } else if (view.kind === "answer") {
+      const answeringThread = view.message?.threadId ?? view.threadId;
+      const answeringMessage = view.message?.messageId ?? null;
+      body = (
+        <AgendaAnswerDetail
+          key={view.key}
+          row={view}
+          environmentId={view.environmentId}
+          answerQuote={view.message}
+          onOpenThread={() =>
+            answeringThread &&
+            openThread(EnvironmentId.make(view.environmentId), answeringThread, answeringMessage)
+          }
+          onFollowUp={(text) => {
+            if (!answeringThread) return;
+            void enqueueThreadOutboxMessage({
+              environmentId: EnvironmentId.make(view.environmentId),
+              threadId: ThreadId.make(answeringThread),
+              messageId: MessageId.make(uuidv4()),
+              commandId: CommandId.make(uuidv4()),
+              text: `> ${view.subject}\n\n${text}`,
+              attachments: [],
+              dispatchMode: "queue",
+              createdAt: new Date().toISOString(),
+            });
+          }}
+          {...base}
+        />
+      );
+    } else {
+      const url = view.url;
+      body = (
+        <AgendaActDetail
+          key={view.key}
+          row={view}
+          host={url && isWebUrl(url) ? new URL(url).host : null}
+          onOpenHost={url && isWebUrl(url) ? () => void tryOpenExternalUrl(url) : null}
+          {...base}
+        />
+      );
+    }
+  }
+
+  return (
+    <View className="flex-1" style={{ backgroundColor: colors.bg }}>
+      <AppBar
+        title={position ? `${position.index} / ${position.total}` : gt`Agenda`}
+        titleContent={
+          <View className="flex-row items-center gap-2">
+            <Text onPress={() => navigation.goBack()} style={{ color: colors.ink }}>
+              {position ? `${position.index} / ${position.total}` : gt`Agenda`}
+            </Text>
+            <AgendaScopeSegments
+              selected={list.scope}
+              segments={list.segments}
+              iconOnly
+              onSelect={select}
+            />
+          </View>
+        }
+        onBack={() => navigation.goBack()}
+        actions={
+          view ? [{ accessibilityLabel: gt`Later`, icon: "chevron.right", onPress: goLater }] : []
+        }
+        menus={[
+          {
+            title: gt`More`,
+            icon: "ellipsis",
+            items: [
+              {
+                id: "previous",
+                title: gt`Previous`,
+                icon: "chevron.up",
+                disabled: previous === null,
+                onPress: () => previous && setActiveKey(previous),
+              },
+              {
+                id: "next",
+                title: gt`Next`,
+                icon: "chevron.down",
+                disabled: next === null,
+                onPress: () => next && setActiveKey(next),
+              },
+              {
+                id: "list",
+                title: gt`List`,
+                icon: "list.bullet.indent",
+                onPress: () => navigation.goBack(),
+              },
+            ],
+          },
+        ]}
+      />
+      <KeyboardAvoidingView behavior="padding" className="flex-1">
+        <AgendaTrack
+          ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}
+          blocks={list.track.blocks.length}
+          litKey={activeKey}
+          onOpen={setActiveKey}
+        />
+        <View className="flex-1">{body}</View>
+        {call.failure ? (
+          <AgendaCallFailureRow
+            failure={call.failure}
+            pending={callView === "pending"}
+            onAllow={() => void Linking.openSettings()}
+            onRetry={() => agendaCall.retry(callHost)}
+            onPickVoice={() => navigation.dispatch(StackActions.push("SettingsVoice"))}
+            onEnd={() => agendaCall.driver.end()}
+          />
+        ) : callView === "typing" ? (
+          <AgendaCallTypeRow
+            value={typed}
+            onChange={setTyped}
+            onSend={() => {
+              void agendaCall.driver.typed(typed);
+              setTyped("");
+            }}
+            onClose={() => void agendaCall.driver.typedClosed()}
+          />
+        ) : callView !== "idle" ? (
+          <AgendaCallRow
+            call={call}
+            levels={levels}
+            onType={() => agendaCall.driver.type()}
+            onPause={() =>
+              call.phase === "paused" ? void agendaCall.driver.resume() : agendaCall.driver.pause()
+            }
+            onEnd={() => agendaCall.driver.end()}
+          />
+        ) : null}
+        <View style={{ height: insets.bottom }} />
+      </KeyboardAvoidingView>
+    </View>
+  );
+}

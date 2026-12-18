@@ -186,12 +186,25 @@ export const make = Effect.gen(function* () {
       });
     }
     const run = (on: ModelSelection) =>
-      installationGate.execute(
-        on.instanceId,
-        resolveInstance(registry, operation, on.instanceId).pipe(
-          Effect.flatMap((service) => invoke(service, on)),
-        ),
-      );
+      installationGate
+        .execute(
+          on.instanceId,
+          resolveInstance(registry, operation, on.instanceId).pipe(
+            Effect.flatMap((service) => invoke(service, on)),
+          ),
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "TextGenerationError" && error.ranOn === undefined
+              ? new TextGenerationError({
+                  operation: error.operation,
+                  detail: error.detail,
+                  cause: error.cause,
+                  ranOn: on,
+                })
+              : error,
+          ),
+        );
     const first = selection;
     // Readings lag: a model can refuse on its limit while they still show room. One retry on
     // the next seat of the group keeps the operation from failing for the whole limit.

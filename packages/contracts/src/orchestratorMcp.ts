@@ -1,6 +1,4 @@
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
@@ -12,7 +10,6 @@ import {
   IsoDateTime,
   MessageId,
   NodeId,
-  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -663,27 +660,6 @@ export const OpenItemResolution = Schema.Literals(["done", "dropped", "supersede
 export type OpenItemResolution = typeof OpenItemResolution.Type;
 export const OpenItemState = Schema.Literals(["open", "closed"]);
 export type OpenItemState = typeof OpenItemState.Type;
-// Kept verbatim: the stored text is the user's own words, whitespace included.
-const OpenItemText = NonBlankString.check(Schema.isMaxLength(20_000));
-const OpenItemNote = NonBlankString.check(Schema.isMaxLength(2_000));
-const OpenItemWaitingFor = NonBlankString.check(Schema.isMaxLength(500));
-const isoDay = /^\d{4}-\d{2}-\d{2}$/;
-const isoMoment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const isoInstant = (value: string): string | null =>
-  Option.match(DateTime.make(value), { onNone: () => null, onSome: DateTime.formatIso });
-// Parsing rolls 2026-02-30 over to March, so the written day must survive a round trip.
-const isRealDay = (day: string) => isoInstant(`${day}T00:00:00Z`)?.slice(0, 10) === day;
-/** A bare day waits until that day ends in UTC; a moment is kept as that instant, in UTC. */
-export const openItemWaitUntilInstant = (value: string): string | null => {
-  if (isoDay.test(value)) return isRealDay(value) ? isoInstant(`${value}T23:59:59.999Z`) : null;
-  return isoMoment.test(value) && isRealDay(value.slice(0, 10)) ? isoInstant(value) : null;
-};
-const OpenItemWaitUntil = Schema.String.check(
-  Schema.makeFilter((value: string) =>
-    openItemWaitUntilInstant(value) === null ? "Expected a real date or ISO time." : true,
-  ),
-);
-
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
@@ -702,22 +678,6 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-  openItem: Schema.optional(
-    Schema.Union([
-      Schema.Struct({
-        text: OpenItemText,
-        sourceMessageId: Schema.optional(
-          MessageId.annotate({
-            description: "Original user message in the sending thread, when known.",
-          }),
-        ),
-        kind: Schema.optional(OpenItemKind),
-      }),
-      Schema.Struct({ itemId: OpenItemId }),
-    ]).annotate({
-      description: "Retired: omit it. The Agenda tracks requests from the chat.",
-    }),
-  ),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
@@ -735,7 +695,6 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   /** Messages waiting in the thread's queue after this send. Absent from older servers. */
   queueLength: Schema.optional(NonNegativeInt),
-  openItemId: Schema.optional(OpenItemId),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -1385,89 +1344,8 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   state: OpenItemState,
   resolution: Schema.optional(OpenItemResolution),
   closedAt: Schema.optional(IsoDateTime),
-  /** What `tell_user` said about it, newest first, and how far each got; only agents read it. */
-  told: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        itemId: Schema.String,
-        kind: Schema.Literals(["result", "failure", "decide", "act"]),
-        state: Schema.Literals(["stored", "delivered", "seen", "done"]),
-      }),
-    ),
-  ),
 });
 export type OrchestratorMcpOpenItem = typeof OrchestratorMcpOpenItem.Type;
-
-export const OrchestratorMcpOpenItemCreateInput = Schema.Struct({
-  text: OpenItemText.annotate({ description: "The user's words, verbatim." }),
-  kind: OpenItemKind,
-  askerThreadId: Schema.optional(
-    ThreadId.annotate({ description: "Thread the user asked in. Default: yours." }),
-  ),
-  blockedOnThreadId: Schema.optional(
-    ThreadId.annotate({ description: "Thread whose answer or work it waits on." }),
-  ),
-  sourceMessageId: Schema.optional(MessageId),
-});
-export type OrchestratorMcpOpenItemCreateInput = typeof OrchestratorMcpOpenItemCreateInput.Type;
-
-export const OrchestratorMcpOpenItemCreateResult = Schema.Struct({
-  itemId: OpenItemId,
-  createdAt: IsoDateTime,
-});
-export type OrchestratorMcpOpenItemCreateResult = typeof OrchestratorMcpOpenItemCreateResult.Type;
-
-export const OrchestratorMcpOpenItemProgressInput = Schema.Struct({
-  itemId: OpenItemId,
-  note: OpenItemNote,
-  byThreadId: Schema.optional(ThreadId.annotate({ description: "Default: yours." })),
-  blockedOnThreadId: Schema.optional(
-    ThreadId.annotate({ description: "Hand the item to this thread, its new owner." }),
-  ),
-  waitUntil: Schema.optional(
-    OpenItemWaitUntil.annotate({
-      description: "ISO time, or a date meaning the end of that day in UTC. Not in the past.",
-    }),
-  ),
-  waitingFor: Schema.optional(
-    OpenItemWaitingFor.annotate({ description: "What or whom the item waits for." }),
-  ),
-});
-export type OrchestratorMcpOpenItemProgressInput = typeof OrchestratorMcpOpenItemProgressInput.Type;
-
-export const OrchestratorMcpOpenItemProgressResult = Schema.Struct({
-  updatedAt: IsoDateTime,
-});
-export type OrchestratorMcpOpenItemProgressResult =
-  typeof OrchestratorMcpOpenItemProgressResult.Type;
-
-export const OrchestratorMcpOpenItemCloseInput = Schema.Struct({
-  itemId: OpenItemId,
-  resolution: OpenItemResolution,
-  note: Schema.optional(OpenItemNote),
-});
-export type OrchestratorMcpOpenItemCloseInput = typeof OrchestratorMcpOpenItemCloseInput.Type;
-
-export const OrchestratorMcpOpenItemListInput = Schema.Struct({
-  itemId: Schema.optional(OpenItemId),
-  itemIds: Schema.optional(Schema.Array(OpenItemId).check(Schema.isMaxLength(500))),
-  summary: Schema.optional(Schema.Boolean),
-  state: Schema.optional(OpenItemState),
-  threadId: Schema.optional(
-    ThreadId.annotate({ description: "Only items this thread asked or blocks." }),
-  ),
-  limit: Schema.optional(
-    PositiveInt.check(Schema.isLessThanOrEqualTo(500)).annotate({
-      description: "Closed items only. Default 50.",
-    }),
-  ),
-});
-export type OrchestratorMcpOpenItemListInput = typeof OrchestratorMcpOpenItemListInput.Type;
-
-export const OrchestratorMcpOpenItemListResult = Schema.Struct({
-  items: Schema.Array(OrchestratorMcpOpenItem),
-});
-export type OrchestratorMcpOpenItemListResult = typeof OrchestratorMcpOpenItemListResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
@@ -1489,7 +1367,6 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "orchestration_error",
       "thread_credential_required",
       "target_required",
-      "open_item_not_found",
     ]),
     message: Schema.String,
     /** A message that was sent although the call failed after it; never send it again. */

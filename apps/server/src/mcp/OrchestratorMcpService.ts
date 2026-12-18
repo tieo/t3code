@@ -177,7 +177,6 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -1719,7 +1718,6 @@ const make = Effect.gen(function* () {
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
   // Optional so hosts without the info store still serve request_secret.
-  const infoItems = yield* Effect.serviceOption(Notices.Notices);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3268,25 +3266,32 @@ const make = Effect.gen(function* () {
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
-      // A card that closed with no answer while nobody steered the run stays for the user as the
-      // thread's sign-in item; an answered one ends the item an earlier card left.
-      // A steering restart means the user is right there, so nothing is kept for later.
+      // A request that closed with no answer while nobody steered the run is posted into the
+      // thread, so the user and the assistant read it in the chat. A steering restart means the
+      // user is right there, so nothing is posted.
       const lapsed =
         status === "timed_out" || (Option.isSome(answered) && answered.value.kind === "cancelled");
-      if (Option.isSome(infoItems) && (lapsed || status === "saved" || status === "declined")) {
-        yield* (
-          lapsed
-            ? infoItems.value.recordLapsedSecret({
-                threadId,
-                label: input.label,
-                url: input.url,
-              })
-            : infoItems.value.endLapsedSecrets(threadId)
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not keep the lapsed sign-in item", { error: error.message }),
-          ),
-        );
+      if (lapsed) {
+        const commandId = CommandId.make(`secret-lapsed:${threadId}:${turnItemId}`);
+        yield* threadManagement
+          .dispatch({
+            type: "message.dispatch",
+            commandId,
+            messageId: MessageId.make(commandId),
+            threadId,
+            text: `[T3 Code, not the user] The sign-in request "${input.label}" was not answered in time.${input.url === undefined ? "" : ` The user can sign in at ${input.url}.`} The user can ask again by sending a message here.`,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not post the lapsed sign-in request", {
+                error: error.message,
+              }),
+            ),
+          );
       }
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {

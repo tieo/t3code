@@ -61,6 +61,8 @@ export function ScrollPage(props: {
   /** Pads the sides for the safe area (UIKit insets top and bottom); off when the caller already insets. */
   readonly safeArea?: boolean;
   readonly refreshControl?: RefreshControl;
+  /** Called with the vertical scroll offset as the page scrolls. */
+  readonly onScroll?: (offsetY: number) => void;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
@@ -98,6 +100,12 @@ export function ScrollPage(props: {
         }}
         layout={{ flex: 1 }}
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
+        {...(props.onScroll === undefined
+          ? {}
+          : {
+              onScroll: (event: { contentOffset: { y: number } }) =>
+                props.onScroll?.(event.contentOffset.y),
+            })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />
       {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}

@@ -1,4 +1,3 @@
-import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -54,9 +53,10 @@ import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.ts
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
-import { ZenEtaHistorySheet } from "../features/zen/ZenEtaHistorySheet.tsx";
-import { AgendaReviewScreen, AgendaSuggestionsScreen } from "../features/zen/AgendaScreen.tsx";
-import { ZenOverviewScreen } from "../features/zen/ZenOverviewScreen.tsx";
+import { AgendaItemScreen } from "../features/agenda/AgendaItemScreen.tsx";
+import { AgendaAnsweredScreen } from "../features/agenda/AgendaAnsweredScreen.tsx";
+import { AgendaSuggestionsScreen } from "../features/agenda/AgendaSuggestionsScreen.tsx";
+import { AgendaScreen } from "../features/agenda/AgendaScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -286,25 +286,13 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen name="AgendaSuggestions" component={AgendaSuggestionsScreen} />
-      <DetailStack.Screen name="AgendaReview" component={AgendaReviewScreen} />
+      <DetailStack.Screen name="AgendaAnswered" component={AgendaAnsweredScreen} />
+      <DetailStack.Screen name="AgendaItem" component={AgendaItemScreen} />
       <DetailStack.Screen
-        name="ZenOverview"
-        component={ZenOverviewScreen}
-        getId={({ params }) => (params ? undefined : "ZenOverview")}
-        options={{
-          title: m(
-            Platform.OS === "android"
-              ? msg("Agenda")
-              : msg({ context: "screen title, the Zen overview" })`Zen`,
-          ),
-        }}
-      />
-      <DetailStack.Screen
-        name="ZenEtaHistory"
-        component={ZenEtaHistorySheet}
-        options={{
-          title: m(msg({ context: "sheet title, how a session's eta moved" })`Eta history`),
-        }}
+        name="Agenda"
+        component={AgendaScreen}
+        getId={({ params }) => (params ? undefined : "Agenda")}
+        options={{ title: m(msg("Agenda")) }}
       />
       <DetailStack.Screen
         name="WorkflowStep"

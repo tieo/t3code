@@ -24,7 +24,6 @@ import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputContro
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
-import { InfoItemsDelivery } from "./features/zen/InfoItemsDelivery.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
@@ -177,7 +176,6 @@ export function App() {
     <RegistryContext.Provider value={appAtomRegistry}>
       <ConnectDeviceApprovalCoordinator />
       <WidgetSyncCoordinator />
-      <InfoItemsDelivery />
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}

@@ -37,6 +37,7 @@
       }
     ]
   ],
+  "0034e04b42cc62b4": "No ETA",
   "00364d9cedf7c909": "Muestra el esfuerzo de razonamiento en el cuadro de mensaje por su nombre, como Alto, o con barras.",
   "003aa9115365f752": "Ordenar por",
   "003cad5b2c49ed2b": [
@@ -141,7 +142,6 @@
   "012db8569358c819": "Envía este mensaje a cualquiera de tus Grok Bots.",
   "012e3236dca5e881": "Enlace de invitado activo",
   "012ee99f555bf037": "Solicitar una revisión",
-  "0130af441187f104": "Inicio de sesión",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
     [
@@ -306,7 +306,6 @@
   "02f1d50d9fd962cd": ["Abrir el repositorio ", ["repository"]],
   "02f954df6654aca8": "Obteniendo los últimos cambios...",
   "03061f8b23d9e122": "Cuenta de Google",
-  "0308bab3285da649": "Pospuesto",
   "030c223510aac9d2": "Falló la transcripción",
   "0311ad49db915a1c": "Repositorios",
   "03183bdbc98d63e5": [
@@ -553,7 +552,6 @@
     ["title"],
     "\". Quítalo o vuelve a su máquina para enviarlo."
   ],
-  "062f1dc3c6376ac9": "Fijar notas: haz clic en un punto de la página (P)",
   "0633c3bcdcb95b2f": "Tomar el control",
   "06356117a40f80ea": "Volver a conectar la cuenta",
   "0635b2d5968758f7": "Inspeccionar",
@@ -643,7 +641,6 @@
   "073385b60f0e5c2c": "Los límites de uso no están disponibles para este proveedor",
   "0739a81c1e02a6b3": "Sesión iniciada.",
   "073ad21690501dcf": "Actualiza la app de escritorio para usar las capturas.",
-  "07431e120b002edb": ["Abrir el resumen de Zen de ", ["count"], " sesiones"],
   "074b2e6983bd5858": "Pega la URL de una pull request o introduce 123 / #123.",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
   "074ed33cf9045725": "Dispositivos Android",
@@ -652,7 +649,6 @@
   "075797c48575b7e8": "Mostrar el código fuente markdown",
   "075d29f5f2849178": "Las apps que requieren su propio client ID no pueden conectarse.",
   "0765135698602fa1": "Latitud",
-  "076f205ed8ed452f": "Aprobación",
   "077259073ec2e2e7": "Aún no hay tareas programadas",
   "0785d19a6f4077ec": "Naranja",
   "078a838cc1bfe7d2": ["Predeterminado (", ["mode"], ")"],
@@ -723,7 +719,6 @@
   "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "08434be2072a0dad": "Aún no hay favoritos",
   "08450a53b35a1bec": ["Actualizando ", ["count"], " entornos…"],
-  "08453bb6c95c8932": "Marcar como hecho",
   "08570ee0982df89d": "Emparejando...",
   "085aec0fdfd19427": "Commits y pull requests",
   "08623649139481e8": ["En ", ["host"], ", abre Ajustes > Compartir y acceso y activa T3 Connect."],
@@ -854,6 +849,7 @@
     ]
   ],
   "09b131a81b2a523b": "No se pudo iniciar sesión con OpenRouter. Inténtalo de nuevo.",
+  "09b199345ed2da1b": ["Unable to load ", ["title"]],
   "09b4a36d585552d2": "Actualiza el asistente de captura",
   "09ba343962484e0f": "Endpoint que usan el código QR y la URL de emparejamiento",
   "09bd0b7845d159b5": [
@@ -1108,6 +1104,7 @@
   "0cb6a967590dccb3": ["Nombre de la variable de entorno ", ["number"]],
   "0cb7dcee8d3bfa94": "Esperó más de un día.",
   "0cba1f5dd57f69fe": "Entendido",
+  "0cbc5e6e10555c6d": "Cumplido",
   "0cc7fef8947a1735": "Prueba a reinstalar el asistente de captura y vuelve a comprobarlo.",
   "0cc9f1ce3cd262ed": "Cerrar un dispositivo",
   "0cd107bb75be1dc8": "Restablecer al ajuste del dispositivo",
@@ -1321,7 +1318,6 @@
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "0eef76cf8ecee457": "Añadir valor",
   "0ef3723cf80d8aa9": "No se pudo guardar el comentario",
-  "0ef5f08743365669": [["answered"], " de ", ["total"], " respondidas"],
   "0f01679cbd70c2eb": "Se agotó el tiempo al listar los dispositivos cliente del relay.",
   "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
   "0f07e21a024523ec": "Restablecer la comprobación de actualizaciones de proveedores al valor predeterminado",
@@ -1508,7 +1504,6 @@
   "114edde9e2c5b90c": "Preparando el worktree...",
   "1156c17fac334260": "Esta carpeta ya no está disponible.",
   "1157f537c401b4c1": "Mostrar subagentes",
-  "1158620590ecc010": "Resultados nuevos",
   "115c69de3202f664": "Abrir",
   "115e0df4e8da2704": "Asignados",
   "1164eadb66b5d232": "Endpoint de MagicDNS pendiente",
@@ -1698,10 +1693,8 @@
   "141eadd710efddaa": "Solo hilos",
   "142615b813f083e3": "Estado HTTP",
   "1436d705d1050f37": "cambió el estado",
-  "143c9a405da8dfe6": "Abrir",
   "143cfe80090c5c1f": "Compras",
   "144142ac0ee6dd52": ["Reproducir ", ["name"]],
-  "144824c39ba22c49": "Estado anterior",
   "145baffff9aafcf6": "Inicia un chat nuevo para cambiar de proveedor",
   "145d4a6bf1680bd2": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Limitado a 500 filas y 50 columnas.",
   "145e1f7503ba3b2c": [
@@ -1724,6 +1717,7 @@
   "149b8866966dd180": "Herramienta de dibujo",
   "14a3284409f595d9": "Crear solicitud",
   "14b0d0551eb4b4dc": "Esperar a que termine antes de que empiece el agente",
+  "14b8b0a21324f7a9": "The thread is not available",
   "14bbcad4e392e8f7": ["Crea ", ["path"], " en ", ["environment"]],
   "14c0cbf099871015": "En",
   "14c2106d90e10d76": "Nube",
@@ -1865,7 +1859,6 @@
   "16001dc86b606203": "Qué ocurrió",
   "1606ea78606fccb5": "Nunca",
   "160709a0460c0139": "Los encabezados deben ser un objeto JSON con valores de texto.",
-  "1607b740958cffcb": "Recomendada por el agente, que no indicó su grado de certeza",
   "162c2231ff3c1679": "Buscando archivos del espacio de trabajo...",
   "1643933e3ad3ea2c": "Cargar nuevos commits",
   "1649ccefd902d891": "Compactar y enviar",
@@ -1951,7 +1944,6 @@
   "16a8dea865f34121": "Proyecto de destino",
   "16a8f79402aa42c5": "No se pudo completar el inicio de sesión en ChatGPT",
   "16aa88bba52da633": "Preparando...",
-  "16b642ef8175df30": "cumplido",
   "16c02d4e869171fd": "Contexto compactado",
   "16c4d5f3c37666d0": "Restablecer los worktrees nuevos empiezan desde el remoto al valor predeterminado",
   "16c4ec04bb4ced1f": [
@@ -2015,7 +2007,6 @@
   "173bb3a942561a0e": "Sesión nueva",
   "173fdc5b4643db9d": "No está instalado en esta máquina.",
   "1740c3938dd7faa9": "Cuántas ejecuciones omitidas conserva cada flujo de trabajo en su historial. Las ejecuciones omitidas más antiguas se eliminan; las que hicieron algo se conservan siempre.",
-  "174c61f6995c288c": "Sin elementos",
   "1751980789931c79": "Mostrar texto extraído",
   "1751d18a38fa7550": "No se pudo conectar a este dispositivo",
   "1764defd1d3b1deb": "Dispositivo",
@@ -2051,6 +2042,7 @@
   "17cd422cc04c96ad": [["name"], " tiene poca memoria"],
   "17d60a07476eb42f": "Revisores",
   "17d816f9f12bebda": "Este dispositivo no pudo guardar lo que espera para enviarse",
+  "17d8f1f11f5cd98e": "ETA asked",
   "1802ae99e5708939": ["¿Usar ", ["name"], " para el dictado?"],
   "18040c4f55f3b533": "Versión",
   "181100a4197f076c": "Atrás",
@@ -2219,14 +2211,12 @@
   "19ec7f443ee94399": "Actualiza T3 Code en este entorno para emparejar directamente.",
   "19f2cd6eba241fe0": "Rama actualizada con la rama base",
   "19f516bedbfd712b": ["No se pudo leer este hilo a través de ", ["via"]],
-  "19fcf30526ccdcc8": "Descartar",
   "19fd1473d84aba97": "Elegir icono del proyecto",
   "1a0156884c000be7": "La pregunta elegida",
   "1a0b465bc6ae14a6": [["host"], " no respondió en ninguna de las rutas guardadas."],
   "1a0bf0162853daed": "Día",
   "1a0c999db1e9896a": "Añadir proveedor",
   "1a0d358aa1047145": "Instalar extensión",
-  "1a17a3b7ceee4110": ["Nota ", ["number"]],
   "1a1bbef01a4c2aaf": "Destino",
   "1a1d465c97518165": "Cambiar ajustes del entorno",
   "1a1e09aebc2abf9c": "Objetivo en pausa",
@@ -2354,7 +2344,6 @@
     ", y vuelve a intentarlo."
   ],
   "1bbfd30a652f7e0f": "o empieza sin proyecto",
-  "1bc21c4e81de4496": "Elemento anterior (←)",
   "1bc708752a0c225c": "Seguir las plantillas de pull request",
   "1bcc50cc8d8214f3": "ID opcional del método de autenticación ACP. De forma predeterminada se selecciona el primer método gestionado por el agente.",
   "1bccddb2dd8150c9": [
@@ -2402,9 +2391,9 @@
   "1c073837192ba96e": "Se ejecuta en",
   "1c0b60942485e277": [["organization"], " gestiona las actualizaciones de T3 Code."],
   "1c0ea80db888744e": "No se encontraron modelos",
-  "1c0ff364403af9e4": ["Pregunta ", ["number"]],
   "1c17416799e52ded": "Elige una ventana cada vez",
   "1c1929d5704758d3": "Entornos vinculados",
+  "1c19f743fba1f9a3": "Scan sessions",
   "1c1ab7ec5097e10c": [["modifierLabel"], " + Enter siempre"],
   "1c1cbabb98e59c7d": "Comprobando el acceso total al disco.",
   "1c26f62937f27d39": "Las claves SSH pueden sustituir a una contraseña, pero tu servidor puede seguir pidiendo un código de verificación.",
@@ -2593,7 +2582,6 @@
     ]
   ],
   "1dee05196915a0c0": "Mini PC",
-  "1df72cca4b06e547": "Quitarlo y contarlo como una suposición errónea",
   "1dfac1ff9d18080f": "Chat: nuevo",
   "1e01c8fef070fabc": ["¿Eliminar de forma permanente la sesión ACP nativa \"", ["session"], "\"?"],
   "1e04834c2ea257b5": "Uno o más temas de color de esa extensión no se pudieron importar de forma segura.",
@@ -2665,7 +2653,6 @@
   "1ef799371d37970d": "Grabando la vista previa",
   "1f04bb13e0cc55da": "Herramienta",
   "1f05d83c5885d069": "Elegir archivo",
-  "1f06daf4d681c77e": "Volver a usar la página",
   "1f0b4e11d0f21fc5": "No se pudo fijar el proyecto",
   "1f0fe4c400e5f57d": ["Activar: ", ["agent"]],
   "1f1233e893f475ff": "Falló la publicación",
@@ -2824,7 +2811,6 @@
   "20c4328b8a2ecc7e": "No hay ningún entorno seleccionado",
   "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "20ca5cb3825b5d89": "Vista 3D",
-  "20ca790e0c14ee4d": "Ya no espera",
   "20d38004ec3b981e": "Confirmar al archivar hilos",
   "20de429f218cecde": [["name"], " está sobrecargado"],
   "20df453ecfaeffbd": "Mostrar el markdown renderizado",
@@ -3093,7 +3079,6 @@
   "23ff609ac6345c85": ["Gestionado por ", ["owner"], "."],
   "23ffc2d4097c7026": "Desactivar la fusión automática",
   "2400254d362de84d": "Cargando ejecuciones de flujos de trabajo…",
-  "24054138f13bba1b": "Or write your own answer",
   "2420c0c7634ef489": "Cargando dispositivos",
   "242daa80a976a113": "No se pudo desvincular T3 Chat",
   "24303a7d08e18647": "Issues",
@@ -3138,7 +3123,6 @@
     ]
   ],
   "24ad1d8afab5ea75": "Rosa palo",
-  "24b0cbd8ab357c84": "Mostrar cómo cambió el tiempo esperado",
   "24b652dda26e8062": "Ese crédito ya se canjeó.",
   "24c98c5086b8e76e": "No seleccionar ninguno",
   "24cb12984b89efcc": "Los dispositivos que inician sesión en tu cuenta de T3 Connect esperan hasta que alguien ya conectado aquí los apruebe.",
@@ -3166,8 +3150,8 @@
     ],
     ", con un hilo abierto en ella."
   ],
+  "24d9eed339b3d2ff": "No hay entorno con el que hablar",
   "24e2372c24823798": "Elegir fecha para posponer",
-  "24e8c2b945669237": ["Mostrar los ", ["count"], " estados de esta página"],
   "24ea0f1c7bd46287": "Fusión automática (fast-forward)",
   "24eea689f67a94a3": "Flujo de trabajo iniciado",
   "24f207ab3dee1a15": "Iniciar desde el remoto",
@@ -3220,6 +3204,7 @@
   "25692f9f3c0e85da": "Predeterminado del registro",
   "256a3b4f3e3f3ac8": "Abrir la vista previa en el panel derecho",
   "256a718904049152": "Atajo",
+  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "No se pudo desvincular la cuenta de T3 Chat.",
   "257dd12afa7a13d4": ["Reabrir #", ["number"]],
   "257edec5a125ff6e": "Error del proveedor",
@@ -3232,7 +3217,6 @@
   "25a62c0f3cb82bf9": "Elige un agente",
   "25aabb11cf5057a7": "Pruebas",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
-  "25b63d95e074027f": "Volver a mostrarlo más tarde",
   "25bfc71fd9b92d9e": "No se pudo enviar un prompt en segundo plano",
   "25c5ce0cd564a6eb": [["option"], " activado"],
   "25d20be14de81560": [
@@ -3242,6 +3226,7 @@
       "v": "v"
     }
   ],
+  "25d4455656910848": "Show only this project",
   "25d6c1f546c3d157": "Plantilla de documento",
   "25e426ab34432e18": "Activar capturas",
   "25e962f28e8be4fb": ["Última ejecución ", ["when"], ". ", ["bytes"], " recuperados."],
@@ -3314,6 +3299,7 @@
   "26510fdbb3f18bcb": "Este hilo aún no se ha cargado.",
   "26561a1523aa23d3": "Cambiar apariencia",
   "26562aa6a47c090c": "Mostrar entornos como",
+  "2658694e4e3791d5": "Rechazado",
   "2658f051a485969e": [
     [
       "count",
@@ -3373,6 +3359,7 @@
   "26d7347b2c4ebb6d": "Hoja anterior",
   "26e72b087b08e2e9": "Quitar tema",
   "26e917e1e9996511": "Las rutas de estilo Windows solo son compatibles en Windows.",
+  "26ea1bc60a71e117": "Waiting on you",
   "26ed779f41b71a4d": "Precaución",
   "26f1c8878ff5e122": "Añadiendo…",
   "26f6de51334196e1": ["Vista previa de ", ["label"]],
@@ -3391,7 +3378,6 @@
   "271a3606de81e9f3": "Los mensajes de apps necesitan un hilo iniciado.",
   "2722434ea4c58f16": "No se pudo reintentar la clonación",
   "272aeef8deaa6a25": "Pregunta a un agente: ",
-  "27307c57a949dd08": "Posponer este hilo (S)",
   "27333e09aaf7ce13": "Esperando el vídeo del dispositivo…",
   "2735bf6ac16b6be7": "Esta página de códigos de texto enriquecido no es compatible.",
   "2738331b829934c0": "No se pudo fijar el entorno",
@@ -3471,7 +3457,6 @@
   "2807ec63d88fcb0e": "Mostrar primero los comentarios más antiguos",
   "28084be4401eb99b": "Local",
   "2808dc7e629ca6a2": "Puntero de metadatos TIFF no válido.",
-  "2809aeaf6482b9b8": "Tu respuesta",
   "2817cd8f9d90912d": "Generación de texto",
   "281d3070965b1ad3": "Lee las respuestas completadas con el botón de reproducir junto a Copiar. Los proveedores alojados reciben el texto a través del entorno seleccionado; un modelo local se ejecuta en él.",
   "281e7a169c6ed2e3": "Predefinida…",
@@ -3539,7 +3524,6 @@
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "2916e741be39d31d": ["Se ejecutó ", ["program"]],
   "291741e84bb0c0fd": "Redimensionar imágenes adjuntas",
-  "291ab3dc77c99cbf": "Posponer este hilo",
   "2921b05cd53a6a10": "No se pudo leer la clave DPoP.",
   "2926a1b785e6fa61": "La ruta solicitada está fuera del espacio de trabajo.",
   "29271645ae45d161": ["Dejar de seguir #", ["number"]],
@@ -3600,6 +3584,7 @@
   "29ffdc53eef2674d": "Estocolmo",
   "2a0148ea9068a814": "Puerto HTTPS",
   "2a1064967909956d": "No se pudo seleccionar el modelo",
+  "2a1adc374948a52f": "Nothing needs you",
   "2a1ec0dca9cd50a0": "Transcripción",
   "2a2a42b92a143046": "Este host de dispositivos ya no existe.",
   "2a2f509dc02395c0": "Hacer clic en el navegador de vista previa",
@@ -3770,12 +3755,12 @@
   "2b820a4804d61410": "El host rechazó la fusión. Comprueba que tienes acceso de escritura, que las comprobaciones que exige han pasado y que la rama no tiene conflictos.",
   "2b8428279389cdb2": "No se pudo conectar el entorno",
   "2b8a379e9acdadd9": ["El SDK de Android y el emulador están disponibles en ", ["host"], "."],
+  "2b8b38ed96436bfb": "Respondido parcialmente",
   "2b93a48530141456": "No se pudo copiar el comando de checkout",
   "2b998f08a74ca924": "Falló la transmisión.",
   "2b9999cdd82a2860": ["Usa ", ["version"], " para tener compatibilidad completa."],
   "2ba9d34961bf8a86": "Cuadro de mensaje: worktree anterior",
   "2baafdd458681dbe": "Acciones de Git",
-  "2bb388522d3b08f2": "Salir de Zen",
   "2bc15e77eb0c700f": "Desactualizada",
   "2bccae03f036416f": "Simulador",
   "2bcccc63d8bf9734": "Restablecer continuar hilos tras reiniciar al valor predeterminado",
@@ -4005,6 +3990,7 @@
   "2e694fc04d46f45a": "Open VSX devolvió una respuesta ilegible.",
   "2e6b284aee404f34": "La fuente no está disponible.",
   "2e6c772c4d4be938": "Actualización disponible lista para descargar",
+  "2e72a16278d8b469": "State unknown",
   "2e7dc4607c528a79": "Reintenta. Si sigue fallando, cierra sesión en T3 Connect y vuelve a iniciar sesión.",
   "2e8204f5adb9ab51": "Vincular T3 Chat",
   "2e884d1919abbaa9": [
@@ -4033,7 +4019,6 @@
       "v": "v"
     }
   ],
-  "2ed151ed01cf5c92": "Ajustado a la ventana",
   "2ee1dc9bd13ec6e7": [
     {
       "i": 1,
@@ -4152,7 +4137,6 @@
   "2f712bd044f73b7d": "Comprobando entornos…",
   "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
   "2f74dfe54d8347e3": "El acceso completo omite las aprobaciones, pero una regla de preguntar en los ajustes del propio agente coincide con esta acción, así que sigue preguntando. Quita o restringe esa regla para dejar de ver estas solicitudes.",
-  "2f791cd50c8eaf1b": "Mostrar el estado siguiente (])",
   "2f7b5572591cd41e": "Borrar caché",
   "2f7cc468e7ae06d8": ["Se cambió ", ["fileName"]],
   "2f83677044ff3a39": ["En cola para ", ["pool"]],
@@ -4253,7 +4237,6 @@
   "306dc7a7b3d1ea18": [["host"], " se bloqueó durante ", ["seconds"], " s"],
   "30744965b7824336": "Desactivado",
   "3077560fdab78024": "Gestionar tareas programadas",
-  "307be76e598e5224": "Salir de pantalla completa",
   "3086508951da85a5": "Hacer checkout de archivos",
   "3086b6040d9dca6a": "¿Qué puede hacer la app?",
   "308d0f4d21435be5": [["target"], " no está en línea en T3 Code."],
@@ -4381,7 +4364,6 @@
   "320889a026aa8c2a": ["Añadiendo un worktree de ", ["name"], "..."],
   "320abbac2c297ca3": "¿Activar el acceso a la red?",
   "320bac1830ec4217": "No se pudieron leer los comentarios anteriores",
-  "321de757f3cb7b62": "Your own answer",
   "322059d6f238fa35": "Sesión iniciada, pero se usa el token guardado abajo mientras se pueda leer.",
   "322ac4ef68a717f0": "Varía entre las máquinas seleccionadas",
   "3237699bd13dd4bb": "Detener subagente",
@@ -4460,7 +4442,6 @@
   "32f0bf2767460473": "Recargar app",
   "32f47785ff4bbcbc": "El próximo sábado",
   "32f50e2de26da758": "Versión",
-  "32f5268f2cbc8111": "Acercar (+)",
   "32f61b4fa30d9d3e": ["Inicia sesión en ", ["host"]],
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
   "32fc3d65c651252d": "Confirmar acción",
@@ -4530,7 +4511,6 @@
   "33e46d95a6e43975": "Ya lo he cerrado",
   "33e5bc3860f0adaf": "No se guardó el modelo de escritura",
   "33eebd6e0005965c": ["No se pudieron cargar los vínculos de ", ["label"], ": ", ["error"]],
-  "33efb7a5185bf312": "Con retraso",
   "33f48a29f21532b7": "Hilo: abrir en ventana independiente",
   "33f61ceb98a7f91d": "Más antiguas primero",
   "33fbdf6330826565": "Mem. máxima",
@@ -4552,7 +4532,6 @@
   ],
   "340fc68974240080": "Color de acento hexadecimal personalizado",
   "3417652ae271a7c3": "Estándar",
-  "34279c082e7c3c95": "Inicio de sesión caducado",
   "342fce3f0f370020": [
     "#",
     {
@@ -4725,7 +4704,6 @@
   "353b3edce762f5cc": "Desactivado",
   "353cbcf243504225": ["Usar ", ["collection"], ", variante ", ["label"], ", activa"],
   "353cf4b9aaab5043": "Hacer una pregunta",
-  "354324ab4b46a23a": "Volver a usar la página (H)",
   "35461566f5b6cd17": "No se pudo crear el desafío de vinculación de entorno del relay.",
   "3546c3e46177f266": ["Las apps de este equipo lo alcanzan en localhost:", ["port"], "."],
   "35529621835469c0": "Cualquier actividad nueva quita automáticamente un hilo de resueltos.",
@@ -4814,18 +4792,6 @@
   "361f4766debfdde5": ["Contraer ", ["label"]],
   "3625049ca3119da9": "Skills",
   "3625557b4fc8ba68": "Coincide en la descripción",
-  "362b6aa7e7861fa0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " caracteres · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " min"
-  ],
   "362df710a2391084": ["Cada día a las ", ["time"], " ", ["zone"]],
   "3632732db1ce1416": [
     [
@@ -4947,7 +4913,6 @@
     ]
   ],
   "376c1a919cb09310": "Cargar más archivos",
-  "376e673fd3250155": "Hecho",
   "376ea36e2bc8b32e": "Código nuevo",
   "3771eea5f0948aef": "Todos",
   "377ef3b5497ac848": "Sin conexión a internet",
@@ -5049,7 +5014,6 @@
   "386a9deb7353c771": "Sin versión anterior",
   "3871b65032981a52": "Ahorro por caché",
   "387850e113c7c8fc": [["reason"]],
-  "3883ba7884e78f5f": "Fijar el hilo y marcarlo como leído",
   "3884aed6452d553c": "Sin archivos",
   "388ce7b075512914": [
     {
@@ -5171,6 +5135,7 @@
     ["title"],
     " requiere un entorno compatible. Conecta o actualiza un entorno para continuar."
   ],
+  "3960c60b8c00b206": "Sin verificar",
   "39616a09efe97827": "Estándar",
   "3964633b4932f1f8": "Usa ambas teclas Shift o graba otro atajo.",
   "39727ba5f67a4a40": ["Hilo en ", ["label"]],
@@ -5204,7 +5169,6 @@
     " en una terminal de esa máquina en su lugar."
   ],
   "39ca71ea767d048c": "La API del portapapeles no está disponible al copiar el mensaje fallido.",
-  "39cc8f52eb75f3f1": "Marcando como terminado",
   "39d9f538dcb99b23": [
     [
       "status",
@@ -5523,9 +5487,9 @@
   "3c61027aa279aa3a": "Repositorio publicado",
   "3c6389b97a0c96f7": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
   "3c6d1caef66f3135": "Remoto",
+  "3c6fc4345fcf018f": [["n"], " of ", ["of"]],
   "3c7763243445b28d": "Detener servidor",
   "3c7e71927fd34fac": "Sigue con exactitud cada palabra pronunciada y empieza a leer justo en la palabra que elijas. Sin ella, el resaltado es aproximado. El modelo es solo para uso no comercial.",
-  "3c853c29d1c05199": "Estado siguiente",
   "3c857a9759c68dc6": "Regenerando…",
   "3c8915c9260b5385": "Texto de los controles de la barra de herramientas",
   "3c8a9de1773bb67a": "¿Descartar tu comentario?",
@@ -5604,7 +5568,6 @@
   "3d6868c98d7d9bc1": "contraído expandido contraer expandir archivos pull request pr código pestaña",
   "3d6d8e586fa21d85": "Borde de la barra de herramientas",
   "3d7a303d3e2151e2": "Iniciando…",
-  "3d7bbc303ccd2dd1": "Más acciones",
   "3d7f0127e2fee356": "Guardando…",
   "3d8d39f959fa89d0": "Activando la instalación",
   "3d8f1885a3a44cc6": "Solo se puede hacer referencia a carpetas en un servidor que se ejecuta en este equipo",
@@ -5635,6 +5598,7 @@
   "3dc555b1b7265a6b": "No se pudo vincular el entorno del relay:",
   "3dcd23340601462b": "Solicitud copiada",
   "3dd10a16cd11acfb": "apariencia colores paleta personalizada importar",
+  "3dd64add04890cd5": ["Elemento ", ["index"], " de ", ["total"], ": ", ["title"]],
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "3dd89098d00a2a94": "Completado",
   "3dd8c94d9649c4fd": "Los archivos de tema deben contener un objeto JSON.",
@@ -6035,7 +5999,6 @@
   "40e1974e273b1144": ["Skill ", ["label"]],
   "40e87b26054f143d": "Cerrar panel",
   "40f2237f3d34185f": "Inicio de sesión rechazado",
-  "40f3fde14a8ef39d": ["Página ", ["number"], ": ", ["title"]],
   "40fb3e84f3a54aca": [
     "Línea ",
     {
@@ -6182,7 +6145,6 @@
   "427ae6ae4b00ea39": ["Valor del encabezado ", ["name"]],
   "427e93936e9b1b90": ["Usa ", ["shortcut"], " desde otra app."],
   "4289aa2fe13992f5": "Idioma",
-  "42901dccd28ca5a0": "Dejar de fijar notas",
   "42939dde597c8912": "Plegar dispositivo",
   "42a45d7d7b15a0df": [
     "Actualizado hace",
@@ -6244,7 +6206,6 @@
   "4366cec76d6e7174": "No se pudo detener el subagente",
   "43679dd7aa6c6db3": "No hay ninguna máquina disponible",
   "43703c21ff64705f": "Proyecto actual",
-  "437367d4490a3bb6": "Arrastrar para mover la página (H)",
   "43849f5989514f7f": "Configura tus agentes.",
   "438c592908180e75": ["Reintentar ", ["host"], " ahora"],
   "439345325a9ae520": [
@@ -6265,14 +6226,12 @@
   "43b2cc794c88d40b": "Este TIFF no tiene una imagen legible.",
   "43b5e7f50eda6595": "Esta conexión no puede abrir un editor en este entorno.",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
-  "43bff0db7b8188ad": "Leído del último mensaje del turno",
   "43c1f0f9ff920a00": "ID de cliente",
   "43c5fbd02c6f330a": "Mostrar menos",
   "43d344f85cc9b2ba": "El panel derecho no está disponible",
   "43eeee8c6cc810b8": "beta barra lateral simple boring sidebar filas de carpetas multilínea rama pull request detalles",
   "43f352fb68f0096a": "Expresión when",
   "43f8b64a91308514": "URL de Git",
-  "43f96370abe3db63": "Reintentar (puede duplicarse)",
   "43fcfd1dcb02d09d": "Versiones",
   "43fd78982dfdb01f": "Descripción",
   "43fdbec826d8c6be": ["Protocolo de ", ["provider"]],
@@ -6288,7 +6247,6 @@
   ],
   "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
   "443742ebc45e90e4": "En un worktree separado",
-  "443d6f56b907db76": "Ponerse al día",
   "444097f14feb63c5": "Aprobada",
   "444175ad551f9122": [["platform"], " disponible"],
   "444207c5e39fb191": "Precios de modelos personalizados",
@@ -6306,17 +6264,6 @@
     ]
   ],
   "445d87468187ff0e": "Este enlace de inicio de sesión no es una dirección web, así que no se abrió.",
-  "4465ac04cd033a11": [
-    "Enviar ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " respuesta"],
-        "other": [["count"], " respuestas"]
-      }
-    ]
-  ],
   "446f0c6ecafe2aef": [
     [
       "count",
@@ -6387,8 +6334,8 @@
   "44b60fcd0e8fdf12": "Esta conexión no tiene permiso para cambiar los ajustes del entorno seleccionado.",
   "44b65fb5f641b6fd": ["No se pudo pedir una revisión a ", ["logins"]],
   "44b7c08477214aeb": "Solicitud",
-  "44bb3fd2005f9a8a": "Mensaje enviado",
   "44bbb4a5e6fbd4bb": "Reintentar la carga de la carpeta",
+  "44c85665ea289e52": "End the call",
   "44d2da5f43eb82da": "Volver a la lista de ejecuciones",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
   "44d5235a44eca3e1": "Historial de desplazamiento de la terminal",
@@ -6442,7 +6389,6 @@
   "45138e01497975fb": "Vínculos no compartidos con esta app",
   "451565a3fbe62ebe": "Corregir las comprobaciones fallidas en un hilo nuevo",
   "451a087fb60a4fa5": "Restablecer la fuente de la terminal al valor predeterminado",
-  "452126fb87d7384d": "Abre la página para terminarlo en tu móvil",
   "45309e4e87cd56db": "Conectando con el entorno",
   "4533c2667c3e567d": [
     "Respondida: ",
@@ -6573,7 +6519,6 @@
       }
     ]
   ],
-  "4642f3ad4bdd462e": "No es un resultado",
   "4650289399883fd1": "Rosa",
   "46514921584caa25": [
     [
@@ -6637,13 +6582,6 @@
   "46807acd02a4ff72": "Aprobar y continuar",
   "46825d7858411a48": ["No se puede acceder a ", ["label"], " desde este dispositivo"],
   "46869d51bf04342d": "Bloquear relación de aspecto",
-  "468e6f767f2e88cc": [
-    "Esperando ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "46980a32845968e2": "Cargando más",
   "469b418f19575d8e": "Diapositiva anterior",
   "469be3e7bdb53dde": ["Mostrar cuentas de ", ["label"]],
@@ -6746,7 +6684,6 @@
       }
     ]
   ],
-  "4793864ee3d4fb8e": "Filtrar hosts",
   "479399190a553894": "Organización",
   "47ab21883dc618d5": "Abre esta página en su propia ventana",
   "47ad995f980033f7": "T3 Code ya tiene un servidor con este nombre.",
@@ -6920,7 +6857,6 @@
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "49bebc42afdc9546": "El nombre de esta carpeta termina con un espacio en blanco, que las rutas de proyecto no pueden conservar. Cambia el nombre de la carpeta y vuelve a seleccionarla.",
-  "49c03292943f1a4c": "Elemento siguiente",
   "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "49c4ec00e1d9271b": "Adjunta una pull request a este hilo por su URL, o por su número para el repositorio de este hilo.",
   "49c58ff64bf64d07": "Este repositorio tiene más personas con acceso de las que aparecen aquí. Busca para encontrarlas.",
@@ -7064,6 +7000,7 @@
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
   "4b3d0128311d3d2f": ["Ordenar y filtrar modelos: ", ["sort"]],
   "4b3db949f2222922": "Restablecer las instrucciones de guías de revisión al valor predeterminado",
+  "4b4347a583a51a97": "Te necesitan",
   "4b45e056cfaefaf6": "Descartar del hilo",
   "4b4e3f89847aaaef": [
     [
@@ -7078,7 +7015,6 @@
   "4b4f2abe09e6fc61": "Reducir el intervalo de fetch de Git",
   "4b53176b7af3d87a": "Posponer hilo",
   "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
-  "4b5b8ae60d132fd4": "Responder al hilo",
   "4b60a9d86ab703ce": "Las notificaciones de este sitio están bloqueadas en la configuración del navegador.",
   "4b615738deb70c94": "Actualizar todo",
   "4b79ca149209a529": "Usa los ajustes de limpieza de worktrees de cada máquina.",
@@ -7106,7 +7042,6 @@
     "."
   ],
   "4b88979cfa4d7ef5": ["Usar el tema ", ["label"], ", activo"],
-  "4b8ba6ee976e1e32": "Pedir contexto",
   "4b8bc85206949238": ["Un mensaje puede tener como máximo ", ["max"], " adjuntos."],
   "4ba4497d44b69930": "No se pudo abrir la respuesta citada",
   "4baef1042216985d": [
@@ -7281,13 +7216,6 @@
   "4d23b5f990f701dd": "Bidireccional",
   "4d26c41ab19b17bb": "Instrucciones de la guía de revisión",
   "4d2f2a8680252882": "Salida",
-  "4d35979b6dd2a3e0": [
-    "Trabajando ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "4d46008614db6682": "Conéctate a este entorno mediante T3 Connect antes de emparejar directamente.",
   "4d4bae0235d33bf5": "No se pudo añadir la instancia del proveedor",
   "4d4e12a9d7b330a9": "Este documento de Word tiene demasiado marcado de secciones.",
@@ -7298,6 +7226,7 @@
   "4d61476f04edf4a9": "Open VSX devolvió una respuesta inesperadamente grande.",
   "4d6851557ad60082": "Cambios sin commit",
   "4d6e99a8f2d89906": "Abrir ajustes del proveedor",
+  "4d76c55c33a91e34": [["count"], " more"],
   "4d7b4ca0905606d4": [["kind"], ", ", ["label"], ", ", ["title"]],
   "4d88bf4222a02fd6": "¿Quitar esta imagen del mensaje?\nSe menciona en tu texto; al quitarla también se quitan todas las referencias.",
   "4d8e39af5dac3ee2": "Todos los idiomas",
@@ -7403,7 +7332,6 @@
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "4ef02a5c2b548f20": ["No se pudieron quitar las refs de VCS: ", ["cause"]],
   "4ef14ea53a1ee0ae": "monitor",
-  "4ef72bb00af44e73": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
   "4f22714726648d59": [
     "Las apps como Poke y Claude se ejecutan en la nube. Necesitan una dirección pública para acceder a ",
     ["environment"],
@@ -7411,7 +7339,6 @@
   ],
   "4f24fa4f183c947d": "Intervalo no válido",
   "4f2899c60d2d0e49": ["«", ["label"], "» ya tiene una paleta oscura. Elige otro nombre."],
-  "4f32f67532d2e697": "Fijar notas en la página",
   "4f334daae8d6f5fd": "Este navegador no puede recibir la transmisión WebRTC del dispositivo.",
   "4f35510f82831e79": "Explorador de archivos",
   "4f49577c70e87d24": [
@@ -7454,7 +7381,6 @@
   ],
   "4f4ef19ac038646d": "Este navegador no puede copiar imágenes.",
   "4f55be1fe16f685e": "Está en otra máquina, así que el agente de esta máquina no puede leerlo. Quítalo o vuelve a cambiar para enviar.",
-  "4f5ccc08dfda4778": "En ejecución",
   "4f612bf1873cfdc6": "Reintentando…",
   "4f62bdd48ed8f5bd": ["No tienes ", ["repository"]],
   "4f66e4567e415898": ["Acciones de ", ["command"]],
@@ -7471,7 +7397,6 @@
   "4f6d4b853f5e7adc": "Posponer grupo",
   "4f6e53e33e923a3f": "Mostrar el comentario completo",
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "4f7866f0b8eb234d": "No se sabe si tu respuesta se envió",
   "4f7aa9206a014532": [
     "Host:",
     " ",
@@ -7504,7 +7429,6 @@
       "v": "v"
     }
   ],
-  "4fc9abe34605ea3b": "Esperando para marcarlo como terminado",
   "4fca00950ff1db87": "Regenerando título",
   "4fcad24f8b86e331": [
     [
@@ -7722,12 +7646,14 @@
   "51dba0dc3fafe4af": "Organizar un hilo",
   "51e0f242bd644054": "Vista previa ampliada del vídeo",
   "51ea846864fce77a": "No se pudo cambiar el backend de WSL",
+  "51ee23bd33d228f4": "Fallando",
   "51f059f59ea584f9": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso solo respuestas finales",
   "5200d1e06ba2b6af": "No hay clave de cifrado en tu Llavero. Inicia sesión una vez en ese navegador y vuelve a intentarlo.",
   "5201b8c26ff58c79": "atajos de teclado teclas rápidas comandos combinaciones json",
   "52057c74d550af7f": "Licencias de código abierto",
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "520831ba9e62761f": "Este repositorio tiene más personas con acceso de las que aparecen aquí. Solicita al resto en el host.",
+  "5211a9f3936d938d": "Pospuesto",
   "5211c9a084b5167e": "Aumentar el intervalo de fetch de Git",
   "5212684812814585": [
     "¿Actualizar las apps de escritorio de T3 Code en ",
@@ -7964,7 +7890,6 @@
   "544ca0669101a2cc": "Este EPUB no tiene un paquete legible.",
   "544eb530acf27298": ["Descartar el aviso de ", ["provider"], " desactivado"],
   "54519fa37a8ba2b2": "Avisos de las dependencias, recursos y herramientas opcionales que usa T3 Code.",
-  "54533b78caa7c068": ["Respuesta a la pregunta ", ["number"]],
   "545c33818b9ffb85": "Cargar anteriores",
   "54604e3f4e62f601": ["¿Desfijar el grupo \"", ["name"], "\"?"],
   "54621b78c1154894": [
@@ -8050,7 +7975,6 @@
   "550072068803281e": "Este entorno está disponible para tus otros dispositivos a través de T3 Connect.",
   "55023ba0bf45e03e": "Esperando",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
-  "551c7a2e98124f2a": "Páginas",
   "551d98dc74df638a": "Compacta tras 100 000 a 1 000 000 de tokens. Déjalo vacío para usar el valor predeterminado de Claude.",
   "551ebfb727b3c9a4": "Los precios y asignaciones se aplican a todo el uso pasado y futuro de los entornos que selecciones.",
   "552052a11ae4c14c": "Inactivo",
@@ -8082,6 +8006,7 @@
       }
     ]
   ],
+  "553bdd3f41249bc8": "Talk it through: the assistant reads each open item and takes your spoken answers",
   "554b98a7e91a5d4a": ["Ejecuta esto donde se ejecute ", ["app"], "."],
   "555bc7814e684f24": "Doble pulsación",
   "555e4395693d7abe": "Anotar la vista previa",
@@ -8137,7 +8062,6 @@
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "566344f3e35cbcd6": "Revisa el cambio de abajo para quitar tu atajo.",
   "56658a30ce5e5c0a": "Elige un entorno para configurar sus exportaciones de telemetría.",
-  "56779e46aae59b5c": "Esperando para posponerlo",
   "567b7f461cf778d0": "¡Gracias por la estrella!",
   "568aae4a722512f5": "Ámbitos concedidos",
   "568fddcf0fabb55d": [
@@ -8442,6 +8366,7 @@
   "5984818f07f6decd": "Animaciones de captura",
   "5986a583df122852": "Ver acceso",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
+  "599125dde1188049": ["Recommended ", ["percent"], " %"],
   "599230b637e5b1a8": "Esperando al servidor para poder enviar los archivos adjuntos",
   "5993714e544d48c6": "Ninguna máquina con ese nombre",
   "599453e38fabc528": "Preparando local...",
@@ -8534,7 +8459,6 @@
   "5a5871ff4f304d82": ["Mostrar u ocultar la barra lateral principal (", ["shortcut"], ")"],
   "5a5b5cef22274c05": "Convertir en borrador",
   "5a67b54b4d3b5e88": "Elige con un número y confirma con Enter, o haz clic en una opción.",
-  "5a6956410556ef90": "Pedir de nuevo este inicio de sesión a la sesión",
   "5a7141d30e272792": "Instalar",
   "5a71c832489d5820": "Acelerar la caché de compilación",
   "5a73088ccb8d2596": ["vs. ", ["ref"]],
@@ -8575,7 +8499,7 @@
   "5ab6871c01dee1db": "Escribe tu propia respuesta o déjalo en blanco para usar la opción seleccionada",
   "5ac1024352ce36a5": "Contenido de los ajustes",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
-  "5ad17e619ed4e704": ["Ir a ", ["item"]],
+  "5acca1ba87880a88": ["Elemento ", ["index"], " de ", ["total"]],
   "5ad5aa4104cfe16f": "Varios entornos",
   "5ada4dd68270c9ff": "Añadido",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
@@ -8649,7 +8573,6 @@
   ],
   "5bf4e4a7d3901fc7": ["Actualizando ", ["count"], " proveedores…"],
   "5bfbd8914c1139f8": ["Falló la descarga de ", ["version"], ". Haz clic para reintentarlo."],
-  "5bfc02477761f093": "Visto",
   "5bfd2fec5d870931": "Aprobando...",
   "5bff70a6466d1937": [
     "Pega una URL completa; el host de este proyecto no tiene una URL de ",
@@ -8796,6 +8719,7 @@
   "5dbd0ec36daececc": "Mostrar u ocultar los detalles del hilo",
   "5dbdd54325665f31": "Repo",
   "5dc7320dc334362a": "Apple Speech no admite este idioma.",
+  "5dcad1c939784808": ["late, now ", ["time"]],
   "5dcc608130058a91": "Puedes leer esta pregunta, pero no responderla aquí.",
   "5dcd1920bf4390e5": "Inicia sesión en T3 Connect antes de dar de baja un entorno.",
   "5dd232f61ab522d2": "Hacer pull automáticamente",
@@ -8851,6 +8775,7 @@
   "5e9530b8ecf540f0": "Abrir carpeta de registros",
   "5e9af86ca862bfd6": "Descargando el cliente del relay",
   "5e9c9a38a3605adb": "Comprobando qué idiomas admite el modelo…",
+  "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
   "5ea59c69eab27009": "Tokens procesados por hora y proveedor",
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "5eb790ca0f90e09a": "Permitir el túnel de vista previa",
@@ -8863,6 +8788,7 @@
   "5edb5dd2581f34f0": "Servidor dado de baja",
   "5ede12d8455e7071": "Trabajo anterior",
   "5ee0a4ddf93a60c6": "Conservar",
+  "5ee8c3553bd660a7": "Zoom to fit",
   "5eea4fa67809479c": "Falló la configuración del proveedor.",
   "5eeb203080dd342c": "Añadir comentario a la cita",
   "5eec9a47686ed263": "detenida",
@@ -8896,7 +8822,6 @@
   "5f452876d6f22e93": "No se pudo crear la prueba DPoP del token del relay.",
   "5f4980dd0a7a9aaf": "¿Hacer push a la ref predeterminada?",
   "5f4b5c713e83e97f": "Terminales en ejecución",
-  "5f4e6e86d7f659a2": "Te necesitan",
   "5f51a8d065816bd0": "Buscando la pull request...",
   "5f5669d347691db4": "Borrar CSS",
   "5f56e603cfa1d39e": "Varios hosts coinciden con este destino SSH. Selecciona el entorno para editar sus hosts.",
@@ -8997,7 +8922,6 @@
   "6038bf222888a552": "barra lateral inactividad días sin actividad automáticamente",
   "603c21e4a84cbca7": "No se encontraron spans.",
   "6040bfe66c32b5d2": "Falló la consulta al espacio de trabajo.",
-  "6054c81543820e09": "Hecho",
   "605d6aca9ffe186e": ["Configurar la captura de ", ["desktop"]],
   "60669bf712200346": "webhook automatizaciones sin conexión cola buzón t3 connect",
   "6066e550af466e1a": [["shown"], " of ", ["total"]],
@@ -9006,6 +8930,7 @@
   "6078e9c80c32167c": "Sincronizar ref",
   "60886391b6fa0380": "La clave de esta solicitud no coincide. Recházala.",
   "6088a58ddd9117da": "Descartar advertencia",
+  "60950eaff77b1222": "Could not start the thread",
   "6095e59daf8ac2d6": "Vinculado",
   "6098c24bf1ab71d1": "No se pudieron cargar los gestores de issues",
   "609cb65aa4b24ee9": "No se pudo copiar el texto al portapapeles.",
@@ -9044,7 +8969,6 @@
       }
     ]
   ],
-  "60f4c13a4dd4bbba": "Dejar de fijar notas (P)",
   "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
   "61012ca3fada17ac": "La extensión de GNOME de T3 Code te permite capturar otras ventanas y traerlas a tu borrador. Cierra sesión una vez tras instalarla.",
   "610548ffb4dcae4e": "Todos los hosts",
@@ -9070,7 +8994,6 @@
     ]
   ],
   "610ce77f05bd78b8": "No se pudieron leer las pull requests de este proyecto.",
-  "6115e8a577211c08": ["Mostrar la pregunta ", ["number"]],
   "6122526b8479a6bd": "No se guardaron las acciones",
   "6127c8cf5b30f592": "Tarea no disponible",
   "612cd1682e2c6ea7": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
@@ -9140,7 +9063,6 @@
   "6202b53c1fd879cc": [["names"], " reaccionó con el emoji de corazón"],
   "62069efb63b86588": "Rendimiento de escritura",
   "620720c79310b6cc": "Copiar nombre de la rama",
-  "620eae62fc233510": "Abrir sesión",
   "62111f83eab9de94": [
     "El endpoint del entorno remoto devolvió una respuesta no válida desde ",
     ["url"],
@@ -9165,7 +9087,6 @@
   "62510e88066336b3": "Restablecer el idioma al valor predeterminado",
   "625344d95c2375c8": "Avisos de terceros",
   "625f25278bc683ba": "Entorno elegido (no disponible)",
-  "625f831ab79e61d0": "Esperando para enviar hasta que vuelva la máquina",
   "6268469827bc3657": "Plan listo",
   "6268eb400821094a": "Este entorno ya no está disponible a través de T3 Connect.",
   "6274c9c302ffafc6": "Barra lateral",
@@ -9243,7 +9164,6 @@
   "6354a335c8a432c8": "Activado",
   "635dac88b4f0e978": ["Cancelar la descarga de ", ["name"]],
   "635f510f4af6bde9": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
-  "6361001563eb5637": "Trabajando",
   "636887a1984f3fcf": [["shown"], " de ", ["count"]],
   "636bd8a40cf879c5": "Hereda",
   "636c62695431ec29": [
@@ -9336,6 +9256,7 @@
   "63e5559bcec057a3": "No se pudo leer la cuenta de T3 Chat vinculada.",
   "63e94a56d1d6fda2": "Esta conexión no puede cambiar los atajos de teclado.",
   "63e94f9165c2d8be": [["amount"], " en ", ["environment"]],
+  "63ea24ce5d2720d6": "Llamada cortada",
   "63f700e941af192e": [
     "Se vincularon ",
     ["linked"],
@@ -9397,6 +9318,7 @@
   "64b7380f4187297c": "El motor de reconocimiento de voz está ocupado.",
   "64b7e0256ef5677d": "T3 Code aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",
   "64c08ade8fee2cbe": "Esta tabla no está disponible.",
+  "64c09a5c6bbba369": "No thread",
   "64c54bc5fecc68d1": "Directorio personalizado de inicio y configuración de Claude. Mantiene .claude.json y .claude separados.",
   "64ca78f3f3d2bbd5": "Sin aplicar",
   "64cb46f72002c126": "Con errores",
@@ -9410,7 +9332,6 @@
   "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
   "64fa1bde8774e016": "Recientes",
   "65188586054eb059": [["failed"], " de ", ["total"], " fallando"],
-  "651de4a1f6ea7060": ["desde las ", ["time"]],
   "6526628c1a28d2a6": "El borrador cambió mientras se preparaba este mensaje. Revísalo y vuelve a enviarlo.",
   "652b166e9c350086": "Aprobación pendiente",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
@@ -9542,7 +9463,6 @@
   "65dacd78e64ee408": "Este navegador no puede decodificar la transmisión de este dispositivo (WebCodecs no disponible).",
   "65e5249652a40535": "Captura de pantalla · Shift-clic para grabar",
   "65f3b974446a77d7": "Copiar enlace",
-  "65fa0b1f44aaffa6": "Nada en espera",
   "65fb61987f2c780e": "No se pudo descargar el modelo de voz. Comprueba la conexión a internet de este entorno e inténtalo de nuevo.",
   "65fcb94b55fc1078": [
     "Esto detiene sus procesos en ejecución y borra sus historiales: ",
@@ -9790,7 +9710,6 @@
   "68e178d0ad5e4929": "Flecha",
   "68e242fbb4e1a37a": "vincula con",
   "68e52f9bd0565c5b": "Avisos de hilos en este dispositivo mientras T3 Code está cerrado.",
-  "68e829406b688a05": "Retirarlo antes de que se envíe",
   "68ed8b9e3bc92b69": "Permisos predeterminados para los nuevos hilos. Los proyectos pueden anularlos.",
   "68ef4fc97532f710": "Token de acceso",
   "68f5659ea150ca22": "Borrar color",
@@ -10168,9 +10087,9 @@
       }
     ]
   ],
+  "6b9a9acebe42c1e4": "Attach",
   "6b9b6ebc5d641bc1": "Tu plan de ChatGPT está conectado",
   "6b9d2b7e175ebfa0": "Comprobando la pertenencia a la pila…",
-  "6bb0f97bf3aac8e3": "Recordármelo",
   "6bb2c8872392ed0c": "ID de la app",
   "6bb4f61dd7ada5b5": "Todo listo.",
   "6bbf019322d4310a": "Límite de 0 $",
@@ -10201,7 +10120,6 @@
   "6c14b6f2efbf820c": "Revisa el modelo de la guía de revisión en Ajustes → Control de versiones e issues.",
   "6c14f01f5493a9d3": ["Usa como máximo ", ["max"], " filtros."],
   "6c153c606975ca7d": "Para cambiar asignados se necesita acceso de triaje en este gestor de issues.",
-  "6c1cd838bd669ddd": "Marcar como leído y continuar (Enter)",
   "6c259b0d84925fb1": "Este prompt solo tenía caracteres ocultos, así que puede ser malicioso. T3 Code no lo abrió.",
   "6c2d0fc2a693a5d9": "Modo del cuadro de mensaje",
   "6c2d7560f06ab8b3": "Pantalla completa",
@@ -10268,6 +10186,16 @@
   "6cb5f2443c1202cc": "Aún no hay generadores de texto",
   "6cbed79da5c82edb": "Resume tu revisión (obligatorio para solicitar cambios)",
   "6cc017d9a8cb9ab3": "Squash y fusionar",
+  "6cc0c735decebf59": [
+    ["read"],
+    " of ",
+    ["passes"],
+    " read, ",
+    ["failed"],
+    " failed, ",
+    ["changed"],
+    " changed"
+  ],
   "6cc1a79bf33c4cad": "La transcripción se ejecuta en",
   "6cc80e231e32f6d3": "Atajos de teclado",
   "6cd3e5943e8d66ff": "Lectura",
@@ -10304,18 +10232,6 @@
       "v": "v"
     },
     ")"
-  ],
-  "6d1a31e428314435": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " en ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " proyectos"
   ],
   "6d1ddb14a32cd331": "Entorno de T3 Code",
   "6d29eb163aa86dc7": ["Caduca en ", ["duration"]],
@@ -10422,7 +10338,6 @@
       }
     ]
   ],
-  "6dda90170fa84765": "Enviar mensaje",
   "6dee991a67aeabcf": "Entorno",
   "6df173423afc9e8e": "Antes de que caduque la caché (beta)",
   "6df4c22a9ae17336": "Gestionar uso",
@@ -10670,7 +10585,6 @@
   "706a381ab54273c1": "No se ofrece inicio de sesión en la app. Sigue la documentación del proveedor para terminar la configuración.",
   "706cecbec562025a": "Aprobada, antes de los últimos commits",
   "707019ccc7785f68": "Cargando refs...",
-  "7076f2174106aa53": ["Fijar notas en la página, ", ["count"], " fijadas"],
   "707775b217e0ff0b": "Atajo de envío",
   "707881616f159f66": [
     "Este archivo de tema usa una versión no compatible. Se esperaba ",
@@ -10701,6 +10615,7 @@
   "708c65c108a697e9": "Fusión solicitada",
   "7091b38857ecfc7b": "Para el modo oscuro",
   "7093490e3e3d7f13": "Más preciso",
+  "7098214a8c91070e": "El asistente no aceptó el mensaje",
   "70a1cf200c5e035f": "No autenticado",
   "70a3c6dd9e386888": "No se pudo cambiar el acceso.",
   "70adb681adb3ebd4": [
@@ -10733,7 +10648,6 @@
   "70ede01e8b33908a": "Pega la URL. Elige OAuth.",
   "70f1b7c0b66eb79a": "Spans lentos",
   "70f2226cebb3a0b0": "Restablecer las instrucciones de nomenclatura de ramas al valor predeterminado",
-  "70f464539885b1f3": ["Mostrar la página ", ["number"], ": ", ["title"]],
   "710b4429b8e77959": "Estás sin conexión",
   "71161303bb545023": "Sobrecarga del monitor",
   "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",
@@ -10829,7 +10743,6 @@
   ],
   "71d8b593668d2106": "No hay lenguajes que coincidan.",
   "71d97f138542bbf4": [["field"], " es obligatorio en ", ["target"], "."],
-  "71db5885825c7c72": ["Quitar chincheta ", ["number"]],
   "71eba0368e8e3de1": "Leer las preferencias del entorno",
   "71ee8b6390cd3633": "Vuelve a enviar cuando esté listo.",
   "71ef516a6e88d519": "No se pudo cargar la clave de prueba DPoP.",
@@ -10850,7 +10763,6 @@
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
   "720d140facdddcfa": "Reducir duración",
   "720e66619feea1db": ["Repositorios en el nuevo worktree: ", ["selection"]],
-  "7213844b348186cf": "Progreso de lectura",
   "72161971be7a78f6": "Ejecutando comando",
   "721aafb62c6c47a6": "Este libro contiene metadatos de celda no válidos.",
   "721ed4a6fdc2fd3a": "Consejo",
@@ -10861,7 +10773,6 @@
   "72459557623bb3a4": "Restablecer el suavizado de fuentes al valor predeterminado",
   "724c25945d4c04d5": ["El binario configurado de ", ["name"], " no está disponible."],
   "724d858915fac684": "Revisión",
-  "725969e56df2f477": "Te deben",
   "725e0b814b03df29": "La entrada del simulador no está disponible",
   "72676bb6ee0259c2": "Estado",
   "726870412367ce8a": "El entorno está guardado en este navegador.",
@@ -11081,7 +10992,6 @@
     },
     " está definido en el servidor, así que anula la cuenta elegida aquí hasta que se quite."
   ],
-  "745122de72bd2b7f": "Enviar las respuestas al hilo",
   "7451ec36a3e4cc08": "El borrador cambió",
   "745975a3581da25c": "Limpiar transcripciones",
   "745e5f986ecdbf3d": "Se restableció la conexión",
@@ -11198,6 +11108,7 @@
   "75564189a4660dd1": "Buscar en la terminal",
   "756a1dc784ba21da": "Encuentra temas de código abierto de Open VSX.",
   "756cd5b9680a8ab3": "El objetivo alcanzó un límite de uso",
+  "75747e537966f456": "The thread holds the rest.",
   "75824e151ce4baeb": "Fuente del prompt",
   "758efd84eae21704": [
     [
@@ -11234,6 +11145,7 @@
   "75c450c2fa57ab13": "Ese tema de Open VSX no tiene una suma de comprobación legible.",
   "75c9bfc379dc7215": "Entrada sin caché",
   "75cdbffdefbbae3a": "Modo Ultrafast activado",
+  "75db42f422cf6799": "Loading the answer",
   "75e52cedfdbdcedd": "No se pudo analizar el parche. Se muestra el parche sin procesar.",
   "75eb4fd9db07ee00": "Comando ACP local",
   "75ec6d7388a5eaff": "No se pudo mover el cursor",
@@ -11627,7 +11539,6 @@
   "79a016978deafdfc": "Coinciden más personas de las que devolvió el host. Sigue escribiendo para acotarlo.",
   "79a3055f03746fc2": "Se alcanzó el límite de uso de ChatGPT",
   "79a8700babd53540": "Ya está en T3 Code.",
-  "79b3931f2d02f290": "Abrir el hilo (O)",
   "79b4b9784e2e167c": "No se pudo copiar el enlace al portapapeles.",
   "79bb6530a936fb95": "últimos hilos conocidos",
   "79bd76f73cb78738": ["Añadir una palabra o frase a ", ["label"]],
@@ -11757,7 +11668,6 @@
   "7a867ef413c4517b": "Espaciador",
   "7a8be2a02eeeb420": ["Vista previa ampliada de ", ["title"]],
   "7a8dae29148e27a5": "El entorno está guardado y se volverá a conectar al iniciar la app.",
-  "7a94b9df115fc804": "Host",
   "7a9673e5b2be1328": "Entrada",
   "7a9c5b35707022e9": [
     [
@@ -11863,7 +11773,7 @@
   "7aed2deab99c1f43": "Redirección",
   "7af7238975f15a8f": "Cargando código...",
   "7b05d792ad825483": "Esta carpeta está vacía.",
-  "7b0aa21dde485b57": "Abrir",
+  "7b0aa21dde485b57": "Open",
   "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]],
   "7b10d40dd15938e5": "Tu teléfono puede acceder a este equipo. Inicia sesión en la app con la misma cuenta.",
   "7b11edc242a29002": "Revisando",
@@ -11966,7 +11876,6 @@
     ],
     " no tiene cambios en archivos."
   ],
-  "7c7f156f4c5f725a": "Aún no se ha informado de ningún progreso",
   "7c8d8879807f87f4": "Mostrar menos",
   "7c916d3cbe84d426": "Soporte de portátil",
   "7c9698b0f83b15af": "Abrir en el panel derecho",
@@ -12013,7 +11922,6 @@
   "7cf85962765685ae": "Se descarga una vez en el entorno seleccionado, que lee las respuestas sin que el texto salga de él.",
   "7d0153532b939385": "agentes externos chatgpt claude codex alojado bot oauth servidor dirección copiar",
   "7d01ccd5023dea7a": "Comprobando credenciales y cargando modelos…",
-  "7d095aeaf1ef1fcc": "Retirar esta respuesta. Espera para enviarse hasta que vuelva la máquina.",
   "7d0cbdc0d1d99704": "Cambiar el dispositivo al modo claro",
   "7d0ec1fcdf687fe3": "Clic para ocultar el correo",
   "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
@@ -12159,12 +12067,11 @@
   "7ea4418c69b344ce": "Opciones",
   "7eaa841d81fefcf1": "Detener la grabación del navegador de vista previa",
   "7eb3083321307c22": ["Entrada desconectada (", ["detail"], "), reconectando…"],
-  "7eb32a000c9db3a6": "Enviar todas las respuestas",
   "7ebb23e6bf9b19e8": "Código de emparejamiento",
   "7ec0981306bb10d9": "sin permiso",
   "7ecbb6ac7c1ff728": "Leer una issue",
+  "7ece8e9f3767d5a2": [["count"], " messages not read yet"],
   "7ed26b9d8bbcd20a": "Unicornio",
-  "7ed5a367af861b7f": "Ajustar a la ventana (0)",
   "7ee89f8b69b18700": ["No se pudo copiar ", ["target"], " al portapapeles."],
   "7ef07a30b9120e57": "T3 Connect desvinculado",
   "7efb4e8a964f7eb9": [
@@ -12219,7 +12126,6 @@
   "7f209eb6bb209579": "Rutas",
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "7f2b2636c421ddf9": ["Usar ", ["label"], " para el modo claro, activo"],
-  "7f30824ff8c8cd55": "Notas fijadas en las páginas",
   "7f312331e19e4fea": "La transcripción en directo dejó de responder.",
   "7f3f00f5e06f37bf": "Original",
   "7f44e2f331919f16": "Esta orientación TIFF no es compatible.",
@@ -12227,7 +12133,6 @@
   "7f4b166614d1fe7c": "Restablecer el ancho del chat al valor predeterminado",
   "7f4f2ba57d3d1c76": "Introduce un puerto del 1 al 65535.",
   "7f5185486aa8e9e7": "Superficie",
-  "7f564ea5db9d43ef": "Limitado",
   "7f5a37821edc1814": "Permitido",
   "7f5db54c4b687546": "Esa extensión no contiene temas de color.",
   "7f6d34983e89a91c": "Eliminar acción",
@@ -12261,13 +12166,6 @@
   "7fb7c49543b38696": "p. ej., Revisar incidencias de Sentry",
   "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
   "7fb949a3145125c8": "Emparejando…",
-  "7fd1425c8c7d3613": [
-    "Pendiente desde hace ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "7fd226b539c077b0": "Datos de accesibilidad",
   "7fd44b542a653a6b": "Oscuro",
   "7fd508716da071e1": "Compactar hilos inactivos",
@@ -12324,6 +12222,7 @@
   "8052c2981bcf08c8": "Actualizar con rebase",
   "805ab2a23801be1d": "plantilla, opcional",
   "805d4132c9755233": "No se han comprobado las versiones. Vuelve a conectar el host y comprueba las versiones.",
+  "8061c2e4e7350182": "Escribir",
   "8062808b87ce6032": "Precios de modelos",
   "80689a0dc7d82e6c": "Instrucciones para los títulos de hilos",
   "8068cdcf682909e1": "Termina la configuración de la extensión para activar los efectos.",
@@ -12356,7 +12255,6 @@
   "80d7f39019e4e48e": "Cronología de recursos",
   "80de5b45f1bfe113": "No se pudo reanudar el objetivo.",
   "80dfbd830cae1af9": "Hora de restablecimiento no disponible; vuelve a intentarlo manualmente",
-  "80eea8bf570080ab": "Revisar",
   "80efb3b748eec039": [["counts"], " en todas las máquinas"],
   "80f2e896f90df81a": "El entorno no está conectado.",
   "80f4072d6a200117": "Haciendo checkout...",
@@ -12395,7 +12293,6 @@
     ["app"],
     " abra la página de inicio de sesión, elige lo que puede hacer y apruébalo con tu cuenta de T3 Connect."
   ],
-  "815c3fb27e9095a8": "Revisión pendiente",
   "81637e5d81ca080e": "Conectando",
   "8165e9cbb12d15bc": "Abrir",
   "81665d075454d4f3": [["label"], ": limitado."],
@@ -12611,7 +12508,6 @@
   "83df3974f69b8f9e": "No se pudo restablecer la instancia del proveedor",
   "83e9890e28774019": "Etiqueta de versión",
   "83f1507db48c66df": "se restablece ahora",
-  "8406448579abbb62": "Abrir el hilo",
   "84173d68900b5a55": "Messages",
   "84207cfdd492fd97": "Contexto, sin código",
   "842d1da3568f931c": ["Los cambios se aplican a ", ["destination"]],
@@ -13053,9 +12949,7 @@
       }
     ]
   ],
-  "88d629aca421d578": "Decidir",
   "88d8ce135f11e28b": "Instala Antigravity en los ajustes del proveedor antes de enviar.",
-  "88df08fb65007acc": "Respuesta no tenida en cuenta",
   "88e1a60a5763ae49": "pulsar",
   "88e63f144acff25e": "Dejar de leer",
   "88e95224b094fc59": [
@@ -13156,6 +13050,7 @@
   "89b07083f1587c13": "Espacio de trabajo del hilo actualizado",
   "89b08e6096e07603": "El único comentario está oculto por el filtro.",
   "89b47ad6c14843e3": "Servidores",
+  "89d274fd78cde002": "T3 Code no pudo abrir el asistente",
   "89d42b4f72b4fa15": "Esta conexión no puede cambiar este proyecto.",
   "89d6e86f80c8fc6b": "Fondo de la barra de herramientas",
   "89d828d37f0323e9": "Esa extensión contiene demasiados temas de color para importarlos de forma segura.",
@@ -13183,7 +13078,6 @@
   "89f807b5e63060fe": "Alternar visibilidad de la cuenta",
   "89fe22755a8eca0f": "No se pudo reescribir esta guía. Revisa el modelo de la guía de revisión en Ajustes → Control de versiones.",
   "89ff0ce41685e2e8": ["Contraer tareas, ", ["done"], " de ", ["total"], " completadas"],
-  "8a0239bb4178dfdb": "Fuente y contexto",
   "8a0556dd1ca859bf": "Conecta un entorno para definir precios de modelos.",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8a0ee30310422da0": "Apple Speech gestiona el silencio por sí mismo.",
@@ -13196,7 +13090,7 @@
   "8a239b0b1a372440": "No se pudo copiar la URL del webhook al portapapeles.",
   "8a24ec2ea7eeb8de": "No se pudo conectar el entorno del relay:",
   "8a26eab2f53bfc4e": "Ruta",
-  "8a2a2844c2a8457f": "Cuándo se esperaba cada paso, y ahora",
+  "8a29434179934718": "No chat is open",
   "8a2d2c84b7651e57": "Chat lateral en espera",
   "8a30892cbcdde512": "Bifurcación de la conversación",
   "8a34e6f68c332c58": "No hay proveedores",
@@ -13246,6 +13140,7 @@
       }
     ]
   ],
+  "8add4081e25298b3": "Answered",
   "8ade16286415acb9": "No active threads match the filter",
   "8ae0bbf23e82945a": "Checkouts",
   "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
@@ -13283,7 +13178,6 @@
   "8b66f7a0e87bdd36": "Ajustar al ancho",
   "8b6b2e00da0850df": "No se pudo copiar el enlace del issue al portapapeles.",
   "8b6b79702f5776bd": "Cambiar nombre del hilo",
-  "8b78112ac757c7c0": "Enviar pregunta",
   "8b792eeab644546b": "Respuesta al cuadro de diálogo",
   "8b79c8446371a64c": "Este documento de texto enriquecido está dañado.",
   "8b7c490563b1d818": ["Quitar la variable de entorno ", ["name"]],
@@ -13303,7 +13197,6 @@
   "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Registro del cliente",
   "8bcb2174415df170": "Resultado",
-  "8bcddaea4218af28": "El turno terminó sin resultado",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -13383,15 +13276,9 @@
   ],
   "8c3407d306fdf4f0": "Avisos que enviar",
   "8c390d604223f58f": [["via"], " ya no está vinculado a ", ["label"]],
+  "8c41c0da4f17757f": "The message did not reach the thread",
   "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
   "8c4d63afc3ec27fc": "Poco espacio en disco",
-  "8c50d2eb412ea084": [
-    "Preguntaste · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "8c50f508a32ef536": "Ruta al binario de Muse Code en este entorno. Inicia sesión con muse login en ese host.",
   "8c543c73a3b7c3f5": "Quitar un servidor MCP",
   "8c5e9c0debffcc50": "Falló la conexión de la transmisión del dispositivo. Reconectando…",
@@ -13780,7 +13667,6 @@
   "9118979e7d982335": "Lista para revisión",
   "9119efe941b9fc8c": "Bloqueada",
   "911b93b1f5237e0a": ["Token de agente · ", ["label"]],
-  "9126a9a42269252a": "Descartar",
   "912e2ec7f0916961": "pendiente",
   "912e399e7987bff4": "Has alcanzado el límite de perfiles. Elimina un perfil o importa en uno existente.",
   "912fa18b4e5bb780": "Quitar de resueltos",
@@ -13842,7 +13728,6 @@
   "918229b38ab2c831": "Túnel de vista previa",
   "918cd5477d0c0e9b": "Mostrar el mensaje completo",
   "918e0fc512a9f13b": "No se pudo enviar la entrada a la terminal de inicio de sesión del proveedor.",
-  "91a6076e21d94c38": ["Las solicitudes abiertas en ", ["machines"], " son desconocidas"],
   "91aadfc843c600de": "Verificar cuenta de Google",
   "91b2507cf21becbe": "App móvil",
   "91bfb9996047cceb": [
@@ -13866,6 +13751,7 @@
     }
   ],
   "91e5a5c66217e7d0": "salida token párrafo en búfer esperar turno heredado",
+  "91fc120fff81cf4d": [["n"], " / ", ["total"]],
   "91fd96002f12aebc": "Plan actualizado",
   "920a5aff23fb3601": "No se pudo actualizar esta issue",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",
@@ -13875,6 +13761,7 @@
   "9223c987b1aa4fd1": ["Archivos de ", ["section"]],
   "922783a6b2755f58": "Falló la instalación.",
   "922ad738dc8c3f75": "Captura una ventana y adjúntala a tu borrador actual.",
+  "922d6ef80c108382": "The answered decisions could not be read",
   "92331a279d905231": "Endpoint de registros",
   "923433741e1c10a2": "Conectado",
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
@@ -13903,6 +13790,7 @@
   ],
   "926e6fe34e465a63": "voz habla stt avanzado se ejecuta en gpu entorno vinculado remoto equipo",
   "9270e2da9105b813": "Inicio de sesión rechazado",
+  "9271f6464e102e5a": "Start thread",
   "9275be380d3a1adc": "No se pudo guardar tu atajo. Revisa los cambios y vuelve a intentarlo.",
   "928638086d11a534": "Consumido",
   "928f963f58d98b21": "Elige Apps personalizadas, luego Añadir, y pega la URL.",
@@ -13970,13 +13858,11 @@
   "936b24e87270b744": "Nightly",
   "9381a2b46133f58b": "Alto del viewport",
   "9381c8db61c7b0d4": ["Se detuvo ", ["program"]],
-  "938df2905471023a": "Abrir el enlace",
   "93a0de7f3ff8287b": "Buscar actualizaciones",
   "93b04434101c9bf1": "Buscar en todos los hilos...",
   "93b7ec1b229a1891": "Los ajustes compartidos requieren permiso para cambiar todos los checkouts de este grupo.",
   "93bcc448d9f131d0": "Controles de la barra lateral",
   "93cd1976850fed52": ["El relay rechazó la solicitud del equipo (", ["reason"], ")."],
-  "93d52fe82e4fa263": "Conservando",
   "93da381284a75ab3": ["Tu edición sin guardar en «", ["title"], "» se descartó."],
   "93df0db4a795b0c2": "La cita no hace referencia a una respuesta del asistente",
   "93e0eb836924340b": "Elige un archivo de icono para el proyecto",
@@ -14045,7 +13931,6 @@
   ],
   "94b464736e552420": ["Ruta del filtro ", ["number"]],
   "94bad292dda970dc": "Reintentar los guardados fallidos",
-  "94bb7e9a0113d090": "Leer todo",
   "94bf1f38fc8b649e": [["host"], " no confirmó el mensaje en 60 segundos."],
   "94c6908fba9b107a": "Guardado. Reinicia el servidor para aplicarlo.",
   "94dd8557c6472b2a": "No se pudo enviar el mensaje de la app.",
@@ -14109,7 +13994,6 @@
     ["variable"],
     " en el servidor."
   ],
-  "951bd2332d20459b": "Volver a los hilos (Esc)",
   "951e70898eeb43b4": [
     [
       "count",
@@ -14144,7 +14028,6 @@
     },
     "."
   ],
-  "954cd00dda3832d7": "Esperando para enviar",
   "9556324c52e143d4": "Configuración de Codex",
   "9558c02cfcb778c0": "Vista previa limitada: este documento de Word tiene demasiado marcado expandido.",
   "95634e58e3d06733": ["¿Quitar la ruta ", ["route"], "?"],
@@ -14186,7 +14069,6 @@
   "95a2c55a4faf398d": ["Silenciar ", ["title"]],
   "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "95acc5776c80a51d": "Abre un chat para este proyecto y vuelve a intentarlo.",
-  "95b3f299275a65f0": "Salir de pantalla completa (Esc)",
   "95ba87d3f22e9cdd": "La lista de dispositivos puede estar incompleta",
   "95be9183d2878d55": "Detener la vista previa",
   "95bf8e3208cb4785": "Visto",
@@ -14207,6 +14089,7 @@
   "9601411b66e0e2a4": "¿Revocar todos los demás clientes?",
   "96015c13fbd392b4": "Aprueba el aviso de permiso del atajo para continuar.",
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
+  "9607a8e3b146cdcd": [["state"], ": open ", ["name"]],
   "960a04f090f4290b": [
     [
       "count",
@@ -14339,6 +14222,7 @@
   "97997b64983b4f64": "Turno siguiente",
   "97a0918368637d1a": "El SDK de Android está disponible.",
   "97a623ff8f124677": "Un checkout del proyecto o un worktree nuevo, con el modelo que elegiste.",
+  "97b07fbb4def7162": "Show only the items of this chat",
   "97b38194c60f3fc7": ["Desconectar ", ["tracker"]],
   "97b6b88a5ee56086": "Añadir",
   "97b85134b9d73306": "Adaptable",
@@ -14382,7 +14266,6 @@
   "98192642bb3e48bc": "Orígenes",
   "981bf38a0194ba8d": "Issue abierta",
   "981cff7e9d5799b3": "Falló la búsqueda del repositorio",
-  "981ecf36a9288b99": "Enviar tu respuesta",
   "98221e86b713e652": "Comprobando…",
   "982a73f38a37a67d": [
     "Todos los hosts de ",
@@ -14523,7 +14406,6 @@
   ],
   "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "99799e968e7056d2": "Se requiere la ruta del checkout",
-  "997b0aea3bceef9a": ["Mostrar lo que espera en ", ["project"]],
   "99858026f977832b": "Validando el enlace de emparejamiento y preparando tu sesión.",
   "99910f405516c793": [
     [
@@ -14561,7 +14443,6 @@
   "99c5bc662e896a52": "Más rápido que \"Recomendado\" en este hardware de referencia, con una precisión útil.",
   "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
   "99ceba64591c9257": "Ver diagnóstico",
-  "99d1652dc32c0403": "Pregunta",
   "99d8416db9c14812": "Mostrar bordes",
   "99e00c68ff416064": "Instalando...",
   "99fa02dff9a66a37": "Ejecutable en este entorno. En los agentes del registro, sustituye el ejecutable de la distribución y conserva sus argumentos y su entorno.",
@@ -14718,7 +14599,6 @@
   "9c29ef19c4e54e24": "No se pudieron leer los datos de la imagen.",
   "9c3335ce1b33fac4": "No se pudo regenerar el título del hilo",
   "9c44d877725e13a7": "Conéctate a tu servidor desde el teléfono o la tableta.",
-  "9c4cfb94ffd1d392": "Despertar antes si hay una pregunta o una aprobación",
   "9c5012ffad51f359": "No hay pull requests",
   "9c53bd6985434b6b": "Build",
   "9c5f184018ed82ab": [
@@ -14743,6 +14623,7 @@
       "v": "v"
     }
   ],
+  "9c774c025c34022c": "Untitled",
   "9c7f39f0755f6d53": "Checkout hecho, pero no confirmado en el último commit",
   "9c81bb6cea0a08fa": [
     "actualizado",
@@ -14941,6 +14822,7 @@
       }
     ]
   ],
+  "9e7efc7aa9e65225": "Asistente",
   "9e804a6f336ca577": "Aprobación solicitada",
   "9e8470dfcf1004d6": "Resolver hilo",
   "9e8b725de0072098": "Sesión iniciada como",
@@ -15022,7 +14904,6 @@
   "9f2c6d51d49ab51c": "No se pudo definir el modo de permisos del chat lateral.",
   "9f34376031ff77dd": "Volver a escanear el entorno del servidor",
   "9f35421f6edb658c": "Tu navegador predeterminado",
-  "9f359dc72cc8616d": "Actuar",
   "9f3f07294dea7d56": "Activa la extensión",
   "9f42e4d4e7c6d292": "Consultó las pull requests vinculadas",
   "9f481f15058d36fd": ["Alcance del diff: ", ["scope"]],
@@ -15092,7 +14973,6 @@
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "a034c6eed75c3256": "No se encontraron editores instalados",
   "a03f1edc7c67a30c": "Falló la confirmación de la actualización.",
-  "a042a1253e2bb639": "Solicitud cerrada",
   "a045b52b2f442f74": "SHA del commit copiado",
   "a04b8b310b86dada": "Copiar solo el código",
   "a060187e70ab99ff": "Modelo nuevo",
@@ -15272,6 +15152,7 @@
   "a21b972592cbd8b3": "tipografía texto escala de grises antialiasing macos fina",
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
+  "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "a2351e890e06560d": "El archivo es binario y no se puede mostrar como texto.",
   "a2368380cc8f628a": ["Filter threads: hiding ", ["values"]],
@@ -15443,7 +15324,6 @@
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "a362363cc4ed0814": "Vi",
   "a375aa781a25da80": "No se pudo dar de baja el dispositivo móvil en el relay:",
-  "a375dcd0b23c850d": "Vista previa",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a38602a0ece3f34d": "El entorno rechazó la autorización de sesión renovada.",
   "a38e1ea592180dcf": "Orden",
@@ -15620,6 +15500,7 @@
   "a54148101058f077": "Ninguna tarea coincide con este entorno y esta selección de proyectos.",
   "a5437760533707ed": "No se pudo abrir un cuadro de mensaje nuevo",
   "a54a9f0d562e75b2": "Recursivo",
+  "a54b55d62882c6b9": "Prometido por el agente",
   "a56008a20d8b5b26": "Cargar más comentarios",
   "a561dea696a57dbd": "App de T3 Code para iPhone y Android",
   "a5660eb857f3a3e2": "Cuando lo pides, los agentes te muestran un breve informe sobre T3 Code y lo envían al equipo de T3 si lo apruebas.",
@@ -15628,6 +15509,7 @@
   "a58519defb2dad1b": "La vista previa de este documento tardó demasiado. Ábrelo en otra app.",
   "a58649c28e8f64d7": "Terminal: cerrar",
   "a58c31c2faf929f3": "No se encontró el script.",
+  "a597d97785ae1125": "Show the mocks",
   "a5a81207a4c4b080": [
     [
       "count",
@@ -15660,7 +15542,6 @@
   "a615ef88ebb1a9d0": "La inactividad no resuelve los hilos con pull request. Fusionar y cerrar sí.",
   "a6163bffd6001d73": "Añadir un proveedor de 1Password",
   "a61dc7b731090016": "En ejecución",
-  "a62292fbe99b745f": "Eliminada",
   "a6256e93c82bea1a": "Todo",
   "a62a2e067932d7f9": "Cargando procesos activos...",
   "a633b8c0cd4bd7e8": "Aplicar ahora",
@@ -16205,6 +16086,7 @@
   "ab1925265e8f195c": "Minutos",
   "ab278e51c22e201a": "Borrar un trazo (E)",
   "ab2c396c007c6218": "No se pudieron abrir los permisos del atajo",
+  "ab2e6ceaa7c8851d": "Use the page",
   "ab30616d31f823d5": "ID del agente en el registro",
   "ab327fb1fdb92a79": "Expandir el plan",
   "ab3eb29c2afd79f9": "Necesita respuesta",
@@ -16212,7 +16094,6 @@
   "ab4a9d37b2b61e9c": ["No se pudo guardar la configuración del servidor: ", ["cause"]],
   "ab55ccd558b789f0": "Contenido del archivo comprimido",
   "ab5a2a5731282a75": "Desactivar",
-  "ab5a75e63c6f407b": ["Abrir el hilo ", ["title"]],
   "ab5f392a477e78d2": "Descartar borrador",
   "ab6c5c4ec7614435": "El push no está disponible en este momento.",
   "ab72d114d0d156a9": "Guardar",
@@ -16318,6 +16199,7 @@
   "ac786bcaa3edca41": "Proceso",
   "ac7de7ef2de8a7ff": "Configurar capturas",
   "ac8133513996336f": "Ordenar temas",
+  "ac87500031369aca": "No answered decisions",
   "ac9167d5a510730a": "Empezar",
   "ac96ea66e02257ee": "Probando conexión",
   "ac99fecad4de5994": [
@@ -16345,11 +16227,9 @@
   "aca5896600bf173e": "Ahora mismo tienes otra rama en el checkout.",
   "acb057fb20f6832a": "Clave de API de Gemini",
   "acb2dde56f6e0bf1": "Ocultar",
-  "acb93f0d8d6d7516": "Pendiente",
   "acbdd0b1d68450dd": ["Hilos en ", ["hosts"]],
   "acceecbca182eb36": "Buscar checkouts",
   "accf62d0df299c53": "Restaura este prompt en el entorno que recibió sus archivos.",
-  "acd09d6d9fc1a4fe": "Marcar como visto",
   "acd0b76e854c9b6a": [
     [
       "count",
@@ -16402,7 +16282,6 @@
   "ad4f257083dbe757": ["Notificaciones push en este dispositivo desde ", ["label"]],
   "ad503706e1739f5f": "Restablecer la eliminación de créditos del agente al valor predeterminado",
   "ad54b42fb39e5444": "moverse entre controles",
-  "ad5781cf4a94d9da": "Abre la sesión para iniciar sesión",
   "ad6392ce4488c5dc": "Usar la CLI existente",
   "ad68fc61081a248e": "VM en la nube",
   "ad695bcabf50c396": "Abiertas por mí",
@@ -16447,7 +16326,6 @@
   "add8167a1410648f": "Coincidir mayúsculas y minúsculas",
   "add9fe899cdbb545": "Conéctate a este entorno para cambiarle el nombre.",
   "addc78bb457301d6": "Bytes de almacenamiento",
-  "adddca23fd349e17": "No se marcó como terminado",
   "adde00a9aed5e0c0": ["«", ["label"], "» ya tiene una paleta oscura."],
   "addfde53e4c79d62": "Abre primero una app.",
   "ade31d8f3cd4a6ba": [
@@ -16691,7 +16569,6 @@
   "afdd4f7405c2b82b": [["size"], " MB"],
   "afe1cc07ca4f38b9": "Reintentar la carga de modelos",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
-  "afeb5b2ccdb36f24": "Decisión no tenida en cuenta",
   "afeb64b247fd2852": "Crear y clonar",
   "aff5dac41c1f2c66": "Esperar a un hilo de T3",
   "aff8be65739d9246": "Detener grabación",
@@ -16786,7 +16663,6 @@
   "b0d9a093a0157f79": "Contraer todos los archivos",
   "b0dca0cc483e966f": "La transmisión del dispositivo aún no encontró candidatos de red. Reintentando…",
   "b0ddc339e97e7f96": ["Compactar ", ["tokens"], " tokens del historial antes de enviar"],
-  "b0df110f839598da": "Enviar cuando la máquina vuelva a estar en línea",
   "b0e31fd17b86d6cb": "Suspendida",
   "b0e5817c14c6f615": ["Muestreo cada ", ["ms"], " ms"],
   "b0e67819483ba238": "No se pudo copiar la mención",
@@ -16950,6 +16826,7 @@
   "b220feac2662ad6e": "vistos",
   "b22224bfce87b5d0": "El adjunto aún se está subiendo",
   "b2278352631abb42": "Cambios solicitados",
+  "b2292b11540b1d27": ["overdue since ", ["time"]],
   "b22f1f463fc275b0": "Salir de Zen",
   "b2343e2cb2022cae": "Fallidas",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
@@ -16981,7 +16858,6 @@
   "b2b0196ed100a298": "Cambios sin guardar",
   "b2ba395d5f642f3f": "Revisión necesaria",
   "b2c0f3e7631946a4": "Cargando la imagen…",
-  "b2c11d23bb58a396": "Sin novedades",
   "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "No se pudieron actualizar las preferencias de nube del entorno.",
   "b2c855fe7aff25cf": "Ejecutar el",
@@ -17188,7 +17064,6 @@
     ". El agente puede usar ese vínculo tal cual; cambia su acceso en Ajustes → Entornos."
   ],
   "b45f9c97ff41e89b": "Web",
-  "b466cad4f0d84f5f": "Entregado",
   "b46b0a7d4c171cdd": "Inicia sesión para seguir autorizando T3 Connect para tu CLI.",
   "b46c8cabe10d10dc": "Lo que hizo la ejecución",
   "b4707ca271ed6492": "Rechazar",
@@ -17200,6 +17075,7 @@
     ["stage"],
     "."
   ],
+  "b47c0218fe32ddd8": "Start a thread for this request; your text is its first message",
   "b47f9ea4d37a84da": [
     [
       "count",
@@ -17287,6 +17163,7 @@
   "b52d5696e3dd83ca": "Introducir manualmente",
   "b534d4cd528ede39": "Las preferencias de modelos y los modelos personalizados se guardan en el entorno seleccionado y se comparten entre los dispositivos conectados.",
   "b539d9ac22f1d10e": "Reintentar estado de la configuración",
+  "b53e6df678374022": "Scan progress",
   "b542cf2e60ab1a0a": "Restante",
   "b54d5742ca89d371": "Actualizar",
   "b54f5b24c2e54e66": [["names"], " reaccionó con el emoji de ojos"],
@@ -17402,6 +17279,7 @@
   "b6edb2d330721604": "Bloqueadas por mí",
   "b6ef047cb7b6c0dd": "monitor",
   "b6fe0eff47b6e3ff": "Oculto en el selector",
+  "b6fe9bbbd91a62c1": ["Reopened ", ["count"]],
   "b700ff2af8ed3e44": "Fusión automática activada",
   "b7015c38581f686e": "No se pudo revocar el acceso del cliente",
   "b704172cf66b46a4": ["Carpeta en ", ["machine"]],
@@ -17418,7 +17296,6 @@
   "b72b516ad47dab48": "Notificaciones push en este dispositivo",
   "b739546b4aa5dfed": "Esperando una respuesta",
   "b7419ed1c775db7e": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
-  "b743666ce6077caa": "Error",
   "b744895a9c0266ae": [
     "Reabrir la",
     " ",
@@ -17612,6 +17489,7 @@
   "b92f8d767141ea49": "Fusión automática desactivada",
   "b93a0fc300745519": "No se pudieron sincronizar los mensajes",
   "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
+  "b9538be1b3b5d962": "certainty unknown",
   "b9581c6450f30308": "Herramientas del dispositivo",
   "b95a220c0339e4a2": "Plantilla de presentación",
   "b964f298bb5a040b": "Usar para claro y oscuro",
@@ -17699,7 +17577,6 @@
       }
     ]
   ],
-  "ba6edce4c1e7f6f5": "Fijado y marcado como leído",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "ba7c2c6a906261d5": "Puede que el prompt restaurado vuelva a aparecer en el stash",
   "ba7d1fb6196c7ebd": "Muestra una señal sutil en la ventana capturada.",
@@ -17720,7 +17597,6 @@
   "baafd874834e2074": "Ir a la decisión",
   "bab76e798ed2c746": "Ninguna máquina puede leer todos los hilos adjuntos. Elige una máquina en el cuadro de mensaje o quita los hilos.",
   "bab82f0afb2e27af": "Permite el acceso al uso para mostrar los límites de este agente.",
-  "bad1aa0e32c72f69": "Mocks",
   "bad8d825cfbc6c4c": "Automático",
   "badd5d18a9ce67c5": "Enviar un mensaje",
   "bae08e8a0a01c39a": "Envía un mensaje antes de enviar comentarios.",
@@ -17768,13 +17644,11 @@
   "bb07d11abf370eed": "Detalles de la política en segundo plano",
   "bb13948928f4ce11": "Instalando…",
   "bb1b44f68d7576b1": "Ejecución programada para cuando se cierre la ventana; aún no se ha iniciado ninguna.",
-  "bb2aa8853ce84449": "Buscar temas",
   "bb2db27d3ed868e3": "Asígnalo a un modelo distinto.",
   "bb351f81dd72771f": [["label"], ": limitado. ", ["message"]],
   "bb3c0629dd10fa7b": "No se pudo copiar el comando de actualización",
   "bb3c7c70d30c7891": "Cada párrafo o bloque de código aparece en cuanto está completo.",
   "bb3d45845cb2f870": "Personal",
-  "bb404c7e246dc823": "Resultado",
   "bb45f1f3e73b1a88": "Mixto",
   "bb4618e0ce4f63fd": "Error de red",
   "bb486e5e3f188b25": "Vinculada en un sentido",
@@ -17806,6 +17680,7 @@
   "bbb06b41a032f146": "Subagentes en ejecución",
   "bbb158c9f8808458": "No se pudo publicar el comentario",
   "bbb46141e6b2842e": "ID o enlace",
+  "bbb8419bd3280653": "Items that need you",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
   "bbc8c49a486ca959": [
     [
@@ -17982,7 +17857,6 @@
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "bd980445dcea2bc1": "o importa un archivo",
   "bd992b8d589981a8": "Supervisado",
-  "bd9bc0d18fb455f7": "Tema desconocido",
   "bda91b2c8428f104": [
     ["via"],
     " está vinculado a ",
@@ -18019,7 +17893,6 @@
   ],
   "bdf0ae3b21ae39bf": "restaurar reabrir historial eliminado proyectos",
   "bdfd50409fc94532": "Cerrar la vista previa flotante",
-  "be0925c22928969c": "Mostrar la página anterior (←)",
   "be0b1613de92e6ea": [["count"], " min"],
   "be1da3273ffdb5bd": "Volver a intentar",
   "be1e716fc1201e27": "Adelante",
@@ -18215,7 +18088,6 @@
   "c014d27805c34e8e": ["asignó a ", ["person"]],
   "c01765f188188dcf": "No se pudo crear la URL de emparejamiento.",
   "c01870a0f6e931c1": "Acceso",
-  "c030f993b1aa215a": ["Recomendada por el agente, ", ["certainty"], " % de certeza"],
   "c04310668e07eede": [
     {
       "i": 1,
@@ -18335,7 +18207,6 @@
       }
     ]
   ],
-  "c1354570059cbb5c": "Mostrar la página siguiente (→)",
   "c13f974f7fad12e5": "El cliente del relay sigue sin estar disponible tras la instalación.",
   "c1432981b7df3abf": ["El proveedor de ", ["model"], " no está disponible."],
   "c147bd28217fd690": "Servidor",
@@ -18374,7 +18245,6 @@
   "c1e039b61ec84041": "La configuración de Claude de tu organización desactiva el modo automático.",
   "c1e21a2592faaa88": "Escribe para buscar en tu proyecto.",
   "c1e424b1544bf550": "Detalles",
-  "c1ee7e5ced35a7ee": "Abrir el mensaje completo aquí",
   "c1f54d3646d691c0": "Buscando skills del espacio de trabajo...",
   "c20dc0afc7217fec": "pull automático rama predeterminada checkout actual fast forward upstream",
   "c2214771bde36125": "Se vinculó una máquina",
@@ -18421,7 +18291,6 @@
   "c2a156c79373dce9": "Comando de creación",
   "c2ab637b0bf64772": "Conectando con tu escritorio…",
   "c2ac0eee8da337ef": "Ponle un nombre sin espacios.",
-  "c2b1437c053b9d83": "Quitar este inicio de sesión de la lista",
   "c2bc67f3ce7ee110": "Elige un icono, un emoji o un monograma.",
   "c2beebce85252a36": "Nombre visible",
   "c2c169478b2c7b13": "Tab aplica sangría. Shift+Tab la quita. Pulsa Escape y luego Tab para salir.",
@@ -18445,15 +18314,9 @@
   "c2e3c3c3b63ea680": "Open VSX tardó demasiado en responder.",
   "c2ed9fa66ed5d5c6": ["No se pudo obtener la ruta de \"", ["name"], "\""],
   "c2f0a1ca6aa41d1e": "Añade un proyecto desde la barra lateral para configurarlo aquí.",
+  "c2f34568a8a598a6": "Reportado como hecho",
   "c2f635b894a95b7a": "Paso 1 de 2: abrir el dispositivo",
   "c301d61dac5c8752": ["Abierto en ", ["editor"]],
-  "c30ddbfb0a21359b": [
-    "Limitado · se restablece ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "c3117cc485d775d5": "Mira un simulador de iOS o un emulador de Android.",
   "c318521a16601632": "No se puede acceder a este entorno ahora. Inténtalo de nuevo cuando se vuelva a conectar.",
   "c3190af064a382a4": "Detenido por el usuario",
@@ -18477,6 +18340,7 @@
   "c3b53d05717c10dd": "Control de versiones",
   "c3b9d0afcb711282": "Muestras de procesos que el servidor guarda en memoria. El servidor solo toma muestras mientras el diagnóstico está abierto, y se reinician cuando el servidor se reinicia.",
   "c3bdc69d53bbc007": "Política de privacidad",
+  "c3bf899676308f4b": "The scan failed",
   "c3d067503b300cdb": "Sugerencias",
   "c3d277e832247945": "Entornos vinculados",
   "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
@@ -18569,6 +18433,7 @@
   ],
   "c45431083208136c": ["Ejecutar ", ["title"], " ahora"],
   "c45575c537bfaa12": ["Descargando actualización (", ["percent"], " %)"],
+  "c45d4ca5856f0747": "Use the page itself",
   "c464f5eaaafdbd2c": [
     "Mostrar los hilos de ",
     ["label"],
@@ -18827,7 +18692,6 @@
   "c6f9bb1c747cc0f0": "Ajustar líneas",
   "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",
   "c6fd2848c9e031cd": ["La entrada de licencia ", ["number"], " no es un objeto."],
-  "c6ff9189befd5728": "Ir al siguiente elemento",
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
   "c70da95957fbc4d7": "Token de API",
   "c711b55bc1500f08": "Redirigir",
@@ -19080,7 +18944,6 @@
   "c93553a31cf568c7": ["ayer a las ", ["time"]],
   "c93735cce1552446": "No se pudo copiar la ruta completa",
   "c93c25f45e6809ae": ["El T3 Connect de ", ["environment"], " no tiene conexión"],
-  "c93ec061f3bf055b": "Alejar (−)",
   "c940675f5257fa3a": "Igual que el chat (predeterminado)",
   "c94b268c64af397b": "Intervalo de energía del host activo en segundos",
   "c95792dc16fc672f": "Quitar atajo",
@@ -19202,7 +19065,6 @@
   "ca81a81ea1106af9": "Prefijos de Conventional Commits, con títulos y descripciones de pull requests breves.",
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "ca8b75a7d7d7ce7e": "Duplicar tema",
-  "ca8ee344191f0540": "Abrir",
   "ca90d2aed2c19d8e": "Restablecer el título de ventana para el lector de pantalla al valor predeterminado",
   "ca9c72bbeb3220e5": [
     "Fusionar esta ",
@@ -19400,7 +19262,7 @@
       }
     ]
   ],
-  "cc56385c4822c684": "Caducado",
+  "cc542f625db37f50": "Finalizar llamada",
   "cc563f6e2a0129a4": "Este directorio ZIP está dañado.",
   "cc5c1e55d947a0aa": "Este enlace está abierto",
   "cc60f718e80871cf": "Eliminar los worktrees fusionados",
@@ -19494,7 +19356,6 @@
   "cd5668bfc4cbc581": "Falló la configuración del proveedor. Inténtalo de nuevo.",
   "cd5b9b44450869c0": "Activar ajuste de palabras",
   "cd5e05a529847cb4": "No se pudo abrir Ajustes del Sistema. Vuelve a intentar Permitir.",
-  "cd6129da09d37d21": "Estado",
   "cd6365e44b23b972": "Hijo del backend",
   "cd68c58680f1bf16": "Mantener",
   "cd6fd6913adfa373": "Recuento",
@@ -19517,6 +19378,7 @@
   "cd7ad8d91a063d09": "¿Configurar HTTPS de Tailscale?",
   "cd7b04b6cf312a8e": "Compactado automáticamente antes de que caducara la caché",
   "cd904b1454c70227": "Este cliente puede cambiar quién puede emitir credenciales de emparejamiento.",
+  "cd9ab792aa36c2ca": "No se puede contactar con el asistente",
   "cd9b1c1e88f7f0e7": "Modelo de limpieza",
   "cdac45c7efe1cfcc": "ninguna",
   "cdaf8495788f5c45": "Acción de Git en curso.",
@@ -20014,7 +19876,6 @@
   "d1def024f139f121": "Lista para revisión",
   "d1e2a4e443e39c86": "Selecciona primero una issue",
   "d1e37949be64f38d": "Cerrar",
-  "d1e509892f907eea": "Mostrar los equipos conectados",
   "d1e5de2eda5d830b": "Dispositivo local",
   "d1e6755c9ba29266": [
     "Esa dirección dice ser ",
@@ -20106,7 +19967,6 @@
   "d3170aa2bb08efbd": "Guárdalo para abrirlo en una app compatible con este formato de archivo.",
   "d31763024acacb68": ["Delegado desde ", ["label"], ". Conéctate para abrir el hilo principal."],
   "d31a081b889a9bd7": "Desglose de uso",
-  "d324b09482ed9f0c": "Solicitud original",
   "d3262164682ff1f5": ["Editar ", ["server"]],
   "d326326309d2067c": "Las imágenes del stash no se guardaron",
   "d3287679a6193a80": "En ejecución",
@@ -20208,7 +20068,6 @@
   "d433b9cbdfdd059a": "Ese paquete de extensión tiene una tasa de compresión insegura.",
   "d434264a12bbb47c": "Otros modelos",
   "d4345c90894a3220": "Abrir keybindings.json",
-  "d4467ae12c8f538f": "La revisión está desactualizada",
   "d4471bc42477dbff": "Se buscó en la web",
   "d45aa3e45e1f98e3": [
     "Comprobando ",
@@ -20275,7 +20134,6 @@
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "d5042c871aa6729a": "Activado",
   "d50466100b38d76a": "Vincula otra máquina que ejecute T3 Code, como un VPS, para que los agentes de aquí puedan iniciar y controlar hilos allí.",
-  "d5062f767f4b19cb": "Respondida en otro lugar",
   "d506b798402041ab": "Enviar ahora",
   "d507ee6caf81d7fd": "Cerrado",
   "d510b122f84051a0": "Copiar como CSV",
@@ -20575,6 +20433,7 @@
       "c": "”"
     }
   ],
+  "d761ddb7659115b5": "Scanning sessions",
   "d76439d85a38e5fe": "Persiguiendo el objetivo",
   "d7671e975097e9e4": "Has alcanzado el límite de perfiles",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
@@ -20672,7 +20531,6 @@
     ]
   ],
   "d898082a9245a9ad": "Elige tu atajo",
-  "d898f980f6b923d0": "Esperando para conservarlo",
   "d8aa38c63052c605": "Reintentar monitor",
   "d8ab6e63068e3c94": "Acceso limitado",
   "d8acbd125d2486c5": [
@@ -20703,7 +20561,6 @@
   "d8f1e3a66bc7b3d6": "Ábrelo desde un ordenador para editar en esta máquina",
   "d8fe3e9ff7db436b": "No se pudo guardar tu tema",
   "d903af728ec7958b": "CSS personalizado",
-  "d903e67e2412c53b": "Entrega sin confirmar",
   "d908d0709683ce83": [["label"], " no responde · usando este equipo"],
   "d9175a848697d7aa": "Panel de trabajo",
   "d92270ccb20ba9fd": "Reanuda las conversaciones del agente como hilos de T3.",
@@ -20735,7 +20592,6 @@
   "d951ede18d88ab8c": "Reescribir",
   "d951f80d14c53fe4": "No se pudo grabar el audio del micrófono. Inténtalo de nuevo.",
   "d953677bb0d9bf59": "Abrir el hilo principal en este chat",
-  "d9589a26890ead2d": "Elemento siguiente (→)",
   "d963b815412a7698": "Copiar atajo",
   "d967b0104ee266d8": "Tiene conflictos",
   "d97769037cd3f5c1": "Skill personal",
@@ -20790,6 +20646,7 @@
   ],
   "d9a5354fa8141ace": "Dispositivo no disponible",
   "d9a71f3db685cb0e": "Actualizar dispositivos",
+  "d9ae81c50ba5c351": "Respondido parcialmente en otro hilo",
   "d9b307729a2ddeaf": "Nombre del equipo",
   "d9b33fc9ec6e71e5": "Añadir un tema",
   "d9bb5198dee0cfb9": "Ocultar cambios de espacios en blanco",
@@ -20816,10 +20673,8 @@
   "da213f610a6cea88": "Enviar",
   "da27e07cec27dd20": "estático semántico prefijo prompt personalizado instrucciones feat fix refactor chore",
   "da2f9537da3bbaf5": [["label"], " resuelto"],
-  "da31eb3306ed0420": "¿Qué ha cambiado?",
   "da3538849237eff4": "Comprobando el inicio de sesión…",
   "da3bebd127e59f24": "Buscar iconos de Lucide",
-  "da417464b866a661": "Pantalla completa (F)",
   "da42facd035a4101": "Falló la descarga desde el origen.",
   "da4525efcb069c29": [
     [
@@ -20896,7 +20751,6 @@
       }
     ]
   ],
-  "db18aec92449561a": ["Dejar de fijar notas, ", ["count"], " fijadas"],
   "db1aad04e33f0b2c": ["«", ["label"], "» ya tiene una paleta clara. Elige otro nombre."],
   "db1c267a8ced14b6": ["retirada por ", ["by"]],
   "db1e3734340dd332": "No se pudo guardar el permiso de enrutamiento de pull requests",
@@ -20935,7 +20789,6 @@
   ],
   "dbb08d8033f0a1a8": "Añadir a otra máquina",
   "dbbca9164c6ebe4b": "Usa julius/ seguido del ID de la issue y una descripción breve.",
-  "dbbe834606bfabba": "No se pospuso",
   "dbc0288da29ce1d4": "Buscando mensajes…",
   "dbc792cc6573e39b": [
     [
@@ -21099,7 +20952,6 @@
   "dd6d9503934ab707": "Actualizar el existente",
   "dd7535564926eee7": "Instala el asistente de captura para continuar",
   "dd81334a29f184d5": "Monitor del host inactivo",
-  "dd875531932531d4": "Salir de Zen (Esc)",
   "dd875ef79956ae6a": "Revocar los demás",
   "dd89d1ad1667ec1e": ["Conectado durante ", ["duration"]],
   "dd955cc248d3f3c2": [
@@ -21286,7 +21138,6 @@
     },
     ")."
   ],
-  "dfcd6af6b6f8c027": "Dile al agente qué hacer en su lugar",
   "dfd683e458979c89": [
     [
       "count",
@@ -21423,6 +21274,7 @@
     ]
   ],
   "e18015e452847023": "La vista previa admite imágenes de disco con un volumen HFS+.",
+  "e188ca5cd42c03b4": "Fill the stage",
   "e18b319fd0e2ab91": "Ma",
   "e18c29458a24c692": "Un mensaje en cola no puede pasar a un chat lateral. Quita /side o /btw para guardarlo.",
   "e18c3d2e1e493789": "No se pudo configurar el proveedor ACP",
@@ -21470,7 +21322,6 @@
     ]
   ],
   "e1ee7933d7e81c9e": "Informe de error",
-  "e1f00dffecc2a194": "Rechazar y enviar esto al agente",
   "e1f48e1e3fde408a": "No se pudo guardar el dibujo. Inténtalo de nuevo o cancela.",
   "e1fcc4b74faaae02": "Quitar atajo…",
   "e1fd2948276c18e3": "Hilo: deshacer",
@@ -21606,6 +21457,7 @@
   "e33e526a47f7ef55": "Rama",
   "e33f5a16ee881741": "No connected environment can transcribe right now.",
   "e3423ee388bf3849": "Restablecer el modelo predeterminado al valor predeterminado",
+  "e342e92b1a461272": "Scan finished",
   "e34b2579eebf8f8f": ["Salida de la celda ", ["number"]],
   "e34c0cf9c4be0faf": ["«", ["label"], "» ya tiene una paleta clara."],
   "e35363e1e444e3b5": [
@@ -21624,7 +21476,6 @@
   "e39a57514be028e9": "Revisar",
   "e39e295ef3422539": "Direcciones",
   "e3a45cb8f4591ace": "Incluir el texto de la app",
-  "e3ab2e2511c53475": "Enviando",
   "e3ae04e712a854da": [
     {
       "i": 1,
@@ -21846,7 +21697,6 @@
       }
     ]
   ],
-  "e6a26e148e451b3e": "Decisión",
   "e6aa7d6cb8c10fb1": [
     "Cargando el diff de la ",
     [
@@ -21860,6 +21710,7 @@
     ],
     "..."
   ],
+  "e6ab3e7c4aff6946": ["Full message from ", ["thread"]],
   "e6aeb62f76f62ea7": "Nombre del repositorio incompleto",
   "e6ba20b59a594ac7": "Filtrar por host",
   "e6c774f715d65012": "Fecha de vinculación no disponible",
@@ -21877,8 +21728,6 @@
       }
     ]
   ],
-  "e6d6f6e4427b3919": "Reintentar",
-  "e6dea5b013f2c7d3": "Tema desconocido",
   "e6df81b10404ce9e": "El envío no está disponible ahora mismo. Termina la acción actual y luego envía.",
   "e6f1128f8a926ccc": "Añade un servidor MCP remoto con OAuth.",
   "e6f8df86f9a695b1": "Se detuvo la compactación del contexto",
@@ -21895,7 +21744,6 @@
   "e72aa4c8d6e56a06": "Estación de trabajo",
   "e72b61666a3eb635": "Mostrar la página renderizada",
   "e72bf3694ce42fdd": "es igual a",
-  "e72fde0355deef79": "Enviar respuesta",
   "e7306bac986e531e": "Omitida",
   "e737c118a8c08369": "Recibiendo objetos",
   "e73c2279cd8a9777": "Tras 5 minutos",
@@ -22012,7 +21860,6 @@
       }
     ]
   ],
-  "e8df527f9bcfdf0c": "Respuesta enviada",
   "e8e00a75a64613fd": [
     "abrió esta ",
     [
@@ -22057,6 +21904,7 @@
       }
     ]
   ],
+  "e8fafd72e7171a64": "Omitido",
   "e8ff40bafb2c5f3f": "Se agotó el tiempo de espera de T3 Connect. Vuelve a intentarlo.",
   "e902f208c4e6146f": "No se encontraron dispositivos virtuales de Android. Crea uno en el Device Manager de Android Studio y actualiza.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],
@@ -22188,14 +22036,6 @@
   "e9cb2528597b7ea5": "No se pudo guardar la tarea programada",
   "e9cc11706d0f04d4": "Más acciones del hilo",
   "e9d48e7c2bae2f68": "Forzando la detención...",
-  "e9d74fc1a11528a6": [
-    "de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " caracteres"
-  ],
   "e9e3ed9c04e0efe7": "Emparejando...",
   "e9e59cea46148bff": "No encontrada",
   "e9eacd84866775f5": "Buscar licencias",
@@ -22284,7 +22124,6 @@
   "ea9f59d3a7aa3392": [["device"], ". Apruébalo solo si muestra el código ", ["code"], "."],
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "eaa3e59bdbab5a0c": "Lu",
-  "eab2455801060827": ["Aún sin datos: ", ["machines"]],
   "eacca1311c486942": ["Descarga de ", ["name"]],
   "ead08e66b5cca9e2": [
     [
@@ -22400,7 +22239,6 @@
     ],
     " de reversión abierta"
   ],
-  "ebbab98a8c13c822": "Falló",
   "ebca1b949acd0b6f": [
     "Siguiente: ",
     {
@@ -22424,6 +22262,7 @@
     " para incluirlo en tu mensaje."
   ],
   "ebd8fcabd21bedb9": "Solo lectura. Hasta 50 columnas y 1024 caracteres por celda. Se omite el contenido de los blobs.",
+  "ebe2fff8a6e26f9b": "Compare",
   "ebe3d7c09c1fc470": ["Actualización ", ["version"], " descargada"],
   "ec010ae84682fb57": "La instalación del cliente del relay terminó sin un estado final.",
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
@@ -22589,7 +22428,6 @@
   "ed3e38074ae85052": "No se pudo deshacer",
   "ed3e5bfacce01990": "Revisión descartada, antes de los últimos commits",
   "ed41217140d59b44": "Posponer hasta que se restablezca",
-  "ed5104f6c4530273": "Volver a cargar la página",
   "ed540e076c53684e": "Leer los temas",
   "ed54c0ae91cde3e2": "No se pudieron preparar los cambios. Consulta Avanzado para obtener ayuda.",
   "ed563ada609c0b4a": "registros trazas procesos historial de recursos fallos spans cpu memoria",
@@ -22631,7 +22469,6 @@
     ["url"]
   ],
   "eda8db4e1c5c3623": "No se pudo acceder a este puerto en el entorno",
-  "edb27978bbcf0233": "Retirar",
   "edb38fdc9f7c97fa": "Borrador sin enviar",
   "edb54d5ea6d50d9e": "Inicia sesión para que este entorno esté disponible en tus otros dispositivos a través de T3 Connect.",
   "edb75d060a9d1e01": "Al host de este servidor le faltan bibliotecas que necesita su navegador. Ejecuta esto una vez en el host y vuelve a intentarlo:",
@@ -22671,7 +22508,6 @@
   "ee22957b5fbb641a": "Esta conexión no puede buscar archivos del host.",
   "ee2435ba9a874611": "Instrucción",
   "ee29435a561b86a5": "No programada",
-  "ee2e4562ff3c6874": "En espera",
   "ee305820609daa52": [
     "Crear ",
     [
@@ -22753,11 +22589,11 @@
     ]
   ],
   "eecfcadd76f5b188": "Las flechas mueven entre máquinas. Intro abre los detalles de una máquina, con sus rutas y vínculos. Espacio selecciona una máquina para vincular varias a la vez. Tab desde un entorno llega a su botón de vincular. Más y menos hacen zoom, cero ajusta el mapa.",
+  "eed06cd95348cc79": "The answer could not be read",
   "eed34bc76fe74838": "Escribe una URL http:// o https://.",
   "eedb7bc9a1420a6e": "Superficie elevada",
   "eee9cceb562f819c": "No se pudo cambiar este ajuste.",
   "eeefe1e9227bbfae": "Esta conexión necesita permiso para escribir en el control de versiones y añadir proyectos.",
-  "eef54f304dc4813e": ["Deshacer (", ["shortcut"], ")"],
   "ef01f3dbff322a51": ["Ordenar y filtrar modelos: ", ["sort"], ", solo descargados"],
   "ef0e6fc93fbefb08": ["Añadir ", ["name"], " al proyecto"],
   "ef115591e2c5baa3": "Esperando la primera sincronización",
@@ -22849,7 +22685,6 @@
   "f02cb349294e714e": "Eliminar",
   "f02ff57194cbeff4": "Ajustar el mapa a la vista",
   "f035d15b725e7af5": "Cuando la app abra la página de inicio de sesión, elige lo que puede hacer y apruébalo con tu cuenta de T3 Connect.",
-  "f036d2d614fc72f3": ", esperando para enviar",
   "f0381bc9a7b934d9": "Definido por el escritorio",
   "f042fc0f38af7e57": "Descargar e instalar",
   "f04a742044ab187f": "Restablecer la resolución automática al valor predeterminado",
@@ -22926,7 +22761,6 @@
   "f164c9289b344ca4": ["en ", ["label"]],
   "f171602fc732804c": "Ocultar comando",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
-  "f1840c2f6e1464c7": "Marcado como leído",
   "f185179de4cad4e1": [
     "No se encontró la última versión de ",
     ["label"],
@@ -23283,7 +23117,6 @@
   "f507d41f66760d83": "Predeterminado del proveedor",
   "f50c2c167df8c59e": "No se pudieron cargar los datos de T3 Connect.",
   "f50dec606ae09c8d": "El diff solo está disponible para hilos del servidor en repositorios Git.",
-  "f510356291976f4f": "Deshacer",
   "f51ea2facbb51ec2": [
     "Volver a ",
     {
@@ -23294,7 +23127,6 @@
   "f5293dc1049d47c1": "Cuadro de mensaje",
   "f52bb55b43d2db0c": "Identidad",
   "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"],
-  "f5351bf692afdbf7": "Te toca",
   "f5416717675d12c3": "Vinculada",
   "f5506b73a24c8877": "Tú",
   "f551cf1d56d50a62": "Añadir acción",
@@ -23521,22 +23353,20 @@
   "f8104fd35fd5272a": "valor",
   "f8117eec5bb99dd1": "Apariencia del navegador",
   "f812675493d85e09": "Cargando personas",
-  "f81370897dcc6703": "Conservar",
   "f81f2c8c3965f135": "Color del icono",
   "f820aa6f07a35735": "Proveedores de secretos",
   "f82a455291991916": "No se puede abrir el archivo",
   "f844c41fac2d339c": "Actual",
   "f854bef94bef8739": "fallida",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
-  "f85e96ecc7665a61": "Elemento anterior",
   "f8629709823c09c4": "Ejecútalo en una terminal cuando quieras actualizar.",
   "f86dc7ceaa1160a9": "Cola: editar el último mensaje en cola",
   "f86e7e678621647e": "No se pudo añadir el equipo",
+  "f8709bf871473109": "Thread: none yet",
   "f871334ad1caf132": "T3 Connect guarda las solicitudes de webhook hasta 24 horas mientras este entorno está sin conexión.",
   "f87190afbed03e8a": "La transmisión del dispositivo dejó de recibir vídeo. Reconectando…",
   "f8725d62bc72896d": "Cambia de canal en Acerca de → Canal de actualizaciones",
   "f89100d54ae622a7": "cancelado",
-  "f8962773eb6a6afc": "Preguntar",
   "f8991a490732b907": "Los hilos archivados se eliminan de T3 Code. Las sesiones del proveedor se conservan.",
   "f8abce94738017ae": "No se pudo compactar el contexto.",
   "f8aff030f772cdeb": "Máquina en la que continuar",
@@ -23564,7 +23394,6 @@
       }
     ]
   ],
-  "f8de8a4d83ba3292": "Elementos en espera",
   "f8df23da823ee450": "No se pudo obtener la prueba de vinculación del entorno.",
   "f8dffda1d3226be0": "T3 Connect no está disponible. Vuelve a intentarlo.",
   "f8eb9982a2ef2897": "Abrir una vista",
@@ -23690,7 +23519,6 @@
   "fa06965dfd9ea0d0": "Iniciar sesión con OpenRouter",
   "fa0ad46087381b40": "Días",
   "fa0f26ad5ff3153c": "Abrir",
-  "fa13dc15ab16de43": "Guardado",
   "fa14a558fc13996b": "Resumen de la revisión",
   "fa1583b41113bf2e": "Comprobando el acceso a los archivos...",
   "fa19d6dfe885a810": "Cómodo",
@@ -23728,8 +23556,6 @@
   ],
   "fa8a5a7ee922e4dc": "Vertical",
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
-  "fa8f866256031987": "Mostrar el estado anterior ([)",
-  "fa8fbe85a49a6291": "Inferido",
   "fa8fc2599c4baea4": ["Se rechazó ", ["program"]],
   "faa445c38ffaeb3f": "Descartar aviso de comentarios",
   "faa750474945192c": [
@@ -23798,6 +23624,7 @@
       }
     ]
   ],
+  "fb588f6590a9902b": "Pick another voice",
   "fb599b0210c389e2": "Puedes recuperarlo cuando quieras importando su archivo JSON.",
   "fb5a760be0ab6e2c": [
     "¿Quitar el runtime de Antigravity descargado de ",
@@ -23856,7 +23683,6 @@
   ],
   "fc29cdce9f0c7403": "No se pudieron cargar las tareas programadas",
   "fc2ffe5f298d89fa": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir T3 Code.",
-  "fc333b8a60e5fb1e": "No se conservó",
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -23923,14 +23749,12 @@
   "fce3c612dd8fcf83": "Sin vínculos",
   "fcec2af28d2309e2": [["count"], " en curso"],
   "fcf990eb937638a9": "Inicializar submódulos",
-  "fd0d345eb535ebd3": "Archivada",
   "fd10d26cf062a1f3": "Crear enlace",
   "fd11d7e665ca9690": "Fallos",
   "fd16edb8e14be650": "Se agotó el tiempo de la solicitud de vínculo de T3 Chat en el relay.",
   "fd17ae88c25015b1": ["Audio no disponible. Reintentar ", ["name"]],
   "fd18f75aef440ee9": "Vista previa limitada a 2000 páginas. Guarda este PDF para leerlo completo.",
   "fd1d2853467e6195": "Copiar versión",
-  "fd2845b5391d88fe": "Posponiendo",
   "fd3ad10da61be23e": "Leer un hilo de T3",
   "fd418ef0755c9d99": "Continue on a model of the list with room",
   "fd4641ee78daf931": "Buscar una máquina en el mapa",
@@ -23964,7 +23788,6 @@
   "fda0450ccea561e4": "Esto borra de forma permanente el historial de conversación de estos hilos.",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "No se pudo desvincular el entorno de la nube.",
-  "fdbef417d4c9a964": "Cancelada",
   "fdc822182cb2f080": "No se pudieron cargar los endpoints anunciados del escritorio.",
   "fdc9ee42e9488353": [
     [
@@ -24037,7 +23860,6 @@
   "fdfb7966ab932a7c": "Se necesita una respuesta",
   "fe07417ad744e88c": "Acceso de los agentes",
   "fe18ba9e7509e759": "El backend de WSL se detendrá. Los hilos y proyectos abiertos en WSL siguen a salvo dentro de la distro, pero no estarán disponibles en T3 Code hasta que reactives WSL.",
-  "fe1c1f28d52ecb5c": "Tus mensajes",
   "fe1dd442722d35a9": "No se pudo leer el estado del vínculo con T3 Connect.",
   "fe1fbe68bd6d5208": "se reinicia después de los servidores",
   "fe215b38cb1b07f6": "Rojo y verde",

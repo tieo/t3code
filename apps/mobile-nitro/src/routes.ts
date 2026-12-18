@@ -1,7 +1,4 @@
-import type {
-  AgendaReviewParams,
-  AgendaSuggestionsParams,
-} from "@t3tools/client-runtime/state/agenda";
+import type { AgendaSuggestionsParams } from "@t3tools/client-runtime/state/agenda";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -154,16 +151,13 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   };
-  /** Every session in the section its strongest item puts it in, opened from the thread list. */
-  ZenOverview: ScopedThreadRef | undefined;
-  AgendaReview: AgendaReviewParams;
+  /** The Agenda, opened from the thread list; `current` is the chat it opened from. */
+  Agenda: ScopedThreadRef | undefined;
+  /** One Agenda item in the stream; `key` is its row key, `current` the chat the Agenda opened from. */
+  AgendaItem: { readonly key: string; readonly current: ScopedThreadRef | null };
   AgendaSuggestions: AgendaSuggestionsParams;
-  /** How one session's eta moved, opened from its row in the Zen overview. */
-  ZenEtaHistory: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemKey: string;
-  };
+  /** The answered decisions of one host, newest first. */
+  AgendaAnswered: { readonly environmentId: EnvironmentId };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly environmentId: EnvironmentId;

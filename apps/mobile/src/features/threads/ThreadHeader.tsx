@@ -12,7 +12,7 @@ import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-import { openZenOverview } from "../zen-overview/zen-overview-navigation";
+import { openAgenda } from "../agenda/openAgenda";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -62,7 +62,7 @@ export function ThreadHeader(props: {
       icon: Platform.OS === "android" ? "checklist" : "water.waves",
       iconScale: 20 / 24,
       separateBackground: false,
-      onPress: openZenOverview,
+      onPress: openAgenda,
     });
   if (props.hasThreadCwd) {
     actions.push({

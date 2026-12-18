@@ -503,7 +503,6 @@ const MOCK_PIN_MODE_METHOD = "t3/mock/pin-mode";
 const MOCK_PINS_METHOD = "t3/mock/pins";
 const MOCK_MAX_STATES = 500;
 const MOCK_MAX_TEXT = 200;
-const MOCK_MAX_NOTE = 4000;
 
 /**
  * A page lists its states via `window.t3MockStates` (`list()` of `{ id, title, group }`,
@@ -631,18 +630,6 @@ export function htmlRenderMockShowStateMessage(id: string) {
 
 export function htmlRenderMockPinModeMessage(on: boolean) {
   return { jsonrpc: "2.0", method: MOCK_PIN_MODE_METHOD, params: { on } } as const;
-}
-
-export function htmlRenderMockPinsMessage(
-  pins: ReadonlyArray<{ readonly x: number; readonly y: number; readonly note: string }>,
-) {
-  return {
-    jsonrpc: "2.0",
-    method: MOCK_PINS_METHOD,
-    params: {
-      pins: pins.map((pin) => ({ x: pin.x, y: pin.y, note: pin.note.slice(0, MOCK_MAX_NOTE) })),
-    },
-  } as const;
 }
 
 /**

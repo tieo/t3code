@@ -1849,24 +1849,14 @@ function ChatsContent() {
         actions={{
           items: [
             {
-              id: "zen-overview",
-              title: m(
-                Platform.OS === "android"
-                  ? msg("Agenda")
-                  : msg({
-                      context: "button, opens the Zen overview of every session",
-                    })`Zen overview`,
-              ),
+              id: "agenda",
+              title: m(msg("Agenda")),
               systemImage: Platform.OS === "android" ? "checklist" : "square.grid.2x2",
             },
           ],
           onSelect: (id) => {
-            if (id === "zen-overview") {
-              selectSplitDetail<DetailRoutes, "ZenOverview">(
-                stackNavigation,
-                splitRole,
-                "ZenOverview",
-              );
+            if (id === "agenda") {
+              selectSplitDetail<DetailRoutes, "Agenda">(stackNavigation, splitRole, "Agenda");
             }
           },
         }}

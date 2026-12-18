@@ -676,6 +676,10 @@
       "types": "./src/threadSearch.ts",
       "import": "./src/threadSearch.ts"
     },
+    "./decisionOptions": {
+      "types": "./src/decisionOptions.ts",
+      "import": "./src/decisionOptions.ts"
+    },
     "./markdownLinks": {
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"

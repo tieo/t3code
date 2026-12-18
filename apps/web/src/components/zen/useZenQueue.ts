@@ -20,7 +20,6 @@ import { useHostScope } from "~/hooks/useHostScope";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
-import type { ZenConnection } from "./ZenTopBar";
 
 const NO_OPEN_ITEMS: ReadonlyArray<ZenOpenItem> = [];
 const NO_ENVIRONMENTS: ReadonlyArray<EnvironmentId> = [];
@@ -108,6 +107,8 @@ export function useZenNow(): string {
   return useSyncExternalStore(subscribeTick, () => nowIso);
 }
 
+type ZenConnection = "online" | "connecting" | "offline";
+
 export interface ZenQueueState {
   /** Every item the server lists; Zen's machine leaves out those being closed here. */
   readonly items: ReadonlyArray<ZenItem>;
@@ -120,7 +121,7 @@ export interface ZenQueueState {
 }
 
 /** Open requests of every known machine, and the connected machines whose requests are unknown. */
-export function useOpenRequests(): {
+function useOpenRequests(): {
   readonly items: ReadonlyArray<ZenOpenItem>;
   readonly unknown: ReadonlyArray<EnvironmentId>;
 } {

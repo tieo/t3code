@@ -399,9 +399,9 @@ export function openAppLink(link: AppLink): void {
     case "zen":
       showDetailInTab(
         hasTab("Chats") ? "Chats" : "SettingsTab",
-        { name: "ZenOverview" },
+        { name: "Agenda" },
         [],
-        (route) => route.name === "ZenOverview" && route.params === undefined,
+        (route) => route.name === "Agenda" && route.params === undefined,
       );
       return;
     case "workflows":

@@ -6,8 +6,6 @@ import {
   OpenItemsError,
   InfoItemsError,
   AgendaAssistantError,
-  type InfoItemId,
-  type InfoItemsAnswerInput,
   OrchestrationDispatchCommandError,
   ProviderInstanceId,
   ServerSettingsError,
@@ -173,14 +171,14 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
-import * as AttachmentClaims from "./orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import { deliverAnswer, explainDecision } from "./agenda/Delivery.ts";
-import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as AgendaAssistant from "./agenda/Assistant.ts";
 import * as Notices from "./agenda/Notices.ts";
+import * as DecisionMocks from "./agenda/DecisionMocks.ts";
+import { readAnswerText } from "./agenda/AnswerText.ts";
+import { startRequestThread } from "./agenda/RequestThreads.ts";
 import * as Requests from "./agenda/Requests.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2099,14 +2097,17 @@ export const layerWsRpc = (
         new OpenItemsError({ message: error.message });
       const infoItems = yield* Notices.Notices;
       const agendaAssistant = yield* AgendaAssistant.AgendaAssistant;
-      const decisionContext = yield* Effect.context<
-        | Notices.Notices
-        | TextGeneration.TextGeneration
-        | ServerSettings.ServerSettingsService
-        | FileSystem.FileSystem
-      >();
       const toInfoItemsError = (error: { readonly message: string }) =>
         new InfoItemsError({ message: error.message });
+      const decisionMocks = yield* DecisionMocks.DecisionMocks;
+      const requestThreadContext = yield* Effect.context<
+        | SqlClient.SqlClient
+        | ThreadLaunchService.ThreadLaunchService
+        | ThreadManagementService.ThreadManagementService
+        | ProjectService.ProjectService
+        | ServerSettings.ServerSettingsService
+      >();
+      const requestAnswerContext = yield* Effect.context<SqlClient.SqlClient>();
 
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -2136,84 +2137,6 @@ export const layerWsRpc = (
           Effect.orDie,
           Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
         );
-      // The pick reaches the agent as the user's reply, after any turn it is in, under a line
-      // naming the question it answers: the agent sees the words next to the card they settle.
-      const answerInfoItem = Effect.fn("Notices.answer")(function* (input: InfoItemsAnswerInput) {
-        if (input.retryDelivery) {
-          if (
-            input.option !== undefined ||
-            input.reply !== undefined ||
-            input.note !== undefined ||
-            input.uploads !== undefined
-          )
-            return yield* new Notices.InfoItemRefusedError({
-              reason: "Retry uses the stored answer.",
-            });
-          const [pending] = yield* infoItems.pendingAnswers(input.itemId);
-          if (!pending) return { updated: 0 };
-          yield* deliverAnswer(infoItems, orchestrationEngine, pending);
-          return { updated: 1 };
-        }
-        const choice =
-          input.reply !== undefined && input.option === undefined && input.note === undefined
-            ? { reply: input.reply }
-            : input.option !== undefined && input.reply === undefined
-              ? { option: input.option, ...(input.note === undefined ? {} : { note: input.note }) }
-              : null;
-        if (choice === null) {
-          return yield* new Notices.InfoItemRefusedError({
-            reason: "Answer with one of the options or with a reply, not both or neither.",
-          });
-        }
-        if (input.uploads) {
-          const uploads = input.uploads;
-          if (
-            !uploads.attachments.every(
-              (a) =>
-                (a.type === "image" || a.type === "file") &&
-                AttachmentClaims.attachmentIsPendingUpload(a),
-            )
-          )
-            return yield* new Notices.InfoItemRefusedError({
-              reason: "An answer requires pending uploads.",
-            });
-          yield* Effect.uninterruptibleMask((restore) =>
-            Effect.gen(function* () {
-              const claimed = yield* restore(AttachmentClaims.claimPendingAttachments(uploads));
-              yield* infoItems
-                .answer(input.itemId, choice, {
-                  threadId: uploads.threadId,
-                  attachments: claimed.attachments,
-                })
-                .pipe(
-                  Effect.tapError(() =>
-                    AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
-                  ),
-                );
-            }),
-          ).pipe(Effect.provide(intakeContext));
-        } else yield* infoItems.answer(input.itemId, choice);
-        const [pending] = yield* infoItems.pendingAnswers(input.itemId);
-        if (pending) yield* deliverAnswer(infoItems, orchestrationEngine, pending);
-        return { updated: 1 };
-      });
-      // The session is asked once: the message's command id is the item's, so a second tap or
-      // device replays the same command instead of sending another.
-      const retryInfoSecret = Effect.fn("Notices.retrySecret")(function* (itemId: InfoItemId) {
-        const { threadId, label } = yield* infoItems.secretToRetry(itemId);
-        yield* orchestrationEngine.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`server:info-secret-retry:${itemId}`),
-          threadId,
-          messageId: MessageId.make(`message:info-secret-retry:${itemId}`),
-          text: `Your sign-in request "${label}" lapsed before I answered it. Ask for it again with request_secret.`,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "server",
-        });
-        return { updated: yield* infoItems.markDone([itemId]) };
-      });
       const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
         reference.host !== undefined && reference.repository.includes("/")
           ? Effect.succeed(pullRequestSyncKey(reference))
@@ -3433,55 +3356,40 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.agendaSource]: (input) =>
           infoItems.agendaSource(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaStartRequestThread]: (input) =>
+          startRequestThread(input).pipe(
+            Effect.provide(requestThreadContext),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.agendaRetryDecisionMock]: (input) =>
+          (input.questionId.startsWith(`${input.itemId}:`)
+            ? decisionMocks.retry({ entryId: input.questionId, optionId: input.optionId })
+            : Effect.fail(
+                new DecisionMocks.DecisionMocksNotFoundError({
+                  entryId: input.questionId,
+                  optionId: input.optionId,
+                }),
+              )
+          ).pipe(
+            Effect.map((mock) => ({ itemId: input.itemId, optionId: input.optionId, mock })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.agendaAnswerText]: (input) =>
+          readAnswerText(input).pipe(Effect.provide(requestAnswerContext)),
         [WS_METHODS.agendaAssistantReplay]: (input) =>
           agendaAssistant
             .replay(input)
             .pipe(Effect.mapError((error) => new AgendaAssistantError({ message: error.message }))),
+        [WS_METHODS.agendaAssistantScan]: (_input) =>
+          agendaAssistant
+            .scan()
+            .pipe(Stream.mapError((error) => new AgendaAssistantError({ message: error.message }))),
+        [WS_METHODS.agendaAnswered]: (input) =>
+          agendaAssistant.answered(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaAnswerDismiss]: (input) =>
+          agendaAssistant.dismissAnswer(input).pipe(Effect.mapError(toInfoItemsError)),
         [WS_METHODS.agendaSubscribe]: (input) =>
           infoItems.subscribeAgenda(input).pipe(Stream.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsSubscribe]: (_input) =>
-          infoItems.subscribeLive().pipe(Stream.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsMarkDelivered]: (input) =>
-          infoItems.markDelivered(input.itemIds).pipe(
-            Effect.map((updated) => ({ updated })),
-            Effect.mapError(toInfoItemsError),
-          ),
-        [WS_METHODS.infoItemsMarkSeen]: (input) =>
-          infoItems.markSeen(input.itemIds).pipe(
-            Effect.map((updated) => ({ updated })),
-            Effect.mapError(toInfoItemsError),
-          ),
-        [WS_METHODS.infoItemsMarkDone]: (input) =>
-          infoItems.markDone(input.itemIds).pipe(
-            Effect.map((updated) => ({ updated })),
-            Effect.mapError(toInfoItemsError),
-          ),
-        [WS_METHODS.infoItemsExplain]: ({ itemId }) =>
-          explainDecision(itemId).pipe(
-            Effect.provide(decisionContext),
-            Effect.mapError(toInfoItemsError),
-          ),
-        [WS_METHODS.infoItemsAnswer]: (input) =>
-          answerInfoItem(input).pipe(Effect.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsNotAResult]: (input) =>
-          infoItems
-            .notAResult(input.itemId)
-            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsRetrySecret]: (input) =>
-          retryInfoSecret(input.itemId).pipe(Effect.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsDismissKey]: (input) =>
-          infoItems
-            .endKey(input.key, "user")
-            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
-        // The user may take any card away, and bring one they took back.
-        [WS_METHODS.infoItemsWithdraw]: (input) =>
-          infoItems
-            .withdraw(input.itemId, { by: "user", mayChangeAny: true })
-            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
-        [WS_METHODS.infoItemsRestore]: (input) =>
-          infoItems
-            .restore(input.itemId)
-            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -152,9 +152,9 @@ import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
-import { ZenEtaHistorySheet } from "./features/zen-overview/ZenEtaHistorySheet";
-import { AgendaReviewScreen, AgendaSuggestionsScreen } from "./features/zen-overview/AgendaScreen";
-import { ZenOverviewRouteScreen } from "./features/zen-overview/ZenOverviewRouteScreen";
+import { AgendaItemScreen } from "./features/agenda/AgendaItemScreen";
+import { AgendaSuggestionsScreen } from "./features/agenda/AgendaSuggestionsScreen";
+import { AgendaScreen } from "./features/agenda/AgendaScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -230,10 +230,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
-  ZenOverview:
-    Platform.OS === "android"
-      ? msg("Agenda")
-      : msg({ context: "page title, the overview of every session" })`Zen`,
+  Agenda: msg("Agenda"),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -836,18 +833,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: AgendaSuggestionsScreen,
       options: pageRoute(),
     }),
-    AgendaReview: createNativeStackScreen({
-      screen: AgendaReviewScreen,
+    AgendaItem: createNativeStackScreen({
+      screen: AgendaItemScreen,
       options: pageRoute(),
     }),
-    ZenOverview: createNativeStackScreen({
-      screen: ZenOverviewRouteScreen,
-      linking: "zen",
+    Agenda: createNativeStackScreen({
+      screen: AgendaScreen,
+      linking: "agenda",
       options: pageRoute(),
-    }),
-    ZenEtaHistory: createNativeStackScreen({
-      screen: ZenEtaHistorySheet,
-      options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

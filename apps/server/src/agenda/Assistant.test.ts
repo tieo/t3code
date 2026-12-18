@@ -1,13 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type AgendaAssistantPack, TextGenerationError, ThreadId } from "@t3tools/contracts";
+import {
+  type AgendaAssistantPack,
+  ProviderInstanceId,
+  TextGenerationError,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
@@ -16,6 +23,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as AgendaAssistant from "./Assistant.ts";
+import * as DecisionMocks from "./DecisionMocks.ts";
 import { queueAssistantPass } from "./Intake.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
@@ -32,6 +40,7 @@ type Model = (prompt: string) => Effect.Effect<string, TextGenerationError, SqlC
 const setup = (
   model: Model | ReadonlyArray<string>,
   settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  ingest: DecisionMocks.DecisionMocks["Service"]["ingest"] | null = null,
 ) =>
   Effect.gen(function* () {
     const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -74,6 +83,12 @@ const setup = (
           ServerSettings.layerTest(settings),
           NodeServices.layer,
           OrchestrationEventStore.layer,
+          ingest === null
+            ? Layer.empty
+            : Layer.succeed(
+                DecisionMocks.DecisionMocks,
+                DecisionMocks.DecisionMocks.of({ ingest, retry: () => Effect.die("unused") }),
+              ),
           Layer.succeed(
             ErrorReporting.ErrorReporting,
             ErrorReporting.ErrorReporting.of({
@@ -292,6 +307,109 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
   }),
 );
 
+it.effect("reads a run larger than one pass in consecutive passes, its start included", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(["{}", "{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // One tool burst: every message at the same time, together larger than one pass, the first
+      // a pasted log larger than a pass by itself.
+      const last = { sequence: 71, at: "2026-12-16T00:03:00.000Z" };
+      for (let index = 0; index < 60; index += 1) {
+        const id = `big-${String(index).padStart(2, "0")}`;
+        const at = last.at;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${thread},'run-1','assistant',0,${at},${at},${JSON.stringify({
+            text: `${id} ${"x".repeat(index === 0 ? 500_000 : 3_990)}`,
+            createdBy: "agent",
+          })})`;
+        yield* sql`INSERT INTO agenda_intake (thread_id,message_id,sequence,role,revision,created_at,run_id,extractor_version,extraction_json)
+          VALUES (${thread},${id},${12 + index},'assistant',${at},${at},'run-1',2,'{"spans":[],"truncated":false}')`;
+      }
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'turn','run-1',${last.sequence},${last.at},'waiting',${last.at},${last.at})`;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["applied", "applied"],
+      );
+      assert.deepStrictEqual(yield* offsetOf, last);
+      const [first = "", second = ""] = yield* Ref.get(prompts);
+      assert.include(first, "Fixed and pushed.");
+      assert.include(first, "big-00 ");
+      assert.include(first, "big-49 ");
+      assert.notInclude(first, "big-50 ");
+      assert.notInclude(second, "big-49 ");
+      assert.include(second, "big-50 ");
+      assert.include(second, "big-59 ");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("shows another thread's decision like the user's words, and his answer closes it", () =>
+  Effect.gen(function* () {
+    const answer = {
+      answers: [
+        {
+          decision: "d1",
+          message: "m3",
+          quote: "ship the release with the drawer layout",
+          verdict: "go",
+          option: "drawer layout",
+        },
+      ],
+    };
+    const { layer, prompts } = yield* setup([JSON.stringify(answer)], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id,project_id,title,default_provider,
+        runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES ('thread-b','project-a','Release','codex','full-access','default','2026-12-15T00:00:00.000Z','2026-12-15T00:00:00.000Z','{}')`;
+      for (const [id, quote, options] of [
+        [
+          "shadow:release",
+          "Should the release use the drawer layout or the tabs layout?",
+          [
+            { id: "o1", label: "drawer layout" },
+            { id: "o2", label: "tabs layout" },
+          ],
+        ],
+        ["shadow:font", "Which font should the invoices print in?", []],
+      ] as const) {
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,quote,options_json,decision_state,created_at)
+          VALUES (${id},'decide','thread-b',${`${id}:m`},${quote},${JSON.stringify(options)},'open','2026-12-15T00:00:00.000Z')`;
+      }
+      const at = "2026-12-16T00:03:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('m9',${thread},NULL,'user',0,${at},${at},${JSON.stringify({
+          text: "ship the release with the drawer layout",
+          createdBy: "user",
+          creationSource: "web",
+        })})`;
+      yield* sql`INSERT INTO agenda_intake (thread_id,message_id,sequence,role,revision,created_at,run_id,extractor_version,extraction_json)
+        VALUES (${thread},'m9',12,'user',${at},${at},NULL,2,'{"spans":[],"truncated":false}')`;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m9',12,${at},'waiting',${at},${at})`;
+      yield* drain;
+      const [prompt = ""] = yield* Ref.get(prompts);
+      assert.include(prompt, "pending decisions of other threads like the new text:");
+      assert.include(prompt, "drawer layout or the tabs layout");
+      assert.include(prompt, 'in "Release"');
+      assert.notInclude(prompt, "invoices");
+      const entries = yield* sql<{ readonly id: string; readonly state: string }>`
+        SELECT entry_id AS id, decision_state AS state FROM agenda_assistant_shadow_entries
+        WHERE thread_id='thread-b' ORDER BY entry_id`;
+      assert.deepStrictEqual(entries, [
+        { id: "shadow:font", state: "open" },
+        { id: "shadow:release", state: "answered" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("retries a call that failed on its own, later", () =>
   Effect.gen(function* () {
     const failing = new TextGenerationError({
@@ -332,6 +450,35 @@ it.effect("pauses once on a model this host cannot use, naming it, and keeps the
   }),
 );
 
+it.effect("records ranOn on pause when text generation failed on a fallback seat", () =>
+  Effect.gen(function* () {
+    const fallback = {
+      instanceId: ProviderInstanceId.make("fallback-seat"),
+      model: "claude-haiku-5-5",
+    };
+    const { layer } = yield* setup(
+      () =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: "generateAgendaText",
+            detail: "You've hit your weekly limit",
+            ranOn: fallback,
+          }),
+        ),
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      const status = yield* (yield* AgendaAssistant.AgendaAssistant).status();
+      assert.strictEqual(status.paused?.reason, "model");
+      assert.strictEqual(status.paused?.instance, fallback.instanceId);
+      assert.strictEqual(status.paused?.model, fallback.model);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("drops a late result when a newer pass already moved the offset", () =>
   Effect.gen(function* () {
     const newer = "2026-12-16T00:05:00.000Z";
@@ -359,18 +506,34 @@ it.effect("drops a late result when a newer pass already moved the offset", () =
   }),
 );
 
-it.effect("refuses an invalid answer whole and fails its row", () =>
+it.effect("refuses an invalid answer, keeps raw output, retries once and then fails", () =>
   Effect.gen(function* () {
-    const { layer } = yield* setup(["nope"], yield* packOn());
+    const rawFirst = '{"evidence":[{"item":"i9","line":1,"message":"m2","quote":"hi"}]}';
+    const { layer } = yield* setup([rawFirst, "nope"], yield* packOn());
     yield* Effect.gen(function* () {
       yield* seed;
       yield* queueTurn;
       yield* drain;
+      const firstRow = yield* rowOf;
+      assert.strictEqual(firstRow?.state, "waiting");
+      assert.strictEqual(firstRow?.attempts, 1);
+      assert.isNotNull(firstRow?.nextAt);
+      const sql = yield* SqlClient.SqlClient;
+      const storedFirst = yield* sql<{ readonly raw: string | null }>`
+        SELECT result_json AS raw FROM agenda_assistant_calls ORDER BY call_id`;
+      assert.deepStrictEqual(storedFirst, [{ raw: rawFirst }]);
+
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
       assert.strictEqual((yield* rowOf)?.state, "failed");
+      assert.strictEqual((yield* rowOf)?.attempts, 2);
       assert.deepStrictEqual(
         (yield* callsOf).map((call) => call.state),
-        ["invalid"],
+        ["invalid", "invalid"],
       );
+      const storedAll = yield* sql<{ readonly raw: string | null }>`
+        SELECT result_json AS raw FROM agenda_assistant_calls ORDER BY call_id`;
+      assert.deepStrictEqual(storedAll, [{ raw: rawFirst }, { raw: "nope" }]);
       assert.strictEqual(yield* offsetOf, undefined);
     }).pipe(Effect.provide(layer));
   }),
@@ -550,4 +713,111 @@ it.effect(
         assert.strictEqual((yield* sql`SELECT * FROM agenda_assistant_queue`).length, 4);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+const CHOICE = "Pick one: [Dark](/tmp/dark.html) or [Light](/tmp/light.html)";
+
+/** The agent's last message offers two linked options; the model reads it as a pending decision. */
+const choice = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_messages
+    SET payload_json=${JSON.stringify({ text: CHOICE, createdBy: "agent" })} WHERE message_id='m2'`;
+});
+
+const decision = (prompt: string) =>
+  Effect.succeed(
+    JSON.stringify({
+      pending: [
+        {
+          kind: "decide",
+          message: /\[(m\d+)\] agent/.exec(prompt)?.[1],
+          quote: "Pick one:",
+          options: ["[Dark](/tmp/dark.html)", "[Light](/tmp/light.html)"],
+        },
+      ],
+    }),
+  );
+
+it.effect("stores the mock each option of an applied decision links, under the row's id", () =>
+  Effect.gen(function* () {
+    const calls: Array<Parameters<DecisionMocks.DecisionMocks["Service"]["ingest"]>[0]> = [];
+    const { layer } = yield* setup(decision, yield* packOn(), (input) =>
+      Effect.sync(() => calls.push(input)).pipe(Effect.as({ ingested: 2 })),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* choice;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      const sql = yield* SqlClient.SqlClient;
+      const [entry] = yield* sql<{ readonly id: string }>`
+        SELECT entry_id AS id FROM agenda_assistant_shadow_entries`;
+      assert.lengthOf(calls, 1);
+      assert.strictEqual(calls[0]?.entryId, entry?.id);
+      assert.match(calls[0]?.entryId ?? "", /^shadow:m2:\d+$/);
+      assert.strictEqual(calls[0]?.threadId, thread);
+      assert.deepStrictEqual(
+        calls[0]?.options.map((option) => [option.label, option.href]),
+        [
+          ["[Dark](/tmp/dark.html)", "/tmp/dark.html"],
+          ["[Light](/tmp/light.html)", "/tmp/light.html"],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a mock that cannot be stored is reported and does not fail the row", () =>
+  Effect.gen(function* () {
+    const { layer, reports } = yield* setup(decision, yield* packOn(), () =>
+      Effect.fail(
+        new DecisionMocks.DecisionMocksStorageError({ operation: "store", cause: "disk" }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* choice;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["applied"],
+      );
+      assert.deepStrictEqual(
+        reports.map((report) => report.kind),
+        ["agenda-decision-mock-failed"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("runs one scan at a time and reports it until every pass is read", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup(
+      () => Effect.succeed("{}"),
+      yield* packOn({ backfillSince: "2026-12-15T00:00:00.000Z" }),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const assistant = yield* AgendaAssistant.AgendaAssistant;
+      const first = yield* Stream.runHead(assistant.scan());
+      assert.deepInclude(first._tag === "Some" ? first.value : null, {
+        state: "running",
+        passes: 3,
+        read: 0,
+      });
+      // A second request while it runs follows the same scan and queues nothing.
+      const watching = yield* Effect.forkChild(Stream.runCollect(assistant.scan()));
+      yield* Effect.yieldNow;
+      assert.strictEqual((yield* sql`SELECT * FROM agenda_assistant_queue`).length, 3);
+      for (let round = 0; round < 4; round++) yield* drain;
+      const states = yield* Fiber.join(watching);
+      const last = states.at(-1);
+      assert.strictEqual(last?.startedAt, first._tag === "Some" ? first.value.startedAt : null);
+      assert.deepInclude(last, { state: "done", passes: 3, read: 3, failed: 0 });
+    }).pipe(Effect.provide(layer));
+  }),
 );

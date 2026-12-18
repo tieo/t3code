@@ -115,6 +115,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
       Layer.provide(Layer.mock(Requests.Requests)({})),
       Layer.provide(Layer.mock(Notices.Notices)({})),
+      Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)({})),
     ),
   );
   type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];

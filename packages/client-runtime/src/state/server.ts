@@ -7,11 +7,9 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
-  applyInfoItemsEvent,
   type DesktopUpdateChannel,
   type EnvironmentId,
   type AgendaItem,
-  type InfoItemsListResult,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -66,6 +64,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
+import { createCommandPermissions } from "./commandPermissions.ts";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -2334,18 +2333,38 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.agendaCandidateWatch,
       idleTtlMs: 0,
     }),
+    // Mounting starts a scan and unmounting ends it; it completes with its last state.
+    agendaAssistantScanLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:assistant-scan",
+      tag: WS_METHODS.agendaAssistantScan,
+      idleTtlMs: 0,
+      completeWhen: (scan) => scan.state !== "running",
+    }),
+    agendaAssistantScanPermission: createCommandPermissions(runtime, WS_METHODS.agendaAssistantScan)
+      .permissionAtom,
     agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:agenda:live",
       tag: WS_METHODS.agendaSubscribe,
       transform: (events) =>
         events.pipe(
           Stream.mapAccum(
-            () => new Map<string, AgendaItem>(),
-            (items, page) => {
-              if (page.reset) items.clear();
-              for (const id of page.removed) items.delete(id);
-              for (const item of page.items) items.set(item.id, item);
-              return [items, page.complete ? [Array.from(items.values())] : []] as const;
+            () => ({ items: new Map<string, AgendaItem>(), assistantBacklog: 0 }),
+            (state, page) => {
+              if (page.reset) state.items.clear();
+              for (const id of page.removed) state.items.delete(id);
+              for (const item of page.items) state.items.set(item.id, item);
+              state.assistantBacklog = page.assistantBacklog ?? 0;
+              return [
+                state,
+                page.complete
+                  ? [
+                      {
+                        items: Array.from(state.items.values()),
+                        assistantBacklog: state.assistantBacklog,
+                      },
+                    ]
+                  : [],
+              ] as const;
             },
           ),
         ),
@@ -2353,21 +2372,6 @@ export function createServerEnvironmentAtoms<R, E>(
     openItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:open-items:live",
       tag: WS_METHODS.openItemsSubscribe,
-    }),
-    // The server sends the list once, then changes; each resubscription starts from a snapshot.
-    infoItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:info-items:live",
-      tag: WS_METHODS.infoItemsSubscribe,
-      transform: (events) =>
-        events.pipe(
-          Stream.mapAccum(
-            (): InfoItemsListResult | undefined => undefined,
-            (current, event) => {
-              const next = applyInfoItemsEvent(current, event);
-              return [next, [next]] as const;
-            },
-          ),
-        ),
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
@@ -2755,18 +2759,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:open-items:reopen",
       tag: WS_METHODS.openItemsReopen,
     }),
-    markInfoItemsDelivered: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:delivered",
-      tag: WS_METHODS.infoItemsMarkDelivered,
-    }),
-    markInfoItemsSeen: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:seen",
-      tag: WS_METHODS.infoItemsMarkSeen,
-    }),
-    markInfoItemsDone: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:done",
-      tag: WS_METHODS.infoItemsMarkDone,
-    }),
     agendaCandidateRead: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:candidates",
       tag: WS_METHODS.agendaCandidateRead,
@@ -2775,37 +2767,29 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agenda:confirm",
       tag: WS_METHODS.agendaCandidateDecide,
     }),
+    agendaAnswerDismiss: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-dismiss",
+      tag: WS_METHODS.agendaAnswerDismiss,
+    }),
     agendaSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:source",
       tag: WS_METHODS.agendaSource,
     }),
-    explainInfoItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:explain",
-      tag: WS_METHODS.infoItemsExplain,
+    agendaStartRequestThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:start-request-thread",
+      tag: WS_METHODS.agendaStartRequestThread,
     }),
-    answerInfoItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:answer",
-      tag: WS_METHODS.infoItemsAnswer,
+    agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:retry-decision-mock",
+      tag: WS_METHODS.agendaRetryDecisionMock,
     }),
-    markInfoItemNotAResult: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:not-a-result",
-      tag: WS_METHODS.infoItemsNotAResult,
+    agendaAnswered: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answered",
+      tag: WS_METHODS.agendaAnswered,
     }),
-    retryInfoSecret: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:retry-secret",
-      tag: WS_METHODS.infoItemsRetrySecret,
-    }),
-    withdrawInfoItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:withdraw",
-      tag: WS_METHODS.infoItemsWithdraw,
-    }),
-    restoreInfoItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:restore",
-      tag: WS_METHODS.infoItemsRestore,
-    }),
-    dismissInfoKey: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:info-items:dismiss-key",
-      tag: WS_METHODS.infoItemsDismissKey,
+    agendaAnswerText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:answer-text",
+      tag: WS_METHODS.agendaAnswerText,
     }),
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",

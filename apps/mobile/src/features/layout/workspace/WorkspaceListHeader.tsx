@@ -7,8 +7,8 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
-import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenActionCount } from "../../zen-overview/useZenOverview";
+import { openAgenda } from "../../agenda/openAgenda";
+import { useAgendaActionCount } from "../../agenda/useAgendaActionCount";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -25,7 +25,7 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useZenActionCount();
+  const zenCount = useAgendaActionCount();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const searchHistory = useThreadSearchHistory(
@@ -69,7 +69,7 @@ function SidebarColumnHeader(
       ],
     },
     onOpenSettings: props.onOpenSettings,
-    zenOverview: { count: zenCount, onPress: openZenOverview },
+    zenOverview: { count: zenCount, onPress: openAgenda },
     resolve: m,
   });
 

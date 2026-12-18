@@ -25,8 +25,8 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
-import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenActionCount } from "../../zen-overview/useZenOverview";
+import { openAgenda } from "../../agenda/openAgenda";
+import { useAgendaActionCount } from "../../agenda/useAgendaActionCount";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -41,7 +41,7 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useZenActionCount();
+  const zenCount = useAgendaActionCount();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -259,7 +259,7 @@ export function WorkspaceToolbar(props: {
                   : gt`Zen overview, ${{ count: zenCount }} waiting`
               }
               icon={Platform.OS === "android" ? "checklist" : "water.waves"}
-              onPress={openZenOverview}
+              onPress={openAgenda}
             />
           ) : null}
           {nativeToolbarCompose ? composeButton : null}

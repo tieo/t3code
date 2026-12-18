@@ -13,7 +13,6 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NetworkProbe from "./NetworkProbe.ts";
@@ -56,11 +55,6 @@ const failedThread = (
 
 interface Harness {
   readonly commands: Queue.Queue<OrchestrationV2Command>;
-  readonly infos: Array<{
-    readonly kind: string;
-    readonly threadId: string | null;
-    readonly text: string;
-  }>;
   readonly rows: Map<string, NetworkResumeRow>;
   readonly probeCalls: Ref.Ref<number>;
   readonly layer: Layer.Layer<never>;
@@ -76,7 +70,6 @@ const makeHarness = (input: {
   Effect.gen(function* () {
     const commands = yield* Queue.unbounded<OrchestrationV2Command>();
     const probeCalls = yield* Ref.make(0);
-    const infos: Harness["infos"] = [];
     const rows = input.rows ?? new Map<string, NetworkResumeRow>();
     const records = (threadId: string) => ({
       thread: {
@@ -127,22 +120,10 @@ const makeHarness = (input: {
               { instanceId: ProviderInstanceId.make("claude-a"), driver: "claudeAgent" },
             ] as never),
           }),
-          Layer.mock(Notices.Notices)({
-            tell: ((tell: { threadId: string | null; input: { kind: string; text: string } }) =>
-              Effect.sync(() => {
-                infos.push({
-                  kind: tell.input.kind,
-                  threadId: tell.threadId,
-                  text: tell.input.text,
-                });
-                return { itemId: "info:1", state: "stored" };
-              })) as never,
-            endKey: () => Effect.void,
-          }),
         ),
       ),
     ) as Layer.Layer<never>;
-    return { commands, infos, rows, probeCalls, layer };
+    return { commands, rows, probeCalls, layer };
   });
 
 const resumedThreads = (commands: Queue.Queue<OrchestrationV2Command>) =>
@@ -190,11 +171,18 @@ describe("NetworkRecoveryWorker", () => {
         const row = harness.rows.get("thread:1");
         assert.equal(row?.attempts, 6);
         assert.isNotNull(row?.gaveUpAtMs);
-        assert.equal(yield* Queue.size(harness.commands), 0);
+        assert.equal(yield* Queue.size(harness.commands), 1, "only the give-up post");
         assert.equal(yield* Ref.get(harness.probeCalls), 6, "six probes, none after giving up");
-        const failures = harness.infos.filter((item) => item.kind === "failure");
-        assert.equal(failures.length, 1);
-        assert.include(failures[0]?.text ?? "", "tried 6 times");
+        const posts = yield* Queue.clear(harness.commands);
+        assert.equal(posts.length, 1);
+        const post = posts[0];
+        assert.equal(post?.type, "message.dispatch");
+        if (post?.type !== "message.dispatch") return;
+        assert.equal(post.threadId, ThreadId.make("thread:1"));
+        assert.equal(post.createdBy, "agent");
+        assert.equal(post.creationSource, "server");
+        assert.deepEqual(post.dispatchMode, { type: "queue_after_active" });
+        assert.include(post.text, "tried 6 times");
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -245,9 +233,7 @@ describe("NetworkRecoveryWorker", () => {
         assert.equal((yield* resumedThreads(harness.commands)).length, 2);
         yield* TestClock.adjust("10 seconds");
         assert.equal((yield* resumedThreads(harness.commands)).length, 2);
-        const announcements = harness.infos.filter((item) => item.threadId === null);
-        assert.equal(announcements.length, 1);
-        assert.include(announcements[0]?.text ?? "", "Resuming 30 threads");
+        assert.equal(yield* Queue.size(harness.commands), 0, "the count is logged, never posted");
       }).pipe(Effect.provide(harness.layer));
     }),
   );

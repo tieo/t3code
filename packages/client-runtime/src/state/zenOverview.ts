@@ -23,19 +23,6 @@ import { effectiveSnoozed } from "./threadSettled.ts";
 import { hasUnseenCompletion } from "./threadStatus.ts";
 import type { ZenOpenItem, ZenQueueThread } from "./zenQueue.ts";
 
-export function zenSourceContent(text: string, item?: ClientInfoItem) {
-  const images: Array<{ name: string; attachmentId: string | null }> = [];
-  const words = text.replace(
-    /\[Image: ([^\]\n]+?); ref=(image_[\w-]+)\]/g,
-    (_, name: string, id: string) => {
-      const matches = item?.sourceImages?.filter((image) => image.contextId === id);
-      images.push({ name, attachmentId: matches?.length === 1 ? matches[0]!.attachmentId : null });
-      return name;
-    },
-  );
-  return { words, images };
-}
-
 /**
  * Every type of item a session can hold. Questions and approvals are read from the thread shell;
  * owed items are the user's open requests; the rest are info items.
@@ -813,21 +800,6 @@ export function zenOwedEtaHistory(item: ZenOpenItem, now: number): Array<ZenEtaH
   );
 }
 
-/** The eta history a row item opens: a status's statuses or an owed request's waits. */
-export function zenRowEtaHistory(item: ZenRowItem, now: number): Array<ZenEtaHistoryEntry> {
-  if (item.infoItem !== undefined) return zenEtaHistory(item.infoItem, now);
-  if (item.openItem !== undefined) return zenOwedEtaHistory(item.openItem, now);
-  return zenEtaHistory(
-    {
-      text: item.progress ?? item.text,
-      createdAt: item.at,
-      ...(item.eta === undefined ? {} : { eta: item.eta }),
-      ...(item.etaKind === undefined ? {} : { etaKind: item.etaKind }),
-    },
-    now,
-  );
-}
-
 export interface ZenPinPage {
   readonly item: ZenRowItem;
   /** Position of `item` in the pins, 0-based. */
@@ -927,7 +899,7 @@ export function zenFocus(topics: readonly ZenOverviewRow[], cursor: ZenCursor) {
   );
 }
 
-export function zenDeck(
+function zenDeck(
   topics: readonly ZenOverviewRow[],
   current: ZenOverviewRow,
   deferred: ReadonlySet<string>,
