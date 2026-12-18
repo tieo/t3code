@@ -360,4 +360,35 @@ describe("Agenda from the assistant's store", () => {
       assert.strictEqual(second.next, null);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("surfaces summary, context, and option description on open decisions", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("thread-brief");
+      const optionsJson = JSON.stringify([
+        {
+          id: "m-brief:20",
+          start: 20,
+          end: 28,
+          label: "Option A",
+          description: "Rolls out to host-a first",
+        },
+      ]);
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
+          end_offset,quote,summary,context,options_json,decision_state,created_at)
+        VALUES ('shadow:m-brief:0','decide','thread-brief','m-brief',0,18,'Which deploy path?',
+          'Pick deploy path','Release is waiting on this choice.',${optionsJson},'open','2026-12-17T09:00:00.000Z')`;
+
+      const rows = yield* assistantAgendaRows(sql, now);
+      const decision = rows.find((row) => row.id === "shadow:m-brief");
+      assert.strictEqual(decision?.text, "Pick deploy path");
+      assert.strictEqual(decision?.context, "Release is waiting on this choice.");
+      assert.strictEqual(decision?.decisionQuestions?.[0]?.text, "Pick deploy path");
+      assert.strictEqual(
+        decision?.decisionQuestions?.[0]?.options[0]?.description,
+        "Rolls out to host-a first",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
 });

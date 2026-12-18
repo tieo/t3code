@@ -263,6 +263,11 @@ export function DecisionDock(props: {
               <Text fontSize={15} color={theme.foreground}>
                 {option.label}
               </Text>
+              {option.description && (
+                <Text fontSize={13} color={theme.secondary}>
+                  {option.description}
+                </Text>
+              )}
               {option.recommendation && (
                 <Text fontSize={12} color={theme.secondary}>
                   {option.recommendation.percent === null
