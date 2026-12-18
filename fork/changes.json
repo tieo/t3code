@@ -307,7 +307,10 @@
         "sidebar DOM nodes",
         "many threads sidebar slow"
       ],
-      "upstream": ["https://github.com/pingdotgg/t3code/pull/10136"]
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/57158",
+        "https://github.com/pingdotgg/t3code/pull/10136"
+      ]
     },
     {
       "id": "thread-show-reads-from-end",
@@ -324,6 +327,18 @@
       "summary": "A dropped dictation socket interrupts the in-flight feed before the speech stream is released; upstream #39267 carries the same fix, tested there",
       "terms": ["speech socket disconnect inference released", "runSpeechSocket scoped"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/39267"]
+    },
+    {
+      "id": "agenda-status-sidebar",
+      "summary": "Permanent Agenda status and catch-up sidebar showing needs-you decisions, missed answers, and tracked requests across sessions with a voice assistant",
+      "terms": [
+        "permanent status sidebar",
+        "catch up sidebar",
+        "agenda sidebar",
+        "cross session overview",
+        "assistant session overview"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/discussions/59712"]
     }
   ]
 }
