@@ -91,7 +91,7 @@ it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
   Effect.gen(function* () {
     const error = yield* readBare([ThreadId.make(`mcp:${bareId}`)]);
 
-    expect(error.code).toBe("thread_not_found");
+    expect(error).toMatchObject({ code: "thread_not_found" });
     expect(error.message).toBe(
       `The thread was not found. Did you mean \`mcp:${bareId}\`? ${linksHint}`,
     );
@@ -102,7 +102,7 @@ it.effect("points an attached thread's thread_ context id at the thread it names
   Effect.gen(function* () {
     const error = yield* readBare([bareId], client, ThreadId.make(`thread_${bareId}`));
 
-    expect(error.code).toBe("thread_not_found");
+    expect(error).toMatchObject({ code: "thread_not_found" });
     expect(error.message).toBe(
       `The thread was not found. Did you mean \`${bareId}\`? ${linksHint}`,
     );
@@ -134,7 +134,7 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
   Effect.gen(function* () {
     const error = yield* readBare([], client, ThreadId.make(client.environmentId));
 
-    expect(error.code).toBe("thread_not_found");
+    expect(error).toMatchObject({ code: "thread_not_found" });
     expect(error.message).toContain("this environment's id, not a thread id");
     expect(error.message).toContain("t3-thread://v2/<environmentId>/<threadId>");
     expect(error.message).not.toContain("t3_environment_links");
@@ -161,6 +161,6 @@ it.effect("names a thread an item is handed to only when it exists", () =>
       );
     yield* check(bareId);
     const error = yield* Effect.flip(check(ThreadId.make("thread-nobody")));
-    expect(error.code).toBe("thread_not_found");
+    expect(error).toMatchObject({ code: "thread_not_found" });
   }),
 );
