@@ -63,7 +63,18 @@ export function AgendaRequestDetail(props: {
   const m = useMessages();
   const colors = useZenColors();
   const { row } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const sameName = (a: string | null | undefined, b: string | null | undefined) =>
+    Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
+  const chipName = row.thread.state !== "none" ? row.thread.name : null;
+  const showThreadLine = !sameName(props.thread.threadTitle, chipName);
+  const showOwner =
+    Boolean(row.owner) &&
+    !sameName(row.owner, props.thread.threadTitle) &&
+    !sameName(row.owner, chipName);
+  const metCount = row.lines.filter(
+    (line) => line.status === "met" || line.status === "claimed",
+  ).length;
   return (
     <ScrollView
       className="flex-1"
@@ -75,9 +86,9 @@ export function AgendaRequestDetail(props: {
           <Text className="font-t3-medium" style={{ color: colors.ink, fontSize: 18 }}>
             {row.subject}
           </Text>
-          <ThreadLine {...props.thread} />
+          {showThreadLine ? <ThreadLine {...props.thread} /> : null}
           {row.promised ? <PromisedTag /> : null}
-          <View className="flex-row flex-wrap items-center gap-x-2">
+          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
             <ThreadChip thread={row.thread} request={row} onOpenThread={props.onOpenThread} />
             {props.eta ? <EtaChip eta={props.eta} now={props.now} onPress={props.onEta} /> : null}
             {row.blockedOn ? (
@@ -87,8 +98,11 @@ export function AgendaRequestDetail(props: {
                 onPress={() => props.onBlocked(props.blockedTarget)}
               />
             ) : null}
+            {!showThreadLine && props.thread.age ? (
+              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.thread.age}</Text>
+            ) : null}
           </View>
-          {row.owner ? (
+          {showOwner ? (
             <Text style={{ color: colors.muted, fontSize: 13 }}>{row.owner}</Text>
           ) : null}
           {row.reopened > 0 ? (
@@ -123,6 +137,14 @@ export function AgendaRequestDetail(props: {
                 }}
               />
             ))}
+            <Text style={{ color: colors.muted, fontSize: 12 }}>
+              {`${metCount} / ${row.lines.length}`}
+            </Text>
+            <SymbolView
+              name={open ? "chevron.up" : "chevron.down"}
+              size={14}
+              tintColor={colors.muted}
+            />
           </Pressable>
           {open
             ? row.lines.map((line) => (

@@ -194,6 +194,7 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
         <AgendaActDetail
           key={view.key}
           row={view}
+          raw={raw}
           host={url && isWebUrl(url) ? new URL(url).host : null}
           onOpenHost={url && isWebUrl(url) ? () => void tryOpenExternalUrl(url) : null}
           {...base}
