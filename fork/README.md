@@ -46,6 +46,25 @@ Each run:
 The push needs a credential allowed to update workflow files, which GitHub's
 built-in Actions token is not, so the sync runs on a host and not in Actions.
 
+### Tiered merge workflow
+
+When rebasing or merging across a larger upstream jump, work through conflicts in tiers:
+
+1. **Pre-merge overlap scan**: run `node fork/overlap.ts <base> <target> [--json]` against
+   `fork/changes.json` to flag incoming commits that match tracked upstream PR/issue numbers
+   (including reverts) or entry keywords before editing conflicts.
+2. **Tier 0 (mechanical, lossless)**: run `node fork/tier0.ts [--dry-run] [--json]` to resolve
+   eligible unmerged files deterministically (sorted i18n JSON catalogs, allowlists, configured
+   numeric/weight maps, lockfile, and byte-identical icons) and stage them. Any true conflict
+   stays unmerged.
+3. **Tier 1 (routine conflicts)**: assign remaining isolated, low-risk conflicts to a fast,
+   low-cost model picked dynamically from available providers with quota headroom.
+4. **Tier 2 (architectural clashes and escalations)**: escalate cross-cutting refactors,
+   contract changes, or ambiguous Tier 1 failures to a stronger model.
+
+When upstream shipped the same or a better capability, drop the fork's version and adopt
+upstream's implementation instead of forcing the fork's code back in.
+
 ## What a build must pass before it is published
 
 `fork-release.yml` prepares and smoke-tests the archive while a separate
