@@ -40,7 +40,7 @@ export function AgendaScopeSegments(props: {
     >
       {props.segments.map(({ scope, disabled }) => {
         const selected = scope === props.selected;
-        const tint = disabled ? colors.line : selected ? colors.primaryText : colors.muted;
+        const tint = selected ? colors.primaryText : colors.muted;
         return (
           <Pressable
             key={scope}
@@ -61,6 +61,7 @@ export function AgendaScopeSegments(props: {
             style={{
               backgroundColor: selected ? colors.zen : undefined,
               minWidth: props.iconOnly ? 36 : 0,
+              opacity: disabled ? 0.5 : 1,
             }}
             onPress={() => {
               if (!selected) props.onSelect(scope);
