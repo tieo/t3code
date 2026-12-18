@@ -62,6 +62,24 @@ describe("agenda list sections", () => {
     expect(result.track.blocks).toEqual(["works", "blocked", "answers"]);
   });
 
+  it("stands Undo where the dismissed answer row was, keeping the answers head when none remain", () => {
+    const answer = (index: number) =>
+      row(index, { kind: "answer", section: "answers", state: undefined, answer: undefined });
+    const both = list([answer(1), answer(2)]);
+    expect(
+      agendaFlatItems(both.sections, { after: both.sections[3]!.rows[0]!.key }).map((i) => i.key),
+    ).toEqual([
+      "head:answers",
+      both.sections[3]!.rows[0]!.key,
+      "undo:answers",
+      both.sections[3]!.rows[1]!.key,
+    ]);
+    expect(agendaFlatItems(list([]).sections, { after: null }).map((i) => i.key)).toEqual([
+      "head:answers",
+      "undo:answers",
+    ]);
+  });
+
   it("disables This chat without an open chat and falls back to All projects", () => {
     const result = list([row(1)], "chat");
     expect(result.segments).toEqual([

@@ -126,9 +126,26 @@ export const applyShadow = Effect.fnUntraced(function* (
     yield* sql`INSERT INTO agenda_assistant_shadow_evidence(item_id,line_id,kind,ref,by,at,resolved)
       VALUES(${entry.itemId},${lineId},${kind},${ref},${by},${at},
         ${fact === undefined && entry.messageId !== undefined ? cut(entry.messageId, entry.start ?? 0, entry.end ?? 0) : null})`;
-    yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed',status_at=${at},status_by=${by}
-      WHERE item_id=${entry.itemId} AND line_id=${lineId} AND status='open'`;
+    // "done" claims the line; a later word of the session moves it again until the user settles it.
+    const status =
+      entry.verdict === undefined || entry.verdict === "done" ? "claimed" : entry.verdict;
+    yield* sql`UPDATE agenda_assistant_shadow_lines SET status=${status},status_at=${at},status_by=${by}
+      WHERE item_id=${entry.itemId} AND line_id=${lineId}
+        AND status IN ('open','claimed','unverified','failing','deferred') AND status!=${status}`;
     yield* sql`UPDATE agenda_assistant_shadow_items SET lines_moved_at=${at} WHERE item_id=${entry.itemId}`;
+    // The agent's own "done" settles what it promised, never what the user asked for.
+    yield* sql`UPDATE agenda_assistant_shadow_items SET state='closed',resolution='done',closed_at=${at}
+      WHERE item_id=${entry.itemId} AND origin='promise' AND state='open'
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
+          WHERE item_id=${entry.itemId} AND status NOT IN ('claimed','waived'))`;
+  }
+  for (const promise of result.promises) {
+    const itemId = shadowId(promise.messageId, promise.start);
+    yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at,
+        owner_thread_id)
+      VALUES(${itemId},'promise','open',${threadId},${promise.messageId},${at},${threadId})
+      ON CONFLICT(item_id) DO NOTHING`;
+    yield* addLines(itemId, promise.messageId, [promise]);
   }
   for (const wait of result.waits) {
     if (!(yield* known(wait.itemId))) continue;
@@ -164,10 +181,14 @@ export const applyShadow = Effect.fnUntraced(function* (
       ON CONFLICT(entry_id) DO NOTHING`;
   }
   for (const answer of result.answers) {
-    yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered',answer_message_id=${answer.messageId},
-      answer_option_id=${answer.option ?? null},
+    // A partial answer is kept on the decision, which stays open for the rest.
+    const partial = answer.verdict === "partial";
+    yield* sql`UPDATE agenda_assistant_shadow_entries SET answer_message_id=${answer.messageId},
+      answer_thread_id=${threadId},answer_option_id=${answer.option ?? null},
       answer_start=${answer.start},answer_end=${answer.end},
-      ended_at=${at},end_reason=${answer.verdict} WHERE entry_id=${answer.decisionId} AND decision_state='open'`;
+      decision_state=${partial ? "open" : "answered"},ended_at=${partial ? null : at},
+      end_reason=${partial ? null : answer.verdict}
+      WHERE entry_id=${answer.decisionId} AND decision_state='open'`;
   }
   for (const done of result.done) {
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='acted',ended_at=${at},end_reason='acted'
@@ -178,9 +199,19 @@ export const applyShadow = Effect.fnUntraced(function* (
   if (result.outcome !== null) {
     const outcome = result.outcome;
     yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
-        quote,question_message_id,decision_state,created_at)
+        quote,question_message_id,question_start,question_end,question_quote,decision_state,created_at)
       VALUES(${shadowId(outcome.messageId, outcome.start)},'answer',${threadId},${outcome.messageId},${outcome.start},
-        ${outcome.end},${cut(outcome.messageId, outcome.start, outcome.end)},${outcome.question.messageId},'open',${at})
+        ${outcome.end},${cut(outcome.messageId, outcome.start, outcome.end)},${outcome.question.messageId},
+        ${outcome.question.start},${outcome.question.end},
+        ${cut(outcome.question.messageId, outcome.question.start, outcome.question.end)},'open',${at})
+      ON CONFLICT(entry_id) DO NOTHING`;
+  }
+  // A finding is held like an answer, with no question it answers.
+  for (const finding of result.findings) {
+    yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,message_id,start_offset,end_offset,
+        quote,question_message_id,decision_state,created_at)
+      VALUES(${shadowId(finding.messageId, finding.start)},'answer',${threadId},${finding.messageId},${finding.start},
+        ${finding.end},${cut(finding.messageId, finding.start, finding.end)},NULL,'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
   for (const end of result.ends) {

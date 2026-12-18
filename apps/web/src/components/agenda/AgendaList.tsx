@@ -3,12 +3,19 @@ import {
   type agendaListV3,
   type AgendaSectionIdV3,
 } from "@t3tools/client-runtime/state/agenda-v3";
+import {
+  answerDismissTarget,
+  answerRowDismiss,
+  answerUndoSlot,
+  type AnswerDismissEvent,
+  type AnswerDismissState,
+} from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { HandIcon, InboxIcon, SplitIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
-import { AgendaRow, type RowActions } from "./AgendaRows";
+import { AgendaRow, AnswerUndoRow, type RowActions } from "./AgendaRows";
 import { Tip } from "./Tip";
 
 type List = ReturnType<typeof agendaListV3>;
@@ -89,6 +96,7 @@ export function AgendaListView({
   onMore,
   onUnreadMessages,
   empty,
+  dismiss,
 }: {
   list: List;
   currentKey: string | null;
@@ -99,11 +107,37 @@ export function AgendaListView({
   onUnreadMessages?: (() => void) | undefined;
   /** False while the rows are not known yet. */
   empty: boolean;
+  dismiss: {
+    readonly state: AnswerDismissState;
+    readonly dispatch: (event: AnswerDismissEvent) => void;
+  };
 }) {
   const gt = useGT();
   const m = useMessages();
-  const holding = list.sections.some((s) => s.total > 0);
   const [seen, setSeen] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const answers = list.sections.find((section) => section.id === "answers")?.rows ?? [];
+  const slot = answerUndoSlot(
+    dismiss.state,
+    answers.map((row) => row.key),
+  );
+  const holding = slot !== null || list.sections.some((s) => s.total > 0);
+  const undo = () => dismiss.dispatch({ type: slot?.state.phase === "failed" ? "retry" : "undo" });
+  const focusKey = dismiss.state.phase === "idle" ? dismiss.state.focus : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the row the undo window hands it to, once that row is on screen
+  useEffect(() => {
+    const box = scroller.current;
+    if (focusKey === null || !box) return;
+    const row = [...box.querySelectorAll<HTMLElement>("[data-agenda-row]")].find(
+      (element) => element.dataset.agendaRow === focusKey,
+    );
+    if (!row) return;
+    const active = box.ownerDocument.activeElement;
+    if (!active || active === box.ownerDocument.body || box.contains(active)) {
+      row.querySelector<HTMLElement>("[data-agenda-open]")?.focus();
+    }
+    dismiss.dispatch({ type: "settle" });
+  });
   return (
     <div className="flex min-h-0 flex-1">
       {holding ? (
@@ -114,7 +148,15 @@ export function AgendaListView({
         />
       ) : null}
       <div
+        ref={scroller}
         data-agenda-scroll=""
+        onKeyDown={(event) => {
+          if (!slot || slot.state.phase !== "undoable") return;
+          if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey)) return;
+          if (event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          dismiss.dispatch({ type: "undo" });
+        }}
         onScroll={(event) => {
           const box = event.currentTarget.getBoundingClientRect();
           const first = [
@@ -147,7 +189,7 @@ export function AgendaListView({
           </div>
         ) : null}
         {list.sections.map((section) => {
-          if (section.total === 0) return null;
+          if (section.total === 0 && !(section.id === "answers" && slot)) return null;
           return (
             <section key={section.id} data-agenda-section={section.id}>
               <h3 className="sticky top-0 z-10 flex items-center gap-2 bg-muted/80 px-3 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur">
@@ -171,17 +213,42 @@ export function AgendaListView({
                 ) : null}
               </h3>
               <ul>
-                {section.rows.map((row) => (
-                  <AgendaRow
-                    key={row.key}
-                    row={row}
-                    project={
-                      projects && row.projectId ? (projects.get(row.projectId) ?? null) : null
-                    }
-                    actions={actions}
-                    current={row.key === currentKey}
-                  />
-                ))}
+                {section.id === "answers" && slot && slot.after === null ? (
+                  <UndoSlot slot={slot} onUndo={undo} />
+                ) : null}
+                {section.rows.map((row) => {
+                  const own =
+                    section.id === "answers" && row.kind === "answer"
+                      ? answerRowDismiss(dismiss.state, row.key)
+                      : null;
+                  return (
+                    <Fragment key={row.key}>
+                      <AgendaRow
+                        row={row}
+                        project={
+                          projects && row.projectId ? (projects.get(row.projectId) ?? null) : null
+                        }
+                        actions={actions}
+                        current={row.key === currentKey}
+                        dismiss={
+                          section.id === "answers" && row.kind === "answer"
+                            ? {
+                                pending: own?.pending ?? false,
+                                error: own?.error ?? null,
+                                onDismiss: () => {
+                                  const target = answerDismissTarget(answers, row.key);
+                                  if (target) dismiss.dispatch({ type: "dismiss", target });
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                      {section.id === "answers" && slot?.after === row.key ? (
+                        <UndoSlot slot={slot} onUndo={undo} />
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
               </ul>
               {section.more > 0 ? (
                 <Button
@@ -198,5 +265,22 @@ export function AgendaListView({
         })}
       </div>
     </div>
+  );
+}
+
+function UndoSlot({
+  slot,
+  onUndo,
+}: {
+  slot: NonNullable<ReturnType<typeof answerUndoSlot>>;
+  onUndo: () => void;
+}) {
+  const state = slot.state;
+  return (
+    <AnswerUndoRow
+      pending={state.phase === "undoing" || state.phase === "dismissing"}
+      error={state.phase === "failed" ? state.error : null}
+      onUndo={onUndo}
+    />
   );
 }

@@ -1,4 +1,7 @@
 import {
+  AGENDA_LINE_LABEL,
+  AGENDA_LINE_TONE,
+  type AgendaLineTone,
   agendaFirstOpenQuestion,
   agendaStageOf,
   type AgendaStageView,
@@ -50,9 +53,10 @@ import {
   ThreadChipView,
   TipBar,
   useTip,
+  PromisedTag,
 } from "./AgendaParts.tsx";
 import { useOpenThread } from "./AgendaScreen.tsx";
-import { agendaEtaDisplay } from "./agendaPresentation.ts";
+import { agendaEtaDisplay, LINE_ICON } from "./agendaPresentation.ts";
 import { agendaUi } from "./agendaStore.ts";
 import { type StageZoom, clampZoom, neighbourIndex, stageOrder, toggleFit } from "./agendaStage.ts";
 import { itemSwipe } from "./agendaGestures.ts";
@@ -137,6 +141,7 @@ function DecisionBody(props: {
                 {question.state !== "open" && (
                   <Icon name="checkmark" size={14} color={theme.secondary} />
                 )}
+                {question.partial && <Icon name="quote.opening" size={14} color={theme.secondary} />}
               </Pressable>
             );
           })}
@@ -266,6 +271,7 @@ function QuestionBody(props: {
           <Text fontSize={12} color={theme.secondary}>
             {age}
           </Text>
+          {view.promised && <PromisedTag />}
           {view.threadId !== null && (
             <Pressable
               onPress={() => setChatFront(!chatFront)}
@@ -281,6 +287,33 @@ function QuestionBody(props: {
             </Pressable>
           )}
         </View>
+        {view.partial && view.answer && (
+          <Pressable
+            onPress={() =>
+              view.answer?.quote &&
+              openThread({
+                environmentId: view.environmentId,
+                threadId: view.answer.quote.threadId,
+                title: view.title ?? "",
+              })
+            }
+            layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <Icon name="quote.opening" size={14} color={theme.primaryText} />
+            <View layout={{ flex: 1 }}>
+              <Text fontSize={13} color={theme.primaryText}>
+                {view.answer.elsewhere
+                  ? m(msg("Partly answered in another thread"))
+                  : m(msg("Partly answered"))}
+              </Text>
+              {ordered.find((o) => o.id === view.answer?.optionId) && (
+                <Text fontSize={13} color={theme.secondary}>
+                  {ordered.find((o) => o.id === view.answer?.optionId)?.label ?? ""}
+                </Text>
+              )}
+            </View>
+          </Pressable>
+        )}
         {props.context && (
           <Pressable
             onPress={() => setFolded(!folded)}
@@ -402,6 +435,7 @@ function RequestBody(props: {
   const { view } = props;
   const { tip, show } = useTip();
   useAgendaActions();
+  const [linesOpen, setLinesOpen] = useState(false);
   const start = threadStartState(view.environmentId, view.id);
   const opened = useRef(false);
   const open = (threadId: string | null, title: string) => {
@@ -424,6 +458,7 @@ function RequestBody(props: {
           {view.subject}
         </Text>
       </View>
+      {view.promised && <PromisedTag />}
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
         <ThreadChipView
           chip={view.thread}
@@ -468,24 +503,44 @@ function RequestBody(props: {
         </Pressable>
       )}
       {view.lines.length > 0 && (
-        <View layout={{ flexDirection: "row", gap: 3 }}>
-          {view.lines.map((line) => (
-            <View
-              key={line.id}
-              layout={{ flex: 1, height: 6 }}
-              style={{
-                background:
-                  line.status === "met"
-                    ? theme.done
-                    : line.status === "claimed"
-                      ? theme.primary
-                      : line.status === "rejected"
-                        ? theme.danger
-                        : theme.subtleStrong,
-                cornerRadius: 3,
-              }}
-            />
-          ))}
+        <View>
+          <Pressable
+            onPress={() => setLinesOpen(!linesOpen)}
+            layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 3 }}
+          >
+            {view.lines.map((line) => (
+              <View
+                key={line.id}
+                layout={{ flex: 1, height: 6 }}
+                style={{
+                  background: lineColor(theme, AGENDA_LINE_TONE[line.status]),
+                  cornerRadius: 3,
+                }}
+              />
+            ))}
+          </Pressable>
+          {linesOpen &&
+            view.lines.map((line) => (
+              <Pressable
+                key={line.id}
+                onPress={() => line.source && open(line.source.threadId, view.title ?? "")}
+                layout={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 }}
+              >
+                <Icon
+                  name={LINE_ICON[line.status]}
+                  size={16}
+                  color={lineColor(theme, AGENDA_LINE_TONE[line.status])}
+                />
+                <View layout={{ flex: 1 }}>
+                  <Text fontSize={14} color={theme.foreground}>
+                    {line.quote}
+                  </Text>
+                  <Text fontSize={12} color={theme.secondary}>
+                    {m(AGENDA_LINE_LABEL[line.status])}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
         </View>
       )}
       {view.reopened > 0 && (
@@ -647,6 +702,17 @@ function makeSwipe(onStep: (direction: 1 | -1) => void) {
   };
   return pan;
 }
+
+const lineColor = (theme: ReturnType<typeof useTheme>, tone: AgendaLineTone) =>
+  tone === "success"
+    ? theme.done
+    : tone === "info"
+      ? theme.primary
+      : tone === "error"
+        ? theme.danger
+        : tone === "muted"
+          ? theme.secondary
+          : theme.subtleStrong;
 
 export function AgendaItemScreen() {
   const m = useMessages();

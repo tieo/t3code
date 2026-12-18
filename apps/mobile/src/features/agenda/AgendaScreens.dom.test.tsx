@@ -7,6 +7,11 @@ import {
   type AnswerFlowState,
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import {
+  ANSWER_DISMISS_IDLE,
+  answerDismissTarget,
+  type AnswerDismissEvent,
+} from "@t3tools/client-runtime/state/agenda-answer-dismiss";
+import {
   agendaListV3,
   type AgendaOptionV3,
   type AgendaRowV3,
@@ -110,6 +115,7 @@ function listProps(
     onOpenThread: () => {},
     onBlocked: () => {},
     onEta: () => {},
+    dismiss: { state: ANSWER_DISMISS_IDLE, dispatch: () => {} },
     ...over,
   };
 }
@@ -140,6 +146,37 @@ describe("agenda list", () => {
     expect(icons).toEqual(
       expect.arrayContaining(["arrow.triangle.split", "quote.opening", "bubble.left", "hand.tap"]),
     );
+    unmount();
+  });
+
+  it("dismisses an answer row from its button and stands Undo where it was", () => {
+    const answer = (index: number) =>
+      row(index, { kind: "answer", section: "answers", state: undefined, text: `Answer ${index}` });
+    const rows = [answer(1), answer(2)];
+    const events: AnswerDismissEvent[] = [];
+    const dispatch = (event: AnswerDismissEvent) => events.push(event);
+    const { container, rerender, unmount } = mount(
+      <AgendaListView
+        {...listProps(rows, { dismiss: { state: ANSWER_DISMISS_IDLE, dispatch } })}
+      />,
+    );
+    const dismissButtons = [...container.querySelectorAll("button")].filter(
+      (b) => b.getAttribute("aria-label") === "Dismiss",
+    );
+    press(dismissButtons[1]);
+    const shown = agendaListV3({ rows, scope: "all", current: null, shells: [], now: NOW })
+      .sections[3]!.rows;
+    const target = answerDismissTarget(shown, shown[1]!.key)!;
+    expect(events).toEqual([{ type: "dismiss", target }]);
+    rerender(
+      <AgendaListView
+        {...listProps([rows[0]!], {
+          dismiss: { state: { phase: "undoable", target, until: NOW + 5000 }, dispatch },
+        })}
+      />,
+    );
+    press(button(container, "Undo"));
+    expect(events.at(-1)).toEqual({ type: "undo" });
     unmount();
   });
 

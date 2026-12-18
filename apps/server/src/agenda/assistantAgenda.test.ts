@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { answeredDecisions, assistantAgendaRows } from "./assistantAgenda.ts";
+import { answeredDecisions, assistantAgendaRows, dismissAnswer } from "./assistantAgenda.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
@@ -193,6 +193,69 @@ describe("Agenda from the assistant's store", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("shows a finding like an answer with no question, until he dismisses it", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("thread-a");
+      yield* entry("answer", "answer", "thread-a", "2026-12-17T13:00:00.000Z");
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
+          end_offset,quote,decision_state,created_at)
+        VALUES ('finding','answer','thread-a','m-finding',4,30,'the cache never reached the build host','open',
+          '2026-12-17T14:00:00.000Z')`;
+      const answers = () =>
+        Effect.map(assistantAgendaRows(sql, now), (rows) =>
+          rows.filter((row) => row.section === "answers").map((row) => row.id),
+        );
+      const rows = yield* assistantAgendaRows(sql, now);
+      assert.deepStrictEqual(rows.find((row) => row.id === "finding")?.answer, {
+        message: {
+          threadId: ThreadId.make("thread-a"),
+          messageId: MessageId.make("m-finding"),
+          start: 4,
+          end: 30,
+        },
+        question: null,
+        questionText: null,
+      });
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET question_start=0,question_end=13,
+          question_quote='is it merged?' WHERE entry_id='answer'`;
+      assert.deepStrictEqual(rows.find((row) => row.id === "answer")?.answer?.questionText, null);
+      assert.deepStrictEqual(
+        (yield* assistantAgendaRows(sql, now)).find((row) => row.id === "answer")?.answer,
+        {
+          message: {
+            threadId: ThreadId.make("thread-a"),
+            messageId: MessageId.make("m-answer"),
+            start: 0,
+            end: 10,
+          },
+          question: {
+            threadId: ThreadId.make("thread-a"),
+            messageId: MessageId.make("m-question"),
+            start: 0,
+            end: 13,
+          },
+          questionText: "is it merged?",
+        },
+      );
+      assert.deepStrictEqual(yield* answers(), ["finding", "answer"]);
+
+      const dismiss = (id: string, dismissed: boolean) =>
+        dismissAnswer(sql, { id, dismissed }, "2026-12-17T20:00:00.000Z");
+      assert.deepStrictEqual(yield* dismiss("finding", true), { updated: true });
+      assert.deepStrictEqual(yield* answers(), ["answer"]);
+      assert.deepStrictEqual(yield* dismiss("finding", false), { updated: true });
+      assert.deepStrictEqual(yield* answers(), ["finding", "answer"]);
+      // A row a later message of his ended stays ended; no other kind of row is touched.
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='ended',end_reason='responded'
+        WHERE entry_id='answer'`;
+      assert.deepStrictEqual(yield* dismiss("answer", false), { updated: false });
+      yield* entry("pick", "decide", "thread-a", "2026-12-17T11:00:00.000Z");
+      assert.deepStrictEqual(yield* dismiss("pick", true), { updated: false });
+    }).pipe(Effect.provide(layer)),
+  );
+
   // R42: one session asking several questions is one decision, each answerable on its own.
   it.effect("keeps every question of one message in one row until the last is answered", () =>
     Effect.gen(function* () {
@@ -203,6 +266,12 @@ describe("Agenda from the assistant's store", () => {
           streaming,created_at,updated_at,payload_json)
         VALUES ('m-reply','thread-a',NULL,'user',0,'2026-12-17T12:00:00.000Z','2026-12-17T12:00:00.000Z',
           ${JSON.stringify({ text: "2 is B" })})`;
+      // Question 40 is partly answered in another thread.
+      yield* thread("thread-b");
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,
+          streaming,created_at,updated_at,payload_json)
+        VALUES ('m-other','thread-b',NULL,'user',0,'2026-12-17T12:30:00.000Z','2026-12-17T12:30:00.000Z',
+          ${JSON.stringify({ text: "3 is B for now" })})`;
       for (const [start, state] of [
         [0, "open"],
         [20, "answered"],
@@ -219,6 +288,8 @@ describe("Agenda from the assistant's store", () => {
             ${state === "answered" ? `m-ask:${start}` : null},${state === "answered" ? 2 : null},
             ${state === "answered" ? 6 : null})`;
       }
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET answer_message_id='m-other',
+        answer_thread_id='thread-b',answer_start=0,answer_end=6 WHERE entry_id='shadow:m-ask:40'`;
 
       const rows = yield* assistantAgendaRows(sql, now);
       assert.deepStrictEqual(
@@ -240,6 +311,16 @@ describe("Agenda from the assistant's store", () => {
           end: 6,
         },
         at: "2026-12-17T12:00:00.000Z",
+      });
+      assert.deepStrictEqual(row?.decisionQuestions?.[2]?.answer, {
+        optionId: null,
+        quote: {
+          threadId: ThreadId.make("thread-b"),
+          messageId: MessageId.make("m-other"),
+          start: 0,
+          end: 6,
+        },
+        at: "2026-12-17T12:30:00.000Z",
       });
 
       yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='answered',

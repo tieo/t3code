@@ -21,6 +21,8 @@ export const Platform = {
 };
 export const Linking = { openSettings: async () => {}, openURL: async () => {} };
 export const BackHandler = { addEventListener: () => ({ remove: () => {} }) };
+export const AccessibilityInfo = { setAccessibilityFocus: (_node: number) => {} };
+export const findNodeHandle = (_component: unknown): number | null => null;
 export const AppState = { addEventListener: () => ({ remove: () => {} }), currentState: "active" };
 export const useWindowDimensions = () =>
   useMemo(() => ({ width: 411, height: 860, scale: 1, fontScale: 1 }), []);

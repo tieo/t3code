@@ -1,4 +1,5 @@
 import {
+  AGENDA_PROMISED_LABEL,
   agendaScopeLabelsV3,
   type AgendaScopeV3,
   type AgendaThreadChip,
@@ -29,6 +30,20 @@ export const KIND_ICON = {
   answer: "bubble.left",
   request: "quote.opening",
 } as const;
+
+/** Marks a row the agent promised on its own. */
+export function PromisedTag() {
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Icon name="hand.raised" size={13} color={theme.secondary} />
+      <Text fontSize={12} color={theme.secondary}>
+        {m(AGENDA_PROMISED_LABEL)}
+      </Text>
+    </View>
+  );
+}
 
 /** A long press shows the element's own hover text for two seconds; there is no other long press action. */
 export function useTip() {

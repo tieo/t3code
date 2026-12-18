@@ -29,6 +29,7 @@ import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { AgendaTrack } from "./AgendaTrack";
 import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
+import { useAnswerDismiss } from "./useAnswerDismiss";
 import { SymbolView } from "../../components/ui/AppSymbol";
 
 const INLINE_SCOPE_MIN_WIDTH = 400;
@@ -64,6 +65,7 @@ export function AgendaScreen() {
     current,
     query,
   });
+  const answerDismiss = useAnswerDismiss();
 
   const open = (key: string) =>
     navigation.dispatch(StackActions.push("AgendaItem", { key, current }));
@@ -211,7 +213,14 @@ export function AgendaScreen() {
         blockedTarget={(key) => agendaBlockedTarget(rows.get(key)?.blockedOn)}
         age={(at) => age((now - Date.parse(at)) / 60000)}
         onLoadMore={loadMore}
-        onOpenRow={open}
+        dismiss={answerDismiss}
+        onOpenRow={(key) => {
+          const row = rows.get(key);
+          const message = row?.kind === "answer" ? row.answer?.message : null;
+          if (row && message) {
+            openThread(EnvironmentId.make(row.environmentId), message.threadId, message.messageId);
+          } else open(key);
+        }}
         onOpenThread={(key, threadId) => {
           const environmentId = environmentOf(key);
           if (environmentId) openThread(EnvironmentId.make(environmentId), threadId);
