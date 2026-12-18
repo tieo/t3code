@@ -4032,6 +4032,7 @@
   "4b2a03ff6edb3323": "Comment",
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dismiss from thread",
   "4b4e3f89847aaaef": [
     [
@@ -13724,7 +13725,6 @@
   "f51ea80f1211150b": ["Let the model choose ", ["examples"], ", or another prefix."],
   "f5241e2cbb0a4c18": "Edit",
   "f524249a7d244eac": "Transcribe on",
-  "f5351bf692afdbf7": "On you",
   "f5367df81d216e89": "The request failed. Try again.",
   "f540512317e4ec1a": "Add the commits as they are. Needs the branch to contain the base.",
   "f5416717675d12c3": "Linked",

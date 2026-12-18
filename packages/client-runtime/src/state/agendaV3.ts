@@ -543,7 +543,7 @@ export type AgendaSectionV3 = {
   readonly more: number;
 };
 export const agendaSectionLabelsV3 = {
-  needs: msg("On you"),
+  needs: msg("Needs you"),
   answers: msg("New answers"),
   follow: msg("Follow up"),
   works: msg("In progress"),

@@ -152,7 +152,7 @@ it("dismisses an answer row with Delete and offers Undo in its place, Ctrl+Z und
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
-it("files rows into On you, New answers, In progress and Waiting with their counts", async () => {
+it("files rows into Needs you, New answers, In progress and Waiting with their counts", async () => {
   const rows = [
     row({ kind: "decide", id: "d", text: "Which plan?", section: "needs_you" }),
     row({
@@ -172,7 +172,7 @@ it("files rows into On you, New answers, In progress and Waiting with their coun
     row({ kind: "answer", id: "a", text: "Did it deploy?", section: "answers" }),
   ];
   await using screen = await render(<ListHarness list={listOf(rows)} actions={rowActions()} />);
-  for (const name of ["On you", "New answers", "In progress", "Waiting"]) {
+  for (const name of ["Needs you", "New answers", "In progress", "Waiting"]) {
     await expect.element(screen.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   }
   await expect.element(screen.getByText("Which plan?")).toBeVisible();
@@ -544,7 +544,7 @@ it("an answer that cannot be read shows the failure with Retry, then the text", 
   await expect.element(screen.getByText("The thread holds the rest.")).toBeVisible();
 });
 
-it("the track lights the first On you row that is scrolled to", async () => {
+it("the track lights the first Needs you row that is scrolled to", async () => {
   const rows = Array.from({ length: 60 }, (_, index) =>
     row({
       kind: "decide",

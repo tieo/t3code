@@ -4099,6 +4099,7 @@
   "4b2a03ff6edb3323": "Comentário",
   "4b2bd36b3e5f58d9": "Limpar todos os dados em cache",
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4b4347a583a51a97": "Precisam de você",
   "4b45e056cfaefaf6": "Dispensar da thread",
   "4b4e3f89847aaaef": [
     [
@@ -13939,7 +13940,6 @@
   "f51ea80f1211150b": ["Deixa o modelo escolher ", ["examples"], " ou outro prefixo."],
   "f5241e2cbb0a4c18": "Editar",
   "f524249a7d244eac": "Transcrever em",
-  "f5351bf692afdbf7": "Com você",
   "f5367df81d216e89": "A solicitação falhou. Tente novamente.",
   "f540512317e4ec1a": "Adiciona os commits como estão. Exige que o branch contenha a base.",
   "f5416717675d12c3": "Vinculado",

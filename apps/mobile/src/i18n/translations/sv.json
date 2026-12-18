@@ -4051,6 +4051,7 @@
   "4b2a03ff6edb3323": "Kommentar",
   "4b2bd36b3e5f58d9": "Rensa all cachad data",
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4b4347a583a51a97": "Behöver dig",
   "4b45e056cfaefaf6": "Avfärda från tråden",
   "4b4e3f89847aaaef": [
     [
@@ -13817,7 +13818,6 @@
   "f51ea80f1211150b": ["Låt modellen välja ", ["examples"], " eller ett annat prefix."],
   "f5241e2cbb0a4c18": "Redigera",
   "f524249a7d244eac": "Transkribera på",
-  "f5351bf692afdbf7": "Väntar på dig",
   "f5367df81d216e89": "Begäran misslyckades. Försök igen.",
   "f540512317e4ec1a": "Lägg till commits som de är. Kräver att grenen innehåller basen.",
   "f5416717675d12c3": "Länkad",

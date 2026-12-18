@@ -4278,6 +4278,7 @@
   "4b2a03ff6edb3323": "Komentarz",
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4b4347a583a51a97": "Potrzebuje Ciebie",
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "4b4e3f89847aaaef": [
     [
@@ -15007,7 +15008,6 @@
   "f51ea80f1211150b": ["Pozwól modelowi wybrać ", ["examples"], " albo inny prefiks."],
   "f5241e2cbb0a4c18": "Edytuj",
   "f524249a7d244eac": "Transkrybuj na",
-  "f5351bf692afdbf7": "Czeka na ciebie",
   "f5367df81d216e89": "The request failed. Try again.",
   "f540512317e4ec1a": "Dodaj commity takimi, jakie są. Wymaga, aby gałąź zawierała bazę.",
   "f5416717675d12c3": "Połączono",

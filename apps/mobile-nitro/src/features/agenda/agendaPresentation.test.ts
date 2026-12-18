@@ -65,7 +65,7 @@ const list = (rows: AgendaRowV3[], extra = {}) =>
   });
 
 describe("agenda list sections", () => {
-  it("orders On you, New answers, In progress, Waiting", () => {
+  it("orders Needs you, New answers, In progress, Waiting", () => {
     const rows = [
       row(1, { kind: "request", section: "in_the_works", state: "in_progress" }),
       row(2, { kind: "decide", section: "needs_you", options: ["A"] }),

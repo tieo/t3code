@@ -4096,6 +4096,7 @@
   "4b2a03ff6edb3323": "Comentario",
   "4b2bd36b3e5f58d9": "Borrar todos los datos en caché",
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4b4347a583a51a97": "Te necesitan",
   "4b45e056cfaefaf6": "Descartar del hilo",
   "4b4e3f89847aaaef": [
     [
@@ -13963,7 +13964,6 @@
   "f51ea80f1211150b": ["Deja que el modelo elija ", ["examples"], " u otro prefijo."],
   "f5241e2cbb0a4c18": "Editar",
   "f524249a7d244eac": "Transcribir en",
-  "f5351bf692afdbf7": "Para ti",
   "f5367df81d216e89": "La solicitud falló. Inténtalo de nuevo.",
   "f540512317e4ec1a": "Añade los commits tal cual. Requiere que la rama contenga la base.",
   "f5416717675d12c3": "Vinculado",

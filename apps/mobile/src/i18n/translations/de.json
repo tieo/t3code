@@ -4123,6 +4123,7 @@
   "4b2a03ff6edb3323": "Kommentar",
   "4b2bd36b3e5f58d9": "Alle Cache-Daten löschen",
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4b4347a583a51a97": "Braucht dich",
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "4b4e3f89847aaaef": [
     [
@@ -13989,7 +13990,6 @@
   "f51ea80f1211150b": ["Das Modell ", ["examples"], " oder ein anderes Präfix wählen lassen."],
   "f5241e2cbb0a4c18": "Bearbeiten",
   "f524249a7d244eac": "Transkribieren auf",
-  "f5351bf692afdbf7": "An dir",
   "f5367df81d216e89": "Die Anfrage ist fehlgeschlagen. Versuche es erneut.",
   "f540512317e4ec1a": "Die Commits unverändert hinzufügen. Der Branch muss die Basis enthalten.",
   "f5416717675d12c3": "Verknüpft",

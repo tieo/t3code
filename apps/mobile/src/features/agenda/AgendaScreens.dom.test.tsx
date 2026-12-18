@@ -138,7 +138,7 @@ describe("agenda list", () => {
     const { container, unmount } = mount(<AgendaListView {...listProps(rows)} />);
     const heads = [...container.querySelectorAll("[role=header]")].map((h) => h.textContent);
     expect(heads).toHaveLength(4);
-    expect(heads[0]).toContain("On you");
+    expect(heads[0]).toContain("Needs you");
     expect(heads[1]).toContain("New answers");
     expect(heads[2]).toContain("In progress");
     expect(heads[3]).toContain("Waiting");

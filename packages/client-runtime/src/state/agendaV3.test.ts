@@ -127,7 +127,7 @@ describe("scope", () => {
 });
 
 describe("order", () => {
-  it("puts a decision above a stalled request, sections in On you, New answers, Follow up, In progress, Waiting", () => {
+  it("puts a decision above a stalled request, sections in Needs you, New answers, Follow up, In progress, Waiting", () => {
     const stalled = row({
       kind: "request",
       at: at(1),

@@ -4109,6 +4109,7 @@
   "4b2a03ff6edb3323": "Commentaire",
   "4b2bd36b3e5f58d9": "Effacer toutes les données en cache",
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "4b4347a583a51a97": "Vous attendent",
   "4b45e056cfaefaf6": "Écarter du fil",
   "4b4e3f89847aaaef": [
     [
@@ -13993,7 +13994,6 @@
   "f51ea80f1211150b": ["Laisse le modèle choisir ", ["examples"], " ou un autre préfixe."],
   "f5241e2cbb0a4c18": "Modifier",
   "f524249a7d244eac": "Transcrire sur",
-  "f5351bf692afdbf7": "À vous",
   "f5367df81d216e89": "La requête a échoué. Réessayez.",
   "f540512317e4ec1a": "Ajoute les commits tels quels. La branche doit contenir la base.",
   "f5416717675d12c3": "Associé",
