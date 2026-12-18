@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId } from "./baseSchemas.ts";
 import {
+  clientPersonalSettingsOf,
+  isValidPersonalValue,
   mergePersonalSettings,
+  PERSONAL_ENVIRONMENT_THEMES_KEY,
   PERSONAL_CLIENT_SETTING_KEYS,
   PERSONAL_SETTINGS_SEED_CLOCK,
   type PersonalSettingsDocument,
@@ -182,6 +185,27 @@ describe("personal settings merge", () => {
       mergePersonalSettings(doc({}), fromSeed, from(server, server)).document.entries[runtime]
         ?.value,
     ).toBe("full-access");
+  });
+});
+
+describe("published environment themes", () => {
+  const theme = { name: "Neon", appearance: "dark", canvas: "#101010", accent: "#00ff88" };
+
+  it("accepts a record of valid themes and rejects a bad id or theme", () => {
+    expect(isValidPersonalValue(PERSONAL_ENVIRONMENT_THEMES_KEY, { neon: theme })).toBe(true);
+    expect(isValidPersonalValue(PERSONAL_ENVIRONMENT_THEMES_KEY, {})).toBe(true);
+    expect(isValidPersonalValue(PERSONAL_ENVIRONMENT_THEMES_KEY, { Bad_Id: theme })).toBe(false);
+    expect(isValidPersonalValue(PERSONAL_ENVIRONMENT_THEMES_KEY, { dark: theme })).toBe(false);
+    expect(
+      isValidPersonalValue(PERSONAL_ENVIRONMENT_THEMES_KEY, { neon: { ...theme, accent: "red" } }),
+    ).toBe(false);
+  });
+
+  it("stays between servers", () => {
+    const entry = { value: { neon: theme }, setAt: "000001000000000.000000", by: server };
+    expect(
+      clientPersonalSettingsOf(doc({ [PERSONAL_ENVIRONMENT_THEMES_KEY]: entry })).entries,
+    ).toEqual({});
   });
 });
 

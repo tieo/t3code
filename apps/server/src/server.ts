@@ -959,6 +959,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 // In the runtime services so the exchange route and the sync loop share one instance.
 const layerPersonalSettings = PersonalSettings.layer.pipe(
   Layer.provide(Keybindings.layer),
+  Layer.provide(EnvironmentTheme.layer),
   Layer.provide(PersonalSettingsSeatGroups.layer),
   Layer.provide(layerServerSettings),
   Layer.provide(layerServerEnvironment),

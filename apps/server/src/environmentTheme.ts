@@ -187,6 +187,19 @@ export class EnvironmentThemeService extends Context.Service<
       },
     ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
 
+    /** The valid published theme files by id, as the personal settings document carries them. */
+    readonly readSyncedThemes: Effect.Effect<Readonly<Record<string, EnvironmentThemeFile>>>;
+
+    /**
+     * Makes the published theme files exactly `themes`, writing changed ones and removing the
+     * rest; background images stay. Writes only while `matches` accepts the files on disk, and
+     * answers whether it did, so an edit made meanwhile wins.
+     */
+    readonly replaceSyncedThemes: (
+      themes: Readonly<Record<string, EnvironmentThemeFile>>,
+      matches: (current: Readonly<Record<string, EnvironmentThemeFile>>) => boolean,
+    ) => Effect.Effect<boolean, EnvironmentThemeRefusedError>;
+
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<EnvironmentTheme>>;
   }
@@ -424,7 +437,10 @@ const make = Effect.gen(function* () {
 
   /** Callers hold `publishSemaphore`. Succeeds with the effect that undoes this publish. */
 
-  const publish = Effect.fnUntraced(function* (themeId: string, file: EnvironmentThemeFile) {
+  const encodePublishable = Effect.fnUntraced(function* (
+    themeId: string,
+    file: EnvironmentThemeFile,
+  ) {
     if (UNPUBLISHABLE_THEME_IDS.has(themeId)) {
       return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
     }
@@ -451,6 +467,11 @@ const make = Effect.gen(function* () {
         problem: `is larger than ${MAX_THEME_FILE_BYTES} bytes.`,
       });
     }
+    return contents;
+  });
+
+  const publish = Effect.fnUntraced(function* (themeId: string, file: EnvironmentThemeFile) {
+    const contents = yield* encodePublishable(themeId, file);
 
     const whileLocked = yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -573,10 +594,61 @@ const make = Effect.gen(function* () {
     return { ...current, themesDir, themes, theme };
   });
 
+  const readSyncedThemes = Effect.map(refresh, ({ themes }) =>
+    Object.fromEntries(
+      themes.map(({ id, background: _background, ...file }) => [id, file as EnvironmentThemeFile]),
+    ),
+  );
+
+  const replaceSyncedThemes: EnvironmentThemeService["Service"]["replaceSyncedThemes"] = (
+    themes,
+    matches,
+  ) =>
+    publishSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* acquireThemePublishLock(environmentThemesDir, "synced").pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+        const current = yield* readSyncedThemes;
+        if (!matches(current)) return false;
+        const encoded: Array<readonly [string, string]> = [];
+        for (const [themeId, file] of Object.entries(themes)) {
+          // The id becomes a file name: nothing but a valid id may reach the path.
+          if (!isEnvironmentThemeId(themeId)) {
+            return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
+          }
+          encoded.push([themeId, yield* encodePublishable(themeId, file)]);
+        }
+        const fail = (themeId: string) => (cause: unknown) =>
+          new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause });
+        for (const [themeId, contents] of encoded) {
+          if (Equal.equals(current[themeId], themes[themeId])) continue;
+          const destination = `${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`;
+          const staging = `${destination}.staging-${process.pid}`;
+          yield* fs.remove(staging, { force: true }).pipe(
+            Effect.andThen(fs.writeFileString(staging, contents, { flag: "wx" })),
+            Effect.andThen(fs.rename(staging, destination)),
+            Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
+            Effect.mapError(fail(themeId)),
+          );
+        }
+        for (const themeId of Object.keys(current)) {
+          if (Object.hasOwn(themes, themeId)) continue;
+          yield* fs
+            .remove(`${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`, { force: true })
+            .pipe(Effect.mapError(fail(themeId)));
+        }
+        yield* refresh;
+        return true;
+      }).pipe(Effect.scoped),
+    );
+
   return {
     current: Effect.map(refresh, (state) => state.themes),
     read,
     apply,
+    readSyncedThemes,
+    replaceSyncedThemes,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {

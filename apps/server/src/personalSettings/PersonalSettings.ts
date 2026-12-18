@@ -3,7 +3,9 @@ import {
   type EnvironmentId,
   isPersonalSettingKey,
   KeybindingsConfig,
+  PERSONAL_ENVIRONMENT_THEMES_KEY,
   PERSONAL_KEYBINDINGS_KEY,
+  PersonalEnvironmentThemes,
   isSeedOnlyPersonalKey,
   isValidPersonalValue,
   latestPersonalSettingsClock,
@@ -40,6 +42,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as Keybindings from "../keybindings.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import { PersonalSettingsAdapter } from "./PersonalSettingsAdapter.ts";
@@ -117,6 +120,7 @@ const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(PersonalSett
 const encodeFile = Schema.encodeEffect(fromJsonStringPretty(PersonalSettingsFile));
 const decodePatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
 const decodeSyncedRules = Schema.decodeUnknownOption(KeybindingsConfig);
+const decodeSyncedThemes = Schema.decodeUnknownOption(PersonalEnvironmentThemes);
 const decodeRules = Schema.decodeUnknownEffect(fromLenientJson(KeybindingsConfig));
 
 const refusedAny = (refused: PersonalSettingsRefusals) =>
@@ -131,7 +135,10 @@ const withoutUnlistedKeys = (file: PersonalSettingsFile): PersonalSettingsFile =
   ),
   applied: Object.fromEntries(
     Object.entries(file.applied).filter(
-      ([key]) => SERVER_KEY_SET.has(key) || key === PERSONAL_KEYBINDINGS_KEY,
+      ([key]) =>
+        SERVER_KEY_SET.has(key) ||
+        key === PERSONAL_KEYBINDINGS_KEY ||
+        key === PERSONAL_ENVIRONMENT_THEMES_KEY,
     ),
   ),
 });
@@ -148,6 +155,8 @@ const make = Effect.gen(function* () {
   const published = yield* PubSub.unbounded<PersonalSettingsDocument>();
   // Optional: a server built without keybindings syncs everything else.
   const keybindings = yield* Effect.serviceOption(Keybindings.Keybindings);
+  // Optional the same way: published themes ride along where the service exists.
+  const environmentTheme = yield* Effect.serviceOption(EnvironmentTheme.EnvironmentThemeService);
 
   /** The keybinding rules the file holds; None while it cannot be read as rules. */
   const readRules = fs.readFileString(config.keybindingsConfigPath).pipe(
@@ -292,6 +301,44 @@ const make = Effect.gen(function* () {
     yield* save({ entries, applied }, true);
   });
 
+  /** Reads a local edit off the published theme files, as `observeKeybindings` does for rules. */
+  const observeEnvironmentThemes = Effect.fn("PersonalSettings.observeEnvironmentThemes")(
+    function* () {
+      if (Option.isNone(environmentTheme)) return;
+      const themes = yield* environmentTheme.value.readSyncedThemes;
+      const file = yield* Ref.get(state);
+      const known = Object.hasOwn(file.applied, PERSONAL_ENVIRONMENT_THEMES_KEY);
+      if (known && personalValuesEqual(themes, file.applied[PERSONAL_ENVIRONMENT_THEMES_KEY])) {
+        return;
+      }
+      const applied = { ...file.applied, [PERSONAL_ENVIRONMENT_THEMES_KEY]: themes };
+      const entries: Record<string, PersonalSettingsEntry> = { ...file.entries };
+      const entry = entries[PERSONAL_ENVIRONMENT_THEMES_KEY];
+      if (entry !== undefined && personalValuesEqual(themes, entry.value)) {
+        return yield* save({ entries, applied }, false);
+      }
+      if (!known) {
+        // An empty directory is no edit: stamping it would erase a peer's themes.
+        if (entry !== undefined || Object.keys(themes).length === 0) {
+          return yield* save({ entries, applied }, false);
+        }
+        const isSeed = (yield* seed) === environmentId;
+        entries[PERSONAL_ENVIRONMENT_THEMES_KEY] = {
+          value: themes,
+          setAt: isSeed ? PERSONAL_SETTINGS_PRIMARY_SEED_CLOCK : PERSONAL_SETTINGS_SEED_CLOCK,
+          by: environmentId,
+        };
+      } else {
+        entries[PERSONAL_ENVIRONMENT_THEMES_KEY] = {
+          value: themes,
+          setAt: yield* tick,
+          by: environmentId,
+        };
+      }
+      yield* save({ entries, applied }, true);
+    },
+  );
+
   /**
    * Applies each changed server key this machine can use, one at a time, so a value this server
    * does not accept keeps its own without holding back the others. Settings are written before
@@ -302,7 +349,33 @@ const make = Effect.gen(function* () {
     keys: ReadonlyArray<string>,
     applied: Record<string, unknown>,
   ) {
-    for (const documentKey of keys) {
+    // Theme files first: the default theme a server key selects must already exist here.
+    const ordered = keys.toSorted(
+      (a, b) =>
+        Number(b === PERSONAL_ENVIRONMENT_THEMES_KEY) -
+        Number(a === PERSONAL_ENVIRONMENT_THEMES_KEY),
+    );
+    for (const documentKey of ordered) {
+      if (documentKey === PERSONAL_ENVIRONMENT_THEMES_KEY && Option.isSome(environmentTheme)) {
+        const value = entries[documentKey]?.value;
+        if (value === undefined) continue;
+        if (personalValuesEqual(applied[documentKey], value)) continue;
+        const decoded = decodeSyncedThemes(value);
+        if (Option.isNone(decoded)) continue;
+        const written = yield* environmentTheme.value
+          .replaceSyncedThemes(decoded.value, (current) =>
+            personalValuesEqual(current, applied[documentKey]),
+          )
+          .pipe(Effect.result);
+        if (written._tag === "Success") {
+          if (written.success) applied[documentKey] = value;
+        } else {
+          yield* Effect.logWarning("Synced themes could not be written; kept this machine's.", {
+            cause: written.failure,
+          });
+        }
+        continue;
+      }
       if (documentKey === PERSONAL_KEYBINDINGS_KEY && Option.isSome(keybindings)) {
         const rules = yield* readRules;
         const value = entries[documentKey]?.value;
@@ -407,6 +480,7 @@ const make = Effect.gen(function* () {
         for (const [key, value] of Object.entries(values)) {
           if (
             key === PERSONAL_KEYBINDINGS_KEY ||
+            key === PERSONAL_ENVIRONMENT_THEMES_KEY ||
             !isPersonalSettingKey(key) ||
             serverSettingOfPersonalKey(key) !== null
           )
@@ -451,6 +525,22 @@ const make = Effect.gen(function* () {
     yield* observeRules();
     yield* rulesChanges.pipe(
       Stream.runForEach(() => observeRules()),
+      Effect.forkScoped,
+    );
+  }
+  const observeThemes = () =>
+    lock
+      .withPermits(1)(observeEnvironmentThemes())
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Personal settings missed a theme edit.", { error }),
+        ),
+      );
+  if (Option.isSome(environmentTheme)) {
+    const themeChanges = environmentTheme.value.streamChanges;
+    yield* observeThemes();
+    yield* themeChanges.pipe(
+      Stream.runForEach(() => observeThemes()),
       Effect.forkScoped,
     );
   }

@@ -20,6 +20,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
+import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as Keybindings from "../keybindings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -137,6 +138,7 @@ const machine = (
     const context = yield* Layer.build(
       personalSettingsLayer.pipe(
         Layer.provideMerge(Keybindings.layer),
+        Layer.provideMerge(EnvironmentTheme.layer),
         Layer.provideMerge(fakeServerSettings({ ...SEED, ...settings }, options.refuse)),
         Layer.provide(seatGroupAdapterLayer),
         Layer.provideMerge(
@@ -156,6 +158,7 @@ const machine = (
     );
     return {
       shortcuts: yield* Effect.provide(Keybindings.Keybindings, context),
+      theme: yield* Effect.provide(EnvironmentTheme.EnvironmentThemeService, context),
       personal: yield* Effect.provide(PersonalSettings, context),
       settings: yield* Effect.provide(ServerSettingsModule.ServerSettingsService, context),
       config: yield* Effect.provide(ServerConfig.ServerConfig, context),
@@ -206,6 +209,49 @@ describe("personal settings between server and the work laptop", () => {
           expect(yield* read).toContainEqual(rule);
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("copies a published theme and its selection, and keeps an edit made meanwhile", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* machine("server", {});
+        const laptop = yield* machine("laptop", {});
+        const neon = {
+          name: "Neon",
+          appearance: "dark",
+          canvas: "#101010",
+          accent: "#00ff88",
+        } as const;
+        yield* server.theme.apply({ themeId: "neon", theme: neon, appearance: "dark" });
+        yield* Effect.repeat(
+          Effect.yieldNow.pipe(
+            Effect.andThen(server.personal.document),
+            Effect.map((document) => document.entries["server.defaultTheme"] !== undefined),
+          ),
+          { until: (ready) => ready },
+        ).pipe(Effect.timeout("10 seconds"));
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        const served = yield* laptop.theme.read();
+        expect(served.current).toBe("neon");
+        expect(served.themes.map((theme) => theme.id)).toEqual(["neon"]);
+        expect((yield* laptop.settings.getSettings).defaultAppearance).toBe("dark");
+
+        const fs = yield* FileSystem.FileSystem;
+        const second = yield* machine("second", {});
+        yield* fs.writeFileString(
+          `${second.config.environmentThemesDir}/mine.json`,
+          JSON.stringify({
+            name: "Mine",
+            appearance: "light",
+            canvas: "#ffffff",
+            accent: "#0000ff",
+          }),
+        );
+        yield* second.personal.merge(yield* server.personal.document, SERVER);
+        expect((yield* second.theme.read()).themes.map((theme) => theme.id)).toEqual(["mine"]);
+        expect(yield* second.theme.replaceSyncedThemes({}, () => false)).toBe(false);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("gives the laptop server's model list, without a step the laptop has no seat for", () =>
