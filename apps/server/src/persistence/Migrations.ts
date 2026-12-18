@@ -414,11 +414,7 @@ const migrationEntries = [
     () => import("./Migrations/140_RefreshLinkLabelSearchText.ts"),
   ],
   [141, "ScheduledTaskGateScript", () => import("./Migrations/141_ScheduledTaskGateScript.ts")],
-  [
-    142,
-    "SessionEditorPendingFiles",
-    () => import("./Migrations/142_SessionEditorPendingFiles.ts"),
-  ],
+  [142, "SessionEditorPendingFiles", () => import("./Migrations/142_SessionEditorPendingFiles.ts")],
   [
     143,
     "DropUnusedNodeAndTurnItemIndexes",
@@ -444,11 +440,7 @@ const migrationEntries = [
   ],
   [150, "LimitRecoveryWakeIndex", () => import("./Migrations/150_LimitRecoveryWakeIndex.ts")],
   [151, "PendingHandoffIndex", () => import("./Migrations/151_PendingHandoffIndex.ts")],
-  [
-    152,
-    "ThreadWorktreeLookupIndex",
-    () => import("./Migrations/152_ThreadWorktreeLookupIndex.ts"),
-  ],
+  [152, "ThreadWorktreeLookupIndex", () => import("./Migrations/152_ThreadWorktreeLookupIndex.ts")],
   [153, "IssueThreadIndex", () => import("./Migrations/153_IssueThreadIndex.ts")],
   [154, "ScheduledTaskSendMode", () => import("./Migrations/154_ScheduledTaskSendMode.ts")],
   [

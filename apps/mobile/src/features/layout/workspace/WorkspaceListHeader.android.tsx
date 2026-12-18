@@ -10,10 +10,7 @@ import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
-import {
-  useRememberThreadSearch,
-  useThreadSearchHistory,
-} from "../../home/useThreadSearchHistory";
+import { useRememberThreadSearch, useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { openAgenda } from "../../agenda/openAgenda";
 import {
   workspaceListFilterIcon,

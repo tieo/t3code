@@ -234,7 +234,8 @@ function orbGradient(
 ) {
   const system =
     themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
-  const customKey = customThemes.length === 0 ? "" : JSON.stringify(customThemes.find((t) => t.id === themeId));
+  const customKey =
+    customThemes.length === 0 ? "" : JSON.stringify(customThemes.find((t) => t.id === themeId));
   const key =
     system === null
       ? `${themeId}:${appearance}:${customKey}`

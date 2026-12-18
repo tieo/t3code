@@ -9504,48 +9504,51 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("drops a resumed CLI's stop report for a shell T3 kept running through a restart", () => {
-    const resumeAfterRestart = (owned: boolean) =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        yield* h.startTurn("Run the build in the background.", {
-          attemptId: RunAttemptId.make("attempt-claude-resume-stop"),
-        });
-        yield* h.claude.emit(turnOneResult);
-        yield* h.awaitTerminal(1);
-        // What a resumed CLI gives as soon as its query opens, before any prompt.
-        yield* h.claude.emitAll([
-          F.taskNotification({
-            taskId: WAKE_TASK_ID,
-            toolUseId: WAKE_TOOL_USE_ID,
-            status: "stopped",
-            reason: "unfinished_at_resume",
-            outputFile: "",
-            summary: "Background shell command didn't finish before the previous session ended",
-          }),
-          wakeTurnInit,
-        ]);
-        yield* h.claude.emitAndWait(
-          F.result({
-            result: "",
-            numTurns: 0,
-            origin: { kind: "task-notification" },
-            terminalReason: null,
+  it.effect(
+    "drops a resumed CLI's stop report for a shell T3 kept running through a restart",
+    () => {
+      const resumeAfterRestart = (owned: boolean) =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Run the build in the background.", {
+            attemptId: RunAttemptId.make("attempt-claude-resume-stop"),
+          });
+          yield* h.claude.emit(turnOneResult);
+          yield* h.awaitTerminal(1);
+          // What a resumed CLI gives as soon as its query opens, before any prompt.
+          yield* h.claude.emitAll([
+            F.taskNotification({
+              taskId: WAKE_TASK_ID,
+              toolUseId: WAKE_TOOL_USE_ID,
+              status: "stopped",
+              reason: "unfinished_at_resume",
+              outputFile: "",
+              summary: "Background shell command didn't finish before the previous session ended",
+            }),
+            wakeTurnInit,
+          ]);
+          yield* h.claude.emitAndWait(
+            F.result({
+              result: "",
+              numTurns: 0,
+              origin: { kind: "task-notification" },
+              terminalReason: null,
+            }),
+          );
+          yield* yieldTicks(50);
+          return h.continuationRequests.length;
+        }).pipe(
+          Effect.provideService(AgentScope, {
+            ...AgentScope.defaultValue(),
+            ownsHandedOverTask: (taskId) => Effect.succeed(owned && taskId === WAKE_TASK_ID),
           }),
         );
-        yield* yieldTicks(50);
-        return h.continuationRequests.length;
-      }).pipe(
-        Effect.provideService(AgentScope, {
-          ...AgentScope.defaultValue(),
-          ownsHandedOverTask: (taskId) => Effect.succeed(owned && taskId === WAKE_TASK_ID),
-        }),
-      );
-    return Effect.gen(function* () {
-      assert.equal(yield* resumeAfterRestart(false), 1, "the report wakes the thread on its own");
-      assert.equal(yield* resumeAfterRestart(true), 0);
-    }).pipe(Effect.provide(layerAdapterTest));
-  });
+      return Effect.gen(function* () {
+        assert.equal(yield* resumeAfterRestart(false), 1, "the report wakes the thread on its own");
+        assert.equal(yield* resumeAfterRestart(true), 0);
+      }).pipe(Effect.provide(layerAdapterTest));
+    },
+  );
 
   it.effect(
     "leaves buffered wake messages queued behind an intervening user turn and tracks late prompt suggestions",

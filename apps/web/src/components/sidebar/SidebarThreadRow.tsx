@@ -1193,13 +1193,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           label: limitedThreadStatusLabel({
             resetAheadAt: showsLimitReset ? limitResetAt : null,
             formatClock: (iso) =>
-              formatUpcomingTimestamp(
-                iso,
-                props.timestampFormat,
-                undefined,
-                undefined,
-                messages,
-              ),
+              formatUpcomingTimestamp(iso, props.timestampFormat, undefined, undefined, messages),
             resolve: messages,
           }),
           className: "text-muted-foreground",

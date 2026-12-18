@@ -4472,7 +4472,9 @@ const make = Effect.gen(function* () {
         counted = page;
       }
       const currentThreadId = parent?.thread.id ?? null;
-      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs, asking.has(shell.id)));
+      const rows = page.map((shell) =>
+        listItemFromShell(scope, shell, nowMs, asking.has(shell.id)),
+      );
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
       const leftOut = page.at(kept);

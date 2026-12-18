@@ -29,7 +29,6 @@ export async function listBrowserMicrophones(): Promise<BrowserMicrophone[]> {
   }));
 }
 
-
 /** Applies a change to the saved order. Skipped before hydration so defaults never replace a saved order. */
 export function updateMicrophoneOrder(
   change: (order: ReadonlyArray<MicrophoneEntry>) => ReadonlyArray<MicrophoneEntry>,

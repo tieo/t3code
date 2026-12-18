@@ -174,7 +174,6 @@ it("keeps Agenda available when Zen is hidden and waits for conversation permiss
   }
 });
 
-
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");

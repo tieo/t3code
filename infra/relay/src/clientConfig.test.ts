@@ -9,11 +9,7 @@ import * as Path from "effect/Path";
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import {
-  PublishClientConfig,
-  reconcileEnvFile,
-  relayClientConfigEnv,
-} from "./clientConfig.ts";
+import { PublishClientConfig, reconcileEnvFile, relayClientConfigEnv } from "./clientConfig.ts";
 
 describe("reconcileEnvFile", () => {
   it("replaces stale values and keeps unrelated lines", () => {

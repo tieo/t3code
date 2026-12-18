@@ -2419,7 +2419,12 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     Pick<CodexAdapterOptions, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterOptions,
-    "onUsageLimits" | "usageLogin" | "resolveRuntime" | "historyHomePath" | "compatibility" | "models"
+    | "onUsageLimits"
+    | "usageLogin"
+    | "resolveRuntime"
+    | "historyHomePath"
+    | "compatibility"
+    | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2678,10 +2683,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
-          function* (
-            threadId: string,
-            turn: ProviderAdapter.ProviderAdapterTurnInput | undefined,
-          ) {
+          function* (threadId: string, turn: ProviderAdapter.ProviderAdapterTurnInput | undefined) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
             if (!context) {
               if (turn !== undefined) yield* reportContextPrefix(turn, "after-compaction", {});

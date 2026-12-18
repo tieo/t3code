@@ -3533,7 +3533,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   hostScope.options.length > 1
                     ? {
                         label: environmentLabelById.get(threadRef.environmentId) ?? "",
-                        isActive: hostShown?.length === 1 && hostShown[0] === threadRef.environmentId,
+                        isActive:
+                          hostShown?.length === 1 && hostShown[0] === threadRef.environmentId,
                       }
                     : null,
                 isPinned,
@@ -4318,9 +4319,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : null
                         }
                         activeGroup={outline?.active}
-                                groupTint={
-                                  groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
-                                }
+                        groupTint={
+                          groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
+                        }
                         layout={rowLayout}
                         navigationParent={
                           outline?.id ??

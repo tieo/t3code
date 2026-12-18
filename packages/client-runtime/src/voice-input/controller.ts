@@ -474,7 +474,7 @@ export class VoiceInputController {
         }
         this.deleteOwnedRecordings();
       }
-      const transcriber = this.dependencies.getTranscriber();
+      const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
       if (this.retryRecording) {
         const retry = this.retryRecording;
         if (!retry.transcription) {
@@ -511,7 +511,6 @@ export class VoiceInputController {
         await this.finishRecording(true, this.recordingUri);
         return;
       }
-      const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
       if (!transcriber && !this.recordingHandler) {
         this.setError(msg("Voice transcription is not available."), null, "unavailable");
         return;
@@ -810,7 +809,7 @@ export class VoiceInputController {
         return;
       }
       if (this.transcriptionStale && recordingUri && this.transcriptionAbortController) {
-        const transcriber = this.dependencies.getTranscriber();
+        const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
         const signal = this.transcriptionAbortController.signal;
         this.liveTranscription = null;
         this.transcription = transcriber

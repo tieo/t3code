@@ -257,8 +257,7 @@ function makeSubcommandEntries(
     },
     {
       name: "job",
-      description:
-        "Long commands that outlive T3 restarts and wake their thread when done.",
+      description: "Long commands that outlive T3 restarts and wake their thread when done.",
       load: () => import("./cli/jobs.ts").then((m) => m.jobCommand),
     },
     {

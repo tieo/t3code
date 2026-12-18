@@ -2134,6 +2134,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         }).pipe(Effect.provide(Layer.mergeAll(layerEventSink, layerStores, layerEffectOutbox)));
       }).pipe(Effect.provide(layerDatabase)),
   );
+});
 
 it.effect(
   "Agenda checkpoints human requests and assistant candidates without copying transcripts or treating automation as human",

@@ -958,11 +958,13 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       const settled = yield* Fiber.join(steer);
       assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
       assert.deepEqual(
-        harness.events().flatMap((event) =>
-          event.type === "steer.updated" && event.messageId === steerMessageId
-            ? [event.status]
-            : [],
-        ),
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "steer.updated" && event.messageId === steerMessageId
+              ? [event.status]
+              : [],
+          ),
         ["pending"],
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -6961,67 +6963,65 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     "unloaded",
     "no-rollout-to-archive",
     "second-stop-fails",
-  ] as const)(
-    "keeps a turn open after an unconfirmed Stop until %s",
-    (ending) =>
-      Effect.gen(function* () {
-        let interrupts = 0;
-        const archive = ending === "no-rollout-to-archive";
-        const unload = archive || ending === "unloaded";
-        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
-          scenario: `unconfirmed-stop-${ending}`,
-          client: {
-            onTurnStart: () => Effect.void,
-            onRequest: (method, _params, _ctrl, fallback) => {
-              if (method === "turn/interrupt") {
-                interrupts += 1;
-                if (ending === "second-stop-fails" && interrupts === 2) {
-                  return Effect.fail(codexRpcError(method, -32603, "internal error"));
-                }
-                return Effect.succeed({});
+  ] as const)("keeps a turn open after an unconfirmed Stop until %s", (ending) =>
+    Effect.gen(function* () {
+      let interrupts = 0;
+      const archive = ending === "no-rollout-to-archive";
+      const unload = archive || ending === "unloaded";
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: `unconfirmed-stop-${ending}`,
+        client: {
+          onTurnStart: () => Effect.void,
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "turn/interrupt") {
+              interrupts += 1;
+              if (ending === "second-stop-fails" && interrupts === 2) {
+                return Effect.fail(codexRpcError(method, -32603, "internal error"));
               }
-              if (archive && method === "thread/archive") {
-                return Effect.fail(
-                  codexRpcError(method, -32600, `no rollout found for thread id ${nativeThreadId()}`),
-                );
-              }
-              if (method === "thread/unsubscribe") {
-                return Effect.succeed({ status: "unsubscribed" });
-              }
-              return fallback();
-            },
+              return Effect.succeed({});
+            }
+            if (archive && method === "thread/archive") {
+              return Effect.fail(
+                codexRpcError(method, -32600, `no rollout found for thread id ${nativeThreadId()}`),
+              );
+            }
+            if (method === "thread/unsubscribe") {
+              return Effect.succeed({ status: "unsubscribed" });
+            }
+            return fallback();
           },
-        });
-        const turn = yield* thread.startTurn("work");
-        yield* turn.awaitStarted();
-        const stopping = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);
-        yield* TestClock.adjust("10 seconds");
-        const stopped = yield* Fiber.join(stopping);
-        assert.equal(
-          stopped._tag === "Failure" ? stopped.failure._tag : "confirmed",
-          "ProviderAdapterInterruptTimeoutError",
-        );
-        assert.isEmpty(harness.terminals());
+        },
+      });
+      const turn = yield* thread.startTurn("work");
+      yield* turn.awaitStarted();
+      const stopping = yield* turn.interrupt().pipe(Effect.result, Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      const stopped = yield* Fiber.join(stopping);
+      assert.equal(
+        stopped._tag === "Failure" ? stopped.failure._tag : "confirmed",
+        "ProviderAdapterInterruptTimeoutError",
+      );
+      assert.isEmpty(harness.terminals());
 
-        if (ending === "second-stop-fails") {
-          const second = yield* turn.interrupt().pipe(Effect.result);
-          assert.equal(second._tag, "Failure");
-          assert.isEmpty(harness.terminals());
-        }
-        if (unload) {
-          yield* harness.session.unloadThread!({
-            providerThread: thread.currentProviderThread(),
-            archive,
-          });
-        } else {
-          yield* controller.completeTurn({
-            threadId: nativeThreadId(),
-            turnId: "fake-codex-turn-1",
-            status: "completed",
-          });
-        }
-        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+      if (ending === "second-stop-fails") {
+        const second = yield* turn.interrupt().pipe(Effect.result);
+        assert.equal(second._tag, "Failure");
+        assert.isEmpty(harness.terminals());
+      }
+      if (unload) {
+        yield* harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          archive,
+        });
+      } else {
+        yield* controller.completeTurn({
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          status: "completed",
+        });
+      }
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 
