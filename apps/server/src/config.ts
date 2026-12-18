@@ -59,6 +59,18 @@ export interface ServerDerivedPaths {
   readonly secretsDir: string;
 }
 
+export interface ErrorReportingConfig {
+  /** Where this server posts its own reports. */
+  readonly dsn: string;
+  /** Handed to connected clients, which post to it directly from wherever they run. */
+  readonly clientDsn: string;
+  readonly sampleRate: number;
+  /** Logs at this level and above are reported. */
+  readonly minLevel: LogLevel.LogLevel;
+  /** Tags every report, the clients' too: `production` unless named. */
+  readonly environment: string;
+}
+
 export interface DeriveServerPathsOptions {
   readonly baseDirIsExplicit?: boolean;
 }
@@ -85,6 +97,8 @@ export class ServerConfig extends Context.Service<
     readonly otlpLogsSource?: OtlpEndpointSource;
     readonly otlpLogsVariable?: string;
     readonly otelEnvironment: OtelEnvironment.OtelEnvironment;
+    /** Sentry-protocol error reporting; absent when no DSN is configured. */
+    readonly errorReporting?: ErrorReportingConfig | undefined;
     readonly mode: RuntimeMode;
     readonly port: number;
     readonly host: string | undefined;
@@ -95,6 +109,7 @@ export class ServerConfig extends Context.Service<
     readonly staticDir: string | undefined;
     readonly devUrl: URL | undefined;
     readonly devAuthToken?: Redacted.Redacted<string> | undefined;
+    readonly previousSessionCookieName?: string | undefined;
     readonly devAllowedOrigins: ReadonlyArray<string>;
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;

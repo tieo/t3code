@@ -328,7 +328,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
     if (bytes !== null) {
-      const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
+      const script = new TextEncoder().encode(
+        FILE_PREVIEW_SCROLL_SCRIPT + (asset.forwardHtmlEscape ? HTML_RENDER_ESCAPE_SCRIPT : ""),
+      );
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);
       body.set(script, bytes.byteLength);

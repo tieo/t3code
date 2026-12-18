@@ -1,3 +1,4 @@
+import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -27,6 +28,9 @@ import {
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
   PeerLinkClientPairingResult,
+  PeerLinkForwardPairingInput,
+  PeerLinkForward,
+  PeerLinkForwardPairingResult,
   PeerLinkCreateInput,
   PeerLinkError,
   PeerLinkName,
@@ -41,6 +45,11 @@ import {
   PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
+import {
+  PeerLinkInboundError,
+  PeerLinkInboundSetInput,
+  PeerLinkInboundState,
+} from "./peerLinkOutbox.ts";
 import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
@@ -62,6 +71,14 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import {
+  WebPushError,
+  WebPushPublicKey,
+  WebPushSubscribeInput,
+  WebPushSubscribeResult,
+  WebPushSubscriptionList,
+  WebPushUnsubscribeInput,
+} from "./webPush.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -139,6 +156,44 @@ import {
   AgentSessionScanResult,
   AgentSessionScanError,
 } from "./agentSessions.ts";
+import {
+  SessionEditorApplyInput,
+  SessionEditorApplyResult,
+  SessionEditorError,
+  SessionEditorPutBackInput,
+  SessionEditorPutBackResult,
+  SessionEditorReadEntryInput,
+  SessionEditorReadEntryResult,
+  SessionEditorReadInput,
+  SessionEditorReadResult,
+} from "./sessionEditor.ts";
+import {
+  MemoryDeleteInput,
+  MemoryDeleteResult,
+  MemoryFileConflictError,
+  MemoryFileError,
+  MemoryFileText,
+  MemoryListInput,
+  MemoryListResult,
+  MemoryReadInput,
+  MemoryRestoreInput,
+  MemoryRestoreResult,
+  MemorySaveInput,
+  MemorySaveResult,
+  MessagesListError,
+  MessagesListInput,
+  MessagesListResult,
+  SESSION_EDITOR_TAB_METHODS,
+} from "./sessionEditorTabs.ts";
+import {
+  SESSION_EDITOR_PENDING_METHODS,
+  SessionEditorArmApplyInput,
+  SessionEditorArmApplyResult,
+  SessionEditorDisarmApplyInput,
+  SessionEditorDisarmApplyResult,
+  SessionEditorGetPendingApplyInput,
+  SessionEditorGetPendingApplyResult,
+} from "./sessionEditorPending.ts";
 import {
   AssetAccessError,
   AssetCreateUrlInput,
@@ -444,7 +499,13 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import {
+  RequestTimingSummary,
+  UsagePricing,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+} from "./usage.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -457,6 +518,7 @@ import {
   ListTextGeneratorModelsResult,
   TextGeneratorError,
 } from "./settings.ts";
+import { PersonalSettingsDocument } from "./personalSettings.ts";
 import {
   WorkflowAnswerInput,
   WorkflowRequestError,
@@ -501,6 +563,40 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
+import { OrchestratorMcpOpenItem } from "./orchestratorMcp.ts";
+import {
+  OpenItemsCloseInput,
+  OpenItemsError,
+  OpenItemsListResult,
+  OpenItemsReopenInput,
+  OpenItemsSubscribeInput,
+} from "./openItems.ts";
+import {
+  AgendaAssistantError,
+  AgendaAssistantReplayInput,
+  AgendaAssistantReplayResult,
+  AgendaAssistantScan,
+} from "./agendaAssistant.ts";
+import {
+  InfoItemsError,
+  AgendaPage,
+  AgendaSubscribeInput,
+  AgendaAnsweredInput,
+  AgendaAnsweredPage,
+  AgendaAnswerDismissInput,
+  AgendaCandidateScope,
+  AgendaCandidateRead,
+  AgendaCandidatePage,
+  AgendaCandidateDecision,
+  AgendaCandidateReceipt,
+  AgendaSourceInput,
+  AgendaStartRequestThreadInput,
+  AgendaStartRequestThreadResult,
+  AgendaRetryDecisionMockInput,
+  AgendaRetryDecisionMockResult,
+  AgendaAnswerTextInput,
+  AgendaAnswerTextResult,
+} from "./infoItems.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -563,6 +659,12 @@ export const WS_METHODS = {
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
+  sessionEditorRead: "sessionEditor.read",
+  sessionEditorReadEntry: "sessionEditor.readEntry",
+  sessionEditorApply: "sessionEditor.apply",
+  sessionEditorPutBack: "sessionEditor.putBack",
+  ...SESSION_EDITOR_TAB_METHODS,
+  ...SESSION_EDITOR_PENDING_METHODS,
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -662,7 +764,10 @@ export const WS_METHODS = {
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
+  peerLinksInbound: "peerLinks.inbound",
+  peerLinksSetInbound: "peerLinks.setInbound",
   threadHandoffOptions: "threadHandoff.options",
+  threadHandoffPull: "threadHandoff.pull",
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
@@ -674,7 +779,11 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  peerLinksPairForward: "peerLinks.pairForward",
+  peerLinksSubscribeForwards: "peerLinks.subscribeForwards",
   serverGetSettings: "server.getSettings",
+  serverGetPersonalSettings: "server.getPersonalSettings",
+  serverRecordPersonalSettings: "server.recordPersonalSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -701,9 +810,14 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetRequestTiming: "server.getRequestTiming",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
+  webPushGetPublicKey: "webPush.getPublicKey",
+  webPushSubscribe: "webPush.subscribe",
+  webPushUnsubscribe: "webPush.unsubscribe",
+  webPushList: "webPush.list",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
   workflowsAbout: "workflows.about",
@@ -714,6 +828,21 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  openItemsSubscribe: "openItems.subscribe",
+  openItemsClose: "openItems.close",
+  openItemsReopen: "openItems.reopen",
+  agendaCandidateWatch: "agenda.candidateWatch",
+  agendaCandidateRead: "agenda.candidateRead",
+  agendaCandidateDecide: "agenda.candidateDecide",
+  agendaSource: "agenda.source",
+  agendaStartRequestThread: "agenda.startRequestThread",
+  agendaRetryDecisionMock: "agenda.retryDecisionMock",
+  agendaAnswerText: "agenda.answerText",
+  agendaSubscribe: "agenda.subscribe",
+  agendaAssistantReplay: "agenda.assistant.replay",
+  agendaAssistantScan: "agenda.assistant.scan",
+  agendaAnswered: "agenda.answered",
+  agendaAnswerDismiss: "agenda.answerDismiss",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
@@ -1081,6 +1210,22 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
+/** A user on the destination accepts a specific request on the linked source. */
+export const ThreadHandoffPullInput = Schema.Struct({
+  modelSelection: Schema.optionalKey(ModelSelection),
+  sourceEnvironmentId: EnvironmentId,
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+  projectId: ProjectId,
+});
+export type ThreadHandoffPullInput = typeof ThreadHandoffPullInput.Type;
+
+const WsThreadHandoffPullRpc = Rpc.make(WS_METHODS.threadHandoffPull, {
+  payload: ThreadHandoffPullInput,
+  success: OrchestrationV2ThreadHandoff,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
   payload: Schema.Struct({
     threadId: ThreadId,
@@ -1133,6 +1278,19 @@ const WsPeerLinksNamesRpc = Rpc.make(WS_METHODS.peerLinksNames, {
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
+/** Each link's switch for messages from the linked environment, with its threads and last deliveries. */
+const WsPeerLinksInboundRpc = Rpc.make(WS_METHODS.peerLinksInbound, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ links: Schema.Array(PeerLinkInboundState) }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPeerLinksSetInboundRpc = Rpc.make(WS_METHODS.peerLinksSetInbound, {
+  payload: PeerLinkInboundSetInput,
+  success: PeerLinkInboundState,
+  error: Schema.Union([PeerLinkInboundError, PeerLinkError, EnvironmentAuthorizationError]),
+});
+
 const WsPeerLinksLinkRpc = Rpc.make(WS_METHODS.peerLinksLink, {
   payload: PeerLinkCreateInput,
   success: PeerLink,
@@ -1177,6 +1335,20 @@ const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
+const WsPeerLinksPairForwardRpc = Rpc.make(WS_METHODS.peerLinksPairForward, {
+  payload: PeerLinkForwardPairingInput,
+  success: PeerLinkForwardPairingResult,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+/** The linked environments this one forwards to the client now, again whenever that changes. */
+const WsPeerLinksSubscribeForwardsRpc = Rpc.make(WS_METHODS.peerLinksSubscribeForwards, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ forwards: Schema.Array(PeerLinkForward) }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
@@ -1186,6 +1358,31 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
   success: ServerSettings,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** The client-owned part of the person's synced settings, as this environment holds it. */
+const WsServerGetPersonalSettingsRpc = Rpc.make(WS_METHODS.serverGetPersonalSettings, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({
+    ...PersonalSettingsDocument.fields,
+    links: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          environmentId: EnvironmentId,
+          label: Schema.String,
+          lastSyncedAt: Schema.NullOr(Schema.String),
+          problem: Schema.NullOr(Schema.String),
+        }),
+      ),
+    ),
+  }),
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRecordPersonalSettingsRpc = Rpc.make(WS_METHODS.serverRecordPersonalSettings, {
+  payload: Schema.Struct({ values: Schema.Record(Schema.String, Schema.Unknown) }),
+  success: PersonalSettingsDocument,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -1206,6 +1403,30 @@ const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourc
   payload: Schema.Struct({}),
   success: SourceControlDiscoveryResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsWebPushGetPublicKeyRpc = Rpc.make(WS_METHODS.webPushGetPublicKey, {
+  payload: Schema.Struct({}),
+  success: WebPushPublicKey,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushSubscribeRpc = Rpc.make(WS_METHODS.webPushSubscribe, {
+  payload: WebPushSubscribeInput,
+  success: WebPushSubscribeResult,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushUnsubscribeRpc = Rpc.make(WS_METHODS.webPushUnsubscribe, {
+  payload: WebPushUnsubscribeInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
+});
+
+const WsWebPushListRpc = Rpc.make(WS_METHODS.webPushList, {
+  payload: Schema.Struct({}),
+  success: WebPushSubscriptionList,
+  error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
 });
 
 const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
@@ -1347,6 +1568,12 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetRequestTimingRpc = Rpc.make(WS_METHODS.serverGetRequestTiming, {
+  payload: Schema.Struct({}),
+  success: RequestTimingSummary,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
@@ -1952,6 +2179,30 @@ const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   error: Schema.Union([AgentSessionScanError, EnvironmentAuthorizationError]),
 });
 
+const WsSessionEditorReadRpc = Rpc.make(WS_METHODS.sessionEditorRead, {
+  payload: SessionEditorReadInput,
+  success: SessionEditorReadResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorReadEntryRpc = Rpc.make(WS_METHODS.sessionEditorReadEntry, {
+  payload: SessionEditorReadEntryInput,
+  success: SessionEditorReadEntryResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorApplyRpc = Rpc.make(WS_METHODS.sessionEditorApply, {
+  payload: SessionEditorApplyInput,
+  success: SessionEditorApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorPutBackRpc = Rpc.make(WS_METHODS.sessionEditorPutBack, {
+  payload: SessionEditorPutBackInput,
+  success: SessionEditorPutBackResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   payload: AgentSessionImportInput,
   success: AgentSessionImportResult,
@@ -1961,6 +2212,60 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
     AgentSessionScanError,
     EnvironmentAuthorizationError,
   ]),
+});
+
+const WsSessionEditorArmApplyRpc = Rpc.make(WS_METHODS.sessionEditorArmApply, {
+  payload: SessionEditorArmApplyInput,
+  success: SessionEditorArmApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorDisarmApplyRpc = Rpc.make(WS_METHODS.sessionEditorDisarmApply, {
+  payload: SessionEditorDisarmApplyInput,
+  success: SessionEditorDisarmApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorGetPendingApplyRpc = Rpc.make(WS_METHODS.sessionEditorGetPendingApply, {
+  payload: SessionEditorGetPendingApplyInput,
+  success: SessionEditorGetPendingApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMemoryListRpc = Rpc.make(WS_METHODS.sessionEditorMemoryList, {
+  payload: MemoryListInput,
+  success: MemoryListResult,
+  error: Schema.Union([MemoryFileError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMemoryReadRpc = Rpc.make(WS_METHODS.sessionEditorMemoryRead, {
+  payload: MemoryReadInput,
+  success: MemoryFileText,
+  error: Schema.Union([MemoryFileError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMemorySaveRpc = Rpc.make(WS_METHODS.sessionEditorMemorySave, {
+  payload: MemorySaveInput,
+  success: MemorySaveResult,
+  error: Schema.Union([MemoryFileConflictError, MemoryFileError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMemoryDeleteRpc = Rpc.make(WS_METHODS.sessionEditorMemoryDelete, {
+  payload: MemoryDeleteInput,
+  success: MemoryDeleteResult,
+  error: Schema.Union([MemoryFileConflictError, MemoryFileError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMemoryRestoreRpc = Rpc.make(WS_METHODS.sessionEditorMemoryRestore, {
+  payload: MemoryRestoreInput,
+  success: MemoryRestoreResult,
+  error: Schema.Union([MemoryFileConflictError, MemoryFileError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorMessagesListRpc = Rpc.make(WS_METHODS.sessionEditorMessagesList, {
+  payload: MessagesListInput,
+  success: MessagesListResult,
+  error: Schema.Union([MessagesListError, EnvironmentAuthorizationError]),
 });
 
 const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
@@ -2414,6 +2719,15 @@ const WsOrchestrationV2GetThreadFamilyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2GetWorkspaceAssistantRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant,
+  {
+    payload: OrchestrationV2RpcSchemas.getWorkspaceAssistant.input,
+    success: OrchestrationV2RpcSchemas.getWorkspaceAssistant.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetThreadTitlesRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
   payload: OrchestrationV2RpcSchemas.getThreadTitles.input,
   success: OrchestrationV2RpcSchemas.getThreadTitles.output,
@@ -2658,6 +2972,98 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsOpenItemsSubscribeRpc = Rpc.make(WS_METHODS.openItemsSubscribe, {
+  payload: OpenItemsSubscribeInput,
+  success: OpenItemsListResult,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsOpenItemsCloseRpc = Rpc.make(WS_METHODS.openItemsClose, {
+  payload: OpenItemsCloseInput,
+  success: OrchestratorMcpOpenItem,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+});
+
+const WsOpenItemsReopenRpc = Rpc.make(WS_METHODS.openItemsReopen, {
+  payload: OpenItemsReopenInput,
+  success: OrchestratorMcpOpenItem,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+});
+
+const infoItemsError = Schema.Union([InfoItemsError, EnvironmentAuthorizationError]);
+
+const WsAgendaCandidateWatchRpc = Rpc.make(WS_METHODS.agendaCandidateWatch, {
+  payload: AgendaCandidateScope,
+  success: Schema.Int,
+  stream: true,
+  error: infoItemsError,
+});
+const WsAgendaCandidateReadRpc = Rpc.make(WS_METHODS.agendaCandidateRead, {
+  payload: AgendaCandidateRead,
+  success: AgendaCandidatePage,
+  error: infoItemsError,
+});
+const WsAgendaCandidateDecideRpc = Rpc.make(WS_METHODS.agendaCandidateDecide, {
+  payload: AgendaCandidateDecision,
+  success: AgendaCandidateReceipt,
+  error: infoItemsError,
+});
+const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
+  payload: AgendaSourceInput,
+  success: Schema.NullOr(Schema.String),
+  error: infoItemsError,
+});
+
+const WsAgendaStartRequestThreadRpc = Rpc.make(WS_METHODS.agendaStartRequestThread, {
+  payload: AgendaStartRequestThreadInput,
+  success: AgendaStartRequestThreadResult,
+  error: infoItemsError,
+});
+const WsAgendaRetryDecisionMockRpc = Rpc.make(WS_METHODS.agendaRetryDecisionMock, {
+  payload: AgendaRetryDecisionMockInput,
+  success: AgendaRetryDecisionMockResult,
+  error: infoItemsError,
+});
+const WsAgendaAnswerTextRpc = Rpc.make(WS_METHODS.agendaAnswerText, {
+  payload: AgendaAnswerTextInput,
+  success: AgendaAnswerTextResult,
+  error: infoItemsError,
+});
+
+const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
+  payload: AgendaAssistantReplayInput,
+  success: AgendaAssistantReplayResult,
+  error: AgendaAssistantError,
+});
+
+/** Starts a scan, or joins the one running, and streams its state until it ends. */
+const WsAgendaAssistantScanRpc = Rpc.make(WS_METHODS.agendaAssistantScan, {
+  payload: Schema.Struct({}),
+  success: AgendaAssistantScan,
+  error: AgendaAssistantError,
+  stream: true,
+});
+
+const WsAgendaAnsweredRpc = Rpc.make(WS_METHODS.agendaAnswered, {
+  payload: AgendaAnsweredInput,
+  success: AgendaAnsweredPage,
+  error: infoItemsError,
+});
+
+const WsAgendaAnswerDismissRpc = Rpc.make(WS_METHODS.agendaAnswerDismiss, {
+  payload: AgendaAnswerDismissInput,
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  error: infoItemsError,
+});
+
+const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
+  payload: AgendaSubscribeInput,
+  success: AgendaPage,
+  error: infoItemsError,
+  stream: true,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2824,11 +3230,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
+  WsServerGetPersonalSettingsRpc,
+  WsServerRecordPersonalSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
+  WsPeerLinksInboundRpc,
+  WsPeerLinksSetInboundRpc,
   WsThreadHandoffOptionsRpc,
+  WsThreadHandoffPullRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
@@ -2840,6 +3251,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksThreadItemRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
+  WsPeerLinksPairForwardRpc,
+  WsPeerLinksSubscribeForwardsRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
@@ -2861,9 +3274,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsWebPushGetPublicKeyRpc,
+  WsWebPushSubscribeRpc,
+  WsWebPushUnsubscribeRpc,
+  WsWebPushListRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetRequestTimingRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
@@ -2876,6 +3294,21 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsOpenItemsSubscribeRpc,
+  WsOpenItemsCloseRpc,
+  WsOpenItemsReopenRpc,
+  WsAgendaCandidateWatchRpc,
+  WsAgendaCandidateReadRpc,
+  WsAgendaCandidateDecideRpc,
+  WsAgendaSourceRpc,
+  WsAgendaStartRequestThreadRpc,
+  WsAgendaRetryDecisionMockRpc,
+  WsAgendaAnswerTextRpc,
+  WsAgendaSubscribeRpc,
+  WsAgendaAssistantReplayRpc,
+  WsAgendaAssistantScanRpc,
+  WsAgendaAnsweredRpc,
+  WsAgendaAnswerDismissRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
@@ -2965,6 +3398,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsSessionEditorReadRpc,
+  WsSessionEditorReadEntryRpc,
+  WsSessionEditorApplyRpc,
+  WsSessionEditorPutBackRpc,
+  WsSessionEditorArmApplyRpc,
+  WsSessionEditorDisarmApplyRpc,
+  WsSessionEditorGetPendingApplyRpc,
+  WsSessionEditorMemoryListRpc,
+  WsSessionEditorMemoryReadRpc,
+  WsSessionEditorMemorySaveRpc,
+  WsSessionEditorMemoryDeleteRpc,
+  WsSessionEditorMemoryRestoreRpc,
+  WsSessionEditorMessagesListRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
@@ -3048,6 +3494,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadFamilyRpc,
+  WsOrchestrationV2GetWorkspaceAssistantRpc,
   WsOrchestrationV2GetThreadTitlesRpc,
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetWorktreeThreadIdsRpc,

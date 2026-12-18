@@ -10,6 +10,8 @@ Default trace paths (`server.trace.ndjson`):
 - Linked worktree dev run: `<worktree>/.t3/userdata/logs/server.trace.ndjson`
 - Non-worktree dev run: `~/.t3/dev/logs/server.trace.ndjson`
 
+The file rotates at `T3CODE_TRACE_MAX_BYTES` (10 MB) and keeps up to `T3CODE_TRACE_MAX_FILES` (200) backups, `server.trace.ndjson.1` newest, within 320 MB of disk; the oldest go first. Backups are gzipped in place under the same name, about an eighth of their size, so a busy server keeps a day or more; read them with `zcat -f`. Settings → Diagnostics and `t3 trace summary` read the newest 10 files; `t3 trace summary --since` reads back as far as the window.
+
 Summarize counts, rates, and latency percentiles offline (even while a server is stalled or stopped):
 
 ```sh

@@ -144,7 +144,13 @@ export const ClaudeSdkFrames = {
   },
 
   assistantError: (
-    error: "authentication_failed" | "invalid_request" | "rate_limit" | "server_error" | undefined,
+    error:
+      | "authentication_failed"
+      | "billing_error"
+      | "invalid_request"
+      | "rate_limit"
+      | "server_error"
+      | undefined,
     o: {
       readonly uuid?: string;
       readonly text?: string;
@@ -291,6 +297,7 @@ export const ClaudeSdkFrames = {
     readonly taskId: string;
     readonly toolUseId?: string;
     readonly status?: "completed" | "failed" | "stopped";
+    readonly reason?: string;
     readonly summary?: string;
     readonly outputFile?: string;
     readonly ownedBySubagent?: boolean;
@@ -305,6 +312,7 @@ export const ClaudeSdkFrames = {
       run_id: i.runId,
       tool_use_id: i.toolUseId,
       status: i.status ?? "completed",
+      ...(i.reason === undefined ? {} : { reason: i.reason }),
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
       summary: i.summary ?? "Task completed",
       owned_by_subagent: i.ownedBySubagent,

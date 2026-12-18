@@ -5,11 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type { ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+import { makeAntigravityUsageProbe, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
 
-// Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
+// Recorded from `agy usage --json` 1.5.22; group descriptions as 1.5.26 writes them, bucket ones trimmed.
 const USAGE_OUTPUT = {
   conversation_id: "",
   status: "SUCCESS",
@@ -20,6 +21,8 @@ const USAGE_OUTPUT = {
       groups: [
         {
           name: "Gemini Models",
+          description:
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)",
           buckets: [
             {
               id: "gemini-weekly",
@@ -39,6 +42,7 @@ const USAGE_OUTPUT = {
         },
         {
           name: "Claude and GPT models",
+          description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
           buckets: [
             {
               id: "3p-5h",
@@ -97,6 +101,13 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   return { ...usage, profileDirectory };
 });
 
+const model = (slug: string, name: string): ServerProviderModel => ({
+  slug,
+  name,
+  isCustom: false,
+  capabilities: null,
+});
+
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
@@ -107,7 +118,9 @@ describe("Antigravity usage limits", () => {
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            // Builtins only: PATH is /usr/bin:/bin, which holds no coreutils on NixOS.
+            `IFS= read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
@@ -155,6 +168,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
+          signedIn: false,
           script: [
             'if grep -q instance-token "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then',
             '  echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
@@ -311,6 +325,44 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("names the models each window meters, from its group's model list", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const read = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        });
+        const named = (models: ReadonlyArray<ServerProviderModel>) =>
+          Object.fromEntries(
+            withAntigravityModelIds(read, models).windows.map((window) => [
+              window.id,
+              window.modelIds,
+            ]),
+          );
+        const gemini = ["gemini-4-neon-high", "gemini-4-neon-low", "orchestrator-neon"];
+        expect(
+          named([
+            model("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            model("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+            model("orchestrator-neon", "Orchestrator (Neon)"),
+            model("claude-opus-5-5", "Claude Opus 5.5 (Thinking)"),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            // Neither listed nor a variant of a listed name.
+            model("gemini-4", "Gemini 4"),
+          ]),
+        ).toEqual({
+          "3p-5h": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "gemini-5h": gemini,
+          "gemini-weekly": gemini,
+        });
+        // Without a known model a window binds them all.
+        expect(named([])).toEqual({
+          "3p-5h": undefined,
+          "gemini-5h": undefined,
+          "gemini-weekly": undefined,
+        });
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a runtime older than 1.5.22",
@@ -333,6 +385,11 @@ describe("Antigravity usage limits", () => {
         name: "a failed read",
         script: "echo 'Error: network unreachable' >&2; exit 1",
         expected: { reason: "probeFailed" },
+      },
+      {
+        name: "an account Google asks to verify",
+        script: "echo 'PERMISSION_DENIED (code 403): Verify your account to continue.' >&2; exit 1",
+        expected: { reason: "probeFailed", message: "Verify your account to continue." },
       },
       {
         name: "an unexpected payload",

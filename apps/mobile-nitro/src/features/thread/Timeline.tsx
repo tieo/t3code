@@ -1,3 +1,5 @@
+import { SessionMessageEditor } from "./SessionMessageEditor.tsx";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -112,6 +114,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
   ThreadHandoffRow,
+  ThreadFullPickDivider,
   ThreadModelSwitchDivider,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
@@ -281,6 +284,7 @@ const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
+const NOTICE_LINE = { marginLeft: 26, paddingBottom: 4 } as const;
 const USER_OUTER_LAYOUT = {
   paddingLeft: 56,
   paddingRight: 16,
@@ -703,9 +707,12 @@ const UserMessage = memo(function UserMessage(props: {
       />
     );
   }
+  const userItem =
+    message.projectedItem?.item.type === "user_message" ? message.projectedItem.item : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
   const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
+    userItem !== undefined && !sameModelSwitch(userItem.modelSwitch, userItem.fullPick)
+      ? userItem.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
@@ -755,6 +762,12 @@ const UserMessage = memo(function UserMessage(props: {
         <ThreadModelSwitchDivider
           environmentId={threadRef.environmentId}
           modelSwitch={modelSwitch}
+        />
+      ) : null}
+      {userItem?.fullPick ? (
+        <ThreadFullPickDivider
+          environmentId={threadRef.environmentId}
+          fullPick={userItem.fullPick}
         />
       ) : null}
       <View layout={USER_OUTER_LAYOUT}>
@@ -844,6 +857,7 @@ const UserMessage = memo(function UserMessage(props: {
           </Text>
           {text.length > 0 ? <CopyButton text={shown} /> : null}
         </View>
+        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -933,6 +947,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           </Text>
         </View>
       ) : null}
+      {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
     </View>
   );
 });
@@ -1544,6 +1559,8 @@ const WorkRow = memo(function WorkRow(props: {
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const noticeLine =
+    item.type === "system_notice" && row.detail && row.detail !== label ? row.detail : null;
   const header = (
     <Pressable
       onPress={() => {
@@ -1679,6 +1696,11 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
+      {noticeLine ? (
+        <Text fontSize={14} color={theme.muted} layout={NOTICE_LINE}>
+          {noticeLine}
+        </Text>
+      ) : null}
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (

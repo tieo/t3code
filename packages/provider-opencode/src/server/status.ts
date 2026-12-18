@@ -40,6 +40,10 @@ import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";
 import * as Predicate from "effect/Predicate";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
+// Neither OpenCode's 1.x SDK nor its 2.x protocol carries an account email; the Console account
+// lives only in OpenCode's own database.
+const OPENCODE_NO_EMAIL = "OpenCode's server reports no account email.";
+
 const OPENCODE_PRESENTATION = {
   displayName: "OpenCode",
   showInteractionModeToggle: false,
@@ -805,7 +809,7 @@ export const withOpenCode2Catalog = (
     : {
         ...snapshot,
         status: "ready",
-        auth: { ...snapshot.auth, status: "authenticated" },
+        auth: { ...snapshot.auth, status: "authenticated", emailUnavailable: OPENCODE_NO_EMAIL },
         message: openCode2ReadyMessage(snapshot.version, catalog.length),
         models: openCode2ProviderModels(settings, catalog),
       };
@@ -960,7 +964,10 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     installed: true,
     version,
     status,
-    auth: { status: status === "ready" ? ("authenticated" as const) : ("unknown" as const) },
+    auth:
+      status === "ready"
+        ? { status: "authenticated" as const, emailUnavailable: OPENCODE_NO_EMAIL }
+        : { status: "unknown" as const },
     message,
   });
   if (result._tag === "Failure") {
@@ -1193,6 +1200,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
         auth: {
           status: catalogReady ? "authenticated" : "unknown",
           type: "opencode",
+          ...(catalogReady ? { emailUnavailable: OPENCODE_NO_EMAIL } : {}),
         },
         message:
           connectedCount > 0 && !catalogReady

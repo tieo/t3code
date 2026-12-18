@@ -7,6 +7,7 @@ import {
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { PI_TOOL_CALL_CHECK_TITLE, T3_PI_TOOL_GUARDS_ENV } from "./toolCallCheck.ts";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -16,6 +17,8 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+/** A file T3 Code writes for one session, holding the user's instruction files. */
+export const T3_PI_USER_INSTRUCTIONS_PATH_ENV = "T3_PI_USER_INSTRUCTIONS_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -113,6 +116,7 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
+const USER_INSTRUCTIONS_PATH_ENV = ${JSON.stringify(T3_PI_USER_INSTRUCTIONS_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationSections(false).join("\n\n"))};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
@@ -125,6 +129,8 @@ const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MO
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
+const TOOL_GUARDS_ENV = ${JSON.stringify(T3_PI_TOOL_GUARDS_ENV)};
+const TOOL_CALL_CHECK_TITLE = ${JSON.stringify(PI_TOOL_CALL_CHECK_TITLE)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -414,6 +420,16 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const userInstructionsPath = env(USER_INSTRUCTIONS_PATH_ENV);
+  let userInstructions = "";
+  let userInstructionsError: string | undefined;
+  if (userInstructionsPath !== undefined) {
+    try {
+      userInstructions = await NodeFSP.readFile(userInstructionsPath, "utf8");
+    } catch (error) {
+      userInstructionsError = error instanceof Error ? error.message : String(error);
+    }
+  }
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
@@ -671,6 +687,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    // T3 Code's tool call guards answer through the same UI channel as approvals, in every mode.
+    if (env(TOOL_GUARDS_ENV) === "1" && ctx.hasUI) {
+      const refusal = await ctx.ui.input(
+        TOOL_CALL_CHECK_TITLE,
+        JSON.stringify({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input }),
+        { signal: ctx.signal },
+      );
+      if (refusal) return { block: true, reason: refusal };
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
@@ -872,8 +897,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    if (userInstructionsError !== undefined) {
+      ctx.ui.notify(\`Instruction files unavailable: \${userInstructionsError}\`, "warning");
+      userInstructionsError = undefined;
+    }
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
-    const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
+    const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS +
+      (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "") +
+      (userInstructions === "" ? "" : "\\n\\n" + userInstructions);
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

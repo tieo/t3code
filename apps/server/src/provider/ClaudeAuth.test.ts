@@ -28,6 +28,7 @@ const OPENED_CODE_URL =
 
 // Mirrors `claude auth` 2.1.337 over pipes: a link, a prompt, then the code on stdin.
 // In "browser" mode it opens $BROWSER and waits for the localhost callback, a FIFO here.
+// Shell builtins only: it runs with PATH=/usr/bin:/bin, which holds no coreutils on NixOS.
 const fakeClaude = (
   dir: string,
   options: {
@@ -54,14 +55,14 @@ case "$1 $2" in
     printf '%s' "$code" > "$dir/received"
     [ "$code" = good-code ] || exit 1
   fi
-  touch "$dir/signed-in"
+  : > "$dir/signed-in"
   echo "Login successful."
   ;;
 "auth status")
-  if [ -e "$dir/signed-in" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
+  if [ -e "$dir/signed-in" ] && [ ! -e "$dir/signed-out" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
   echo '{"loggedIn":false,"authMethod":"none"}'; exit 1
   ;;
-"auth logout") rm -f "$dir/signed-in" ;;
+"auth logout") : > "$dir/signed-out" ;;
 esac
 `;
 
@@ -80,7 +81,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   const script = fakeClaude(dir, options);
   yield* fs.writeFileString(
     binaryPath,
-    options.statusSaysSignedOut ? script.replace('touch "$dir/signed-in"', ":") : script,
+    options.statusSaysSignedOut ? script.replace(': > "$dir/signed-in"', ":") : script,
     { mode: 0o755 },
   );
   let changes = 0;
@@ -218,7 +219,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       yield* fs.writeFileString(`${dir}/signed-in`, "");
       const state = yield* controller.logout(Effect.void);
       assert.strictEqual(state.message, "Signed out of Claude Code.");
-      assert.isFalse(yield* fs.exists(`${dir}/signed-in`));
+      assert.isTrue(yield* fs.exists(`${dir}/signed-out`));
       assert.strictEqual(changes(), 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

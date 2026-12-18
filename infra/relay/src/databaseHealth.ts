@@ -176,7 +176,7 @@ const reportFailure = (source: string) => (error: { readonly _tag: string }) =>
  */
 export const sample = (sources: {
   readonly planetscale: PlanetscaleMetricsSource | undefined;
-  readonly hyperdrive: Effect.Effect<HyperdriveAnalyticsSource>;
+  readonly hyperdrive: Effect.Effect<HyperdriveAnalyticsSource> | undefined;
 }) =>
   Effect.all(
     [
@@ -189,18 +189,20 @@ export const sample = (sources: {
             Effect.catch(reportFailure("planetscale")),
           )
         : Effect.void,
-      sources.hyperdrive.pipe(
-        Effect.flatMap(readPoolSizes),
-        Effect.timeout("20 seconds"),
-        Effect.flatMap((pool) =>
-          Effect.annotateCurrentSpan({
-            "relay.database_health.hyperdrive_waiting_clients_max": pool.waitingClients,
-            "relay.database_health.hyperdrive_pool_size_max": pool.currentPoolSize,
-            "relay.database_health.hyperdrive_pool_limit": pool.maxPoolSize,
-          }),
-        ),
-        Effect.catch(reportFailure("hyperdrive")),
-      ),
+      sources.hyperdrive
+        ? sources.hyperdrive.pipe(
+            Effect.flatMap(readPoolSizes),
+            Effect.timeout("20 seconds"),
+            Effect.flatMap((pool) =>
+              Effect.annotateCurrentSpan({
+                "relay.database_health.hyperdrive_waiting_clients_max": pool.waitingClients,
+                "relay.database_health.hyperdrive_pool_size_max": pool.currentPoolSize,
+                "relay.database_health.hyperdrive_pool_limit": pool.maxPoolSize,
+              }),
+            ),
+            Effect.catch(reportFailure("hyperdrive")),
+          )
+        : Effect.void,
     ],
     { concurrency: 2, discard: true },
   ).pipe(Effect.withSpan("relay.database_health.sample"));

@@ -12,7 +12,8 @@ model.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
-  guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
+  guest link (which reads a thread). Changing an agent client's access level is held to the same
+  bar, lowering included. Revoking is not capped by the caller's scopes. Admitting a
   T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
@@ -25,6 +26,13 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
+- **CLI sessions are kept, not issued per command.** Issuing writes a session row, and a busy
+  server can hold the database's write lock longer than a command should wait. So `t3` keeps one
+  session per kind (scope set, or MCP label) in the secret store, owner-only like the signing key
+  beside it, and checks it with a read. It is listed in Sharing & access; once revoked, or with
+  less than half its day left, the next command issues another and revokes the one it replaced.
+  Per-request names (an agent's thread answering a workflow question) travel in
+  `T3-Client-Label`, not in a session each.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares

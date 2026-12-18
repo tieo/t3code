@@ -1,4 +1,9 @@
-import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  speechModelInstallFraction,
+  type SpeechModelInstallProgress,
+  type VoiceInputPhase,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -7,11 +12,23 @@ type VoiceComposerPresentation = {
   readonly statusLabel: string | null;
 };
 
+function installLabel(install: SpeechModelInstallProgress | null, resolve: MessageResolver) {
+  if (!install) return null;
+  const fraction = speechModelInstallFraction(install);
+  return fraction === null
+    ? resolve(msg("Preparing the speech model…"))
+    : resolve(
+        msg`Downloading speech model ${{ percent: Math.min(99, Math.floor(fraction * 100)) }}%`,
+      );
+}
+
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   resolve: MessageResolver = mSource,
+  install: SpeechModelInstallProgress | null = null,
   rawAudio = false,
 ): VoiceComposerPresentation {
+  const installing = installLabel(install, resolve);
   switch (state.phase) {
     case "idle":
       return {
@@ -34,7 +51,7 @@ export function resolveVoiceComposerPresentation(
       return {
         statusLabel: rawAudio
           ? resolve(msg("Saving…"))
-          : resolve(msg({ context: "voice input status" })`Transcribing`),
+          : (installing ?? resolve(msg({ context: "voice input status" })`Transcribing`)),
       };
   }
 }

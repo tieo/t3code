@@ -3,6 +3,8 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -19,7 +21,17 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  // The session editor's memory files and rules are on the host's disk.
+  [WS_METHODS.sessionEditorMemoryList]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemoryRead]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemorySave]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryDelete]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryRestore]: AuthFilesystemWriteScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  [WS_METHODS.sessionEditorApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorPutBack]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorArmApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorDisarmApply]: AuthOrchestrationOperateScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
@@ -33,12 +45,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
+  // A subscription receives every thread's title for as long as it exists.
+  [WS_METHODS.webPushSubscribe]: AuthSettingsWriteScope,
+  [WS_METHODS.webPushUnsubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // The agent's commands can read the stored key, as they can read what a sent message names.
   [WS_METHODS.secretsStorePasted]: AuthOrchestrationOperateScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
+  // The person's synced appearance and composer choices, read and written through this environment.
+  [WS_METHODS.serverGetPersonalSettings]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverRecordPersonalSettings]: AuthSettingsWriteScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
@@ -84,8 +102,25 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
 
+  [ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant]: AuthOrchestrationReadScope,
   // Starts an agent session on this environment that can read its logs and database.
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
+  // Closing an item tells every session the user's request is settled.
+  [WS_METHODS.openItemsClose]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,
+  // Creates a thread and binds the request to it.
+  [WS_METHODS.agendaStartRequestThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaRetryDecisionMock]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaAnswerText]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaAnswered]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaAnswerDismiss]: AuthOrchestrationOperateScope,
+  // A replay reads every thread's messages and spends model calls.
+  [WS_METHODS.agendaAssistantReplay]: AuthOrchestrationOperateScope,
+  // A scan spends model calls over every thread.
+  [WS_METHODS.agendaAssistantScan]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
@@ -107,11 +142,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
+  // Lets another machine's agents put messages into threads here.
+  [WS_METHODS.peerLinksSetInbound]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
+  [WS_METHODS.peerLinksPairForward]: AuthAccessWriteScope,
   // Moving a thread ends its work here and starts it on the linked environment.
+  [WS_METHODS.threadHandoffPull]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
@@ -128,6 +167,28 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.sessionEditorMemoryList ||
+    (method === WS_METHODS.sessionEditorReadEntry &&
+      typeof input === "object" &&
+      input !== null &&
+      "reviewFile" in input)
+  )
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  if (
+    method === WS_METHODS.sessionEditorApply &&
+    typeof input === "object" &&
+    input !== null &&
+    "restoreFiles" in input
+  )
+    return [
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ];
+  if (method === WS_METHODS.agendaCandidateDecide)
+    return [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

@@ -4,11 +4,12 @@ import {
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
   MessageId,
-  RunId,
-  ThreadId,
   OrchestrationV2RunStatus,
   OrchestratorMcpClientRequestId,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,16 +38,26 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
     "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send via `t3_thread_send_attachments` with the returned `attachmentId`.",
-  parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    upload: AgentAttachmentCreateUploadUrlInput,
+  }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
+    relativeUrl: Schema.String.check(
+      Schema.isMaxLength(4096),
+      Schema.isPattern(/^(?:\/peers\/[^/?#]+)?\/api\/attachments\/upload\/(?!\.{1,2}$)[\w.-]+$/u),
+    ),
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
   description: "Discard a pending upload (not a sent attachment).",
-  parameters: AttachmentDeleteInput,
+  parameters: Schema.Struct({
+    ...AttachmentDeleteInput.fields,
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
@@ -55,6 +66,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   description:
     "Send attachments to a thread within your mode limits. Retry with the same `clientRequestId`. Success confirms T3 accepted it.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
@@ -62,6 +74,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
       Schema.isMinLength(1),
       Schema.isMaxLength(8),
     ),
+    clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

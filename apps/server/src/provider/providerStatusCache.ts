@@ -15,6 +15,12 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
 
+export const restrictProviderModels = <Model extends { readonly slug: string }>(
+  models: ReadonlyArray<Model>,
+  allowlist: ReadonlyArray<string> | undefined,
+): ReadonlyArray<Model> =>
+  allowlist === undefined ? models : models.filter((model) => allowlist.includes(model.slug));
+
 const mergeProviderModels = (
   fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
@@ -78,7 +84,10 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
-  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+  const models = restrictProviderModels(
+    mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    input.fallbackProvider.modelAllowlist,
+  );
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: input.fallbackProvider.auth.subscriptionSharing

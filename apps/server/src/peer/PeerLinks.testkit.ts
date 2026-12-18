@@ -23,7 +23,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as McpOAuthHttp from "../auth/mcpOAuthHttp.ts";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -32,6 +32,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
+import * as LinkerOutbox from "./LinkerOutbox.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -97,6 +98,13 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       getDescriptor: Ref.get(descriptor),
     });
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-"));
+    // What its agents queue for the environment that linked it, pulled over this peer's routes.
+    const outboxContext = yield* Layer.build(
+      LinkerOutbox.layer.pipe(
+        Layer.provide(Layer.succeedContext(authContext)),
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    );
     const layerRecordBearers = HttpRouter.middleware(
       (httpEffect) =>
         Effect.gen(function* () {
@@ -124,7 +132,12 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
             Layer.provide(McpOAuth.layer),
           ),
         ),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+        Layer.provide(
+          PeerHttp.layer.pipe(
+            Layer.provide(PeerClientPairing.layerIssuer),
+            Layer.provide(Layer.succeedContext(outboxContext)),
+          ),
+        ),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
@@ -156,6 +169,9 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       auth,
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
+      outbox: Context.get(outboxContext, LinkerOutbox.LinkerOutbox),
+      /** Its database, for rows a test places directly. */
+      sql: Context.get(outboxContext, SqlClient.SqlClient),
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */
       probes,
@@ -212,7 +228,7 @@ export const layerLinkingEnvironment = <E = never>(
 /** Links `links` to `peer` with a fresh pairing code from it. */
 export const linkTo = (
   links: PeerLinks.PeerLinks["Service"],
-  peer: ServedPeer,
+  peer: Pick<ServedPeer, "auth" | "url">,
   access: AuthMcpClientAccess = "auto",
 ) =>
   peer.auth

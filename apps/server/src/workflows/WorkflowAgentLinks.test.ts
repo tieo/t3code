@@ -78,6 +78,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
       PeerMcpClient.PeerMcpClient.of({
+        upload: () => Effect.void,
         call: (input) =>
           Effect.suspend(() => {
             calls.push({

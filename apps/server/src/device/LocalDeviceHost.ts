@@ -41,6 +41,15 @@ import * as ProcessRunner from "../processRunner.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
+import {
+  EMULATOR_UNIT_LAUNCHER,
+  EMULATOR_UNIT_PROBE,
+  type EmulatorUnits,
+  emulatorUnitHubEnvironment,
+  emulatorUnitProbeFailed,
+  emulatorUnitsUnavailable,
+  makeEmulatorUnits,
+} from "./emulatorUnits.ts";
 import { deviceHubNodeArgs } from "./deviceHubNodeArgs.ts";
 import {
   agentDeviceStateDir,
@@ -102,6 +111,14 @@ interface HubProcess {
   readonly startedAtMillis: number;
   readonly emulatorExtraArgs: string | undefined;
   readonly emulatorStamp: string | undefined;
+  /** The environment the hub runs with, also used to reach the user's systemd manager. */
+  readonly env: NodeJS.ProcessEnv;
+  readonly emulatorUnits: EmulatorUnits | undefined;
+}
+
+interface HubEnvironment {
+  readonly env: NodeJS.ProcessEnv;
+  readonly emulatorUnits: { readonly ownersDir: string } | { readonly reason: string } | undefined;
 }
 
 interface RunningHost {
@@ -408,12 +425,68 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     );
 
   const currentHubEnvironment = Effect.gen(function* () {
-    return yield* hubEnvironment(yield* currentHostEnvironment).pipe(
+    const env = yield* hubEnvironment(yield* currentHostEnvironment).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, hostPlatform),
     );
+    const sdk = env.ANDROID_HOME;
+    if (hostPlatform !== "linux" || !sdk)
+      return { env, emulatorUnits: undefined } as HubEnvironment;
+    const probe = yield* runner
+      .run({
+        command: EMULATOR_UNIT_PROBE.command,
+        args: EMULATOR_UNIT_PROBE.args,
+        env,
+        timeout: Duration.seconds(10),
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.code === 0 && !result.timedOut
+            ? undefined
+            : result.stderr.trim() || `exit code ${result.code}`,
+        ),
+        Effect.catch((cause) => Effect.succeed(String(cause))),
+      );
+    if (probe !== undefined) {
+      return { env, emulatorUnits: { reason: emulatorUnitProbeFailed(probe.slice(0, 500)) } };
+    }
+    // See emulatorUnits.ts: the hub resolves the emulator through ANDROID_HOME.
+    const unitDir = path.join(config.stateDir, "device", "hub");
+    const launcherSdk = path.join(unitDir, "emulator-unit");
+    const ownersDir = path.join(unitDir, "emulator-owners");
+    const launcher = path.join(launcherSdk, "emulator", "emulator");
+    const prepared = yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true, mode: 0o700 });
+      yield* fs.makeDirectory(ownersDir, { recursive: true, mode: 0o700 });
+      const current = yield* fs.readFileString(launcher).pipe(Effect.option);
+      if (Option.getOrUndefined(current) !== EMULATOR_UNIT_LAUNCHER) {
+        yield* writeFileStringAtomically({ filePath: launcher, contents: EMULATOR_UNIT_LAUNCHER });
+      }
+      yield* fs.chmod(launcher, 0o700);
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.Platform, hostPlatform),
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not write the emulator unit launcher", { cause }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+    if (!prepared) {
+      return {
+        env,
+        emulatorUnits: { reason: emulatorUnitsUnavailable(`could not write ${launcher}`) },
+      };
+    }
+    return {
+      env: { ...env, ...emulatorUnitHubEnvironment({ launcherSdk, sdk, ownersDir }) },
+      emulatorUnits: { ownersDir },
+    };
   });
 
   // The camera probe spawns the emulator; re-run it for a live hub only after the binary changes.
@@ -444,11 +517,33 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       ),
     );
 
+  // Runs with the hub's environment, which can reach the user's systemd manager.
+  const unitRun =
+    (env: NodeJS.ProcessEnv): DeviceHost.DeviceHostReady["run"] =>
+    (command, args, options) =>
+      runner
+        .run({
+          command,
+          args,
+          env,
+          timeout: Duration.millis(options?.timeoutMs ?? 20_000),
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.map((result) => ({
+            stdout: result.stdout,
+            stderr: result.stderr,
+            code: result.timedOut ? 124 : Number(result.code ?? 127),
+          })),
+          Effect.catch((cause) => Effect.succeed({ stdout: "", stderr: String(cause), code: 127 })),
+        );
+
   const spawnHub = Effect.fn("LocalDeviceHost.spawnHub")(function* (
     hubTool: DeviceToolPaths,
     nodePath: string,
-    env: NodeJS.ProcessEnv,
+    hubEnv: HubEnvironment,
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
+    const { env } = hubEnv;
     yield* reapStaleHub;
     const stamp = yield* emulatorStamp;
     yield* prepareDirectory(agentDeviceStateDir(path, config.stateDir));
@@ -542,6 +637,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         nodePath,
         emulatorExtraArgs: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
         emulatorStamp: stamp,
+        env,
+        emulatorUnits:
+          hubEnv.emulatorUnits === undefined
+            ? undefined
+            : "ownersDir" in hubEnv.emulatorUnits
+              ? makeEmulatorUnits({
+                  run: unitRun(env),
+                  nodePath,
+                  ownersDir: hubEnv.emulatorUnits.ownersDir,
+                })
+              : { kind: "shared", reason: hubEnv.emulatorUnits.reason },
       };
       yield* recordHub(hub, hubTool);
       yield* Effect.logInfo("Device hub started", { pid: Number(child.pid), port });
@@ -786,7 +892,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
   ): Effect.fn.Return<RunningHost, DeviceHost.DeviceHostError | NodeRuntimeUnavailableError> {
     const running = yield* Ref.get(runningRef);
-    let env: NodeJS.ProcessEnv | undefined;
+    let env: HubEnvironment | undefined;
     // A dead hub's record stays until a replacement is published: the agent
     // daemon outlives the hub, and close needs its endpoint if the restart fails.
     if (running) {
@@ -796,7 +902,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         if (stamp === running.hub.emulatorStamp) return running;
         // An updated emulator can change the camera overrides; replace the hub only if they did.
         env = yield* currentHubEnvironment;
-        if (env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs) {
+        if (
+          env.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS === running.hub.emulatorExtraArgs &&
+          env.env.ANDROID_HOME === running.hub.env.ANDROID_HOME
+        ) {
           const next = { ...running, hub: { ...running.hub, emulatorStamp: stamp } };
           yield* Ref.set(runningRef, next);
           return next;
@@ -983,6 +1092,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
       avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
+      emulatorUnits: running.hub.emulatorUnits,
     }),
     nodePath: running.hub.nodePath,
     run,

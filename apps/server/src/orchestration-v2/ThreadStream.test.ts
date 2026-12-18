@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -41,6 +42,7 @@ import {
   THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
+  withThreadRequestAck,
 } from "./ThreadStream.ts";
 import { makeLiveBodyDeduper } from "./WireProjection.ts";
 
@@ -128,6 +130,29 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
   } as unknown as OrchestrationV2ThreadProjection;
 }
 
+describe("withThreadRequestAck", () => {
+  it.effect("delivers the acknowledgement while the answer is still being built", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const building = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const answer = Stream.unwrap(
+          Deferred.succeed(building, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(Stream.make({ kind: "synchronized" as const })),
+          ),
+        );
+        const pull = yield* Stream.toPull(withThreadRequestAck(answer));
+        expect(yield* pull).toEqual([{ kind: "accepted" }]);
+        // The consumer has not pulled again, yet the answer's build already started.
+        yield* Deferred.await(building);
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* pull).toEqual([{ kind: "synchronized" }]);
+      }),
+    ),
+  );
+});
+
 describe("decideThreadResume", () => {
   it("replays when the event count is within the bound", () => {
     expect(
@@ -142,6 +167,25 @@ describe("decideThreadResume", () => {
       afterSequence: 10,
       throughSequence: 20_000,
     });
+  });
+
+  it("replays a busy thread's missed events beyond the former 128 while they fit the byte bound", () => {
+    expect(
+      decideThreadResume({
+        afterSequence: 10,
+        highWater: 20_000,
+        replayEventCount: 700,
+        replayEncodedBytes: 900_000,
+      }),
+    ).toEqual({ mode: "replay", afterSequence: 10, throughSequence: 20_000 });
+    expect(
+      decideThreadResume({
+        afterSequence: 10,
+        highWater: 20_000,
+        replayEventCount: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
+        replayEncodedBytes: 1,
+      }),
+    ).toEqual({ mode: "snapshot" });
   });
 
   it("falls back to a snapshot when encoded replay bytes exceed the bound", () => {

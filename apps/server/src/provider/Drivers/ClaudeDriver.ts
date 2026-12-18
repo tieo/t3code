@@ -18,6 +18,7 @@ import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageL
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { readDefaultReasoningLevel } from "@t3tools/provider-core/server/defaultReasoningLevel";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -45,6 +46,7 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   resolveClaudeModelCatalog,
+  withClaudeCatalogReasoningLevel,
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
 import {
@@ -103,6 +105,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
   metadata: {
     displayName: "Claude",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: ClaudeSettings,
   defaultConfig: (): ClaudeSettings => decodeClaudeSettings({}),
@@ -129,7 +133,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const catalogService = yield* ModelCatalog.ModelCatalog;
     const modelCatalog = catalogService
       .current(DRIVER_KIND)
-      .pipe(Effect.map(resolveClaudeModelCatalog));
+      .pipe(
+        Effect.map(resolveClaudeModelCatalog),
+        Effect.zipWith(readDefaultReasoningLevel(host), withClaudeCatalogReasoningLevel),
+      );
     const processEnv = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
       environment,
@@ -236,6 +243,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
+    const readRateLimitTier = usageAccess.pipe(
+      Effect.flatMap((allowed) =>
+        allowed
+          ? ClaudeResetCredits.readClaudeRateLimitTier(configDir, accountConfigPath)
+          : Effect.undefined,
+      ),
+    );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -243,11 +257,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
+          Effect.zipWith(
+            Effect.all([readOrganizationId, readRateLimitTier]),
+            (capabilities, [workspaceId, rateLimitTier]) => ({
+              _tag: "fresh" as const,
+              capabilities: {
+                ...capabilities,
+                ...(workspaceId === undefined ? {} : { workspaceId }),
+                ...(rateLimitTier === undefined ? {} : { rateLimitTier }),
+              },
+            }),
+          ),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
@@ -536,6 +556,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       displayName,
       accentColor,
       enabled,
+      homePath: configDir,
       snapshot,
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       workspaceRescans: Stream.fromQueue(workspaceRescans),

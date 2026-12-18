@@ -18,6 +18,10 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
+    sidebarHiddenProjectKeys: [],
+    sidebarProjectScopeKeysToMigrate: [],
+    sidebarHiddenHostIds: [],
+    sidebarHostScopeIdsToMigrate: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -92,6 +96,10 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
+      sidebarHiddenProjectKeys: [],
+      sidebarProjectScopeKeysToMigrate: [],
+      sidebarHiddenHostIds: [],
+      sidebarHostScopeIdsToMigrate: [],
       pullRequestMergeMethod: "merge",
     });
   });
@@ -175,6 +183,8 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      sidebarHiddenHostIds: ["laptop"],
+      sidebarHiddenProjectKeys: ["env:/work/dotfiles"],
     });
 
     persistState(state);
@@ -191,13 +201,39 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      sidebarHiddenProjectKeys: ["env:/work/dotfiles"],
       sidebarProjectScopeKeys: [],
-      sidebarProjectScopeKey: null,
-      sidebarExcludedEnvironmentIds: ["studio"],
+      sidebarExcludedEnvironmentIds: [],
+      sidebarHiddenHostIds: ["laptop"],
+      sidebarHostScopeIds: [],
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("keeps a saved choice of hosts to migrate once the known hosts load", () => {
+    const parsed = parsePersistedState({ sidebarHostScopeIds: ["studio"] });
+    expect(parsed.sidebarHiddenHostIds).toEqual([]);
+    expect(parsed.sidebarHostScopeIdsToMigrate).toEqual(["studio"]);
+  });
+
+  it("keeps a saved choice of projects to migrate once the projects load", () => {
+    const parsed = parsePersistedState({ sidebarProjectScopeKeys: ["env:/work/t3code"] });
+    expect(parsed.sidebarHiddenProjectKeys).toEqual([]);
+    expect(parsed.sidebarProjectScopeKeysToMigrate).toEqual(["env:/work/t3code"]);
+    expect(
+      parsePersistedState({ sidebarProjectScopeKey: "env:/work/t3code" })
+        .sidebarProjectScopeKeysToMigrate,
+    ).toEqual(["env:/work/t3code"]);
+  });
+
+  it("drops a saved choice of projects once hidden projects are stored", () => {
+    const parsed = parsePersistedState({
+      sidebarProjectScopeKeys: ["env:/work/t3code"],
+      sidebarHiddenProjectKeys: [],
+    });
+    expect(parsed.sidebarProjectScopeKeysToMigrate).toEqual([]);
   });
 });

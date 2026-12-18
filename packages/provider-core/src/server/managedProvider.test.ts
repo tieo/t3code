@@ -187,6 +187,82 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect(
+    "starts each model's reasoning on the server-wide default level and follows a change",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const settings = yield* PubSub.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
+          const subscription = yield* PubSub.subscribe(settings);
+          const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+          const model = {
+            slug: "gpt-6.2-sol",
+            name: "GPT-6.2 Sol",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low", isDefault: true },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                  ],
+                  currentValue: "low",
+                },
+              ],
+            }),
+          };
+          const otherModel = { ...model, slug: "test-model", name: "Test model" };
+          const defaultOf = (snapshot: ServerProvider, slug = otherModel.slug) => {
+            const descriptor = snapshot.models.find((entry) => entry.slug === slug)?.capabilities
+              ?.optionDescriptors?.[0];
+            return descriptor?.type === "select" ? descriptor.currentValue : undefined;
+          };
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () =>
+              Effect.succeed({ ...initialSnapshot, models: [model, otherModel] }),
+            checkProvider: Effect.never,
+            refreshInterval: "1 hour",
+          }).pipe(
+            Effect.provide(
+              layerProviderHost({
+                runBackgroundWork: true,
+                settings: {
+                  get: Ref.get(current),
+                  withSnapshot: (use) => Effect.flatMap(Ref.get(current), use),
+                  changes: Stream.fromSubscription(subscription),
+                  subscribe: Effect.succeed(Stream.fromSubscription(subscription)),
+                },
+              }),
+            ),
+          );
+
+          // The driver says low; the setting says medium.
+          assert.strictEqual(defaultOf(yield* provider.getSnapshot), "medium");
+
+          const changes = yield* Stream.take(provider.streamChanges, 1).pipe(
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          const next = { ...DEFAULT_SERVER_SETTINGS, defaultReasoningLevel: "high" } as const;
+          yield* Ref.set(current, next);
+          yield* PubSub.publish(settings, next);
+          assert.strictEqual(defaultOf(Array.from(yield* Fiber.join(changes))[0]!), "high");
+          const snapshot = yield* provider.getSnapshot;
+          assert.strictEqual(defaultOf(snapshot), "high");
+          assert.strictEqual(defaultOf(snapshot, model.slug), "medium");
+        }),
+      ),
+  );
+
   it.effect("holds the first provider check until server startup finishes", () =>
     Effect.gen(function* () {
       const serverReady = yield* Deferred.make<void>();
@@ -575,6 +651,47 @@ describe("makeManagedServerProvider", () => {
         yield* Ref.set(installedVersion, "2.0.0");
         const updated = yield* provider.refresh;
         assert.deepStrictEqual(updated.versionAdvisory, advisory("2.0.0", null));
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("publishes usage readings that only enrichment reads, never older ones", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const enrichments =
+          yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed(refreshedSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) => Queue.offer(enrichments, publishSnapshot),
+          refreshInterval: "1 hour",
+        });
+        const usage = (checkedAt: string, usedPercent: number) => ({
+          checkedAt,
+          windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent }],
+        });
+        const publish = yield* Queue.take(enrichments);
+        yield* publish({
+          ...refreshedSnapshot,
+          usageLimits: usage("2026-01-01T00:10:00.000Z", 40),
+        });
+        assert.deepStrictEqual(
+          (yield* provider.getSnapshot).usageLimits,
+          usage("2026-01-01T00:10:00.000Z", 40),
+        );
+        // An enrichment that started before a newer reading cannot revert it.
+        yield* publish({
+          ...refreshedSnapshot,
+          usageLimits: usage("2026-01-01T00:05:00.000Z", 90),
+        });
+        assert.deepStrictEqual(
+          (yield* provider.getSnapshot).usageLimits,
+          usage("2026-01-01T00:10:00.000Z", 40),
+        );
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

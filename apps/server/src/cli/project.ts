@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentHttpCommonError,
   EnvironmentRequestInvalidError,
+  PositiveInt,
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeFileMetadataPath } from "@t3tools/shared/path";
+import { normalizeFileMetadataPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,13 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import {
+  listAllProjects,
+  reportThreadErrors,
+  ThreadUsageError,
+  withThreadTools,
+} from "./thread.ts";
+import { importSessions } from "./projectImportSessions.ts";
 import * as RunningServer from "./runningServer.ts";
 
 type ProjectMutationTarget = {
@@ -278,7 +286,7 @@ const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.lay
       ),
     ),
     // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-    Layer.provideMerge(SqlitePersistence.layerConfig),
+    Layer.provideMerge(SqlitePersistence.layerCliOwnerConfig),
   );
 
 const normalizeWorkspaceRootForProjectCommand = Effect.fn(
@@ -690,7 +698,84 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const projectImportSessionsCommand = Command.make("import-sessions", {
+  ...projectLocationFlags,
+  project: Argument.String("project").pipe(
+    Argument.withDescription("Project id or workspace root whose sessions to import."),
+    Argument.optional,
+  ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription(
+      "Every conversation of any age (tool, hook and test runs left out), in batches until none is left; without a project, for every project and every folder with sessions, which becomes a project.",
+    ),
+    Flag.withDefault(false),
+  ),
+  top: Flag.Int("top").pipe(
+    Flag.withSchema(PositiveInt),
+    Flag.withDescription(
+      "With --all, only the conversations with the most messages you typed, this many per project and per new folder, the more recent first on a tie, arriving with the active threads (other imports arrive settled); with --dry-run, lists them.",
+    ),
+    Flag.optional,
+  ),
+  dryRun: Flag.Boolean("dry-run").pipe(
+    Flag.withDescription(
+      "Print how many sessions each project, and with --all each folder that becomes one, would import, importing nothing; a checkout of a project's repository imports into that project.",
+    ),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) from a project's folder into threads, as the app's import does. Needs the server running; already imported sessions are skipped.",
+  ),
+  Command.withHandler(({ baseDir, project, all, top, dryRun }) =>
+    withThreadTools(
+      { baseDir, json: true },
+      Effect.fn("cli.project.importSessions")(function* (tools) {
+        const path = yield* Path.Path;
+        const home = yield* HostProcess.HomeDirectory;
+        const projects = yield* listAllProjects(tools);
+        let targets = projects;
+        if (Option.isSome(project)) {
+          const wanted = normalizeProjectPathForComparison(
+            path.resolve(expandHomePath(project.value, home)),
+          );
+          targets = projects.filter(
+            (candidate) =>
+              candidate.id === project.value ||
+              normalizeProjectPathForComparison(candidate.workspaceRoot) === wanted,
+          );
+          if (targets.length === 0) {
+            return yield* new ThreadUsageError({
+              detail: `No project ${project.value} on this machine.`,
+            });
+          }
+        } else if (!all) {
+          return yield* new ThreadUsageError({ detail: "Name a project, or pass --all." });
+        }
+        if (Option.isSome(top) && !all) {
+          return yield* new ThreadUsageError({ detail: "--top ranks with --all." });
+        }
+        yield* importSessions({
+          tools,
+          targets,
+          // With no project named, --all also takes folders that are no project yet.
+          scanFolders: all && Option.isNone(project),
+          all,
+          top: Option.getOrUndefined(top),
+          dryRun,
+          log: (line) => Console.log(line),
+        });
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withSubcommands([
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+    projectImportSessionsCommand,
+  ]),
 );

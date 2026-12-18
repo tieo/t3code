@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import {
@@ -165,6 +166,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly toolPolicy?: ToolCallPolicy["Service"];
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -327,6 +329,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
           ),
       }),
     ),
+    options.toolPolicy === undefined
+      ? Layer.empty
+      : Layer.succeed(ToolCallPolicy, options.toolPolicy),
   );
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
@@ -358,6 +363,42 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   describe("pull request toolkit handlers", () => {
+    it.effect("checks agent PR prose before creating or updating a forge PR", () =>
+      Effect.gen(function* () {
+        const checks: Array<Parameters<ToolCallPolicy["Service"]["check"]>[0]> = [];
+        const harness = yield* makeHarness({
+          toolPolicy: {
+            enabled: true,
+            check: (input) =>
+              Effect.sync(() => {
+                checks.push(input);
+                return { allow: false as const, reason: "Rewrite the PR prose." };
+              }),
+          },
+        });
+        const draft = { title: "Update tools", body: "Fixture PR prose" };
+        for (const name of ["pull_request_create", "pull_request_update"] as const) {
+          const error = yield* harness.call(name, draft).pipe(Effect.flip);
+          expect(error.message).toContain("Rewrite the PR prose.");
+        }
+        expect(checks).toMatchObject([
+          {
+            tool_name: "pull_request_create",
+            tool_input: draft,
+            thread_id: THREAD_ID,
+            provider: "codex",
+          },
+          {
+            tool_name: "pull_request_update",
+            tool_input: draft,
+            thread_id: THREAD_ID,
+            provider: "codex",
+          },
+        ]);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
     it.effect("refuses a credential without the pull-requests capability", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();

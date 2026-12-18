@@ -1,8 +1,8 @@
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { ModelSelection } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +17,7 @@ import {
   acpPermissionDisposition,
   type AcpPermissionDisposition,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import {
@@ -318,7 +319,6 @@ export const applyFxEffortDefault = Effect.fn("applyFxEffortDefault")(function* 
     yield* runtime.setConfigOption(FX_EFFORT_CONFIG_ID, target);
   }
 });
-
 interface FxAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
   "authMethodId" | "spawn" | "cancelBehavior"
@@ -349,3 +349,64 @@ export const makeFxAcpRuntime = Effect.fn("makeFxAcpRuntime")(function* (
   );
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
+
+/**
+ * fx's live request status, `_meta.fx.modelResponseRecovery` on `session_info_update`
+ * (vercel-labs/fx `src/acp/types.zig`). fx retries rate limits itself; on an account out of
+ * credits or past its daily limit it reports `state: "need_user"` with `need: "quota"` or
+ * `"daily_limit"` and waits for its user instead of ending the turn.
+ */
+const FxModelResponseRecovery = Schema.Struct({
+  state: Schema.String,
+  need: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+});
+const FxRecoveryMeta = Schema.Struct({
+  fx: Schema.Struct({ modelResponseRecovery: Schema.NullOr(FxModelResponseRecovery) }),
+});
+const decodeFxRecoveryMeta = Schema.decodeUnknownOption(FxRecoveryMeta);
+const FX_ACCOUNT_LIMIT_NEEDS = new Set(["quota", "daily_limit"]);
+
+// fx prints a daily limit's reset as "resets in under a minute", "N min", "N h" or "N h N min",
+// flooring to whole minutes and never in days (`recovery.zig` dailyLimitStatus); the margin covers
+// the floored part and lands recovery after the reset, as Pi's does.
+const FX_DAILY_RESET = /resets in (?:(under a minute)|(\d+) h(?: (\d+) min)?|(\d+) min)\b/;
+const FX_DAILY_RESET_MARGIN_MS = 90_000;
+
+function fxDailyResetAt(message: string, receivedAt: DateTime.Utc): string | null {
+  const reset = FX_DAILY_RESET.exec(message);
+  if (reset === null) return null;
+  const printedMinutes =
+    reset[1] !== undefined ? 0 : Number(reset[2] ?? 0) * 60 + Number(reset[3] ?? reset[4] ?? 0);
+  return DateTime.formatIso(
+    DateTime.add(receivedAt, {
+      milliseconds: printedMinutes * 60_000 + FX_DAILY_RESET_MARGIN_MS,
+    }),
+  );
+}
+
+/** The usage limit an fx turn waits on, which only its user can lift. */
+export function fxParkedTurnFailure(
+  notification: EffectAcpSchema.SessionNotification,
+  receivedAt: DateTime.Utc,
+) {
+  const update = notification.update;
+  if (update.sessionUpdate !== "session_info_update") return undefined;
+  const recovery = Option.getOrUndefined(decodeFxRecoveryMeta(update._meta))?.fx
+    .modelResponseRecovery;
+  if (
+    recovery == null ||
+    recovery.state !== "need_user" ||
+    recovery.need === undefined ||
+    !FX_ACCOUNT_LIMIT_NEEDS.has(recovery.need)
+  ) {
+    return undefined;
+  }
+  const message = recovery.message?.trim() || "Out of credits";
+  return makeProviderFailure({
+    class: "usage_limit",
+    code: recovery.need,
+    message: `fx: ${message}`,
+    resetAt: recovery.need === "daily_limit" ? fxDailyResetAt(message, receivedAt) : null,
+  });
+}

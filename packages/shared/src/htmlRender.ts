@@ -487,6 +487,142 @@ function rootRule(theme: HtmlRenderTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
+const MOCK_STATES_METHOD = "t3/notifications/mock-states";
+const MOCK_PIN_METHOD = "t3/notifications/mock-pin";
+const MOCK_SHOW_STATE_METHOD = "t3/mock/show-state";
+const MOCK_PIN_MODE_METHOD = "t3/mock/pin-mode";
+const MOCK_PINS_METHOD = "t3/mock/pins";
+const MOCK_MAX_STATES = 500;
+const MOCK_MAX_TEXT = 200;
+
+/**
+ * A page lists its states via `window.t3MockStates` (`list()` of `{ id, title, group }`,
+ * `current()`, `show(id)`), or a global `STATES` array with `cur` and `render()`. The host
+ * switches states and pins notes through it. No unpaired quote: injected into an attribute,
+ * one hides the paths after it from the server's local image scan.
+ */
+const MOCK_BRIDGE_SCRIPT = `(function(){
+if(window.parent===window)return;
+var P=window.parent,api=null,last="",mode=false,pins=[],style=null;
+function post(m,p){P.postMessage({jsonrpc:"2.0",method:m,params:p},"*");}
+function g(code){try{return(0,eval)(code);}catch(e){return undefined;}}
+function find(){
+  var a=window.t3MockStates;
+  if(a&&typeof a.list==="function"&&typeof a.show==="function")return a;
+  if(g("typeof STATES!=='undefined'&&Array.isArray(STATES)&&typeof render==='function'&&typeof cur!=='undefined'")===true)
+    return{list:function(){return g("STATES");},current:function(){return g("cur");},show:function(id){g("cur="+JSON.stringify(id)+";render()");}};
+  return null;
+}
+function text(v,n){return v==null?"":String(v).slice(0,n);}
+function report(){
+  api=api||find();if(!api)return;
+  try{
+    var list=(api.list()||[]).slice(0,${MOCK_MAX_STATES}).map(function(x){return{id:text(x.id,${MOCK_MAX_TEXT}),title:text(x.title==null?(x.t==null?x.id:x.t):x.title,${MOCK_MAX_TEXT}),group:text(x.group==null?x.g:x.group,${MOCK_MAX_TEXT})};});
+    var c=api.current?api.current():null,j=JSON.stringify([list,c]);
+    if(j===last)return;last=j;
+    post(${JSON.stringify(MOCK_STATES_METHOD)},{states:list,current:c==null?null:String(c)});
+  }catch(e){}
+}
+function css(){
+  if(style)return;style=document.createElement("style");
+  style.textContent="html.t3-pinning,html.t3-pinning *{cursor:crosshair!important}.t3-pin{position:absolute;z-index:2147483646;display:flex;align-items:flex-start;gap:6px;font:13px/1.4 system-ui,sans-serif;cursor:auto}.t3-pin b{display:grid;place-items:center;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px 12px 12px 2px;background:#f59e0b;color:#111;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.4)}.t3-pin span{max-width:200px;margin-top:-14px;padding:5px 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:#18181b;color:#fafafa;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 10px rgba(0,0,0,.4)}";
+  (document.head||document.documentElement).appendChild(style);
+}
+// The note beside a marker is typed in the host; the page only reports where to pin,
+// and only the host removes a pin.
+function draw(){
+  css();
+  document.querySelectorAll(".t3-pin").forEach(function(e){e.remove();});
+  pins.forEach(function(p,i){
+    var el=document.createElement("div"),b=document.createElement("b"),s=document.createElement("span");
+    el.className="t3-pin";el.style.left=p.x+"px";el.style.top=p.y+"px";b.textContent=String(i+1);el.appendChild(b);
+    if(p.note){s.textContent=p.note;el.appendChild(s);}
+    document.documentElement.appendChild(el);
+  });
+}
+document.addEventListener("click",function(e){
+  var t=e.composedPath()[0];
+  if(mode&&e.isTrusted&&!(t&&t.closest&&t.closest(".t3-pin"))){
+    e.preventDefault();e.stopPropagation();
+    var n=t&&t.nodeType===1?t:null,l="";
+    while(n&&!(l=(n.innerText||n.textContent||"").replace(/\\s+/g," ").trim()))n=n.parentElement;
+    post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"add",x:Math.round(e.pageX),y:Math.round(e.pageY),label:l.slice(0,80)});
+    return;
+  }
+  setTimeout(report,60);
+},true);
+window.addEventListener("message",function(e){
+  var d=e.data,q=d&&d.params;if(e.source!==P||!d||d.jsonrpc!=="2.0"||!q)return;
+  if(d.method===${JSON.stringify(MOCK_SHOW_STATE_METHOD)}&&typeof q.id==="string"){api=api||find();if(api){try{api.show(q.id);}catch(x){}scrollTo(0,0);last="";report();}}
+  else if(d.method===${JSON.stringify(MOCK_PIN_MODE_METHOD)}){mode=q.on===true;document.documentElement.classList.toggle("t3-pinning",mode);}
+  else if(d.method===${JSON.stringify(MOCK_PINS_METHOD)}&&Array.isArray(q.pins)){
+    pins=q.pins.filter(function(p){return p&&typeof p.x==="number"&&typeof p.y==="number";});draw();
+  }
+});
+if(document.readyState==="complete")setTimeout(report,0);else window.addEventListener("load",function(){setTimeout(report,0);});
+})();`;
+
+export interface HtmlRenderMockState {
+  readonly id: string;
+  readonly title: string;
+  readonly group: string;
+}
+
+export function readHtmlRenderMockStates(
+  data: unknown,
+):
+  | { readonly states: ReadonlyArray<HtmlRenderMockState>; readonly current: string | null }
+  | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== MOCK_STATES_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { states, current } = params as Record<string, unknown>;
+  if (!Array.isArray(states)) return undefined;
+  const read: HtmlRenderMockState[] = [];
+  for (const entry of states.slice(0, MOCK_MAX_STATES)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { id, title, group } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || id.length === 0) continue;
+    read.push({
+      id: id.slice(0, MOCK_MAX_TEXT),
+      title: typeof title === "string" && title.length > 0 ? title.slice(0, MOCK_MAX_TEXT) : id,
+      group: typeof group === "string" ? group.slice(0, MOCK_MAX_TEXT) : "",
+    });
+  }
+  return { states: read, current: typeof current === "string" ? current : null };
+}
+
+/** A page reports only where the reader pinned; notes and removals are the host's. */
+export type HtmlRenderMockPinEvent = {
+  readonly action: "add";
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+};
+
+export function readHtmlRenderMockPin(data: unknown): HtmlRenderMockPinEvent | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== MOCK_PIN_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { action, x, y, label } = params as Record<string, unknown>;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  if (action === "add" && finite(x) && finite(y)) {
+    return { action, x, y, label: typeof label === "string" ? label.slice(0, 80) : "" };
+  }
+  return undefined;
+}
+
+export function htmlRenderMockShowStateMessage(id: string) {
+  return { jsonrpc: "2.0", method: MOCK_SHOW_STATE_METHOD, params: { id } } as const;
+}
+
+export function htmlRenderMockPinModeMessage(on: boolean) {
+  return { jsonrpc: "2.0", method: MOCK_PIN_MODE_METHOD, params: { on } } as const;
+}
+
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
@@ -522,6 +658,7 @@ function bootstrapMarkup(markup: string): string {
     `<style id="t3-theme">${defaultCss}</style>`,
     `<style>${baseCss}</style>`,
     `<script>${bootstrap}</script>`,
+    `<script>${MOCK_BRIDGE_SCRIPT}</script>`,
   ].join("");
 }
 

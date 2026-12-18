@@ -12,12 +12,16 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -105,6 +109,27 @@ const makeGuard = Effect.fnUntraced(function* () {
   });
   return { capture };
 });
+
+/** The runs a reader would have seen before `runId`'s delivery moved past `generation`. */
+const withDeliveryGeneration = <R extends object>(
+  records: R,
+  runId: RunId,
+  generation: number,
+): R => {
+  const runs = (records as { readonly runs?: ReadonlyArray<OrchestrationV2Run> }).runs;
+  if (runs === undefined) return records;
+  return {
+    ...records,
+    runs: runs.map((run) => {
+      const delivery = run.delegatedCompletion?.delivery;
+      if (run.id !== runId || run.delegatedCompletion == null || delivery == null) return run;
+      return {
+        ...run,
+        delegatedCompletion: { ...run.delegatedCompletion, delivery: { ...delivery, generation } },
+      };
+    }),
+  };
+};
 
 describe("ProviderContinuationService", () => {
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
@@ -493,6 +518,103 @@ describe("ProviderContinuationService", () => {
         Effect.scoped,
       );
     }),
+  );
+
+  it.effect(
+    "a delegated completion another path already replaced is dropped without a warning",
+    () => {
+      const parentRunId = RunId.make("run:superseded-parent");
+      const delegatedMessageId = MessageId.make("message:superseded-delegated");
+      const settled = Deferred.makeUnsafe<string>();
+      const logged: Array<string> = [];
+      const logger = Logger.layer(
+        [
+          Logger.make(({ message }) => {
+            const text = String(Array.isArray(message) ? message[0] : message);
+            logged.push(text);
+            if (
+              text.endsWith("dispatch-failed") ||
+              text.endsWith("delegated-completion-superseded")
+            ) {
+              Deferred.doneUnsafe(settled, Exit.succeed(text));
+            }
+          }),
+        ],
+        { mergeWithExisting: true },
+      );
+      let armed = false;
+      return Effect.gen(function* () {
+        yield* createThread(threadId);
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        // Stored: generation 2 already replaced generation 1, which the continuation still reads.
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("evt:superseded-run"),
+              type: "run.created",
+              threadId,
+              runId: parentRunId,
+              occurredAt: now,
+              payload: {
+                id: parentRunId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make("message:superseded-user"),
+                rootNodeId: NodeId.make("node:superseded-root"),
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 3,
+                  delivery: { generation: 2, messageId: delegatedMessageId, taskIds: [] },
+                },
+              },
+            },
+          ],
+        });
+        armed = true;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          delegatedCompletion: { parentRunId, generation: 1, messageId: delegatedMessageId },
+        });
+        assert.equal(
+          yield* Deferred.await(settled),
+          "orchestration-v2.provider-continuation.delegated-completion-superseded",
+        );
+        assert.notInclude(logged, "orchestration-v2.provider-continuation.dispatch-failed");
+      }).pipe(
+        Effect.provide(
+          harnessLayer("continuation-superseded-delivery", {
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (tid, sections, filter) =>
+                store.getThreadRecords(tid, sections, filter).pipe(
+                  Effect.map((records) => {
+                    if (!armed || tid !== threadId) return records;
+                    armed = false;
+                    return withDeliveryGeneration(records, parentRunId, 1);
+                  }),
+                ),
+            }),
+          }).pipe(Layer.provide(logger)),
+        ),
+        Effect.scoped,
+      );
+    },
   );
 
   it.effect("a wake held by another thread's lock does not delay other threads' wakes", () =>

@@ -14,9 +14,16 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
+/** Zen replaces the whole app shell, so leaving it returns to the page it opened over. */
+export function isZenPage(pathname: string) {
+  return pathname === "/zen" || pathname.startsWith("/zen/");
+}
+
 export function isSidebarUtilityPage(pathname: string) {
   return (
-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
+    pathname.startsWith("/projects/") ||
+    pathname.startsWith("/views/") ||
+    /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
   );
 }
 
@@ -96,6 +103,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
+    if (isZenPage(pathname)) return;
     const isOverAppModal = appModalEntryKeys.length > 0;
     appModalEntryKeys = [];
     const returnLocation = appModalReturnLocations.at(-1);

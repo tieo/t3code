@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { T3_PI_TOOL_GUARDS_ENV } from "./toolCallCheck.ts";
 import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,
@@ -12,6 +13,7 @@ import {
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_PI_USER_INSTRUCTIONS_PATH_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -264,6 +266,9 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly toolGuards?: boolean;
+  /** Read by T3's extension into the system prompt. */
+  readonly userInstructionsPath?: string | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -303,6 +308,8 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[T3_PI_TOOL_GUARDS_ENV];
+  delete environment[T3_PI_USER_INSTRUCTIONS_PATH_ENV];
 
   return {
     args,
@@ -316,6 +323,10 @@ export function buildPiRpcLaunch(input: {
             [T3_PI_RUNTIME_MODE_ENV]:
               input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
           }
+        : {}),
+      ...(hasT3Extension && input.toolGuards === true ? { [T3_PI_TOOL_GUARDS_ENV]: "1" } : {}),
+      ...(hasT3Extension && input.userInstructionsPath !== undefined
+        ? { [T3_PI_USER_INSTRUCTIONS_PATH_ENV]: input.userInstructionsPath }
         : {}),
       ...(hasT3Mcp && input.mcpSession !== undefined
         ? {

@@ -21,11 +21,15 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+export const AgendaTextOutput = Schema.Struct({ answer: Schema.String });
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
+
+export const AGENDA_TEXT_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with a single "answer" string holding your answer. When the instructions above ask for JSON, that JSON goes inside the string. Do not include Markdown fences or commentary.';
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -33,6 +37,8 @@ export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
   readonly cwd: string;
   readonly prompt: string;
+  /** Set only for a runner that declared `systemPrompt`; others get it ahead of the prompt. */
+  readonly system?: string | undefined;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
@@ -125,6 +131,8 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** The runner sends `system` as the model's system prompt. */
+    readonly systemPrompt?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -232,6 +240,26 @@ export function fromRunner(
       });
     });
 
+  const generateAgendaText: ProviderTextGeneration["generateAgendaText"] = Effect.fn(
+    `${name}.generateAgendaText`,
+  )(function* (input) {
+    const prompt = options?.enforcesOutputSchema
+      ? input.prompt
+      : `${input.prompt}\n\n${AGENDA_TEXT_JSON_REPLY_INSTRUCTION}`;
+    const system = input.system;
+    return yield* run({
+      operation: "generateAgendaText",
+      cwd: input.cwd,
+      ...(system === undefined
+        ? { prompt }
+        : options?.systemPrompt
+          ? { prompt, system }
+          : { prompt: `${system}\n${prompt}` }),
+      outputSchema: AgendaTextOutput,
+      modelSelection: input.modelSelection,
+    });
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -251,5 +279,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateAgendaText,
   } satisfies ProviderTextGeneration;
 }

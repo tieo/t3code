@@ -1,7 +1,9 @@
 import {
+  clientRpcRequiredScopes,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -42,6 +44,34 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("only requests disk access for reviewing or reversing actual file effects", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.sessionEditorReadEntry, { reviewFile: 0 })).toEqual([
+      AuthOrchestrationReadScope,
+      AuthFilesystemReadScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.sessionEditorApply, {})).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.sessionEditorApply, { restoreFiles: [{}] })).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthOrchestrationReadScope,
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+    ]);
+  });
+
+  it("requires both source access and operation rights for Agenda confirmation", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.agendaCandidateWatch, {})).toEqual([
+      AuthOrchestrationReadScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.agendaCandidateRead, {})).toEqual([
+      AuthOrchestrationReadScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.agendaCandidateDecide, {})).toEqual([
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+  });
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });

@@ -1,5 +1,6 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -62,5 +63,31 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+  };
+}
+
+export function observeCodexSubmittedPrefix(
+  context: Readonly<Record<string, V2TurnStartParams__AdditionalContextEntry>> | undefined,
+) {
+  const values = (select: (key: string) => boolean) =>
+    Object.entries(context ?? {})
+      .sort(([left], [right]) => left.localeCompare(right))
+      .filter(([key, entry]) => entry.kind === "application" && select(key))
+      .map(([, entry]) => entry.value);
+  return {
+    runtimeInstructions: observeContextPrefixComponent(
+      values(
+        (key) =>
+          key === "t3_code_runtime" ||
+          key === "t3_code_tools" ||
+          key.startsWith("t3_code_orchestration_"),
+      ),
+    ),
+    appliedRuleFiles: observeContextPrefixComponent(
+      values((key) => key.startsWith("t3_user_instructions_")),
+    ),
+    workspaceInstructions: observeContextPrefixComponent(
+      values((key) => key === "t3_code_workspace"),
+    ),
   };
 }

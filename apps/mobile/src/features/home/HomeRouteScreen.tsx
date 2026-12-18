@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
+import { AppBar } from "../../components/ui/AppBar";
 import { useProjects } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
@@ -31,17 +32,13 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { HomeScreen } from "./HomeScreen";
-import { useHomeListOptions } from "./home-list-options";
+import { useHomeListOptions, useHomeProjectFilter } from "./home-list-options";
 import {
   runWhenHomeCovered,
   useAtomValueWhileVisible,
   useHomeRouteVisible,
 } from "./home-route-visibility";
-import {
-  buildHomeProjectScopes,
-  resolveHomeProjectFilterScope,
-  sortHomeProjectScopes,
-} from "./homeThreadList";
+import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
 import {
@@ -53,9 +50,23 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { workspaceListFilterIcon } from "../layout/workspace/WorkspaceListHeader.types";
+import { buildHomeListFilterMenuItems } from "./home-list-filter-menu";
+import { homeListFilterEnvironments } from "./home-list-filter-environments";
 
 export function HomeRouteScreen() {
+  return <HomeThreadsScreen />;
+}
+
+export function HomeThreadsScreen({
+  destinationPicker,
+}: {
+  readonly destinationPicker?: {
+    readonly onBack: () => void;
+    readonly onNew: () => void;
+    readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  };
+}) {
   const gt = useGT();
   const m = useMessages();
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
@@ -64,12 +75,17 @@ export function HomeRouteScreen() {
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
   // Stop rebuilding the streaming thread list while Thread covers Home.
-  const visible = useHomeRouteVisible();
+  const homeVisible = useHomeRouteVisible();
+  const focused = useIsFocused();
+  const visible = destinationPicker ? focused : homeVisible;
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const [androidSearchActive, setAndroidSearchActive] = useState(false);
-  const searchQuery =
-    Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
+  const searchQuery = destinationPicker
+    ? localSearchQuery
+    : Platform.OS === "android"
+      ? primarySidebarSearchQuery
+      : (threadsTab?.query ?? localSearchQuery);
   const searchActive =
     Platform.OS === "android" ? androidSearchActive : threadsTab?.searchMode === "active";
   // From the query, not its setters, which the native search bar and recents bypass. Results
@@ -91,7 +107,8 @@ export function HomeRouteScreen() {
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
   const setSearchQuery = (query: string) => {
-    if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
+    if (destinationPicker) setLocalSearchQuery(query);
+    else if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
     else setLocalSearchQuery(query);
   };
@@ -141,28 +158,30 @@ export function HomeRouteScreen() {
     threadListEnvironmentsAtom,
     (state) => state.machineByEnvironmentId,
   );
-  const environments = homeListFilterEnvironments(workspaceEnvironments, machines);
-  const availableEnvironmentIds = useMemo(
-    () => new Set(environments.map((environment) => environment.environmentId)),
-    [environments],
+  const environments = useMemo(
+    () => homeListFilterEnvironments(workspaceEnvironments, machines),
+    [workspaceEnvironments, machines],
   );
+  const listApi = useHomeListOptions(environments);
   const {
     options: listOptions,
-    setSelectedEnvironmentId,
-    setSelectedProjectKey,
-  } = useHomeListOptions(availableEnvironmentIds);
-  const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+    setHiddenEnvironmentIds,
+    setHiddenProjectKeys,
+    clearFilters,
+  } = listApi;
+  const { shownEnvironmentIds } = listOptions;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: selectedEnvironmentId,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode: listOptions.projectGroupingMode,
         },
         m,
       ),
-    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
+    [listOptions.projectGroupingMode, projects, shownEnvironmentIds, m],
   );
   const projectFilterOptions = useMemo(
     () =>
@@ -179,9 +198,9 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
-  const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const projectFilter = useHomeProjectFilter(listApi, projectScopes, projects);
+  const filterActive = shownEnvironmentIds !== null || projectFilter.shownScopes !== null;
+  const selectionResetKey = `${shownEnvironmentIds?.join(",") ?? "all"}:${projectFilter.shownScopes?.map((scope) => scope.key).join(",") ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -193,7 +212,7 @@ export function HomeRouteScreen() {
     setSelection(effectiveSelection);
   }
 
-  if (layout.usesSplitView && !nativePrimaryColumn) {
+  if (!destinationPicker && layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
@@ -203,39 +222,60 @@ export function HomeRouteScreen() {
     );
   }
 
+  const search = {
+    value: searchQuery,
+    onChangeText: setSearchQuery,
+    onActiveChange: setAndroidSearchActive,
+    placeholder: gt({ context: "search field placeholder" })`Search`,
+    accessibilityLabel: gt`Search threads`,
+  };
+  const filter = {
+    customized: filterActive,
+    items: buildHomeListFilterMenuItems(
+      {
+        environments,
+        projects: projectFilterOptions,
+        hiddenEnvironmentIds: listOptions.hiddenEnvironmentIds,
+        hiddenProjectKeys: projectFilter.hiddenKeys,
+        onHiddenEnvironmentsChange: setHiddenEnvironmentIds,
+        onHiddenProjectsChange: setHiddenProjectKeys,
+        ...(!destinationPicker && hasSelectableThreads && !effectiveSelection.active
+          ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
+          : {}),
+      },
+      m,
+    ),
+  };
   return (
     <>
-      <WorkspaceListHeader
-        accessibilityLabel={gt`T3 Code, Threads`}
-        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
-        search={{
-          value: searchQuery,
-          onChangeText: setSearchQuery,
-          onActiveChange: setAndroidSearchActive,
-          placeholder: gt({ context: "search field placeholder" })`Search`,
-          accessibilityLabel: gt`Search threads`,
-        }}
-        filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-          items: buildHomeListFilterMenuItems(
+      {destinationPicker ? (
+        <AppBar
+          title={gt`Destination`}
+          onBack={destinationPicker.onBack}
+          search={search}
+          menus={[
             {
-              environments,
-              projects: projectFilterOptions,
-              selectedEnvironmentId,
-              selectedProjectKey,
-              onEnvironmentChange: setSelectedEnvironmentId,
-              onProjectChange: setSelectedProjectKey,
-              ...(hasSelectableThreads && !effectiveSelection.active
-                ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
-                : {}),
+              title: gt`Thread list options`,
+              icon: workspaceListFilterIcon(filter.customized),
+              items: filter.items,
             },
-            m,
-          ),
-        }}
-      />
+          ]}
+          actions={[
+            { accessibilityLabel: gt`New thread`, icon: "plus", onPress: destinationPicker.onNew },
+          ]}
+        />
+      ) : (
+        <WorkspaceListHeader
+          accessibilityLabel={gt`T3 Code, Threads`}
+          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          search={search}
+          filter={filter}
+        />
+      )}
 
       <HomeScreen
         bulkActions={threadListActions}
+        pickingDestination={destinationPicker !== undefined}
         catalogState={catalogState}
         environments={environments}
         onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
@@ -251,16 +291,21 @@ export function HomeRouteScreen() {
         onMoveThread={moveThread}
         onRenameThread={renameThread}
         onRegenerateThreadTitle={regenerateThreadTitle}
-        onEnvironmentChange={setSelectedEnvironmentId}
-        onProjectChange={setSelectedProjectKey}
+        onHiddenEnvironmentsChange={setHiddenEnvironmentIds}
+        onHiddenProjectsChange={setHiddenProjectKeys}
+        onResetFilters={clearFilters}
         onOpenSettings={() => selectTab("settings")}
         onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}
-        onSelectThread={handleSelectThread}
+        onSelectThread={destinationPicker?.onSelectThread ?? handleSelectThread}
         onSelectPendingTask={openPendingTask}
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
         onNewThreadInProject={(project) => {
+          if (destinationPicker) {
+            destinationPicker.onNew();
+            return;
+          }
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),
@@ -272,15 +317,17 @@ export function HomeRouteScreen() {
         }}
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
-        onStartNewTask={startNewTask}
-        pendingTasks={pendingTasks}
+        onStartNewTask={destinationPicker?.onNew ?? startNewTask}
+        pendingTasks={destinationPicker ? [] : pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}
         searchQuery={searchQuery}
-        selectedEnvironmentId={selectedEnvironmentId}
-        selectedProjectKey={selectedProjectKey}
+        shownEnvironmentIds={shownEnvironmentIds}
+        hiddenEnvironmentIds={listOptions.hiddenEnvironmentIds}
+        hiddenProjectKeys={projectFilter.hiddenKeys}
+        projectFilter={projectFilter}
         selection={effectiveSelection}
         threads={threads}
         visible={visible}

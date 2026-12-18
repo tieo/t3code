@@ -9,7 +9,6 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
-import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
@@ -87,19 +86,15 @@ export function SidebarThreadHeader({
           className="min-w-0 flex-1"
         />
         {isSearching ? (
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            className="shrink-0"
-            aria-label={gt`Clear thread search`}
+          <SidebarHeaderIconButton
+            label={gt`Clear thread search`}
             onClick={() => {
               onClearSearch();
               searchInputRef.current?.focus();
             }}
           >
-            <XIcon className="size-3" />
-          </Button>
+            <XIcon className="size-4" />
+          </SidebarHeaderIconButton>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">

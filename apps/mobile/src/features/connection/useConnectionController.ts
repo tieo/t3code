@@ -19,6 +19,8 @@ import {
   updateBearerConnection,
 } from "../../connection/onboarding";
 import { useWorkspaceEnvironments } from "../../state/workspace";
+import { serverEnvironment } from "../../state/server";
+import { forgetServerPush } from "../agent-awareness/serverPush";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { relayManagedEnvironmentIds } from "./environmentSections";
@@ -41,6 +43,9 @@ export function useConnectionController() {
   const updateBearer = useAtomCommand(updateBearerConnection, { reportFailure: false });
   const registerEnvironment = useAtomCommand(environmentCatalog.register, "environment register");
   const removeEnvironmentMutation = useAtomCommand(environmentCatalog.remove, "environment remove");
+  const unsubscribeServerPush = useAtomCommand(serverEnvironment.webPushUnsubscribe, {
+    reportFailure: false,
+  });
   const setEnvironmentEnabledMutation = useAtomCommand(
     environmentCatalog.setEnabled,
     "environment toggle",
@@ -88,8 +93,14 @@ export function useConnectionController() {
         }),
       }),
     );
-  const removeEnvironment = (environmentId: EnvironmentId) =>
-    removeEnvironmentMutation(environmentId);
+  // The server stops pushing to this phone before the environment goes; one that cannot be
+  // reached drops the subscription once the phone stops confirming it.
+  const removeEnvironment = async (environmentId: EnvironmentId) => {
+    await forgetServerPush(environmentId, (endpoint) =>
+      unsubscribeServerPush({ environmentId, input: { endpoint } }),
+    );
+    return removeEnvironmentMutation(environmentId);
+  };
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });
   const setEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>

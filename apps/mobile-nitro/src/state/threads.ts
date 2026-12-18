@@ -35,6 +35,11 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  sentModelPickBasis,
+  threadModelSelection,
+  threadPickAppliesNow,
+} from "@t3tools/client-runtime/state/composer-model-pick";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -44,6 +49,12 @@ import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts"
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
+import {
+  composerSettingsAtom,
+  releaseComposerModelPick,
+  subscribeComposerSettingsModelPicks,
+  updateComposerSettings,
+} from "./composerSettings.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
@@ -266,46 +277,38 @@ export function projectAtomOrNone(
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-/** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
-export type ComposerSettings = {
-  readonly modelSelection?: ModelSelection;
-  readonly runtimeMode?: RuntimeMode;
-};
+export { composerSettingsAtom, type ComposerSettings } from "./composerSettings.ts";
 
-const composerSettingsFamily = Atom.family((_key: string) =>
-  Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
-);
-
-export const composerSettingsAtom = (ref: ThreadRef) =>
-  composerSettingsFamily(`${ref.environmentId}:${ref.threadId}`);
-
-function updateComposerSettings(
-  ref: ThreadRef,
-  patch: (current: ComposerSettings) => ComposerSettings,
-) {
-  const atom = composerSettingsAtom(ref);
-  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+/** Keeps every composer pick following its thread; see subscribeComposerSettingsModelPicks. */
+export function installComposerModelPickReconciliation() {
+  return subscribeComposerSettingsModelPicks({
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    shellStateAtom: environmentShell.stateAtom,
+    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+  });
 }
 
 /**
- * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
- * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
+ * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick that
+ * `threadPickAppliesNow` accepts is saved on the thread at once, any other waits in the composer
+ * for the next message.
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
+  // The reconciliation records the thread's model under the pick from the live snapshot.
+  updateComposerSettings(ref, ({ modelPickBasis: _basis, ...current }) => ({
+    ...current,
+    modelSelection: pick,
+  }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (!thread || !threadPickAppliesNow(thread, pick)) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-    );
+    if (result._tag === "Success") releaseComposerModelPick(ref, pick);
   });
 }
 
@@ -365,6 +368,8 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
 export function sendMessage(
   input: ThreadRef & {
     readonly text: string;
+    /** The id the caller follows the message by, when it has to find the run it starts. */
+    readonly messageId?: MessageId;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     /** Records the text's context chips name, such as review comments. */
@@ -378,14 +383,22 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** The stored seed under a displayed fallback for an unstarted thread. */
+    readonly unstartedModelBasis?: ModelSelection;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const modelPick =
+    pick && !modelSelectionsEqual(pick, threadModelSelection(thread.projection.thread))
+      ? {
+          modelSelection: pick,
+          modelPickBasis:
+            input.unstartedModelBasis ?? sentModelPickBasis(pick, settings.modelPickBasis),
+        }
+      : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -412,7 +425,7 @@ export function sendMessage(
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(modelSelection ? { modelSelection } : {}),
+          ...modelPick,
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
@@ -425,7 +438,7 @@ export function sendMessage(
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: input.messageId ?? MessageId.make(randomUUID()),
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -434,7 +447,7 @@ export function sendMessage(
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
+        ...modelPick,
         runtimeMode,
         interactionMode,
         dispatchMode,
@@ -446,11 +459,7 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
-    }
+    if (result._tag === "Success" && pick !== undefined) releaseComposerModelPick(input, pick);
     return result;
   });
 }

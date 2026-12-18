@@ -60,6 +60,7 @@ import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ShellThreadReads from "../src/orchestration-v2/ShellThreadReads.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
@@ -146,6 +147,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
+  acceptRequestAck: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
@@ -234,16 +236,20 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
       ),
     ),
   );
-  return Layer.mergeAll(
-    layerManagement,
-    layerProjectService,
-    layerEnrichment,
-    layerRuntime,
-    ProjectStore.layer,
-    OrchestrationEventStore.layer,
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
-    }),
+  return ShellThreadReads.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerManagement,
+        layerProjectService,
+        layerEnrichment,
+        layerRuntime,
+        ProjectStore.layer,
+        OrchestrationEventStore.layer,
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
+        }),
+      ),
+    ),
   ).pipe(
     Layer.provideMerge(layerDb),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -225,3 +225,29 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("lists a held queued message in the thread like any queued one, with Send now", async () => {
+  setup();
+  state.workflow = {
+    activeRun: null,
+    canPromoteToSteer: false,
+    canSendNow: true,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:held"),
+          userMessageId: "message:held",
+          queueHeld: true,
+          queueHoldReason: "restart",
+        },
+        text: "Sent before the restart",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect.element(page.getByText("Sent before the restart", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Send now", { exact: true })).toBeVisible();
+});

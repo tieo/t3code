@@ -99,7 +99,8 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await expect.element(status).toHaveTextContent("");
 
   const levels = screen.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(levels.getByRole("radio")).toHaveLength(3);
+  await expect.element(levels.getByRole("radio")).toHaveLength(2);
+  await expect.element(levels.getByRole("radio", { name: "Low" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
 
   // Up and Down walk from the levels through the option rows without opening their menus.

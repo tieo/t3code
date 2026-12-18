@@ -1140,7 +1140,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
 
       yield* refreshUntilEffortLevels(
         instance,
-        "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
+        "default:medium+high,plain:,other:high,hidden:,fav:none+max",
       );
       // Favorites first, hidden models skipped, then the agent's own model restored.
       expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);

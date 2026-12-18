@@ -10,7 +10,6 @@ import {
   type ServerUpsertKeybindingInput,
   ServerConfigIssue,
 } from "@t3tools/contracts";
-import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -23,7 +22,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -270,6 +268,11 @@ export class Keybindings extends Context.Service<
       never,
       Scope.Scope
     >;
+
+    readonly replaceSyncedRules: (
+      rules: ReadonlyArray<KeybindingRule>,
+      matches: (current: ReadonlyArray<KeybindingRule>) => boolean,
+    ) => Effect.Effect<boolean, KeybindingsConfigError>;
 
     /**
      * Writes config atomically and enforces the max rule count by truncating
@@ -588,19 +591,6 @@ const make = Effect.gen(function* () {
           reason: "shortcut context already used by existing rule",
         });
       }
-      if (missingDefaults.length > 0) {
-        const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
-          customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
-            ? Result.succeed(defaultRule.command)
-            : Result.failVoid,
-        );
-        if (matchingDefaults.length > 0) {
-          yield* Effect.logWarning("default keybinding rule already defined in user config", {
-            path: keybindingsConfigPath,
-            commands: matchingDefaults,
-          });
-        }
-      }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
       const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
@@ -789,6 +779,22 @@ const make = Effect.gen(function* () {
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
     },
+    replaceSyncedRules: (rules, matches) =>
+      upsertSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* loadWritableCustomKeybindingsConfig();
+          const valid = current.flatMap(({ rule }) => (rule ? [rule] : []));
+          if (
+            valid.length !== current.length ||
+            !matches(valid) ||
+            rules.some((rule) => decodeResolvedKeybindingFromConfigExit(rule)._tag === "Failure")
+          )
+            return false;
+          yield* writeConfigAtomically(rules);
+          yield* reloadAndEmit;
+          return true;
+        }),
+      ),
     upsertKeybindingRule: (input) =>
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {

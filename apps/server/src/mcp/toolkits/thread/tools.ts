@@ -15,12 +15,15 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  OrchestratorMcpQueueEntry,
+  OrchestratorMcpQueueList,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
   ThreadId,
   RunId,
   NonNegativeInt,
   PositiveInt,
+  ThreadCompactWindowTokens,
   ProjectId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
@@ -96,16 +99,11 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
 
-const queueEntry = Schema.Struct({
-  queuedRunId: RunId,
-  text: Schema.String,
-  truncated: Schema.Boolean,
-});
 const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -113,6 +111,7 @@ const QueueTool = Tool.make("t3_queue", {
       "cancel",
       "reorder",
       "promote_to_steer",
+      "stop_retrying",
     ]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -124,8 +123,8 @@ const QueueTool = Tool.make("t3_queue", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
-    Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
-    queueEntry,
+    OrchestratorMcpQueueList,
+    OrchestratorMcpQueueEntry,
     OrchestrationV2DispatchCommandResult,
   ]),
 }).annotate(Tool.Destructive, true);
@@ -171,19 +170,36 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  /** Whether the thread's provider applies the window; null when the provider is unknown. */
+  compactWindowSupported: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  pendingModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+});
+const threadConfigureWriteResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  status: Schema.Literals(["applied", "pending"]),
+  modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  pendingModelSelection: Schema.NullOr(ModelSelection),
+  message: Schema.String,
 });
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.",
+    "Read a thread's provider, model, pending selection, and modes, or set its `modelSelection`, or `compactWindowTokens` (context size it compacts at; null: provider default). Omit `threadId` for this thread. If busy, the change stays pending until free before the next turn. Permission modes stay. Values from `orchestrator_capabilities`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
   }),
-  success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  success: Schema.Union([
+    threadConfiguration,
+    threadConfigureWriteResult,
+    OrchestrationV2DispatchCommandResult,
+  ]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 

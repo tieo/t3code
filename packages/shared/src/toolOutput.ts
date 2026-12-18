@@ -49,6 +49,7 @@ interface ResultEnvelope {
 
 interface CompactToolOutput {
   isError?: true;
+  itemId?: string;
   threadId?: string;
   messageId?: string;
   taskId?: string;
@@ -167,6 +168,10 @@ export function compactDynamicToolOutput(
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
   if (data !== undefined) {
+    if (!result.failed && toolName?.endsWith("tell_user")) {
+      const itemId = boundedId(data.itemId);
+      if (itemId?.startsWith("info:")) output.itemId = itemId;
+    }
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
@@ -289,6 +294,7 @@ export function htmlRenderFromToolItem(item: {
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */
 export function sentMessageFromToolItem(item: {
+  readonly editedMessage?: string | undefined;
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
@@ -299,7 +305,7 @@ export function sentMessageFromToolItem(item: {
     return undefined;
   }
   const output = compactDynamicToolOutput(item.output);
-  return output?.isError ? undefined : output?.sentMessage;
+  return output?.isError ? undefined : (item.editedMessage ?? output?.sentMessage);
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */

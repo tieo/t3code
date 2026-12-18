@@ -29,6 +29,7 @@ import {
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
+  limitRecoveryTone,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -692,5 +693,12 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("limitRecoveryTone", () => {
+  it("draws a limit that resumes by itself quiet and one that needs the user as a warning", () => {
+    expect(limitRecoveryTone(true)).toBe("quiet");
+    expect(limitRecoveryTone(false)).toBe("warning");
   });
 });

@@ -208,6 +208,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               saveLatestPage: () => Effect.void,
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
+              retrySync: () => Effect.void,
             }),
           ),
         ),

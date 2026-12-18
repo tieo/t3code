@@ -365,6 +365,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )
         return;
 
+      if (!isElectron && document.querySelector('[data-preview-panel-maximized="true"]')) return;
+
       event.preventDefault();
       event.stopPropagation();
       toggleSidebar();
@@ -477,7 +479,11 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0!"
+        className={cn(
+          "h-dvh! min-h-0!",
+          !isElectron &&
+            "[&:has([data-preview-panel-maximized=true])>:is([data-slot=sidebar],[data-slot=sidebar-restore-edge],[data-sidebar-control])]:hidden",
+        )}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"

@@ -1,4 +1,9 @@
-import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  MessageId,
+  OrchestratorMcpFailure,
+  peerForwardBasePath,
+} from "@t3tools/contracts";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -77,24 +82,37 @@ export const layer = McpToolAccess.toLayer(
     return {
       // A pending upload belongs to its caller until a send claims it, so
       // linked callers may stage the uploads their own sends need.
-      t3_attachment_prepare_upload: McpToolAccess.writes(
-        (input) =>
+      t3_attachment_prepare_upload: McpToolAccess.afterForwarding(
+        McpToolAccess.writes(
+          (input) =>
+            Effect.gen(function* () {
+              const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
+                Effect.provideService(AssetSigner.AssetSigner, assetSigner),
+                Effect.mapError(unavailable),
+              );
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* uploadOwners.record(
+                result.attachmentId,
+                McpInvocationContext.pendingUploadOwner(scope),
+              );
+              const { origin } = scope;
+              return origin === undefined
+                ? result
+                : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+            }),
+          { linkedCallers: "allowed" },
+        ),
+        (_params, target, result) =>
           Effect.gen(function* () {
-            const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
-              Effect.provideService(AssetSigner.AssetSigner, assetSigner),
-              Effect.mapError(unavailable),
-            );
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* uploadOwners.record(
-              result.attachmentId,
-              McpInvocationContext.pendingUploadOwner(scope),
-            );
-            const { origin } = scope;
-            return origin === undefined
-              ? result
-              : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+            const { origin } = yield* McpInvocationContext.McpInvocationContext;
+            const relativeUrl = `${peerForwardBasePath(target).slice(0, -1)}${result.relativeUrl}`;
+            const base = {
+              attachmentId: result.attachmentId,
+              relativeUrl,
+              expiresAt: result.expiresAt,
+            };
+            return origin === undefined ? base : { ...base, uploadUrl: `${origin}${relativeUrl}` };
           }),
-        { linkedCallers: "allowed" },
       ),
       t3_attachment_discard: McpToolAccess.writes(
         (input) =>
@@ -147,6 +165,9 @@ export const layer = McpToolAccess.toLayer(
               commandId,
               messageId,
               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+              ...(caller === undefined && scope.client?.senderThread !== undefined
+                ? { linkedSender: scope.client.senderThread }
+                : {}),
               text: input.message ?? "",
               attachments,
               mode: "auto",

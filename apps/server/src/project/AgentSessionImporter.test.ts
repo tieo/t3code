@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type AgentSessionImportInput,
   type AgentSessionSource,
   type ServerSettingsError,
   EventId,
@@ -17,6 +18,7 @@ import {
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -24,8 +26,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -55,12 +59,15 @@ import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as Requests from "../agenda/Requests.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
 const now = DateTime.makeUnsafe(timestamp);
+// Keeps the host's own Paseo agents out of every import a test runs.
+const NO_PASEO_HOME = "/nonexistent/t3code-test-paseo";
 const stores = Layer.mergeAll(
   EventStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
@@ -101,12 +108,15 @@ function candidate(
       createdAt: timestamp,
       updatedAt: timestamp,
       omittedMessageCount: 0,
+      typedMessageCount: 1,
+      firstTypedMessage: "Fix it" as string | null,
       messages: [
         { role: "user" as const, text: "Fix it", createdAt: timestamp },
         { role: "assistant" as const, text: "Fixed", createdAt: timestamp },
       ],
     },
     worktree: null as { path: string; branch: string | null } | null,
+    windowsCwd: false as boolean,
   } satisfies AgentSessionScanner.AgentSessionRecentThread;
 }
 
@@ -235,7 +245,9 @@ const makeSnapshotAdapter = (
 });
 
 const makeImporter = Effect.fn(function* (
-  candidates: ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>,
+  candidates:
+    | ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>
+    | ((folder: string) => ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>),
   beforeTransaction: Effect.Effect<void> = Effect.void,
   getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
@@ -248,6 +260,7 @@ const makeImporter = Effect.fn(function* (
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const published: Array<ApplicationStoredEvent> = [];
+  let interceptTransactions = false;
   const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
@@ -312,7 +325,10 @@ const makeImporter = Effect.fn(function* (
     EventSink.EventSinkV2,
     Effect.map(EventSink.EventSinkV2, (sink) => ({
       ...sink,
-      write: (input) => beforeTransaction.pipe(Effect.andThen(sink.write(input))),
+      write: (input) =>
+        interceptTransactions
+          ? beforeTransaction.pipe(Effect.andThen(sink.write(input)))
+          : sink.write(input),
     })),
   ).pipe(Layer.provide(baseSinkLayer));
   const layerProjectService = ProjectService.layer.pipe(
@@ -373,6 +389,7 @@ const makeImporter = Effect.fn(function* (
           layerOrchestrator,
           layerProjectService,
           layerAdapterRegistry,
+          NodeServices.layer,
           sinkLayer,
           settings,
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
@@ -388,7 +405,10 @@ const makeImporter = Effect.fn(function* (
             AgentSessionScanner.AgentSessionScanner,
             AgentSessionScanner.AgentSessionScanner.of({
               scan: Effect.die("unused in AgentSessionImporter tests"),
-              recentThreads: () => Stream.fromIterable(candidates),
+              recentThreads: (folder) =>
+                Stream.fromIterable(
+                  typeof candidates === "function" ? candidates(folder) : candidates,
+                ),
             }),
           ),
           Layer.succeed(
@@ -399,16 +419,25 @@ const makeImporter = Effect.fn(function* (
       ),
     ),
   );
+  interceptTransactions = true;
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
+  const runWith = (
+    input: Omit<AgentSessionImportInput, "projectId">,
+    paseoHome: string = NO_PASEO_HOME,
+  ) =>
+    importer
+      .importRecentAgentThreads({ projectId, ...input })
+      .pipe(Effect.provideService(HostProcess.Environment, { PASEO_HOME: paseoHome }));
   return {
-    run: importer.importRecentAgentThreads({ projectId }),
+    run: runWith({}),
+    runWith,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
 });
 
 it.effect(
-  "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",
+  "ignores owned sessions, including archived and deleted threads and other instances, but imports unowned sessions",
   () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -450,8 +479,8 @@ it.effect(
         unownedPi,
       ]);
 
-      expect(yield* importer.run).toEqual({ importedCount: 3, skippedCount: 0 });
-      for (const source of [active, archived, deleted, ownedPi]) {
+      expect(yield* importer.run).toEqual({ importedCount: 2, skippedCount: 0 });
+      for (const source of [active, archived, deleted, ownedPi, otherInstance]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
         expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
@@ -468,8 +497,8 @@ it.effect(
             "event" in stored ? [stored.event.threadId] : [],
           ),
         ),
-      ).toEqual(new Set([importId(otherInstance), importId(unowned), importId(unownedPi)]));
-      for (const source of [otherInstance, unowned, unownedPi]) {
+      ).toEqual(new Set([importId(unowned), importId(unownedPi)]));
+      for (const source of [unowned, unownedPi]) {
         const threadId = importId(source);
         const records = yield* projections.getThreadRecords(threadId, [
           "messages",
@@ -491,6 +520,7 @@ it.effect(
           expect(notices).toEqual([]);
         }
         expect(records.thread.historyOrigin).toBe("v1_import");
+        expect(records.thread.settledOverride).toBe("settled");
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);
@@ -594,6 +624,608 @@ it.effect("counts only new threads when re-importing cached and recovered transc
     ).toMatchObject({
       runtimePayload: { importedTranscripts: [recovered.source, duplicate] },
     });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "--top imports the conversations the person typed most in, the more recent on a tie",
+  () =>
+    Effect.gen(function* () {
+      const conversation = (id: string, typedMessageCount: number, updatedAt: string) => {
+        const scanned = candidate(CODEX_MODEL_SELECTION, id);
+        scanned.thread.typedMessageCount = typedMessageCount;
+        scanned.thread.firstTypedMessage = `Request ${id}`;
+        scanned.thread.updatedAt = updatedAt;
+        return scanned;
+      };
+      const few = conversation("few", 2, "2026-09-03T10:00:00.000Z");
+      const older = conversation("older", 7, "2026-08-01T10:00:00.000Z");
+      const most = conversation("most", 7, "2026-08-20T10:00:00.000Z");
+      const importer = yield* makeImporter([few, older, most]);
+
+      expect(yield* importer.runWith({ top: 2, dryRun: true })).toEqual({
+        importedCount: 2,
+        skippedCount: 0,
+        ranked: [
+          {
+            folder: "/workspace/project",
+            typedMessageCount: 7,
+            lastActiveAt: "2026-08-20T10:00:00.000Z",
+            firstTypedMessage: "Request most",
+          },
+          {
+            folder: "/workspace/project",
+            typedMessageCount: 7,
+            lastActiveAt: "2026-08-01T10:00:00.000Z",
+            firstTypedMessage: "Request older",
+          },
+        ],
+      });
+      expect(yield* importer.runWith({ top: 1 })).toMatchObject({ importedCount: 1 });
+      expect(
+        new Set(
+          importer.published.flatMap((stored) =>
+            "event" in stored ? [stored.event.threadId] : [],
+          ),
+        ),
+      ).toEqual(new Set([importId(most)]));
+      // The person picked it to work in, so it arrives with the active threads.
+      expect(
+        (yield* (yield* ProjectionStore.ProjectionStoreV2).getThread(importId(most)))
+          .settledOverride,
+      ).toBeNull();
+
+      // The project holds its one conversation, so asking again imports none.
+      const again = yield* makeImporter([
+        few,
+        older,
+        { _tag: "AlreadyImported", source: most.source },
+      ]);
+      expect(yield* again.runWith({ top: 1 })).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        ranked: [],
+      });
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("titles an import after its Paseo agent, and drops fork suffixes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const paseoHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-paseo-" });
+    const named = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "1bb4aa6c-8cac-4156-a140-3a75a19dc4e2",
+      "claudeAgent",
+    );
+    named.thread.title = "Backlog item T-233a3409 (fork) (fork)";
+    const forked = candidate(CODEX_MODEL_SELECTION, "forked");
+    forked.thread.title = "continue (fork) (fork)";
+    const workspace = path.join(paseoHome, "agents", "home-me-project");
+    yield* fileSystem.makeDirectory(workspace, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(workspace, "d2195be7-590d-405a-97d0-e6f0970652f8.json"),
+      JSON.stringify({
+        id: "d2195be7-590d-405a-97d0-e6f0970652f8",
+        provider: "claude",
+        title: "Dealer (fork)",
+        runtimeInfo: { provider: "claude", sessionId: null },
+        persistence: { provider: "claude", sessionId: named.source.providerSessionId },
+      }),
+    );
+    yield* fileSystem.writeFileString(path.join(workspace, "torn.json"), '{"title": "Half');
+
+    const importer = yield* makeImporter([named, forked]);
+    expect(yield* importer.runWith({}, paseoHome)).toEqual({ importedCount: 2, skippedCount: 0 });
+    expect((yield* projections.getThread(importId(named))).title).toBe("Dealer");
+    expect((yield* projections.getThread(importId(forked))).title).toBe("continue");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(persistence, NodeServices.layer))),
+);
+
+it.effect("a checkout of the project's repository imports into it, working in that checkout", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+    const own = candidate(CODEX_MODEL_SELECTION, "own");
+    const fromClone = candidate(CODEX_MODEL_SELECTION, "from-clone");
+    const importer = yield* makeImporter((folder) =>
+      folder === "/workspace/project" ? [own] : folder === "/work/clone" ? [fromClone] : [],
+    );
+
+    expect(yield* importer.runWith({ folders: ["/workspace/project", "/work/clone"] })).toEqual({
+      importedCount: 2,
+      skippedCount: 0,
+    });
+    for (const [scanned, checkout] of [
+      [own, null],
+      [fromClone, "/work/clone"],
+    ] as const) {
+      const { thread } = yield* projections.getThreadRecords(importId(scanned), []);
+      expect(thread).toMatchObject({ projectId, worktreePath: checkout });
+      expect(
+        Option.getOrThrow(yield* runtimes.getByThreadId({ threadId: importId(scanned) })),
+      ).toMatchObject({ runtimePayload: { cwd: checkout ?? "/workspace/project" } });
+    }
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("copies a Claude session a Windows agent recorded to where its project resumes it", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projectsDir = path.join(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-import-place-" }),
+      "projects",
+    );
+    const fromWindows = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "020e7f00-dce6-406b-8ec6-ed90498945d6",
+      "claudeAgent",
+    );
+    fromWindows.windowsCwd = true;
+    fromWindows.source.filePath = path.join(
+      projectsDir,
+      "C--work-project",
+      `${fromWindows.source.providerSessionId}.jsonl`,
+    );
+    const moved = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "4a9c1d2e-5b6f-4c7d-8e9f-0a1b2c3d4e5f",
+      "claudeAgent",
+    );
+    moved.source.filePath = path.join(
+      projectsDir,
+      "-old-place-project",
+      `${moved.source.providerSessionId}.jsonl`,
+    );
+    const toolResults = path.join(
+      projectsDir,
+      "C--work-project",
+      fromWindows.source.providerSessionId,
+      "tool-results",
+    );
+    yield* fileSystem.makeDirectory(toolResults, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(toolResults, "result.txt"), "output");
+    yield* fileSystem.writeFileString(fromWindows.source.filePath, "{}\n");
+    yield* fileSystem.makeDirectory(path.dirname(moved.source.filePath), { recursive: true });
+    yield* fileSystem.writeFileString(moved.source.filePath, "{}\n");
+
+    const importer = yield* makeImporter([fromWindows, moved]);
+    expect(yield* importer.run).toEqual({ importedCount: 2, skippedCount: 0 });
+
+    const placed = path.join(projectsDir, "-workspace-project");
+    expect((yield* fileSystem.readDirectory(placed, { recursive: true })).toSorted()).toEqual(
+      [
+        `${fromWindows.source.providerSessionId}.jsonl`,
+        fromWindows.source.providerSessionId,
+        path.join(fromWindows.source.providerSessionId, "tool-results"),
+        path.join(fromWindows.source.providerSessionId, "tool-results", "result.txt"),
+      ].toSorted(),
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(persistence, NodeServices.layer))),
+);
+
+const SEAT_B = ProviderInstanceId.make("seat-b");
+const SEAT_C = ProviderInstanceId.make("seat-c");
+
+it.effect("imports one session found under several instance homes as one thread", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sessionId = "b2e343c7-061f-5525-be3e-d57ffeaa27b7";
+    const home = candidate(CLAUDE_MODEL_SELECTION, sessionId, "claudeAgent");
+    const seatB = candidate(
+      { ...CLAUDE_MODEL_SELECTION, instanceId: SEAT_B },
+      sessionId,
+      "claudeAgent",
+    );
+    const seatC = candidate(
+      { ...CLAUDE_MODEL_SELECTION, instanceId: SEAT_C },
+      sessionId,
+      "claudeAgent",
+    );
+    seatC.thread.messages.push({ role: "user", text: "Later", createdAt: timestamp });
+
+    // One scan finds it under two homes, a later scan under a third with a longer transcript.
+    expect(yield* (yield* makeImporter([home, seatB])).run).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+    });
+    expect(yield* (yield* makeImporter([seatC])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+
+    for (const other of [seatB, seatC]) {
+      expect(yield* Effect.option(projections.getThread(importId(other)))).toEqual(Option.none());
+    }
+    expect(
+      (yield* projections.getThreadRecords(importId(home), ["messages"])).messages.map(
+        (message) => message.text,
+      ),
+    ).toEqual(["Fix it", "Fixed", "Later"]);
+    expect(yield* projections.listNativeSessionThreads()).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("leaves a session T3 continued to its thread when another home shows it", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sessionId = "446bc58f-d021-59b2-b46b-af3086579a33";
+    const owned = candidate(CLAUDE_MODEL_SELECTION, sessionId, "claudeAgent");
+    const owner = yield* seedOwner(owned);
+    const seatB = candidate(
+      { ...CLAUDE_MODEL_SELECTION, instanceId: SEAT_B },
+      sessionId,
+      "claudeAgent",
+    );
+    expect(yield* (yield* makeImporter([seatB])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    expect(yield* Effect.option(projections.getThread(importId(seatB)))).toEqual(Option.none());
+    expect((yield* projections.getThread(owner)).archivedAt).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+const seedImportThread = Effect.fn(function* (input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly sessionId: string;
+  readonly createdAt: string;
+  readonly archived?: boolean;
+  readonly driver?: string;
+  readonly runsAt?: ReadonlyArray<string>;
+  readonly title?: string;
+  /** A thread T3 started for the session rather than one imported from its transcript. */
+  readonly t3Started?: boolean;
+}) {
+  const sink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const sql = yield* SqlClient.SqlClient;
+  const threadId = ThreadId.make(
+    `${input.t3Started === true ? "thread" : "import"}:${input.instanceId}:${input.sessionId}`,
+  );
+  const driver = ProviderDriverKind.make(input.driver ?? "claudeAgent");
+  const at = DateTime.makeUnsafe(input.createdAt);
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ids.derive.providerThread({
+      driver,
+      providerInstanceId: input.instanceId,
+      nativeThreadId: input.sessionId,
+    }),
+    driver,
+    providerInstanceId: input.instanceId,
+    providerSessionId: null,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: { driver, nativeId: input.sessionId, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  const thread: OrchestrationV2AppThread = {
+    createdBy: "system",
+    creationSource: "server",
+    id: threadId,
+    projectId,
+    title: input.title ?? "TV",
+    providerInstanceId: input.instanceId,
+    modelSelection: { instanceId: input.instanceId, model: CLAUDE_MODEL_SELECTION.model },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: providerThread.id,
+    ...(input.t3Started === true ? {} : { historyOrigin: "v1_import" as const }),
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    forkedFrom: null,
+    createdAt: at,
+    updatedAt: at,
+    archivedAt: input.archived === true ? at : null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+  };
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`${threadId}:created`),
+        type: "thread.created",
+        threadId,
+        occurredAt: at,
+        payload: thread,
+      },
+      {
+        id: EventId.make(`${threadId}:provider`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: at,
+        payload: providerThread,
+      },
+    ],
+  });
+  for (const [index, at] of (input.runsAt ?? []).entries()) {
+    yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+      run_id: `${threadId}:run:${index}`,
+      thread_id: threadId,
+      ordinal: index + 1,
+      provider: driver,
+      provider_thread_id: providerThread.id,
+      status: "completed",
+      requested_at: at,
+      completed_at: at,
+      payload_json: "{}",
+      provider_instance_id: input.instanceId,
+    })}`;
+  }
+  return threadId;
+});
+
+const archivingOrchestrator = (commands: Array<string>, refuseOnce = new Set<ThreadId>()) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const accepted = new Set<string>();
+      return Layer.mock(Orchestrator.OrchestratorV2)({
+        dispatch: (command) => {
+          commands.push(command.commandId);
+          if (command.type === "thread.archive" && refuseOnce.delete(command.threadId)) {
+            return Effect.fail(
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "A delegated task is still running.",
+              }),
+            );
+          }
+          return Effect.gen(function* () {
+            if (accepted.has(command.commandId)) {
+              return { sequence: 0, storedEvents: [], replayed: true as const };
+            }
+            accepted.add(command.commandId);
+            if (command.type !== "thread.archive") return { sequence: 0, storedEvents: [] };
+            const thread = yield* projections.getThread(command.threadId);
+            yield* sink.write({
+              events: [
+                {
+                  id: yield* ids.allocate.event({ threadId: command.threadId }),
+                  type: "thread.metadata-updated",
+                  threadId: command.threadId,
+                  occurredAt: now,
+                  payload: { ...thread, archivedAt: now },
+                },
+              ],
+            });
+            return { sequence: 0, storedEvents: [] };
+          }).pipe(Effect.orDie);
+        },
+      });
+    }),
+  );
+
+const withOpenItems = Layer.provideMerge(
+  Requests.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  persistence,
+);
+
+it.effect(
+  "repairs a session imported once per instance home: keeps the thread with T3 history",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const openItems = yield* Requests.Requests;
+      const sessionId = "c3dfeba2-b2b8-5e5b-9212-5019d561662f";
+      const oldest = yield* seedImportThread({
+        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+        sessionId,
+        createdAt: "2026-09-01T10:00:00.000Z",
+      });
+      const worked = yield* seedImportThread({
+        instanceId: SEAT_B,
+        sessionId,
+        createdAt: "2026-09-01T10:00:01.000Z",
+      });
+      const alreadyArchived = yield* seedImportThread({
+        instanceId: SEAT_C,
+        sessionId,
+        createdAt: "2026-09-01T10:00:02.000Z",
+        archived: true,
+      });
+      const unrelated = yield* seedImportThread({
+        instanceId: SEAT_B,
+        sessionId: "dd5fe388-ac45-531c-8a68-786bebd07423",
+        createdAt: "2026-09-01T10:00:00.000Z",
+      });
+      // The thread agents worked in holds two items, the oldest one; the oldest one's moves over.
+      for (const askerThreadId of [worked, worked]) {
+        yield* openItems.create({ text: "worked", kind: "request", askerThreadId });
+      }
+      const moved = yield* openItems.create({
+        text: "asked the oldest",
+        kind: "request",
+        askerThreadId: unrelated,
+        blockedOnThreadId: oldest,
+      });
+      const closed = yield* openItems.create({
+        text: "closed on the oldest",
+        kind: "request",
+        askerThreadId: oldest,
+      });
+      yield* openItems.close({ itemId: closed.itemId, resolution: "done" });
+      // Archived by hand, or by a start that ended before it moved the items.
+      const leftBehind = yield* openItems.create({
+        text: "left on the archived copy",
+        kind: "request",
+        askerThreadId: alreadyArchived,
+      });
+
+      const commands: Array<string> = [];
+      const repair = AgentSessionImporter.repairSessionThreads().pipe(
+        Effect.provide(archivingOrchestrator(commands)),
+      );
+
+      expect(yield* repair).toEqual({ archivedCount: 1, reportedCount: 0 });
+      expect(commands).toEqual([
+        expect.stringContaining(`session-thread-repair:archive:${oldest}`),
+      ]);
+      expect((yield* projections.getThread(oldest)).archivedAt).not.toBeNull();
+      for (const kept of [worked, unrelated]) {
+        expect((yield* projections.getThread(kept)).archivedAt).toBeNull();
+      }
+      expect((yield* openItems.list({ state: "open", threadId: oldest })).length).toBe(0);
+      expect(
+        (yield* openItems.list({ state: "open", threadId: worked })).map((item) => item.itemId),
+      ).toEqual(expect.arrayContaining([moved.itemId, leftBehind.itemId]));
+      expect(
+        (yield* openItems.list({ state: "closed", threadId: oldest })).map((item) => item.itemId),
+      ).toEqual([closed.itemId]);
+      expect((yield* projections.getThread(alreadyArchived)).archivedAt).not.toBeNull();
+
+      // Repeated, it changes nothing; a thread the user unarchives stays.
+      expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
+      expect(commands).toHaveLength(1);
+      const archived = yield* projections.getThread(oldest);
+      yield* sink.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId: oldest }),
+            type: "thread.metadata-updated",
+            threadId: oldest,
+            occurredAt: now,
+            payload: { ...archived, archivedAt: null },
+          },
+        ],
+      });
+      yield* openItems.create({ text: "after unarchive", kind: "request", askerThreadId: oldest });
+      expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
+      expect(commands).toHaveLength(1);
+      expect((yield* projections.getThread(oldest)).archivedAt).toBeNull();
+      expect((yield* openItems.list({ state: "open", threadId: oldest })).length).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+);
+
+it.effect(
+  "never archives a copy that ran: asks once, naming the copies, and keeps the one that ran last",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-09-20T00:00:00.000Z"));
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const openItems = yield* Requests.Requests;
+      const sessionId = "b2e343c7-061f-5525-be3e-d57ffeaa27b7";
+      // T3 started it a month ago and it has sat idle since; a copy imported later ran yesterday.
+      const idleT3Thread = yield* seedImportThread({
+        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+        sessionId,
+        createdAt: "2026-08-01T10:00:00.000Z",
+        runsAt: ["2026-08-02T10:00:00.000Z", "2026-08-03T10:00:00.000Z"],
+        title: "TV setup",
+        t3Started: true,
+      });
+      const ranYesterday = yield* seedImportThread({
+        instanceId: SEAT_B,
+        sessionId,
+        createdAt: "2026-09-01T10:00:00.000Z",
+        runsAt: ["2026-09-19T10:00:00.000Z"],
+        title: "TV",
+      });
+      const neverRan = yield* seedImportThread({
+        instanceId: SEAT_C,
+        sessionId,
+        createdAt: "2026-09-01T10:00:00.000Z",
+      });
+
+      const commands: Array<string> = [];
+      const repair = AgentSessionImporter.repairSessionThreads().pipe(
+        Effect.provide(archivingOrchestrator(commands)),
+      );
+      expect(yield* repair).toEqual({ archivedCount: 1, reportedCount: 1 });
+      expect(commands).toEqual([
+        expect.stringContaining(`session-thread-repair:archive:${neverRan}`),
+      ]);
+      expect((yield* projections.getThread(idleT3Thread)).archivedAt).toBeNull();
+      expect((yield* projections.getThread(ranYesterday)).archivedAt).toBeNull();
+      expect((yield* projections.getThread(neverRan)).archivedAt).not.toBeNull();
+
+      const [question, ...others] = yield* openItems.list({ state: "open" });
+      expect(others).toEqual([]);
+      // Asked on the copy that ran last, the one the session's transcript updates go to.
+      expect(question).toMatchObject({ kind: "question", askerThreadId: ranYesterday });
+      for (const part of ["TV setup", "TV", "seat-b", "claudeAgent", "2026-09-19 10:00 UTC"]) {
+        expect(question?.text).toContain(part);
+      }
+      expect(question?.text).not.toContain("import:");
+
+      // Asked once, not on every start.
+      expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
+      expect((yield* openItems.list({ state: "open" })).length).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+);
+
+it.effect("retries an archive the server refused on a later start", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-09-20T00:00:00.000Z"));
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sessionId = "dd5fe388-ac45-531c-8a68-786bebd07423";
+    yield* seedImportThread({
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      sessionId,
+      createdAt: "2026-09-01T10:00:00.000Z",
+    });
+    const busy = yield* seedImportThread({
+      instanceId: SEAT_B,
+      sessionId,
+      createdAt: "2026-09-01T10:00:01.000Z",
+    });
+    const commands: Array<string> = [];
+    const repair = AgentSessionImporter.repairSessionThreads().pipe(
+      Effect.provide(archivingOrchestrator(commands, new Set([busy]))),
+    );
+    expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
+    expect((yield* projections.getThread(busy)).archivedAt).toBeNull();
+
+    yield* TestClock.adjust("1 hour");
+    expect(yield* repair).toEqual({ archivedCount: 1, reportedCount: 0 });
+    expect((yield* projections.getThread(busy)).archivedAt).not.toBeNull();
+    expect(new Set(commands).size).toBe(2);
+  }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+);
+
+it.effect("keeps a registry agent's sessions apart from another agent's with the same id", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sessionId = "shared-acp-session";
+    yield* seedImportThread({
+      instanceId: ProviderInstanceId.make("acp-agent-a"),
+      sessionId,
+      createdAt: timestamp,
+      driver: "acpRegistry",
+    });
+    const agentB = yield* seedImportThread({
+      instanceId: ProviderInstanceId.make("acp-agent-b"),
+      sessionId,
+      createdAt: timestamp,
+      driver: "acpRegistry",
+    });
+    expect(yield* projections.listNativeSessionThreads()).toEqual([]);
+    expect(
+      (yield* projections.listNativeSessionThreads({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerInstanceId: ProviderInstanceId.make("acp-agent-b"),
+        sessionId,
+        nativeId: sessionId,
+      })).map((thread) => thread.threadId),
+    ).toEqual([agentB]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -721,7 +1353,16 @@ it.effect("re-import leaves an import thread that has runs at its stored message
       { role: "assistant", text: "Native continuation", createdAt: timestamp },
     );
 
-    expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 1 });
+    // T3 holds the continued session as this thread, so neither --top nor a plain import takes it.
+    expect(yield* (yield* makeImporter([continued])).runWith({ top: 1, dryRun: true })).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      ranked: [],
+    });
+    expect(yield* (yield* makeImporter([continued])).run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
         (message) => message.text,

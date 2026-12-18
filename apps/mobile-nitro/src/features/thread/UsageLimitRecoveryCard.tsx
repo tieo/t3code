@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
+  limitRecoveryTone,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -70,14 +71,20 @@ function UsageLimitRecoveryCardContent(props: {
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+  // A continuation the server planned resumes the run on the seat that frees first.
+  const continuesAt =
+    runId !== undefined && thread.limitContinuation?.runId === runId
+      ? thread.limitContinuation.at
+      : null;
   const displayAt =
-    canSchedule &&
+    continuesAt ??
+    (canSchedule &&
     scheduled &&
     resetAt &&
     thread.snoozedUntil &&
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
-      : resetAt;
+      : resetAt);
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
@@ -90,10 +97,11 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
-  const resumes = canSchedule && scheduled;
+  const resumes = (canSchedule && scheduled) || continuesAt !== null;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
+  const quiet = limitRecoveryTone(resumesUpcoming) === "quiet";
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
   const resetText = retryPending
@@ -176,7 +184,9 @@ function UsageLimitRecoveryCardContent(props: {
         ? m(msg("Usage limit reached. Waiting to retry."))
         : resetDate !== null
           ? resumesUpcoming
-            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+            ? continuesAt !== null
+              ? m(msg`Every seat is out of usage. Resumes ${{ date: resetDate }}.`)
+              : m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
             : resetPassed
               ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
               : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
@@ -191,7 +201,7 @@ function UsageLimitRecoveryCardContent(props: {
       layout={{ flexDirection: "row", gap: 8, padding: 12, borderWidth: 1 }}
       style={{
         background: theme.screen,
-        borderColor: `${theme.warningForeground}40`,
+        borderColor: quiet ? theme.border : `${theme.warningForeground}40`,
         cornerRadius: 12,
       }}
     >
@@ -206,7 +216,7 @@ function UsageLimitRecoveryCardContent(props: {
             {m(msg("ChatGPT usage limit reached"))}
           </Text>
         ) : null}
-        <Text fontSize={14} color={chatGptLimit ? theme.muted : theme.warningForeground}>
+        <Text fontSize={14} color={chatGptLimit || quiet ? theme.muted : theme.warningForeground}>
           {message}
         </Text>
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
@@ -230,17 +240,20 @@ function UsageLimitRecoveryCardContent(props: {
             ) : null}
             {canSchedule ? (
               <>
-                <RecoveryAction
-                  label={
-                    scheduled
-                      ? m(msg("Cancel auto-resume"))
-                      : resetPassed
-                        ? m(msg("Resume now"))
-                        : m(msg("Resume at reset"))
-                  }
-                  disabled={pending}
-                  onPress={() => void toggle("resume")}
-                />
+                {/* A thread the server continues by itself needs no resume of its own. */}
+                {continuesAt === null ? (
+                  <RecoveryAction
+                    label={
+                      scheduled
+                        ? m(msg("Cancel auto-resume"))
+                        : resetPassed
+                          ? m(msg("Resume now"))
+                          : m(msg("Resume at reset"))
+                    }
+                    disabled={pending}
+                    onPress={() => void toggle("resume")}
+                  />
+                ) : null}
                 <RecoveryAction
                   label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
                   disabled={pending || (!snoozed && resetPassed)}

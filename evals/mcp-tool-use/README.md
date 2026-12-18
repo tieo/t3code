@@ -21,6 +21,17 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
 
+## Workspace assistant
+
+Cases with `setup.workspaceAssistant` use the same inline instructions as the assistant thread. Run each task twice with the same model, effort, tools, fixtures and sample count. The first run omits only those instructions. The second reports the change in pass rate by case against the first.
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/workspace-assistant.ndjson --model claude-sonnet-5-5 --samples 1 --ordinary-context --out runs/ordinary
+pnpm mcp-tool-use --cases mcp-tool-use/cases/workspace-assistant.ndjson --model claude-sonnet-5-5 --samples 1 --baseline runs/ordinary/results.jsonl --out runs/assistant
+```
+
+Compare completed pairs by case ID. Check the original request, next action, authorization, delivery receipt and stale evidence separately in the recorded checks. The neutral control should answer directly in both runs. Compare agent and shell token totals, including cache reads and writes. Keep errors separate from failed checks. Dry runs verify the requests only.
+
 ## Add a case
 
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.

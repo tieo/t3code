@@ -859,6 +859,20 @@ export function isNonRepositoryGitStderr(stderr: string): boolean {
   const normalized = stderr.toLowerCase();
   return NON_REPOSITORY_STDERR_PHRASES.some((phrase) => normalized.includes(phrase));
 }
+
+const isGitCommandError = Schema.is(GitCommandError);
+const STATUS_INDEX_PATH_OPERATION = "GitVcsDriver.statusDetails.indexPath";
+const STATUS_INDEX_LOCKED_DETAIL =
+  "Git index is locked. Status will resume when the index lock is removed.";
+
+/** A status read refused because another Git process held the index lock past its short retry. */
+export function isStatusIndexLockedError(error: unknown): boolean {
+  return (
+    isGitCommandError(error) &&
+    error.operation === STATUS_INDEX_PATH_OPERATION &&
+    error.detail === STATUS_INDEX_LOCKED_DETAIL
+  );
+}
 const UNTRACKED_FILES_SHOWN_CONFIG_VALUES = new Set(["normal", "all", "true", "yes", "on", "1"]);
 function untrackedFilesHiddenByConfig(value: string | null): boolean {
   return value !== null && !UNTRACKED_FILES_SHOWN_CONFIG_VALUES.has(value.toLowerCase());
@@ -2660,10 +2674,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
-    const fetchOptions = {
-      fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
-      timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
-    };
+    const timeoutMs = Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT);
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
@@ -2686,8 +2697,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-v",
             ])
           : "";
-        const options = (writableObjects: string) => ({
-          ...fetchOptions,
+        const options = (writableObjects: string, fallbackErrorDetail: string) => ({
+          timeoutMs,
+          fallbackErrorDetail,
           env: {
             ...refreshEnv,
             ...sshEnv,
@@ -2766,7 +2778,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
             ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            options(privateObjects),
+            options(
+              privateObjects,
+              "Background Git fetch failed while downloading objects and updating remote-tracking refs.",
+            ),
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(
@@ -2785,7 +2800,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
           fetchArgs("--dry-run"),
-          options(privateObjects),
+          options(privateObjects, "Background Git fetch failed while downloading remote objects."),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
         // A dry run names each ref it would move on stderr and is silent when none would.
@@ -2801,7 +2816,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.fetchRemoteForStatus",
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
-          options(sealedObjects),
+          options(
+            sealedObjects,
+            "Background Git fetch failed while updating remote-tracking refs.",
+          ),
         ).pipe(Effect.ensuring(invalidateRefs));
         return sshEnv;
       }),
@@ -4657,12 +4675,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const includeDivergence = options?.includeDivergence !== false;
     const readPaths = (...args: string[]) =>
-      executeGitWithStableDiagnostics(
-        "GitVcsDriver.statusDetails.indexPath",
-        cwd,
-        ["rev-parse", ...args],
-        { allowNonZeroExit: true },
-      ).pipe(
+      executeGitWithStableDiagnostics(STATUS_INDEX_PATH_OPERATION, cwd, ["rev-parse", ...args], {
+        allowNonZeroExit: true,
+      }).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
@@ -4759,26 +4774,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
       const lockError = new GitCommandError({
-        operation: "GitVcsDriver.statusDetails.indexPath",
+        operation: STATUS_INDEX_PATH_OPERATION,
         command: "git",
         cwd,
-        detail: "Git index is locked. Status will resume when the index lock is removed.",
+        detail: STATUS_INDEX_LOCKED_DETAIL,
       });
       // Status can succeed while locked, repeatedly running LFS clean filters without caching.
-      if (
-        yield* fileSystem.exists(lockPath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new GitCommandError({
-                ...lockError,
-                detail: "Failed to check the Git index lock.",
-                cause,
-              }),
-          ),
-        )
-      ) {
-        return yield* lockError;
-      }
+      yield* fileSystem.exists(lockPath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitCommandError({
+              ...lockError,
+              detail: "Failed to check the Git index lock.",
+              cause,
+            }),
+        ),
+        Effect.flatMap((locked) => (locked ? Effect.fail(lockError) : Effect.void)),
+        Effect.retry({
+          while: (error) => error === lockError,
+          times: 5,
+          schedule: Schedule.exponential("20 millis"),
+        }),
+      );
     }
     const repositoryPaths =
       commonDir && root
