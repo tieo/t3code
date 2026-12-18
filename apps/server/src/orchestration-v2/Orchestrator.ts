@@ -9552,6 +9552,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
         source === undefined ||
+        // Another path already gave the declined steer a run of its own, such as a delegated wake's redelivery.
+        source.userMessageId === command.messageId ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,

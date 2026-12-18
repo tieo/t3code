@@ -4313,3 +4313,60 @@ it.effect.each(["thread.model-selection.set", "provider.switch"] as const)(
       assert.deepEqual(picked.thread.modelSelection, modelSelection);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("drops a steer follow-up when the message already owns its run", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:steer-follow-up-already-owns-run");
+    const wakeMessageId = MessageId.make("message:steer-follow-up-wake");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-steer-follow-up-owner"),
+      threadId,
+      projectId: ProjectId.make("project:steer-follow-up-owner"),
+      title: "Steer follow-up owner",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-wake-own-run"),
+      threadId,
+      messageId: wakeMessageId,
+      text: "STEER_RACE_RESULT",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const afterWake = yield* projections.getThreadProjection(threadId);
+    assert.equal(afterWake.runs.length, 1);
+    const wakeRun = afterWake.runs[0]!;
+    assert.equal(wakeRun.userMessageId, wakeMessageId);
+
+    // Late steer refusal after redelivery already gave the message its own run must not queue it again.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:steer-follow-up:late-refusal"),
+      threadId,
+      messageId: wakeMessageId,
+      steerFollowUpOfRunId: wakeRun.id,
+      text: "STEER_RACE_RESULT",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const afterFollowUp = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      afterFollowUp.runs.map((run) => run.id),
+      [wakeRun.id],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
