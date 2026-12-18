@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -110,9 +111,16 @@ const probeServer = Effect.fn("probeServer")(function* (
 });
 
 const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
-  readonly archive: string;
+  readonly archive: Option.Option<string>;
+  readonly dir: Option.Option<string>;
   readonly expectVersion: string;
 }) {
+  if (Option.isSome(input.archive) === Option.isSome(input.dir)) {
+    return yield* new CliArchiveSmokeError({
+      step: "parsing arguments",
+      detail: "pass exactly one of --archive or --dir",
+    });
+  }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
@@ -128,25 +136,38 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     ),
   );
 
-  // Windows bsdtar reads zip; Git Bash's GNU tar does not.
-  const tar = platform === "win32" ? windowsSystemTar() : "tar";
-  const extract = yield* spawner
-    .spawn(ChildProcess.make(tar, ["-xf", input.archive, "-C", scratch]))
-    .pipe(Effect.flatMap((child) => child.exitCode));
-  if (Number(extract) !== 0) {
+  let root: string;
+  let contentDir: string;
+  if (Option.isSome(input.dir)) {
+    contentDir = input.dir.value;
+    root = path.basename(contentDir);
+  } else if (Option.isSome(input.archive)) {
+    // Windows bsdtar reads zip; Git Bash's GNU tar does not.
+    const tar = platform === "win32" ? windowsSystemTar() : "tar";
+    const extract = yield* spawner
+      .spawn(ChildProcess.make(tar, ["-xf", input.archive.value, "-C", scratch]))
+      .pipe(Effect.flatMap((child) => child.exitCode));
+    if (Number(extract) !== 0) {
+      return yield* new CliArchiveSmokeError({
+        step: "extracting the archive",
+        detail: `tar exited with ${String(extract)}`,
+      });
+    }
+    const [extracted] = yield* fs.readDirectory(scratch);
+    if (extracted === undefined) {
+      return yield* new CliArchiveSmokeError({
+        step: "extracting the archive",
+        detail: "the archive was empty",
+      });
+    }
+    root = extracted;
+    contentDir = path.join(scratch, root);
+  } else {
     return yield* new CliArchiveSmokeError({
-      step: "extracting the archive",
-      detail: `tar exited with ${String(extract)}`,
+      step: "parsing arguments",
+      detail: "pass exactly one of --archive or --dir",
     });
   }
-  const [root] = yield* fs.readDirectory(scratch);
-  if (root === undefined) {
-    return yield* new CliArchiveSmokeError({
-      step: "extracting the archive",
-      detail: "the archive was empty",
-    });
-  }
-  const contentDir = path.join(scratch, root);
   const executable = path.join(contentDir, platform === "win32" ? "t3.exe" : "t3");
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
   for (const required of [
@@ -179,7 +200,9 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     }
   }
 
-  const version = yield* runExecutable(executable, ["--version"], contentDir);
+  // Keep temporary writes out of contentDir when smoking a staged directory before archiving.
+  const probeEnv = { HOME: scratch, USERPROFILE: scratch, TMPDIR: scratch, TEMP: scratch };
+  const version = yield* runExecutable(executable, ["--version"], contentDir, probeEnv);
   if (version.exitCode !== 0 || !version.stdout.includes(input.expectVersion)) {
     return yield* new CliArchiveSmokeError({
       step: "running --version",
@@ -188,7 +211,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
 
   // The service launcher loads outside the embedded CLI; without T3CODE_HOME it exits right away.
-  const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
+  const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir, probeEnv);
   if (launcher.exitCode !== 1 || !launcher.stderr.includes("T3CODE_HOME is required")) {
     return yield* new CliArchiveSmokeError({
       step: "running __service-launcher",
@@ -281,11 +304,12 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
 const command = Command.make(
   "smoke-cli-archive",
   {
-    archive: Flag.String("archive"),
+    archive: Flag.String("archive").pipe(Flag.optional),
+    dir: Flag.String("dir").pipe(Flag.optional),
     expectVersion: Flag.String("expect-version"),
   },
   (input) => smokeCliArchive(input).pipe(Effect.scoped),
-).pipe(Command.withDescription("Extract a CLI archive and run its executable."));
+).pipe(Command.withDescription("Extract a CLI archive (or use --dir) and run its executable."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

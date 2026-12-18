@@ -213,9 +213,99 @@ function validationKeyMem(key) {
   return match ? match[1] : undefined;
 }
 
+const ANDROID_INPUT_PREFIXES = [
+  "apps/mobile/",
+  "apps/mobile-nitro/",
+  "packages/client-runtime/",
+  "packages/contracts/",
+  "packages/shared/",
+  "native/libghostty-vt/",
+  "patches/",
+];
+const ANDROID_INPUT_FILES = new Set([
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "package.json",
+  "fork/releaser/android.ts",
+]);
+const ANDROID_APPS = ["@t3tools/mobile", "@t3tools/mobile-nitro"];
+
+function androidInputPrefixes(packages) {
+  const prefixes = new Set(ANDROID_INPUT_PREFIXES);
+  if (!Array.isArray(packages)) return prefixes;
+  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
+  const seen = new Set();
+  const queue = [...ANDROID_APPS];
+  while (queue.length > 0) {
+    const name = queue.pop();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const pkg = byName.get(name);
+    if (!pkg) continue;
+    if (typeof pkg.dir === "string" && pkg.dir) prefixes.add(`${pkg.dir.replace(/\/+$/, "")}/`);
+    for (const dep of pkg.deps ?? []) queue.push(dep);
+  }
+  return prefixes;
+}
+
+/** Whether any changed path can affect the signed Android APKs; malformed lists fail open. */
+function androidInputsChanged(paths, packages) {
+  if (!Array.isArray(paths) || paths.some((file) => !file || /[\r\n]/.test(file))) return true;
+  const prefixes = [...androidInputPrefixes(packages)];
+  return paths.some(
+    (file) => ANDROID_INPUT_FILES.has(file) || prefixes.some((prefix) => file.startsWith(prefix)),
+  );
+}
+
+/**
+ * Most recently published non-draft fork release carrying apks.json and both Android APKs
+ * whose commit is a strict ancestor of `target`.
+ */
+function latestAndroidReleaseBase({ releases, target, isAncestor }) {
+  if (!Array.isArray(releases)) return undefined;
+  const ordered = releases
+    .filter((release) => release && release.draft === false)
+    .toSorted(
+      (a, b) =>
+        (Date.parse(b.published_at || b.created_at || "") || 0) -
+        (Date.parse(a.published_at || a.created_at || "") || 0),
+    );
+  for (const release of ordered) {
+    const tag = release.tag_name;
+    const match =
+      typeof tag === "string"
+        ? /^fork-v\d+\.\d+\.\d+(?:-[\w.]+)?-([a-f0-9]{7,40})$/.exec(tag)
+        : null;
+    if (!match || !Array.isArray(release.assets)) continue;
+    const names = release.assets
+      .map((asset) => asset?.name)
+      .filter((name) => typeof name === "string");
+    if (
+      !names.includes("apks.json") ||
+      !names.some((name) => /^t3code-mobile-android-\d+\.apk$/.test(name)) ||
+      !names.some((name) => /^t3code-nitro-android-\d+\.apk$/.test(name))
+    ) {
+      continue;
+    }
+    const sha = release.target_commitish;
+    if (
+      typeof sha === "string" &&
+      /^[a-f0-9]{40}$/.test(sha) &&
+      sha.startsWith(match[1]) &&
+      sha !== target &&
+      isAncestor(sha, target)
+    ) {
+      return { tag, sha };
+    }
+  }
+  return undefined;
+}
+
 module.exports = {
+  androidInputsChanged,
   askCeiling,
   archiveFromReceipts,
+  latestAndroidReleaseBase,
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
