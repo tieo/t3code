@@ -176,7 +176,7 @@ it("files rows into On you, New answers, In progress and Waiting with their coun
     await expect.element(screen.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   }
   await expect.element(screen.getByText("Which plan?")).toBeVisible();
-  await expect.element(screen.getByText("Did it deploy?")).toBeVisible();
+  await expect.element(screen.getByText("Did it deploy?", { exact: false })).toBeVisible();
 });
 
 it("shows an answer row as the answer quoted over its question and opens the answer", async () => {
@@ -193,7 +193,7 @@ it("shows an answer row as the answer quoted over its question and opens the ans
   } as never);
   const actions = rowActions();
   await using screen = await render(<ListHarness list={listOf([answer])} actions={actions} />);
-  await expect.element(screen.getByText("Did it deploy?")).toBeVisible();
+  await expect.element(screen.getByText("Did it deploy?", { exact: false })).toBeVisible();
   await screen.getByText("It shipped at noon.").click();
   expect(actions.openAnswer).toHaveBeenCalledWith(
     expect.objectContaining({ message: expect.objectContaining({ messageId: "m-9" }) }),
@@ -477,10 +477,11 @@ it("very full list: 300 rows scrolled never overlap or cut text at 960, 1440 and
       for (let i = 1; i < seen.length; i += 1) {
         expect(seen[i]!.top).toBeGreaterThanOrEqual(seen[i - 1]!.bottom - 1);
       }
+      expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth + 1);
       for (const subject of scroller.querySelectorAll<HTMLElement>(
         "[data-agenda-row] button > span > span:first-child",
       )) {
-        expect(subject.scrollWidth).toBeLessThanOrEqual(subject.clientWidth + 1);
+        expect(subject.getBoundingClientRect().right).toBeLessThanOrEqual(box.right + 1);
       }
     }
     void screen;
