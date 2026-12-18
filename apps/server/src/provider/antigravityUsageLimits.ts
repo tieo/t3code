@@ -301,8 +301,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
+    const output = (stderr.text.trim() || stdout.text.trim()).slice(0, 500);
     return yield* Effect.logWarning("Antigravity usage read failed.", {
       exitCode: Number(exitCode),
+      ...(output === "" ? {} : { output }),
     }).pipe(
       Effect.as(
         makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
