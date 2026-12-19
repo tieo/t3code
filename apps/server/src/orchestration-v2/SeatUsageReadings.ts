@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 
 const REFRESH_TIMEOUT = "20 seconds";
 const REFRESH_BACKOFF_MS = 5 * 60_000;
@@ -85,6 +86,7 @@ export const layer = Layer.effect(
   SeatUsageReadings,
   Effect.gen(function* () {
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const hubPools = yield* HubPoolReadings;
     const provider = Effect.fn("SeatUsageReadings.provider")(function* (
       instanceId: ProviderInstanceId,
     ) {
@@ -138,10 +140,10 @@ export const layer = Layer.effect(
       }),
       supersedes: Effect.fn("SeatUsageReadings.supersedes")(function* (limit) {
         const seat = yield* provider(limit.instanceId);
-        return (
-          seat !== undefined &&
-          quotaEpochSupersedesLimit(seat, limit, DateTime.toEpochMillis(yield* DateTime.now))
-        );
+        if (seat === undefined) return false;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const [withPools] = yield* hubPools.apply([seat], now);
+        return withPools !== undefined && quotaEpochSupersedesLimit(withPools, limit, now);
       }),
       spentUntil: Effect.fn("SeatUsageReadings.spentUntil")(function* (instanceId, model) {
         let reading = yield* read(instanceId, model);
