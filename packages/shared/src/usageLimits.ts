@@ -379,7 +379,7 @@ function chainSeatCandidates(
       {
         instanceId: seat.instanceId,
         model,
-        room: limitedByThread(limited, seat.instanceId, model, now)
+        room: limitedByThread(limited, seat, model, now)
           ? FULL_ROOM
           : seatModelRoom(seat, model, now),
       },
@@ -392,6 +392,41 @@ export interface ThreadUsageLimit {
   readonly instanceId: string;
   readonly resetAt: string;
   readonly model?: string;
+  readonly failedAt?: string;
+}
+
+/** A fresh, later quota period with room can supersede an earlier thread failure. */
+export function quotaEpochSupersedesLimit(
+  seat: ServerProvider,
+  limit: ThreadUsageLimit,
+  now: number,
+): boolean {
+  const { model, failedAt } = limit;
+  const usage = seat.usageLimits;
+  if (
+    seat.instanceId !== limit.instanceId ||
+    model === undefined ||
+    failedAt === undefined ||
+    usage === undefined ||
+    seatModelRoom(seat, model, now)._tag !== "room"
+  )
+    return false;
+
+  const failed = Date.parse(failedAt);
+  const oldReset = Date.parse(limit.resetAt);
+  const checked = Date.parse(usage.checkedAt);
+  return (
+    checked <= now &&
+    failed < oldReset &&
+    usage.windows
+      .filter((window) => seatWindowMeters(seat, window, model))
+      .every((window) => {
+        if (window.resetsAt === undefined || window.windowDurationMins === undefined) return false;
+        const reset = Date.parse(window.resetsAt);
+        const start = reset - window.windowDurationMins * 60_000;
+        return window.usedPercent < 100 && reset > oldReset && start > failed && start <= checked;
+      })
+  );
 }
 
 const FULL_ROOM: SeatModelRoom = { _tag: "full" };
@@ -399,15 +434,16 @@ const FULL_ROOM: SeatModelRoom = { _tag: "full" };
 /** Whether the thread's own limit records hold `model` on `instanceId` full until a reset ahead. */
 function limitedByThread(
   limited: ReadonlyArray<ThreadUsageLimit>,
-  instanceId: string,
+  seat: ServerProvider,
   model: string,
   now: number,
 ): boolean {
   return limited.some(
     (entry) =>
-      entry.instanceId === instanceId &&
+      entry.instanceId === seat.instanceId &&
       (entry.model === undefined || entry.model === model) &&
-      Date.parse(entry.resetAt) > now,
+      Date.parse(entry.resetAt) > now &&
+      !quotaEpochSupersedesLimit(seat, entry, now),
   );
 }
 
@@ -475,7 +511,7 @@ export function resolveNewThreadModelSelection(input: {
   const settings = input.settings;
   if (!provider || settings === undefined) return unchanged;
   const limited = input.limited ?? [];
-  const defaultRoom = limitedByThread(limited, provider.instanceId, selection.model, input.now)
+  const defaultRoom = limitedByThread(limited, provider, selection.model, input.now)
     ? FULL_ROOM
     : seatModelRoom(provider, selection.model, input.now);
   const groupOf = (instanceId: ProviderInstanceId) =>
