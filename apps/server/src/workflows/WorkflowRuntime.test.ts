@@ -587,6 +587,10 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
           text?.includes("hold@1 is no longer defined") === true &&
           text.includes("engine did not start"),
       );
+      const down = yield* workflows
+        .signal({ runId: held.runId, wait: "go" }, "go on", { id: "s0" })
+        .pipe(Effect.flip);
+      assert.include(down.message, "engine did not start");
       failing = false;
       yield* waitForProblem(
         workflows,
