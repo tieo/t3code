@@ -1645,11 +1645,11 @@ function instanceDisabledForProject(
  * With `now` (automatic starts), a run on another provider since does not lift
  * a reported reset still in the future; an unknown reset is lifted, as transient 429s are.
  */
-function usageLimitHoldsQueue(
+function queueUsageLimitedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions">,
   providerInstanceId: ModelSelection["instanceId"],
   now?: DateTime.Utc,
-): boolean {
+): OrchestrationV2Run | null {
   let latestSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
   for (const session of projection.providerSessions) {
     if (
@@ -1665,11 +1665,10 @@ function usageLimitHoldsQueue(
     projection.turnItems,
     latestSession?.lastError ?? null,
   );
-  if (limited === null) return false;
-  if (latestExecutedRun(projection.runs)?.id === limited.id) return true;
-  if (now === undefined) return false;
+  if (limited === null || latestExecutedRun(projection.runs)?.id === limited.id) return limited;
+  if (now === undefined) return null;
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
-  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
+  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now) ? limited : null;
 }
 
 /**
@@ -1704,7 +1703,7 @@ function runsFollowingOffLimitedInstance(
   const latest = latestExecutedRun(projection.runs);
   return latest?.status === "failed" &&
     latest.providerInstanceId === left &&
-    usageLimitHoldsQueue(projection, left)
+    queueUsageLimitedRun(projection, left) !== null
     ? pinned
     : [];
 }
@@ -3516,15 +3515,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (yield* seatUsage.spent(modelSelection.instanceId, modelSelection.model)));
       // A limited provider would fail and consume every waiting message. A provider's own wake
       // prompts nothing and already ran there, so it starts even then.
-      if (
-        !isProviderWakeRun(projection, queuedRun) &&
-        usageLimitHoldsQueue(
-          projection,
-          queuedRun.providerInstanceId,
-          heldLikeAutomatic ? yield* DateTime.now : undefined,
-        )
-      ) {
-        const now = yield* DateTime.now;
+      const queueCheckAt = yield* DateTime.now;
+      const limitedRun = isProviderWakeRun(projection, queuedRun)
+        ? null
+        : queueUsageLimitedRun(
+            projection,
+            queuedRun.providerInstanceId,
+            heldLikeAutomatic ? queueCheckAt : undefined,
+          );
+      const oldReset =
+        limitedRun !== null && limitedRun.id !== latestExecutedRun(projection.runs)?.id
+          ? latestRootProviderFailure(limitedRun, projection.turnItems)?.resetAt
+          : undefined;
+      const superseded =
+        oldReset != null &&
+        limitedRun?.completedAt != null &&
+        (yield* seatUsage.supersedes({
+          instanceId: limitedRun.providerInstanceId,
+          model: limitedRun.modelSelection.model,
+          resetAt: oldReset,
+          failedAt: DateTime.formatIso(limitedRun.completedAt),
+        }));
+      if (limitedRun !== null && !superseded) {
         const bufferedWakeIds = new Set(
           projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
         );
@@ -3541,12 +3553,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId,
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
+              occurredAt: queueCheckAt,
               payload: {
                 ...run,
                 queueHeld: true,
                 queueHoldReason: "usageLimit" as const,
-                queueHeldAt: now,
+                queueHeldAt: queueCheckAt,
               },
             })),
           );
@@ -16662,8 +16674,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
     const heldBehindLimit =
       limitRecords !== null &&
-      userRuns.every((run) =>
-        usageLimitHoldsQueue({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
+      userRuns.every(
+        (run) =>
+          queueUsageLimitedRun(
+            { ...limitRecords, runs: projection.runs },
+            run.providerInstanceId,
+          ) !== null,
       );
     if (userRuns.length > 0 && !heldBehindLimit) {
       return "has a queued run";
@@ -21043,7 +21059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               turnItemRunId: latest.id,
             },
           );
-          if (usageLimitHoldsQueue({ ...failure, runs }, nextInstanceId)) {
+          if (queueUsageLimitedRun({ ...failure, runs }, nextInstanceId) !== null) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,

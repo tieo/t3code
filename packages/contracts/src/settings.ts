@@ -1673,6 +1673,10 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Which controller can change a thread's provider automatically during failure recovery. */
+  providerRecoveryOwner: Schema.Literals(["t3", "external"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("t3")),
+  ),
   /** A thread stopped by a usage limit continues on another enabled seat of its driver with room. */
   moveLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A thread stopped by a usage limit continues on the first model of `modelChain` with room. */
@@ -2506,6 +2510,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  providerRecoveryOwner: Schema.optionalKey(Schema.Literals(["t3", "external"])),
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
   continueLimitedThreadsDownModelChain: Schema.optionalKey(Schema.Boolean),
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
@@ -2677,6 +2682,7 @@ export function requiredScopesForServerSettingsPatch(
     } else if (
       key === "providers" ||
       key === "providerInstances" ||
+      key === "providerRecoveryOwner" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||

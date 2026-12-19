@@ -1784,10 +1784,18 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
       { driver: antigravity, model: "gemini-neon" },
       { driver: antigravity, model: "claude-opus" },
     ];
-    const run = (modelChain: typeof chain, continueLimitedThreadsDownModelChain = true) =>
+    const run = (
+      modelChain: typeof chain,
+      continueLimitedThreadsDownModelChain = true,
+      providerRecoveryOwner: "t3" | "external" = "t3",
+    ) =>
       Effect.gen(function* () {
         const dispatched: Array<unknown> = [];
         const moveFlags: Array<boolean | undefined> = [];
+        const seatFailureFlags: Array<boolean | undefined> = [];
+        const armed: Array<RunId> = [];
+        const recoveryThread =
+          providerRecoveryOwner === "external" ? { ...thread, limitRecovery: null } : thread;
         const layer = UsageLimitRecoveryWorker.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -1798,7 +1806,8 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getLimitRecoveryCandidates: (options) => {
                   moveFlags.push(options.move);
-                  return Effect.succeed([thread]);
+                  seatFailureFlags.push(options.includeSeatFailures);
+                  return Effect.succeed([recoveryThread]);
                 },
                 getLimitRecoveryWakeAt: () => Effect.succeed(null),
                 getSeatMoveContext: () =>
@@ -1819,7 +1828,10 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               }),
               Layer.mock(Orchestrator.OrchestratorV2)({
                 streamDomainEvents: Stream.never,
-                autoArmLimitRecovery: () => Effect.void as never,
+                autoArmLimitRecovery: ({ limitRecovery }) =>
+                  Effect.sync(() => {
+                    armed.push(limitRecovery.runId);
+                  }) as never,
               }),
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed([
@@ -1857,9 +1869,10 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               }),
               Layer.mock(ServerSettings.ServerSettingsService)({
                 getSettings: Effect.succeed({
-                  autoResumeLimitedThreads: false,
+                  autoResumeLimitedThreads: providerRecoveryOwner === "external",
                   snoozeLimitedThreads: false,
-                  moveLimitedThreads: false,
+                  moveLimitedThreads: providerRecoveryOwner === "external",
+                  providerRecoveryOwner,
                   limitWaitForResetMinutes: 60,
                   modelChain,
                   continueLimitedThreadsDownModelChain,
@@ -1871,7 +1884,7 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
           ),
         );
         yield* Layer.build(layer).pipe(Effect.scoped);
-        return { dispatched, moveFlags };
+        return { dispatched, moveFlags, seatFailureFlags, armed };
       });
     // A chain alone, as migration builds from a default and a fallback model, moves nothing.
     const settingOff = yield* run(chain, false);
@@ -1885,6 +1898,11 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
         "message.dispatch",
       ]);
     }
+    const external = yield* run(chain, true, "external");
+    assert.deepStrictEqual(external.moveFlags, [false]);
+    assert.deepStrictEqual(external.seatFailureFlags, [false]);
+    assert.deepStrictEqual(external.dispatched, []);
+    assert.deepStrictEqual(external.armed, [thread.latestRunId]);
   }),
 );
 

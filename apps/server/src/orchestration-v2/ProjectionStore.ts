@@ -1089,6 +1089,7 @@ export interface ProjectionStoreV2Shape {
     readonly snooze: boolean;
     /** Also every failure whose reset is still ahead, armed or not, so a seat move or the fallback model can take it. */
     readonly move?: boolean;
+    readonly includeSeatFailures?: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
   readonly getSeatMoveContext: (input: {
     readonly threadId: ThreadId;
@@ -7595,6 +7596,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const limited = yield* getUsageLimitCandidates(options);
+        if (options.includeSeatFailures === false) return limited;
         const seatFailed = yield* getSeatFailureCandidates();
         return [...limited, ...seatFailed];
       },

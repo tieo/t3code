@@ -8471,6 +8471,7 @@ const layerSeatReadingsTest = layerTest.pipe(
   Layer.provide(
     Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
       spent: (instanceId, model) => Effect.sync(() => spentSeats.has(`${instanceId}/${model}`)),
+      supersedes: ({ resetAt }) => Effect.succeed(resetAt === "2026-12-21T22:50:40.000Z"),
       spentUntil: (instanceId, model) =>
         Effect.sync(() =>
           spentSeats.has(`${instanceId}/${model}`)
@@ -8890,6 +8891,95 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       assert.equal(released?.status, "starting");
       assert.deepEqual(released?.modelSelection, switchedSelection);
     }),
+  );
+
+  it.effect(
+    "a configured move releases the queue when its destination's old quota was superseded",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-19T23:25:00.000Z"));
+        const { orchestrator, eventSink, threadId, queuedRun } =
+          yield* limitedWithQueue("move-to-reset-seat");
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const currentFailure = projection.runs.find((run) => run.status === "failed")!;
+        const currentError = projection.turnItems.find(
+          (item) => item.type === "error" && item.runId === currentFailure.id,
+        );
+        assert.isTrue(currentError?.type === "error");
+        if (currentError?.type !== "error") return;
+
+        const before = DateTime.makeUnsafe("2026-12-19T08:15:18.915Z");
+        const priorRunId = RunId.make(`${threadId}:historical-limit`);
+        const priorRun = {
+          ...currentFailure,
+          id: priorRunId,
+          ordinal: 1,
+          providerInstanceId: switchedSelection.instanceId,
+          modelSelection: switchedSelection,
+          rootNodeId: null,
+          providerThreadId: null,
+          requestedAt: before,
+          startedAt: before,
+          completedAt: before,
+        };
+        // Make room for the earlier failed run that belongs to the destination seat.
+        yield* eventSink.write({
+          events: [
+            ...projection.runs.toReversed().map((run) => ({
+              id: EventId.make(`${run.id}:make-room`),
+              type: "run.updated" as const,
+              threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: before,
+              payload: { ...run, ordinal: run.ordinal + 1 },
+            })),
+            {
+              id: EventId.make(`${priorRunId}:created`),
+              type: "run.created",
+              threadId,
+              runId: priorRunId,
+              providerInstanceId: switchedSelection.instanceId,
+              occurredAt: before,
+              payload: priorRun,
+            },
+            {
+              id: EventId.make(`${priorRunId}:error`),
+              type: "turn-item.updated",
+              threadId,
+              runId: priorRunId,
+              providerInstanceId: switchedSelection.instanceId,
+              occurredAt: before,
+              payload: {
+                ...currentError,
+                id: TurnItemId.make(`${priorRunId}:error`),
+                runId: priorRunId,
+                nodeId: null,
+                providerThreadId: null,
+                ordinal: Math.max(...projection.turnItems.map((item) => item.ordinal)) + 1,
+                failure: {
+                  class: "usage_limit",
+                  message: "Earlier quota exhausted",
+                  code: "usage_limit",
+                  retryable: null,
+                  resetAt: "2026-12-21T22:50:40.000Z",
+                },
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:configure`),
+          threadId,
+          modelSelection: switchedSelection,
+        });
+        assert.equal((yield* queuedRun())?.status, "starting");
+        assert.deepEqual((yield* queuedRun())?.modelSelection, switchedSelection);
+        yield* orchestrator.resumeQueuedRuns;
+        const final = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(final.runs.filter((run) => run.status === "starting").length, 1);
+      }),
   );
 
   /** Marks a run completed, as its provider's turn end would. */

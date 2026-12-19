@@ -337,6 +337,19 @@ describe("a message to a thread whose model reads full", () => {
     });
   });
 
+  it("leaves quota routing to the external recovery owner", () => {
+    expect(
+      send({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          continueLimitedThreadsDownModelChain: true,
+          providerRecoveryOwner: "external",
+          providerInstances: { [current.instanceId]: { driver: replay, seatGroup: "personal" } },
+        },
+      }),
+    ).toBeNull();
+  });
+
   it("keeps today's send with the setting off, an explicit other pick, or readings that cannot tell", () => {
     expect(
       send({

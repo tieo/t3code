@@ -596,7 +596,11 @@ export function limitedSendSelection(input: {
   readonly limited?: ReadonlyArray<ThreadUsageLimit>;
   readonly runtimeMode?: RuntimeMode;
 }): ModelSelection | null {
-  if (!input.settings.continueLimitedThreadsDownModelChain || input.modelChain.length < 2) {
+  if (
+    input.settings.providerRecoveryOwner === "external" ||
+    !input.settings.continueLimitedThreadsDownModelChain ||
+    input.modelChain.length < 2
+  ) {
     return null;
   }
   if (
