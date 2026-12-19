@@ -59,8 +59,6 @@ describe("agenda list sections", () => {
       "head",
       "row",
     ]);
-    expect(result.track.ticks).toEqual(["k2"]);
-    expect(result.track.blocks).toEqual(["answers", "works", "blocked"]);
   });
 
   it("stands Undo where the dismissed answer row was, keeping the answers head when none remain", () => {

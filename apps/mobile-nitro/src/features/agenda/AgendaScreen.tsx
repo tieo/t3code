@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   agendaMenu,
-  agendaScopeKnown,
-  agendaUnavailableHost,
+  agendaRowSource,
+  agendaScopeStatus,
   suggestionsTitle,
+  type AgendaHostState,
+  type AgendaRowSource,
 } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaSectionLabelsV3,
@@ -18,9 +20,9 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { GestureRecognizerState, PanGestureRecognizer, Text, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -44,14 +46,13 @@ import {
   EtaText,
   PromisedTag,
   ScopeSegments,
+  SourceChip,
   ThreadChipView,
   TipBar,
   useTip,
 } from "./AgendaParts.tsx";
-import { CallRow, HeaderOrb, useAgendaOrb } from "./AgendaOrb.tsx";
-import { agendaEtaDisplay, agendaTrackMarks } from "./agendaPresentation.ts";
-import { firstVisibleKey, scrubIndex, trackPitch } from "./agendaGestures.ts";
-import { useScreenSize } from "../thread/embedWidth.ts";
+import { CallRow, HeaderOrb } from "./AgendaOrb.tsx";
+import { agendaEtaDisplay } from "./agendaPresentation.ts";
 import { agendaUi } from "./agendaStore.ts";
 import { PAGE, useAgendaList } from "./useAgenda.ts";
 import { AgendaScan } from "./AgendaScan.tsx";
@@ -85,7 +86,7 @@ export function useOpenThread() {
 
 function RowView(props: {
   readonly row: AgendaRowViewV3;
-  readonly project: string | null;
+  readonly source: AgendaRowSource | null;
   readonly now: number;
   readonly raw: ReturnType<typeof useAgendaList>["raw"];
   readonly onOpen: () => void;
@@ -149,20 +150,24 @@ function RowView(props: {
                   });
                 } else props.onOpen();
               }}
-              layout={{ flexShrink: 1 }}
+              onLongPress={props.source ? () => props.onTip(props.source!.full) : undefined}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}
             >
-              <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-                {[
-                  props.project,
-                  row.title &&
-                  (!props.project ||
-                    row.title.trim().toLowerCase() !== props.project.trim().toLowerCase())
-                    ? row.title
-                    : null,
-                  age,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+              {props.source && <SourceChip source={props.source} />}
+              {row.title &&
+                (!props.source?.project ||
+                  row.title.trim().toLowerCase() !== props.source.project.trim().toLowerCase()) && (
+                  <Text
+                    fontSize={12}
+                    color={theme.secondary}
+                    numberOfLines={1}
+                    layout={{ flexShrink: 1 }}
+                  >
+                    {row.title}
+                  </Text>
+                )}
+              <Text fontSize={12} color={theme.secondary} layout={{ flexShrink: 0 }}>
+                {age}
               </Text>
             </Pressable>
             {request?.state === "in_progress" && (
@@ -333,23 +338,13 @@ export function AgendaScreen() {
     current as ScopedThreadRef | null,
     menu.host,
   );
-  const unavailableHost = agendaUnavailableHost(
-    data.unavailable,
-    list.scope,
-    current?.environmentId,
-    menu.host,
-  );
-  const known = agendaScopeKnown(data, list.scope, current?.environmentId, menu.host);
-  const orb = useAgendaOrb();
+  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, menu.host);
+  const { unavailableHost, known, loading } = scopeStatus;
   const [scanning, setScanning] = useState(false);
   const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
   const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callHost));
   const open = (key: string) => navigation.push("AgendaItem", { key, current });
   const reviewKey = list.review.keys[0];
-  const [offset, setOffset] = useState(0);
-  const [scrubbed, setScrubbed] = useState<string | null>(null);
-  const { height } = useScreenSize();
-  const ticks = list.track.ticks;
   const answerDismiss = useAnswerDismiss();
   const answers = list.sections.find((section) => section.id === "answers")?.rows ?? [];
   const slot = answerUndoSlot(
@@ -378,51 +373,6 @@ export function AgendaScreen() {
       }
     />
   );
-  const flat = list.sections.flatMap((section) =>
-    shown(section)
-      ? [
-          { key: `head:${section.id}`, head: true },
-          ...section.rows.map((row) => ({ key: row.key, head: false })),
-        ]
-      : [],
-  );
-  const marks = agendaTrackMarks(list.track, scrubbed ?? firstVisibleKey(flat, offset));
-  const pitch = trackPitch(ticks.length, height - 260);
-  // The finger rests on a tick first; the drag then moves from that tick.
-  const anchorRef = useRef(0);
-  const latestRef = useRef({ ticks, pitch, open });
-  useEffect(() => {
-    latestRef.current = { ticks, pitch, open };
-  });
-  const scrub = useMemo(() => {
-    const pan = new PanGestureRecognizer();
-    pan.minimumNumberOfTouches = 1;
-    pan.maximumNumberOfTouches = 1;
-    pan.onPan = (recognizer, view) => {
-      const { ticks: keys, pitch: step, open: openItem } = latestRef.current;
-      const index = scrubIndex(
-        anchorRef.current,
-        recognizer.translation(view).y,
-        step,
-        keys.length,
-      );
-      const key = index === null ? null : (keys[index] ?? null);
-      switch (recognizer.state) {
-        case GestureRecognizerState.Changed:
-          setScrubbed(key);
-          break;
-        case GestureRecognizerState.Ended:
-          setScrubbed(null);
-          if (key !== null) openItem(key);
-          break;
-        case GestureRecognizerState.Cancelled:
-        case GestureRecognizerState.Failed:
-          setScrubbed(null);
-          break;
-      }
-    };
-    return [pan];
-  }, []);
   const empty = order.length === 0 && slot === null;
 
   return (
@@ -488,73 +438,62 @@ export function AgendaScreen() {
           </Text>
         </View>
       )}
-      <View layout={{ flex: 1, flexDirection: "row" }}>
-        {marks.length > 0 && (
-          <View
-            gestureRecognizers={scrub}
-            layout={{ width: 28, paddingVertical: 8, paddingLeft: 8 }}
-          >
-            {marks.map((mark) =>
-              mark.kind === "tick" ? (
-                <Pressable
-                  key={mark.key}
-                  onPress={() => open(mark.key)}
-                  onPressStart={() => {
-                    anchorRef.current = Math.max(0, ticks.indexOf(mark.key));
-                  }}
-                  layout={{ height: pitch, justifyContent: "center" }}
-                >
-                  <View
-                    layout={{ height: 2, width: mark.lit ? 10 : 6 }}
-                    style={{
-                      background: mark.lit ? theme.warningForeground : theme.muted,
-                      cornerRadius: 1,
-                    }}
-                  />
-                </Pressable>
-              ) : (
-                <View
-                  key={mark.section}
-                  layout={{ height: pitch * 3, width: 6 }}
-                  style={{ background: theme.subtleStrong, cornerRadius: 2 }}
-                />
-              ),
-            )}
+      {reviewKey !== undefined && (
+        <View>
+          <View layout={{ alignItems: "center", paddingVertical: 6 }}>
+            <Button
+              label={m(msg`Review ${{ count: list.review.count }}`)}
+              tone="primary"
+              onPress={() => open(reviewKey)}
+            />
           </View>
-        )}
+          <View layout={{ height: 1 }} style={{ background: theme.border }} />
+        </View>
+      )}
+      <View layout={{ flex: 1, flexDirection: "row" }}>
         <View layout={{ flex: 1 }}>
-          <ScrollPage
-            paddingBottom={insets.bottom + 96}
-            paddingHorizontal={12}
-            onScroll={setOffset}
-          >
-            {unavailableHost && (
-              <Pressable
-                onPress={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 8,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  marginTop: 6,
-                  marginBottom: 4,
-                  borderWidth: 1,
-                }}
-                style={{
-                  background: theme.card,
-                  borderColor: theme.border,
-                  cornerRadius: 12,
-                }}
-              >
-                <Icon name="wifi.slash" size={16} color={theme.warningForeground} />
-                <Text fontSize={13} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
-                  {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
-                </Text>
-                <Icon name="chevron.right" size={14} color={theme.muted} />
-              </Pressable>
+          <ScrollPage paddingBottom={insets.bottom + 96} paddingHorizontal={12}>
+            {loading ? (
+              <HostStatusStrip
+                hosts={scopeStatus.hosts}
+                onOpen={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
+              />
+            ) : (
+              unavailableHost && (
+                <Pressable
+                  onPress={() =>
+                    openAppLink({ kind: "settings", screen: { name: "Environments" } })
+                  }
+                  layout={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    marginTop: 6,
+                    marginBottom: 4,
+                    borderWidth: 1,
+                  }}
+                  style={{
+                    background: theme.card,
+                    borderColor: theme.border,
+                    cornerRadius: 12,
+                  }}
+                >
+                  <Icon name="wifi.slash" size={16} color={theme.warningForeground} />
+                  <Text
+                    fontSize={13}
+                    color={theme.foreground}
+                    numberOfLines={1}
+                    layout={{ flex: 1 }}
+                  >
+                    {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
+                  </Text>
+                  <Icon name="chevron.right" size={14} color={theme.muted} />
+                </Pressable>
+              )
             )}
-            {empty && (
+            {empty && !loading && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
                 {known && menu.known ? (
                   <>
@@ -578,10 +517,16 @@ export function AgendaScreen() {
                       row={row}
                       raw={raw}
                       now={now}
-                      project={
-                        scope === "all" && row.projectId
-                          ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ??
-                            null)
+                      source={
+                        scope === "all"
+                          ? agendaRowSource(
+                              row.host,
+                              row.projectId
+                                ? (projectNames.get(
+                                    JSON.stringify([row.environmentId, row.projectId]),
+                                  ) ?? null)
+                                : null,
+                            )
                           : null
                       }
                       onTip={show}
@@ -603,28 +548,136 @@ export function AgendaScreen() {
                 )}
               </View>
             ))}
+            {loading && <PlaceholderRows count={empty ? 4 : 2} />}
           </ScrollPage>
         </View>
       </View>
-      {reviewKey !== undefined && (
-        <View
-          layout={{
-            position: "absolute",
-            right: 16,
-            bottom: insets.bottom + (orb.kind === "idle" ? 16 : 104),
-          }}
-        >
-          <Button
-            label={m(msg`Review ${{ count: list.review.count }}`)}
-            tone="primary"
-            onPress={() => open(reviewKey)}
-          />
-        </View>
-      )}
       <View layout={{ position: "absolute", left: 0, right: 0, bottom: 0 }}>
         <CallRow subject={null} onTip={show} />
       </View>
       <TipBar tip={tip} bottom={insets.bottom + 24} />
+    </View>
+  );
+}
+
+/** Per-host loading strip shown under the header while any host the scope reads has not answered yet. */
+function HostStatusStrip(props: {
+  readonly hosts: readonly AgendaHostState[];
+  readonly onOpen: () => void;
+}) {
+  const theme = useTheme();
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setTickNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Pressable
+      onPress={props.onOpen}
+      layout={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        marginTop: 6,
+        marginBottom: 4,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.card,
+        borderColor: theme.border,
+        cornerRadius: 12,
+      }}
+    >
+      {props.hosts.map((entry) => {
+        const seconds = Math.max(0, Math.floor((tickNow - entry.since) / 1000));
+        if (entry.status === "answered") {
+          return (
+            <View
+              key={entry.environmentId}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+            >
+              <Icon name="checkmark" size={13} color={theme.muted} />
+              <Text fontSize={12} color={theme.muted}>
+                {`${entry.host} ${entry.count}`}
+              </Text>
+            </View>
+          );
+        }
+        if (entry.status === "loading") {
+          return (
+            <View
+              key={entry.environmentId}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+            >
+              <Icon name="hourglass" size={13} color={theme.foreground} />
+              <Text fontSize={12} color={theme.foreground}>
+                {`${entry.host} ${seconds}s`}
+              </Text>
+            </View>
+          );
+        }
+        if (entry.status === "connecting") {
+          return (
+            <View
+              key={entry.environmentId}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+            >
+              <Icon name="powerplug" size={13} color={theme.foreground} />
+              <Text fontSize={12} color={theme.foreground}>
+                {`${entry.host} ${seconds}s`}
+              </Text>
+            </View>
+          );
+        }
+        return (
+          <View
+            key={entry.environmentId}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          >
+            <Icon name="wifi.slash" size={13} color={theme.warningForeground} />
+            <Text fontSize={12} color={theme.muted}>
+              {entry.host}
+            </Text>
+          </View>
+        );
+      })}
+    </Pressable>
+  );
+}
+
+const PLACEHOLDER_TITLE = [220, 170, 195] as const;
+const PLACEHOLDER_SUB = [90, 72, 110] as const;
+
+/** Still placeholder rows (no shimmer) holding space for hosts that have not answered yet. */
+function PlaceholderRows(props: { readonly count: number }) {
+  const theme = useTheme();
+  return (
+    <View>
+      {Array.from({ length: props.count }, (_, i) => (
+        <View key={i}>
+          <View
+            layout={{
+              minHeight: 48,
+              justifyContent: "center",
+              gap: 6,
+              paddingVertical: 10,
+            }}
+          >
+            <View
+              layout={{ height: 10, width: PLACEHOLDER_TITLE[i % PLACEHOLDER_TITLE.length] }}
+              style={{ background: theme.subtle, cornerRadius: 4 }}
+            />
+            <View
+              layout={{ height: 8, width: PLACEHOLDER_SUB[i % PLACEHOLDER_SUB.length] }}
+              style={{ background: theme.subtle, cornerRadius: 4 }}
+            />
+          </View>
+          <View layout={{ height: 1 }} style={{ background: theme.border }} />
+        </View>
+      ))}
     </View>
   );
 }
