@@ -5,9 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
 import {
   agendaRowSource,
-  agendaScopeKnown,
   agendaScopeStatus,
-  agendaUnavailableHost,
   createAgendaAtom,
 } from "./agenda.ts";
 import {
@@ -687,16 +685,16 @@ describe("agendaThreadStates", () => {
       { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
     );
     const data = registry.get(atom);
+    const status = (scope: string, current: EnvironmentId, filter?: string) => {
+      const { known, unavailableHost } = agendaScopeStatus(data, scope, current, filter);
+      return { known, unavailableHost };
+    };
     for (const scope of ["chat", "project"]) {
-      expect(agendaScopeKnown(data, scope, env)).toBe(true);
-      expect(agendaUnavailableHost(data.unavailable, scope, env)).toBeNull();
-      expect(agendaScopeKnown(data, scope, other)).toBe(false);
-      expect(agendaUnavailableHost(data.unavailable, scope, other)).toBe("b");
+      expect(status(scope, env)).toEqual({ known: true, unavailableHost: null });
+      expect(status(scope, other)).toEqual({ known: false, unavailableHost: "b" });
     }
-    expect(agendaScopeKnown(data, "all", env)).toBe(false);
-    expect(agendaUnavailableHost(data.unavailable, "all", env)).toBe("b");
-    expect(agendaScopeKnown(data, "all", env, env)).toBe(true);
-    expect(agendaUnavailableHost(data.unavailable, "all", env, env)).toBeNull();
+    expect(status("all", env)).toEqual({ known: false, unavailableHost: "b" });
+    expect(status("all", env, env)).toEqual({ known: true, unavailableHost: null });
     registry.dispose();
   });
 

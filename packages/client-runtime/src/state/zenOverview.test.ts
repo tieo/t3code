@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  agendaUnavailableHost,
   createAgendaAtom,
   createCandidateSession,
   suggestionControls,
@@ -1134,25 +1133,11 @@ it("Agenda excludes connected hosts while agendaLive is still in its initial loa
     { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
   );
   const state = registry.get(atom);
-  expect(state.unavailable.map((source) => source.environmentId)).toEqual([failed, offline]);
+  expect(
+    state.hostStates.filter((h) => h.status === "unavailable").map((h) => h.environmentId),
+  ).toEqual([failed, offline]);
   expect(state.hosts.has(loading)).toBe(false);
   registry.dispose();
-});
-
-it("agendaUnavailableHost deduplicates host labels, filters by scope, and joins distinct hosts", () => {
-  const one = EnvironmentId.make("one");
-  const two = EnvironmentId.make("two");
-  const three = EnvironmentId.make("three");
-  const entries = [
-    { environmentId: one, host: "host-a" },
-    { environmentId: two, host: "host-a" },
-    { environmentId: three, host: "host-b" },
-  ];
-  expect(agendaUnavailableHost(entries, "all", null)).toBe("host-a, host-b");
-  expect(agendaUnavailableHost(entries.slice(0, 2), "all", null)).toBe("host-a");
-  expect(agendaUnavailableHost(entries, "project", three)).toBe("host-b");
-  expect(agendaUnavailableHost(entries, "chat", EnvironmentId.make("other"))).toBeNull();
-  expect(agendaUnavailableHost([], "all", null)).toBeNull();
 });
 
 it("keeps live suggestion windows across native stack transitions and isolates equal peer refs", async () => {

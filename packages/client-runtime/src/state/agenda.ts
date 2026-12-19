@@ -36,22 +36,6 @@ function scopeReads(
     (scope === "all" || currentEnvironmentId === environmentId)
   );
 }
-export function agendaUnavailableHost(
-  unavailable: readonly { readonly environmentId: EnvironmentId; readonly host: string }[],
-  scope: string,
-  currentEnvironmentId: EnvironmentId | null | undefined,
-  filter?: string | null,
-): string | null {
-  const seen = new Set<string>();
-  const labels: string[] = [];
-  for (const { environmentId, host } of unavailable) {
-    if (!scopeReads(environmentId, scope, currentEnvironmentId, filter)) continue;
-    if (!host || seen.has(host)) continue;
-    seen.add(host);
-    labels.push(host);
-  }
-  return labels.length > 0 ? labels.join(", ") : null;
-}
 export type AgendaRowSource = {
   readonly host: string;
   readonly project: string | null;
@@ -78,128 +62,28 @@ export type AgendaHostState = {
 };
 
 /**
- * Per-host status for the hosts a scope reads, driving both the loading strip,
- * the unavailable banner, and whether an empty list can claim nothing is held.
+ * The hosts a scope reads and what is known of each: the loading strip, the unavailable banner,
+ * and whether an empty list may say nothing is held (only once every host read answered).
  */
 export function agendaScopeStatus(
-  data: {
-    readonly hostCount: number;
-    readonly unavailable: readonly {
-      readonly environmentId: EnvironmentId;
-      readonly host: string;
-    }[];
-    readonly hostStates?: readonly AgendaHostState[];
-  },
+  data: { readonly hostStates: readonly AgendaHostState[] },
   scope: string,
   currentEnvironmentId: EnvironmentId | null | undefined,
   filter?: string | null,
 ) {
-  if (data.hostStates) {
-    const hosts = data.hostStates.filter((entry) =>
-      scopeReads(entry.environmentId, scope, currentEnvironmentId, filter),
-    );
-    const loading = hosts.some(
-      (entry) => entry.status === "loading" || entry.status === "connecting",
-    );
-    const unavailableLabels: string[] = [];
-    const seen = new Set<string>();
-    for (const entry of hosts) {
-      if (entry.status !== "unavailable" || !entry.host || seen.has(entry.host)) continue;
-      seen.add(entry.host);
-      unavailableLabels.push(entry.host);
-    }
-    return {
-      hosts,
-      loading,
-      known: hosts.length > 0 && hosts.every((entry) => entry.status === "answered"),
-      unavailableHost: unavailableLabels.length > 0 ? unavailableLabels.join(", ") : null,
-    };
-  }
-  const unavailableHost = agendaUnavailableHost(
-    data.unavailable,
-    scope,
-    currentEnvironmentId,
-    filter,
+  const hosts = data.hostStates.filter((entry) =>
+    scopeReads(entry.environmentId, scope, currentEnvironmentId, filter),
   );
+  const unavailable = [
+    ...new Set(hosts.filter((h) => h.status === "unavailable" && h.host).map((h) => h.host)),
+  ];
   return {
-    hosts: [] as readonly AgendaHostState[],
-    loading: false,
-    known: agendaScopeKnown(data, scope, currentEnvironmentId, filter),
-    unavailableHost,
+    hosts,
+    loading: hosts.some((h) => h.status === "loading" || h.status === "connecting"),
+    known: hosts.length > 0 && hosts.every((h) => h.status === "answered"),
+    unavailableHost: unavailable.length > 0 ? unavailable.join(", ") : null,
   };
 }
-
-/**
- * Whether every host the scope reads answered, so an empty list there means
- * nothing is held. A host outside the scope being unavailable says nothing
- * about the rows the scope shows.
- */
-export function agendaScopeKnown(
-  data: {
-    readonly hostCount: number;
-    readonly unavailable: readonly { readonly environmentId: EnvironmentId }[];
-    readonly hostStates?: readonly AgendaHostState[];
-  },
-  scope: string,
-  currentEnvironmentId: EnvironmentId | null | undefined,
-  filter?: string | null,
-): boolean {
-  if (data.hostStates) {
-    const hosts = data.hostStates.filter((entry) =>
-      scopeReads(entry.environmentId, scope, currentEnvironmentId, filter),
-    );
-    return hosts.length > 0 && hosts.every((entry) => entry.status === "answered");
-  }
-  return (
-    data.hostCount > 0 &&
-    !data.unavailable.some(({ environmentId }) =>
-      scopeReads(environmentId, scope, currentEnvironmentId, filter),
-    )
-  );
-}
-
-export function agendaHosts(environments: readonly Host[]) {
-  return distinguish(
-    environments
-      .filter((e) => e.isEnabled)
-      .map((e) => ({ id: e.environmentId, title: e.environmentLabel })),
-  );
-}
-export function agendaCandidateScopes(
-  hosts: ReturnType<typeof agendaHosts>,
-  scope: AgendaScope | NamedAgendaProject,
-  active: Pick<EnvironmentThreadShell, "environmentId" | "id" | "projectId"> | null | undefined,
-  filter: string | null,
-) {
-  const owner = typeof scope === "object" ? scope : active;
-  return hosts
-    .filter(
-      ({ id }) => (!filter || id === filter) && (scope === "all" || id === owner?.environmentId),
-    )
-    .map(({ id, title }) => ({
-      title,
-      scope: {
-        environmentId: id,
-        projectId: scope === "all" ? null : owner!.projectId,
-        threadId: scope === "thread" ? active!.id : null,
-      },
-    }));
-}
-
-export type AgendaReviewParams = {
-  readonly keys: readonly string[];
-  readonly scope: AgendaScope | NamedAgendaProject;
-  readonly current: ScopedThreadRef | null;
-};
-type RuntimeKind = "secret" | "question" | "approval";
-export type AgendaRow = Omit<AgendaItem, "kind"> & {
-  readonly kind: AgendaItem["kind"] | RuntimeKind;
-  readonly runtime?: ZenRowItem;
-  readonly key: string;
-  readonly environmentId: EnvironmentId;
-  readonly host: string;
-  readonly available: boolean;
-};
 
 export function createAgendaAtom(
   environments: Atom.Atom<
@@ -218,7 +102,6 @@ export function createAgendaAtom(
   return Atom.make((get) => {
     const rows: AgendaRow[] = [];
     const hosts = new Map<EnvironmentId, string>();
-    const unavailable: { environmentId: EnvironmentId; host: string }[] = [];
     const hostStates: AgendaHostState[] = [];
     const enabled = get(environments).filter((m) => m.isEnabled);
     const hostLabels = new Map(agendaHosts(enabled).map((h) => [h.id, h.title]));
@@ -238,7 +121,6 @@ export function createAgendaAtom(
         sessionDeniesScope(get(session.sessionStateAtom(environmentId)), AuthOrchestrationReadScope)
       ) {
         last.delete(environmentId);
-        unavailable.push({ environmentId, host });
         recordState("unavailable", 0);
         continue;
       }
@@ -264,7 +146,6 @@ export function createAgendaAtom(
       } else if (result !== null && !AsyncResult.isFailure(result)) {
         recordState("loading", 0);
       } else {
-        unavailable.push({ environmentId, host });
         if (result !== null) last.delete(environmentId);
         recordState("unavailable", 0);
       }
@@ -284,10 +165,8 @@ export function createAgendaAtom(
     return {
       rows,
       hosts,
-      unavailable,
       hostStates,
       assistantBacklog,
-      hostCount: enabled.length,
     };
   });
 }
