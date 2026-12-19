@@ -231,7 +231,7 @@ describe("limitRecoveryCommand arming", () => {
   });
 
   it.effect.each([
-    { cancel: "after its limit", cancelStatus: "failed", resumed: false },
+    { cancel: "after its limit", cancelStatus: "cancel_requested", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
