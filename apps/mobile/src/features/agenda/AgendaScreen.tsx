@@ -106,6 +106,7 @@ export function AgendaScreen() {
     data.unavailable,
     list.scope,
     current?.environmentId,
+    host,
   );
 
   return (

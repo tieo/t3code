@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
-import { createAgendaAtom } from "./agenda.ts";
+import { agendaScopeKnown, agendaUnavailableHost, createAgendaAtom } from "./agenda.ts";
 import {
   agendaThreadStates,
   agendaEffectiveScope,
@@ -657,5 +657,31 @@ describe("agendaThreadStates", () => {
       "idle",
       undefined,
     ]);
+  });
+
+  it("an empty chat or project is known while a host outside it is unavailable", () => {
+    const registry = AtomRegistry.make();
+    const atom = createAgendaAtom(
+      Atom.make([
+        { environmentId: env, environmentLabel: "a", isEnabled: true, connectionState: "connected" as const },
+        { environmentId: other, environmentLabel: "b", isEnabled: true, connectionState: "disconnected" as const },
+      ]),
+      {
+        agendaLive: () => Atom.make(AsyncResult.success({ items: [], assistantBacklog: 0 })),
+      } as never,
+      { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+    );
+    const data = registry.get(atom);
+    for (const scope of ["chat", "project"]) {
+      expect(agendaScopeKnown(data, scope, env)).toBe(true);
+      expect(agendaUnavailableHost(data.unavailable, scope, env)).toBeNull();
+      expect(agendaScopeKnown(data, scope, other)).toBe(false);
+      expect(agendaUnavailableHost(data.unavailable, scope, other)).toBe("b");
+    }
+    expect(agendaScopeKnown(data, "all", env)).toBe(false);
+    expect(agendaUnavailableHost(data.unavailable, "all", env)).toBe("b");
+    expect(agendaScopeKnown(data, "all", env, env)).toBe(true);
+    expect(agendaUnavailableHost(data.unavailable, "all", env, env)).toBeNull();
+    registry.dispose();
   });
 });
