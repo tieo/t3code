@@ -1223,7 +1223,7 @@ function trailingProviderFailures(
  * again before the message counts as unknown, and providers write history asynchronously, so a
  * miss is read once more after a flush delay.
  */
-export const RestartDeliveryTiming = Context.Reference<{
+const RestartDeliveryTiming = Context.Reference<{
   readonly checkTimeout: Duration.Duration;
   readonly patience: Duration.Duration;
   readonly retryDelay: Duration.Duration;
@@ -16255,6 +16255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedMessages
         .filter(
           (message) =>
+            message.createdBy !== "user" ||
             message.notification !== undefined ||
             message.delegatedCompletion !== undefined ||
             message.scheduledTaskId !== undefined,
