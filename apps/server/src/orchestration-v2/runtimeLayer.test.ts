@@ -6426,6 +6426,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
     "notification",
     "delegated-completion",
     "scheduled-task",
+    "other-session",
     "user",
     "limited-user",
   ] as const)(
@@ -6505,7 +6506,12 @@ it.layer(layerTest)("snooze queued runs", (it) => {
           creationSource:
             kind === "user" || kind === "limited-user" || kind === "scheduled-task"
               ? "web"
-              : "server",
+              : kind === "other-session"
+                ? "mcp"
+                : "server",
+          ...(kind === "other-session"
+            ? { senderThreadId: ThreadId.make("snooze-queued-sender") }
+            : {}),
           ...(kind === "notification"
             ? {
                 notification: {

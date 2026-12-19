@@ -16477,6 +16477,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedMessages
         .filter(
           (message) =>
+            message.createdBy !== "user" ||
             message.notification !== undefined ||
             message.delegatedCompletion !== undefined ||
             message.scheduledTaskId !== undefined,
