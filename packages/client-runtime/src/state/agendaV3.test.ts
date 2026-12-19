@@ -658,41 +658,52 @@ describe("agendaThreadStates", () => {
     ]);
   });
 
-  it("an empty chat or project is known while a host outside it is unavailable", () => {
-    const registry = AtomRegistry.make();
-    const atom = createAgendaAtom(
-      Atom.make([
+  it.each(["offline", "reconnecting"] as const)(
+    "an empty chat or project is known while a host outside it is %s",
+    (connectionState) => {
+      const registry = AtomRegistry.make();
+      const atom = createAgendaAtom(
+        Atom.make([
+          {
+            environmentId: env,
+            environmentLabel: "a",
+            isEnabled: true,
+            connectionState: "connected" as const,
+          },
+          {
+            environmentId: other,
+            environmentLabel: "b",
+            isEnabled: true,
+            connectionState,
+          },
+        ]),
         {
-          environmentId: env,
-          environmentLabel: "a",
-          isEnabled: true,
-          connectionState: "connected" as const,
-        },
-        {
-          environmentId: other,
-          environmentLabel: "b",
-          isEnabled: true,
-          connectionState: "offline" as const,
-        },
-      ]),
-      {
-        agendaLive: () => Atom.make(AsyncResult.success({ items: [], assistantBacklog: 0 })),
-      } as never,
-      { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
-    );
-    const data = registry.get(atom);
-    const status = (scope: string, current: EnvironmentId, filter?: string) => {
-      const { known, unavailableHost } = agendaScopeStatus(data, scope, current, filter);
-      return { known, unavailableHost };
-    };
-    for (const scope of ["chat", "project"]) {
-      expect(status(scope, env)).toEqual({ known: true, unavailableHost: null });
-      expect(status(scope, other)).toEqual({ known: false, unavailableHost: "b" });
-    }
-    expect(status("all", env)).toEqual({ known: false, unavailableHost: "b" });
-    expect(status("all", env, env)).toEqual({ known: true, unavailableHost: null });
-    registry.dispose();
-  });
+          agendaLive: () => Atom.make(AsyncResult.success({ items: [], assistantBacklog: 0 })),
+        } as never,
+        { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+      );
+      const data = registry.get(atom);
+      const status = (scope: string, current: EnvironmentId, filter?: string) => {
+        const { known, unavailableHost, loading } = agendaScopeStatus(data, scope, current, filter);
+        return { known, unavailableHost, loading };
+      };
+      for (const scope of ["chat", "project"]) {
+        expect(status(scope, env)).toEqual({ known: true, unavailableHost: null, loading: false });
+        expect(status(scope, other)).toEqual({
+          known: false,
+          unavailableHost: "b",
+          loading: false,
+        });
+      }
+      expect(status("all", env)).toEqual({ known: false, unavailableHost: "b", loading: false });
+      expect(status("all", env, env)).toEqual({
+        known: true,
+        unavailableHost: null,
+        loading: false,
+      });
+      registry.dispose();
+    },
+  );
 
   it("tracks per-host loading, connecting, answered and unavailable states and distinguishes duplicate host labels", () => {
     const third = EnvironmentId.make("env-3");
