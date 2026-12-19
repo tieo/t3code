@@ -184,7 +184,7 @@ export function createAgendaAtom(
         });
         hosts.set(environmentId, host);
         recordState("answered", result.value.items.length);
-      } else if (connectionState === "connecting" || connectionState === "reconnecting") {
+      } else if (connectionState === "connecting") {
         recordState("connecting", 0);
       } else if (result !== null && !AsyncResult.isFailure(result)) {
         recordState("loading", 0);
