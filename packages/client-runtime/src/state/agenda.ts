@@ -23,20 +23,54 @@ function distinguish<T extends { title: string }>(items: readonly T[]) {
     return { ...item, title: item.title + " (" + index + ")" };
   });
 }
+/** Whether a scope's list reads this host: All projects reads every host, a chat or project only the chat's own. */
+function scopeReads(
+  environmentId: EnvironmentId,
+  scope: string,
+  currentEnvironmentId: EnvironmentId | null | undefined,
+  filter: string | null | undefined,
+) {
+  return (
+    (!filter || environmentId === filter) &&
+    (scope === "all" || currentEnvironmentId === environmentId)
+  );
+}
 export function agendaUnavailableHost(
   unavailable: readonly { readonly environmentId: EnvironmentId; readonly host: string }[],
   scope: string,
   currentEnvironmentId: EnvironmentId | null | undefined,
+  filter?: string | null,
 ): string | null {
   const seen = new Set<string>();
   const labels: string[] = [];
   for (const { environmentId, host } of unavailable) {
-    if (scope !== "all" && currentEnvironmentId !== environmentId) continue;
+    if (!scopeReads(environmentId, scope, currentEnvironmentId, filter)) continue;
     if (!host || seen.has(host)) continue;
     seen.add(host);
     labels.push(host);
   }
   return labels.length > 0 ? labels.join(", ") : null;
+}
+/**
+ * Whether every host the scope reads answered, so an empty list there means
+ * nothing is held. A host outside the scope being unavailable says nothing
+ * about the rows the scope shows.
+ */
+export function agendaScopeKnown(
+  data: {
+    readonly hostCount: number;
+    readonly unavailable: readonly { readonly environmentId: EnvironmentId }[];
+  },
+  scope: string,
+  currentEnvironmentId: EnvironmentId | null | undefined,
+  filter?: string | null,
+): boolean {
+  return (
+    data.hostCount > 0 &&
+    !data.unavailable.some(({ environmentId }) =>
+      scopeReads(environmentId, scope, currentEnvironmentId, filter),
+    )
+  );
 }
 
 export function agendaHosts(environments: readonly Host[]) {
@@ -147,7 +181,7 @@ export function createAgendaAtom(
       hosts,
       unavailable,
       assistantBacklog,
-      known: enabled.length > 0 && unavailable.length === 0,
+      hostCount: enabled.length,
     };
   });
 }

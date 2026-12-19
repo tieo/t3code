@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   agendaMenu,
+  agendaScopeKnown,
   agendaUnavailableHost,
   suggestionsTitle,
 } from "@t3tools/client-runtime/state/agenda";
@@ -336,7 +337,9 @@ export function AgendaScreen() {
     data.unavailable,
     list.scope,
     current?.environmentId,
+    menu.host,
   );
+  const known = agendaScopeKnown(data, list.scope, current?.environmentId, menu.host);
   const orb = useAgendaOrb();
   const [scanning, setScanning] = useState(false);
   const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
@@ -553,7 +556,7 @@ export function AgendaScreen() {
             )}
             {empty && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
-                {data.known && menu.known ? (
+                {known && menu.known ? (
                   <>
                     <Icon name="checkmark.circle" size={40} color={theme.muted} />
                     <Text color={theme.muted} layout={{ marginTop: 8 }}>

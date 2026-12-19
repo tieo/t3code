@@ -4,6 +4,7 @@ import {
   createAgendaAtom,
   agendaHosts,
   agendaCandidateScopes,
+  agendaScopeKnown,
   agendaUnavailableHost,
 } from "@t3tools/client-runtime/state/agenda";
 import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
@@ -188,7 +189,9 @@ function AgendaPanel({ current }: AgendaProps) {
     data.unavailable,
     list.scope,
     current?.environmentId,
+    store.host,
   );
+  const known = agendaScopeKnown(data, list.scope, current?.environmentId, store.host);
   const raw = new Map<string, AgendaRowV3>(data.rows.map((row) => [row.key, row]));
   const flat = list.sections.flatMap((section) => section.rows);
   const queue = [
@@ -618,7 +621,7 @@ function AgendaPanel({ current }: AgendaProps) {
               currentKey={null}
               projects={projectNames}
               actions={rowActions}
-              empty={data.known}
+              empty={known}
               dismiss={answerDismiss}
               onMore={loadMoreAgenda}
             />
