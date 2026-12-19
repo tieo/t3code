@@ -974,16 +974,21 @@ const makeSweep = Effect.gen(function* () {
     continuationWakes = [];
     const preferences = yield* settings.getSettings;
     // Walking the chain moves running work across models and providers, so it is its own setting.
-    const walksChain = preferences.continueLimitedThreadsDownModelChain;
+    const t3Moves = preferences.providerRecoveryOwner !== "external";
+    const movesSeats = t3Moves && preferences.moveLimitedThreads;
+    const walksChain = t3Moves && preferences.continueLimitedThreadsDownModelChain;
     const chain = walksChain ? preferences.modelChain : [];
     const found = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
-      move: preferences.moveLimitedThreads || walksChain,
+      move: movesSeats || walksChain,
+      includeSeatFailures: t3Moves,
     });
     const candidates = found.filter((thread) => thread.lastErrorClass !== "seat_unavailable");
-    const seatFailures = found.filter((thread) => thread.lastErrorClass === "seat_unavailable");
+    const seatFailures = t3Moves
+      ? found.filter((thread) => thread.lastErrorClass === "seat_unavailable")
+      : [];
     for (const threadId of refusedPlans.keys())
       if (
         !candidates.some((thread) => thread.id === threadId) &&
@@ -992,7 +997,7 @@ const makeSweep = Effect.gen(function* () {
         refusedPlans.delete(threadId);
     let acted = false;
     const rule = {
-      move: preferences.moveLimitedThreads,
+      move: movesSeats,
       waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
       chain,
       tryOtherSeats: walksChain,
