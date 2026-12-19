@@ -7130,6 +7130,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
     const isModelSelectionCommand =
       command.type === "thread.model-selection.set" || command.type === "provider.switch";
+    if (
+      command.type === "provider.switch" &&
+      command.expectedModelSelection !== undefined &&
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).providerRecoveryOwner === "external"
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Automatic provider recovery is managed externally.",
+      });
+    }
     let deferModelSelection = false;
     const planProviderSwitch = Effect.fnUntraced(function* (
       modelSelection: Extract<

@@ -149,8 +149,12 @@ describe("new thread model fallback", () => {
     ],
     ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
   ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
-    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const claude = {
+      ...available,
+      usageLimits: { checkedAt: "2026-09-03T11:55:00.000Z", windows },
+    };
     const result = resolveNewThreadModelSelection({
+      ...defaults,
       defaultSelection: fallback,
       modelChain: [
         { ...fallback, driver: ProviderDriverKind.make("claudeAgent") },
@@ -161,8 +165,8 @@ describe("new thread model fallback", () => {
     });
     expect(result).toEqual(
       expectedWindow
-        ? { selection, fallback: { provider: claude, resetsAt } }
-        : { selection: fallback, fallback: null },
+        ? { selection, fallback: { provider: claude, resetsAt }, moved: true }
+        : { selection: fallback, fallback: null, moved: false },
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });

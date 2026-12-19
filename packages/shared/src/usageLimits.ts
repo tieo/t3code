@@ -408,6 +408,7 @@ export function quotaEpochSupersedesLimit(
     model === undefined ||
     failedAt === undefined ||
     usage === undefined ||
+    seatCannotRun(seat) ||
     seatModelRoom(seat, model, now)._tag !== "room"
   )
     return false;
