@@ -3,11 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
-import {
-  agendaRowSource,
-  agendaScopeStatus,
-  createAgendaAtom,
-} from "./agenda.ts";
+import { agendaRowSource, agendaScopeStatus, createAgendaAtom } from "./agenda.ts";
 import {
   agendaThreadStates,
   agendaEffectiveScope,
@@ -756,10 +752,10 @@ describe("agendaThreadStates", () => {
   });
 
   it("formats host/project source labels and omits the slash when project is missing", () => {
-    expect(agendaRowSource("build-host", "dotfiles")).toEqual({
-      host: "build-host",
-      project: "dotfiles",
-      full: "build-host/dotfiles",
+    expect(agendaRowSource("server", "project")).toEqual({
+      host: "server",
+      project: "project",
+      full: "server/project",
     });
     expect(agendaRowSource("desktop", null)).toEqual({
       host: "desktop",
