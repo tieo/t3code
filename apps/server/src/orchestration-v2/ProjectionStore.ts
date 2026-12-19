@@ -304,6 +304,7 @@ export interface ProjectionSeatMoveContext {
     readonly instanceId: ProviderInstanceId;
     readonly resetAt: string;
     readonly model?: string;
+    readonly failedAt?: string;
   }>;
   /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
   readonly movedByServer?: boolean;
@@ -7342,6 +7343,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   instanceId: ProviderInstanceId.make(limited.instance_id),
                   resetAt,
                   ...(limited.model === null ? {} : { model: limited.model }),
+                  ...(limited.reset_at === null || limited.completed_at === null
+                    ? {}
+                    : { failedAt: limited.completed_at }),
                 },
               ];
         });

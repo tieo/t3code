@@ -14,6 +14,7 @@ import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelC
 import {
   modelUsageState,
   pickBySeatRoom,
+  quotaEpochSupersedesLimit,
   type SeatModelRoom,
   seatModelRoom,
   seatModelsMayShareQuota,
@@ -95,7 +96,9 @@ function roomBesideLimits(
   nowMs: number,
 ): SeatModelRoom {
   const limitedModels = context.limitedInstances.flatMap((entry) =>
-    entry.instanceId === provider.instanceId && Date.parse(entry.resetAt) > nowMs
+    entry.instanceId === provider.instanceId &&
+    Date.parse(entry.resetAt) > nowMs &&
+    !quotaEpochSupersedesLimit(provider, entry, nowMs)
       ? [entry.model]
       : [],
   );
@@ -248,7 +251,10 @@ function limitedThreadPlan(
   const limitedOn = (instanceId: string) =>
     instanceId === context.failedInstanceId ||
     context.limitedInstances.some(
-      (entry) => entry.instanceId === instanceId && Date.parse(entry.resetAt) > nowMs,
+      (entry) =>
+        entry.instanceId === instanceId &&
+        Date.parse(entry.resetAt) > nowMs &&
+        !providers.some((provider) => quotaEpochSupersedesLimit(provider, entry, nowMs)),
     );
   const isCurrent = (entry: ModelChainEntry) =>
     driver !== undefined &&
@@ -335,7 +341,11 @@ function seatFreesAt(
   if (usage.state === "full" && usage.resetsAt === undefined) return null;
   const times = [usage.state === "full" ? Date.parse(usage.resetsAt!) : nowMs];
   for (const limit of context.limitedInstances)
-    if (limit.instanceId === provider.instanceId) times.push(Date.parse(limit.resetAt));
+    if (
+      limit.instanceId === provider.instanceId &&
+      !quotaEpochSupersedesLimit(provider, limit, nowMs)
+    )
+      times.push(Date.parse(limit.resetAt));
   if (provider.instanceId === context.failedInstanceId) {
     if (ownResetMs === null) return null;
     times.push(ownResetMs);
@@ -442,12 +452,6 @@ export function seatMoveCommands(
   const continuesItself = rule.move || rule.tryOtherSeats === true;
   const resetPassed = resetMs !== null && resetMs <= nowMs;
   if (resetPassed && !continuesItself) return null;
-  const limited = new Set(
-    context.limitedInstances
-      .filter((entry) => Date.parse(entry.resetAt) > nowMs)
-      .map((entry) => entry.instanceId),
-  );
-  limited.add(context.failedInstanceId);
   const current = context.currentModelSelection;
   const currentSeat = providers.find((provider) => provider.instanceId === current.instanceId);
   if (current.instanceId !== context.failedInstanceId) {
@@ -457,7 +461,12 @@ export function seatMoveCommands(
       currentSeat === undefined ||
       !seatReady(currentSeat) ||
       context.deadInstances?.includes(currentSeat.instanceId) ||
-      limited.has(currentSeat.instanceId) ||
+      context.limitedInstances.some(
+        (entry) =>
+          entry.instanceId === currentSeat.instanceId &&
+          Date.parse(entry.resetAt) > nowMs &&
+          !quotaEpochSupersedesLimit(currentSeat, entry, nowMs),
+      ) ||
       seatModelRoom(currentSeat, current.model, nowMs)._tag === "full"
     )
       return null;
