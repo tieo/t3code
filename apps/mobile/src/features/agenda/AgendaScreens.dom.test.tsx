@@ -100,7 +100,6 @@ function listProps(
     sections: list.sections,
     scope: list.scope,
     now: NOW,
-    litKey: null,
     footerSpace: 0,
     emptyLabel: "Nothing needs you",
     projectName: () => "Proj",
@@ -307,9 +306,10 @@ describe("agenda list", () => {
       />,
     );
     const text = container.textContent ?? "";
+    expect(text.match(/h\/dotfiles/gi)).toHaveLength(2);
     expect(text.match(/dotfiles/gi)).toHaveLength(2);
     expect(text).toContain("distinct thread");
-    expect(text.match(/l3code/gi)).toHaveLength(1);
+    expect(text).toContain("h/l3code");
     press(button(container, /open l3code$/i));
     expect(onOpenThread).toHaveBeenCalledWith("k2", "t2");
     unmount();

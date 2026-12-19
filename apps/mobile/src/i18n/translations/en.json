@@ -86,6 +86,7 @@
     ],
     " on its provider to view the changes."
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " needs an update"],
   "012e3236dca5e881": "Guest link active",
   "012ee99f555bf037": "Request a review",
@@ -5496,7 +5497,6 @@
     ["app"],
     ". It is copied. The server finishes signing in even if you leave the app."
   ],
-  "665991910c13a239": "Track",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8185,6 +8185,7 @@
   ],
   "8faa4d870b9d92cd": "Interrupted",
   "8fad9df87dfc16db": "Search models or languages",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "This session can't open the browser stream. Reconnect to try again.",
   "8fbd7d4dc64e6ae8": ["The open-source license manifest contains a duplicate entry: ", ["key"]],
   "8fd035f7e9ab81f2": "Device viewer could not start. Reconnect to try again.",
@@ -13829,6 +13830,7 @@
     " expired. Retry, or sign out of T3 Connect and sign in again."
   ],
   "f138564b2bda6c10": "Waiting",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "Tried in this order. Add a route by pairing this environment again with a link from another network.",
   "f164c9289b344ca4": ["on ", ["label"]],
   "f1717c61ed32a017": "The page could not be loaded.",

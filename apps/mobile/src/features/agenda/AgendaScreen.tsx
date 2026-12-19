@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
-import { agendaUnavailableHost } from "@t3tools/client-runtime/state/agenda";
+import { agendaScopeStatus, type AgendaHostState } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaEtaDisplay,
   agendaBlockedTarget,
@@ -7,7 +7,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Linking, Pressable, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
@@ -26,7 +26,6 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
-import { AgendaTrack } from "./AgendaTrack";
 import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
 import { useAnswerDismiss } from "./useAnswerDismiss";
@@ -71,8 +70,6 @@ export function AgendaScreen() {
   const open = (key: string) =>
     navigation.dispatch(StackActions.push("AgendaItem", { key, current }));
   const environmentOf = (key: string) => rows.get(key)?.environmentId ?? null;
-  const subjectOf = (key: string) =>
-    list.sections.flatMap((s) => s.rows).find((r) => r.key === key)?.subject ?? "";
   const projectNames = new Map(
     projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]),
   );
@@ -102,12 +99,8 @@ export function AgendaScreen() {
     return true;
   });
   const toggleCall = () => agendaCall.toggle(callHost);
-  const unavailableHost = agendaUnavailableHost(
-    data.unavailable,
-    list.scope,
-    current?.environmentId,
-    host,
-  );
+  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, host);
+  const { unavailableHost, known, loading } = scopeStatus;
 
   return (
     <View className="flex-1" style={{ backgroundColor: colors.bg }}>
@@ -185,7 +178,12 @@ export function AgendaScreen() {
       {scanning && callEnvironment ? (
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
-      {unavailableHost ? (
+      {loading ? (
+        <HostStatusStrip
+          hosts={scopeStatus.hosts}
+          onOpen={() => navigation.navigate("Connections")}
+        />
+      ) : unavailableHost ? (
         <Pressable
           accessibilityRole="button"
           className="mx-4 mt-1.5 mb-0.5 flex-row items-center gap-2 rounded-xl border px-3 py-2"
@@ -199,19 +197,29 @@ export function AgendaScreen() {
           <SymbolView name="chevron.right" size={14} tintColor={colors.muted} />
         </Pressable>
       ) : null}
-      <AgendaTrack
-        ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}
-        blocks={list.track.blocks.length}
-        litKey={list.track.ticks[0] ?? null}
-        onOpen={open}
-      />
+      {list.review.count > 0 ? (
+        <View className="items-center border-b py-1.5" style={{ borderColor: colors.line }}>
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-[44px] flex-row items-center gap-2 rounded-full px-5"
+            style={{ backgroundColor: colors.zen }}
+            onPress={() => list.review.keys[0] && open(list.review.keys[0])}
+          >
+            <SymbolView name="play.fill" size={14} tintColor={colors.primaryText} />
+            <Text style={{ color: colors.primaryText }}>
+              {gt`Review ${{ count: list.review.count }}`}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       <AgendaListView
         sections={list.sections}
         scope={list.scope}
         now={now}
-        litKey={list.track.ticks[0] ?? null}
         footerSpace={insets.bottom + (view !== "idle" || call.failure ? 168 : 96)}
         emptyLabel={list.scope === "chat" ? gt`This chat has no open items` : gt`Nothing needs you`}
+        known={known}
+        loading={loading}
         projectName={(row) =>
           row.projectId
             ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)
@@ -258,21 +266,6 @@ export function AgendaScreen() {
         style={{ paddingBottom: insets.bottom }}
         pointerEvents="box-none"
       >
-        {list.review.count > 0 ? (
-          <View className="items-center pb-3" pointerEvents="box-none">
-            <Pressable
-              accessibilityRole="button"
-              className="min-h-[48px] flex-row items-center gap-2 rounded-full px-5"
-              style={{ backgroundColor: colors.zen }}
-              onPress={() => list.review.keys[0] && open(list.review.keys[0])}
-            >
-              <SymbolView name="play.fill" size={14} tintColor={colors.primaryText} />
-              <Text style={{ color: colors.primaryText }}>
-                {gt`Review ${{ count: list.review.count }}`}
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
         {call.failure ? (
           <View style={{ backgroundColor: colors.panel }}>
             <AgendaCallFailureRow
@@ -307,5 +300,83 @@ export function AgendaScreen() {
         />
       ) : null}
     </View>
+  );
+}
+
+/** Per-host loading strip shown under the header while any host the scope reads has not answered yet. */
+function HostStatusStrip({
+  hosts,
+  onOpen,
+}: {
+  readonly hosts: readonly AgendaHostState[];
+  readonly onOpen: () => void;
+}) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates elapsed seconds once per second while hosts are still loading
+  useEffect(() => {
+    const timer = setInterval(() => setTickNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className="mx-4 mt-1.5 mb-0.5 flex-row flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2"
+      style={{ backgroundColor: colors.panel, borderColor: colors.line }}
+      onPress={onOpen}
+    >
+      {hosts.map((entry) => {
+        const seconds = Math.max(0, Math.floor((tickNow - entry.since) / 1000));
+        if (entry.status === "answered") {
+          return (
+            <View
+              key={entry.environmentId}
+              accessibilityLabel={gt`${{ host: entry.host }} answered: ${{ count: entry.count }} items`}
+              className="flex-row items-center gap-1"
+            >
+              <SymbolView name="checkmark" size={13} tintColor={colors.muted} />
+              <Text style={{ color: colors.muted, fontSize: 12 }}>
+                {`${entry.host} ${entry.count}`}
+              </Text>
+            </View>
+          );
+        }
+        if (entry.status === "loading") {
+          return (
+            <View
+              key={entry.environmentId}
+              accessibilityLabel={gt`${{ host: entry.host }} is connected, its items are on the way`}
+              className="flex-row items-center gap-1"
+            >
+              <SymbolView name="clock" size={13} tintColor={colors.ink} />
+              <Text style={{ color: colors.ink, fontSize: 12 }}>{`${entry.host} ${seconds}s`}</Text>
+            </View>
+          );
+        }
+        if (entry.status === "connecting") {
+          return (
+            <View
+              key={entry.environmentId}
+              accessibilityLabel={gt`Connecting to ${{ host: entry.host }}`}
+              className="flex-row items-center gap-1"
+            >
+              <SymbolView name="cable.connector" size={13} tintColor={colors.ink} />
+              <Text style={{ color: colors.ink, fontSize: 12 }}>{`${entry.host} ${seconds}s`}</Text>
+            </View>
+          );
+        }
+        return (
+          <View
+            key={entry.environmentId}
+            accessibilityLabel={gt`Unavailable: ${{ host: entry.host }}`}
+            className="flex-row items-center gap-1"
+          >
+            <SymbolView name="wifi.slash" size={13} tintColor={colors.gold} />
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{entry.host}</Text>
+          </View>
+        );
+      })}
+    </Pressable>
   );
 }

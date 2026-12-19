@@ -92,6 +92,7 @@
     ],
     " u jego dostawcy, aby zobaczyć zmiany."
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " wymaga aktualizacji"],
   "012e3236dca5e881": "Link gościa aktywny",
   "012ee99f555bf037": "Zażądaj przeglądu",
@@ -5814,7 +5815,6 @@
     ["app"],
     ". Jest skopiowany. Serwer dokończy logowanie, nawet jeśli wyjdziesz z aplikacji."
   ],
-  "665991910c13a239": "Ścieżka",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8876,6 +8876,7 @@
   ],
   "8faa4d870b9d92cd": "Przerwane",
   "8fad9df87dfc16db": "Szukaj modeli lub języków",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "Ta sesja nie może otworzyć strumienia przeglądarki. Połącz się ponownie i spróbuj ponownie.",
   "8fbd7d4dc64e6ae8": ["Manifest licencji open source zawiera zduplikowany wpis: ", ["key"]],
   "8fd035f7e9ab81f2": "Nie udało się uruchomić podglądu urządzenia. Połącz się ponownie i spróbuj ponownie.",
@@ -15110,6 +15111,7 @@
     " wygasła. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
   "f138564b2bda6c10": "Czeka",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "Tried in this order. Add a route by pairing this environment again with a link from another network.",
   "f164c9289b344ca4": ["on ", ["label"]],
   "f1717c61ed32a017": "Nie udało się wczytać strony.",

@@ -1,3 +1,4 @@
+import { agendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import type { AgendaBlockedTarget } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import {
   agendaSectionLabelsV3,
@@ -45,9 +46,10 @@ export type AgendaListViewProps = {
   readonly sections: readonly AgendaSectionV3[];
   readonly scope: AgendaScopeV3;
   readonly now: number;
-  readonly litKey: string | null;
   readonly footerSpace: number;
   readonly emptyLabel: string;
+  readonly known?: boolean;
+  readonly loading?: boolean;
   readonly projectName: (row: { environmentId: string; projectId: string | null }) => string | null;
   readonly eta: (key: string) => AgendaEtaDisplay | null;
   readonly blockedTarget: (key: string) => AgendaBlockedTarget;
@@ -82,17 +84,22 @@ export function AgendaListView(props: AgendaListViewProps) {
       renderScrollComponent={NativeScrollView}
       key={props.scope}
       data={items}
-      extraData={[props.litKey, dismiss.state]}
+      extraData={dismiss.state}
       keyExtractor={(item) => item.key}
       estimatedItemSize={72}
       getItemType={(item) => item.type}
       contentContainerStyle={{ paddingBottom: props.footerSpace }}
       ListEmptyComponent={
-        <View accessibilityRole="text" className="items-center gap-2 px-8 py-16">
-          <SymbolView name="checkmark.circle" size={32} tintColor={colors.muted} />
-          <Text style={{ color: colors.muted }}>{props.emptyLabel}</Text>
-        </View>
+        props.loading ? (
+          <PlaceholderRows count={4} />
+        ) : props.known !== false ? (
+          <View accessibilityRole="text" className="items-center gap-2 px-8 py-16">
+            <SymbolView name="checkmark.circle" size={32} tintColor={colors.muted} />
+            <Text style={{ color: colors.muted }}>{props.emptyLabel}</Text>
+          </View>
+        ) : null
       }
+      ListFooterComponent={props.loading && items.length > 0 ? <PlaceholderRows count={2} /> : null}
       renderItem={({ item }) => {
         if (item.type === "head") return <SectionHead section={item.section} />;
         if (item.type === "more") {
@@ -123,10 +130,11 @@ export function AgendaListView(props: AgendaListViewProps) {
         return (
           <AgendaRowView
             row={row}
-            lit={row.key === props.litKey}
             eta={props.eta(row.key)}
             blockedTarget={props.blockedTarget(row.key)}
-            project={props.scope === "all" ? props.projectName(row) : null}
+            source={
+              props.scope === "all" ? agendaRowSource(row.host, props.projectName(row)) : null
+            }
             age={props.age(row.at)}
             now={props.now}
             onOpen={() => props.onOpenRow(row.key)}
@@ -151,5 +159,39 @@ export function AgendaListView(props: AgendaListViewProps) {
         );
       }}
     />
+  );
+}
+
+const PLACEHOLDER_TITLE = ["72%", "55%", "64%"] as const;
+const PLACEHOLDER_SUB = ["28%", "22%", "34%"] as const;
+
+/** Still placeholder rows (no shimmer) holding space for hosts that have not answered yet. */
+function PlaceholderRows({ count }: { count: number }) {
+  const colors = useZenColors();
+  return (
+    <View accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none">
+      {Array.from({ length: count }, (_, i) => (
+        <View
+          key={i}
+          className="min-h-[48px] justify-center gap-1.5 border-b px-4 py-2"
+          style={{ borderColor: colors.line }}
+        >
+          <View
+            className="h-2.5 rounded"
+            style={{
+              width: PLACEHOLDER_TITLE[i % PLACEHOLDER_TITLE.length],
+              backgroundColor: colors.panel,
+            }}
+          />
+          <View
+            className="h-2 rounded"
+            style={{
+              width: PLACEHOLDER_SUB[i % PLACEHOLDER_SUB.length],
+              backgroundColor: colors.panel,
+            }}
+          />
+        </View>
+      ))}
+    </View>
   );
 }

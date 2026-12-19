@@ -136,6 +136,7 @@
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "011b1ef726fa9928": "Scroll each part to read all of it.",
   "012159ac7b90ba7c": "Unable to open pull request link",
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " needs an update"],
   "012b7628608bc604": "No matching projects.",
   "012c67c7f1a99e33": "Auto-merge stack",
@@ -13487,6 +13488,7 @@
     ]
   ],
   "8faa4d870b9d92cd": "Interrupted",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb2556815ae2a75": "Open subagent thread",
   "8fb3727695864f33": [
     "Running: Disabled from",
@@ -17689,7 +17691,6 @@
   "bbb06b41a032f146": "Running subagents",
   "bbb158c9f8808458": "The comment could not be posted",
   "bbb46141e6b2842e": "ID or link",
-  "bbb8419bd3280653": "Items that need you",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
   "bbc8c49a486ca959": [
     [
@@ -22831,6 +22832,7 @@
   "f1437ead1647b865": "The file could not be loaded. Close it and try again.",
   "f144193ca84271f5": "Cost",
   "f144f369ccedfeb3": "worktree location folder directory path drive external disk",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f16215f14985b810": "model workspace environments projects inheritance checkout",
   "f164c9289b344ca4": ["on ", ["label"]],
   "f171602fc732804c": "Hide command",

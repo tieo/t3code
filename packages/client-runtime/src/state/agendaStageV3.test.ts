@@ -14,7 +14,6 @@ import {
   agendaScopeStep,
   agendaStageOrder,
   agendaThreadStateOf,
-  agendaTrackIndex,
   agendaZoomClamp,
   agendaZoomFit,
   agendaZoomStep,
@@ -149,16 +148,6 @@ describe("thread chip state", () => {
     expect(agendaThreadStateOf({ status: "completed", pendingRuntimeRequest: null })).toBe("done");
     expect(agendaThreadStateOf({ status: "idle", pendingRuntimeRequest: null })).toBe("idle");
     expect(agendaThreadStateOf({ status: "mystery", pendingRuntimeRequest: null })).toBe("unknown");
-  });
-});
-
-describe("track scrub", () => {
-  it("maps a finger position to a tick and clamps", () => {
-    expect(agendaTrackIndex(0, 300, 3)).toBe(0);
-    expect(agendaTrackIndex(150, 300, 3)).toBe(1);
-    expect(agendaTrackIndex(999, 300, 3)).toBe(2);
-    expect(agendaTrackIndex(-5, 300, 3)).toBe(0);
-    expect(agendaTrackIndex(10, 300, 0)).toBeNull();
   });
 });
 

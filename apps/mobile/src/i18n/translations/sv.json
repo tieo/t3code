@@ -86,6 +86,7 @@
     ],
     " hos leverantören för att se ändringarna."
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " behöver uppdateras"],
   "012e3236dca5e881": "Gästlänken är aktiv",
   "012ee99f555bf037": "Begär en granskning",
@@ -5509,7 +5510,6 @@
     ["app"],
     ". Den är kopierad. Servern slutför inloggningen även om du lämnar appen."
   ],
-  "665991910c13a239": "Spår",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8231,6 +8231,7 @@
   ],
   "8faa4d870b9d92cd": "Avbruten",
   "8fad9df87dfc16db": "Sök modeller eller språk",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "Den här sessionen kan inte öppna webbläsarströmmen. Återanslut för att försöka igen.",
   "8fbd7d4dc64e6ae8": [
     "Manifestet för öppen källkodslicenser innehåller en dubblettpost: ",
@@ -13912,6 +13913,7 @@
     " har gått ut. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
   "f138564b2bda6c10": "Väntar",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "Provades i den här ordningen. Lägg till en väg genom att parkoppla miljön igen med en länk från ett annat nätverk.",
   "f164c9289b344ca4": ["på ", ["label"]],
   "f1717c61ed32a017": "Sidan kunde inte läsas in.",

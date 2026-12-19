@@ -1,4 +1,5 @@
 import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
+import { agendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaBlockedTarget,
   agendaEtaDisplay,
@@ -26,6 +27,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { uuidv4 } from "../../lib/uuid";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
+import { useProjects } from "../../state/entities";
 import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaStreamKeys } from "./agendaFlatItems";
@@ -38,7 +40,6 @@ import { AgendaDecisionView } from "./AgendaDecisionView";
 import { AgendaCallFailureRow, AgendaCallRow, AgendaCallTypeRow } from "./AgendaOrb";
 import { AgendaRequestDetail } from "./AgendaRequestDetail";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
-import { AgendaTrack } from "./AgendaTrack";
 import { formatClock } from "./agendaModel";
 import "./agendaServerActionsLive";
 import { useAgendaV3 } from "./useAgendaV3";
@@ -63,6 +64,10 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   const levels = useCallLevels(call.phase === "listening" || call.phase === "hearing");
   const [typed, setTyped] = useState("");
   const openThread = useOpenAgendaThread();
+  const projects = useProjects();
+  const projectNames = new Map(
+    projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]),
+  );
   const { current } = route.params;
   const [activeKey, setActiveKey] = useState(route.params.key);
   const [later, setLater] = useState<readonly string[]>([]);
@@ -82,10 +87,17 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   const position = agendaQueuePosition(keys, activeKey);
   const next = agendaQueueStep(keys, activeKey, 1);
   const previous = agendaQueueStep(keys, activeKey, -1);
-  const subjectOf = (key: string) =>
-    list.sections.flatMap((s) => s.rows).find((r) => r.key === key)?.subject ?? "";
 
   const threadLine = (row: AgendaRowViewV3) => ({
+    source:
+      list.scope === "all"
+        ? agendaRowSource(
+            row.host,
+            row.projectId
+              ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)
+              : null,
+          )
+        : null,
     threadTitle: row.title,
     age: age((now - Date.parse(row.at)) / 60000),
     absoluteTime: formatClock(row.at, now),
@@ -276,12 +288,6 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
         </View>
       ) : null}
       <KeyboardAvoidingView behavior="padding" className="flex-1">
-        <AgendaTrack
-          ticks={list.track.ticks.map((key) => ({ key, subject: subjectOf(key) }))}
-          blocks={list.track.blocks.length}
-          litKey={activeKey}
-          onOpen={setActiveKey}
-        />
         <View className="flex-1">{body}</View>
         {call.failure ? (
           <AgendaCallFailureRow

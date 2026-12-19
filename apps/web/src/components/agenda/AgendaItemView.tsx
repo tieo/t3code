@@ -1,3 +1,4 @@
+import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import {
   AGENDA_LINE_LABEL,
   agendaFirstOpenQuestion,
@@ -44,7 +45,14 @@ import { Spinner } from "../ui/spinner";
 import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
-import { BlockedChip, EtaLabel, PromisedTag, StartThreadButton, ThreadChip } from "./AgendaRows";
+import {
+  BlockedChip,
+  EtaLabel,
+  PromisedTag,
+  SourceChip,
+  StartThreadButton,
+  ThreadChip,
+} from "./AgendaRows";
 
 export type ItemActions = {
   openThread: (threadId: string) => void;
@@ -84,13 +92,16 @@ function Age({ at }: { at: string }) {
 
 function Line({
   row,
+  source,
   actions,
 }: {
   row: Pick<AgendaRowViewV3, "title" | "threadId" | "at" | "promised">;
+  source?: AgendaRowSource | null | undefined;
   actions: ItemActions;
 }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      {source ? <SourceChip source={source} /> : null}
       {row.title ? (
         <Button
           size="sm-pill"
@@ -188,6 +199,7 @@ const sentLabel = (row: AgendaStageView, flow: AnswerFlowState, fallback: string
 function Decision({
   row,
   raw,
+  source,
   answer,
   actions,
   environmentId,
@@ -201,6 +213,7 @@ function Decision({
   retrying: string | null;
   row: AgendaStageView;
   raw: AgendaRowV3;
+  source?: AgendaRowSource | null | undefined;
   answer: DecisionAnswer;
   actions: ItemActions;
   environmentId: EnvironmentId;
@@ -245,7 +258,7 @@ function Decision({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="flex flex-col gap-2 px-3 py-3">
           <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.subject}</h2>
-          <Line row={row} actions={actions} />
+          <Line row={row} source={source} actions={actions} />
           <PartialAnswer row={row} actions={actions} />
           {raw.context ? <p className="text-sm text-muted-foreground">{raw.context}</p> : null}
           <Fold
@@ -346,12 +359,14 @@ function DecisionQuestions({
 function Request({
   row,
   raw,
+  source,
   actions,
   starting,
   startFailure,
 }: {
   row: Extract<AgendaRowViewV3, { kind: "request" }>;
   raw: AgendaRowV3;
+  source?: AgendaRowSource | null | undefined;
   actions: ItemActions;
   starting: boolean;
   startFailure: string | undefined;
@@ -364,6 +379,7 @@ function Request({
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
       <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.subject}</h2>
       <div data-agenda-thread-row="" className="flex min-w-0 flex-wrap items-center gap-2">
+        {source ? <SourceChip source={source} /> : null}
         <ThreadChip
           chip={row.thread}
           onOpen={() => row.thread.threadId && actions.openThread(row.thread.threadId)}
@@ -513,6 +529,7 @@ function FollowUp({ onSend }: { onSend: (text: string) => void }) {
 function ItemBody({
   row,
   raw,
+  source,
   actions,
   answerFor,
   environmentId,
@@ -527,6 +544,7 @@ function ItemBody({
   retrying: string | null;
   row: AgendaRowViewV3;
   raw: AgendaRowV3;
+  source?: AgendaRowSource | null | undefined;
   actions: ItemActions;
   answerFor: (stage: AgendaStageView) => DecisionAnswer;
   environmentId: EnvironmentId;
@@ -541,6 +559,7 @@ function ItemBody({
       <DecisionQuestions
         view={row}
         raw={raw}
+        source={source}
         answerFor={answerFor}
         actions={actions}
         environmentId={environmentId}
@@ -557,6 +576,7 @@ function ItemBody({
       <Request
         row={row}
         raw={raw}
+        source={source}
         actions={actions}
         starting={starting}
         startFailure={startFailure}
@@ -568,7 +588,7 @@ function ItemBody({
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
         <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.subject}</h2>
-        <Line row={row} actions={actions} />
+        <Line row={row} source={source} actions={actions} />
         {quote ? (
           <blockquote className="border-l-2 pl-2 text-sm text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
             {quote}

@@ -86,6 +86,7 @@
     ],
     " chez son fournisseur pour voir les modifications."
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " a besoin d’une mise à jour"],
   "012e3236dca5e881": "Lien invité actif",
   "012ee99f555bf037": "Demander une revue",
@@ -5594,7 +5595,6 @@
     ["app"],
     ". Il est copié. Le serveur termine la connexion même si vous quittez l’app."
   ],
-  "665991910c13a239": "Parcours",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8336,6 +8336,7 @@
   ],
   "8faa4d870b9d92cd": "Interrompu",
   "8fad9df87dfc16db": "Rechercher des modèles ou des langues",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "Cette session ne peut pas ouvrir le flux du navigateur. Reconnectez-vous pour réessayer.",
   "8fbd7d4dc64e6ae8": [
     "Le manifeste des licences open source contient une entrée en double : ",
@@ -14092,6 +14093,7 @@
     " a expiré. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
   ],
   "f138564b2bda6c10": "En attente",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "Essayées dans cet ordre. Ajoutez une route en appairant à nouveau cet environnement avec un lien provenant d’un autre réseau.",
   "f164c9289b344ca4": ["sur ", ["label"]],
   "f1717c61ed32a017": "La page n’a pas pu être chargée.",

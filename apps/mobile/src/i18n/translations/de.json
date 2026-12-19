@@ -84,6 +84,7 @@
       }
     ]
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " braucht ein Update"],
   "012e3236dca5e881": "Gastlink aktiv",
   "012ee99f555bf037": "Review anfordern",
@@ -5594,7 +5595,6 @@
     ["app"],
     ". Er wurde kopiert. Der Server schließt die Anmeldung ab, auch wenn du die App verlässt."
   ],
-  "665991910c13a239": "Verlauf",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8318,6 +8318,7 @@
   ],
   "8faa4d870b9d92cd": "Unterbrochen",
   "8fad9df87dfc16db": "Modelle oder Sprachen suchen",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "Diese Sitzung kann den Browser-Stream nicht öffnen. Verbinde dich erneut, um es noch einmal zu versuchen.",
   "8fbd7d4dc64e6ae8": [
     "Das Manifest der Open-Source-Lizenzen enthält einen doppelten Eintrag: ",
@@ -14088,6 +14089,7 @@
     " ist abgelaufen. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
   ],
   "f138564b2bda6c10": "Wartet",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "In dieser Reihenfolge versucht. Füge eine Route hinzu, indem du diese Umgebung erneut mit einem Link aus einem anderen Netzwerk koppelst.",
   "f164c9289b344ca4": ["auf ", ["label"]],
   "f1717c61ed32a017": "Die Seite konnte nicht geladen werden.",

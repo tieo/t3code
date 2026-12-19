@@ -1,3 +1,4 @@
+import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import {
   AGENDA_PROMISED_LABEL,
   agendaScopeLabelsV3,
@@ -23,6 +24,44 @@ import {
   SCOPE_ICONS,
 } from "./agendaPresentation.ts";
 import { agendaScopeAvailability } from "./agendaScope.ts";
+
+/** Host/project label: muted host and slash, normal-colour project, single-line truncated. */
+export function SourceChip(props: {
+  readonly source: AgendaRowSource;
+  readonly onTip?: ((text: string) => void) | undefined;
+}) {
+  const theme = useTheme();
+  const { source } = props;
+  const content = (
+    <View layout={{ flexDirection: "row", alignItems: "center", flexShrink: 1 }}>
+      {source.host ? (
+        <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+          {source.host}
+        </Text>
+      ) : null}
+      {source.host && source.project ? (
+        <Text fontSize={12} color={theme.muted}>
+          /
+        </Text>
+      ) : null}
+      {source.project ? (
+        <Text fontSize={12} color={theme.foreground} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          {source.project}
+        </Text>
+      ) : null}
+    </View>
+  );
+  if (!props.onTip) return content;
+  return (
+    <Pressable
+      onPress={() => {}}
+      onLongPress={() => props.onTip?.(source.full)}
+      layout={{ flexShrink: 1 }}
+    >
+      {content}
+    </Pressable>
+  );
+}
 
 /** Marks a row the agent promised on its own. */
 export function PromisedTag() {

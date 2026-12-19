@@ -610,14 +610,6 @@ export function agendaListV3(params: AgendaListParams) {
     segments: agendaScopeSegments(current),
     counts,
     sections,
-    /** One tick per item that needs the user, then one block per later section that holds rows. */
-    track: {
-      ticks: needs.map((r) => r.key),
-      blocks: sections
-        .slice(1)
-        .filter((s) => s.total > 0)
-        .map((s) => s.id),
-    },
     review: { keys: reviewKeys, count: reviewKeys.length },
     backlog: { count: backlog, shown: backlog > 0 },
   };

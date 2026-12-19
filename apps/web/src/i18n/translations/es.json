@@ -136,6 +136,7 @@
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
   "011b1ef726fa9928": "Desplázate en cada parte para leerla entera.",
   "012159ac7b90ba7c": "No se puede abrir el enlace de la pull request",
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " necesita una actualización"],
   "012b7628608bc604": "No hay proyectos que coincidan.",
   "012c67c7f1a99e33": "Fusión automática de la pila",
@@ -13658,6 +13659,7 @@
     ]
   ],
   "8faa4d870b9d92cd": "Interrumpido",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb2556815ae2a75": "Abrir el hilo del subagente",
   "8fb3727695864f33": [
     "En ejecución: desactivado desde",
@@ -17919,7 +17921,6 @@
   "bbb06b41a032f146": "Subagentes en ejecución",
   "bbb158c9f8808458": "No se pudo publicar el comentario",
   "bbb46141e6b2842e": "ID o enlace",
-  "bbb8419bd3280653": "Items that need you",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
   "bbc8c49a486ca959": [
     [
@@ -23103,6 +23104,7 @@
   "f1437ead1647b865": "No se pudo cargar el archivo. Ciérralo y vuelve a intentarlo.",
   "f144193ca84271f5": "Coste",
   "f144f369ccedfeb3": "worktree ubicación carpeta directorio ruta unidad disco externo",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f16215f14985b810": "modelo espacio de trabajo entornos proyectos herencia checkout",
   "f164c9289b344ca4": ["en ", ["label"]],
   "f171602fc732804c": "Ocultar comando",

@@ -4,8 +4,8 @@ import {
   createAgendaAtom,
   agendaHosts,
   agendaCandidateScopes,
-  agendaScopeKnown,
-  agendaUnavailableHost,
+  agendaRowSource,
+  agendaScopeStatus,
 } from "@t3tools/client-runtime/state/agenda";
 import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import {
@@ -67,6 +67,7 @@ import {
   MiniBar,
   ReviewPill,
   ScopeSegments,
+  HostStatusStrip,
   isCallLive,
   useCallState,
 } from "./AgendaChrome";
@@ -185,13 +186,8 @@ function AgendaPanel({ current }: AgendaProps) {
     loaded: store.loaded,
     assistantBacklog: data.assistantBacklog,
   });
-  const unavailableHost = agendaUnavailableHost(
-    data.unavailable,
-    list.scope,
-    current?.environmentId,
-    store.host,
-  );
-  const known = agendaScopeKnown(data, list.scope, current?.environmentId, store.host);
+  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, store.host);
+  const { unavailableHost, known, loading } = scopeStatus;
   const raw = new Map<string, AgendaRowV3>(data.rows.map((row) => [row.key, row]));
   const flat = list.sections.flatMap((section) => section.rows);
   const queue = [
@@ -389,7 +385,9 @@ function AgendaPanel({ current }: AgendaProps) {
     store.host,
   );
   const projectNames =
-    scope === "all" ? new Map(projects.map((p) => [p.id as string, p.title])) : null;
+    scope === "all"
+      ? new Map(projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]))
+      : null;
   const showOrbInHeader =
     opened === null && desktop === false ? true : opened === null && width >= 480;
 
@@ -566,7 +564,12 @@ function AgendaPanel({ current }: AgendaProps) {
       {scanning && callEnvironment ? (
         <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
       ) : null}
-      {unavailableHost ? (
+      {loading ? (
+        <HostStatusStrip
+          hosts={scopeStatus.hosts}
+          onOpen={() => void navigate({ to: "/settings/connections" })}
+        />
+      ) : unavailableHost ? (
         <button
           type="button"
           className="flex w-full items-center gap-2 border-b bg-muted/40 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
@@ -599,6 +602,18 @@ function AgendaPanel({ current }: AgendaProps) {
                 : opened
             }
             raw={raw.get(opened.key)!}
+            source={
+              projectNames
+                ? agendaRowSource(
+                    opened.host,
+                    opened.projectId
+                      ? (projectNames.get(
+                          JSON.stringify([opened.environmentId, opened.projectId]),
+                        ) ?? null)
+                      : null,
+                  )
+                : null
+            }
             actions={itemActions(opened)}
             answerFor={answerFor}
             environmentId={opened.environmentId}
@@ -616,21 +631,22 @@ function AgendaPanel({ current }: AgendaProps) {
           />
         ) : (
           <>
-            <AgendaListView
-              list={list}
-              currentKey={null}
-              projects={projectNames}
-              actions={rowActions}
-              empty={known}
-              dismiss={answerDismiss}
-              onMore={loadMoreAgenda}
-            />
             {list.review.count > 0 ? (
               <ReviewPill
                 count={list.review.count}
                 onClick={() => openAgendaItem(list.review.keys[0] ?? null)}
               />
             ) : null}
+            <AgendaListView
+              list={list}
+              currentKey={null}
+              projects={projectNames}
+              actions={rowActions}
+              empty={known}
+              loading={loading}
+              dismiss={answerDismiss}
+              onMore={loadMoreAgenda}
+            />
           </>
         )}
       </div>

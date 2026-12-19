@@ -1,3 +1,4 @@
+import type { AgendaHostState } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaScopeLabelsV3,
   type AgendaScopeV3,
@@ -6,13 +7,15 @@ import {
 import type { CallDriver } from "@t3tools/client-runtime/conversation/callDriver";
 import type { CallPhase, CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { useGT, useMessages } from "gt-react";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceUnavailable } from "~/speech/useEnvironmentSpeechInput";
 import { ComposerSpeechUnavailableButton } from "../chat/ComposerSpeechButton";
 import {
+  CheckIcon,
   ChevronDownIcon,
   FolderIcon,
   GlobeIcon,
+  HourglassIcon,
   KeyboardIcon,
   MessageSquareIcon,
   MicOffIcon,
@@ -20,6 +23,7 @@ import {
   PhoneOffIcon,
   PlayIcon,
   PlayIcon as ReviewIcon,
+  PlugIcon,
   RotateCcwIcon,
   WifiOffIcon,
   VolumeXIcon,
@@ -112,11 +116,100 @@ function Orb({
   );
 }
 
+/** Per-host loading strip shown under the header while any host the scope reads has not answered yet. */
+export function HostStatusStrip({
+  hosts,
+  onOpen,
+}: {
+  hosts: readonly AgendaHostState[];
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates elapsed seconds once per second while hosts are still loading
+  useEffect(() => {
+    const timer = setInterval(() => setTickNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <button
+      type="button"
+      data-agenda-loading=""
+      role="status"
+      onClick={onOpen}
+      className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/70"
+    >
+      {hosts.map((entry) => {
+        const seconds = Math.max(0, Math.floor((tickNow - entry.since) / 1000));
+        if (entry.status === "answered") {
+          return (
+            <Tip
+              key={entry.environmentId}
+              label={gt`${{ host: entry.host }} answered: ${{ count: entry.count }} items`}
+            >
+              <span
+                data-agenda-host-status="answered"
+                className="inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <CheckIcon className="size-3.5 shrink-0" />
+                <span>{entry.host}</span>
+                <span className="tabular-nums">{entry.count}</span>
+              </span>
+            </Tip>
+          );
+        }
+        if (entry.status === "loading") {
+          return (
+            <Tip
+              key={entry.environmentId}
+              label={gt`${{ host: entry.host }} is connected, its items are on the way`}
+            >
+              <span
+                data-agenda-host-status="loading"
+                className="inline-flex items-center gap-1 whitespace-nowrap text-foreground"
+              >
+                <HourglassIcon className="size-3.5 shrink-0" />
+                <span>{entry.host}</span>
+                <span className="tabular-nums">{`${seconds}s`}</span>
+              </span>
+            </Tip>
+          );
+        }
+        if (entry.status === "connecting") {
+          return (
+            <Tip key={entry.environmentId} label={gt`Connecting to ${{ host: entry.host }}`}>
+              <span
+                data-agenda-host-status="connecting"
+                className="inline-flex items-center gap-1 whitespace-nowrap text-foreground"
+              >
+                <PlugIcon className="size-3.5 shrink-0" />
+                <span>{entry.host}</span>
+                <span className="tabular-nums">{`${seconds}s`}</span>
+              </span>
+            </Tip>
+          );
+        }
+        return (
+          <Tip key={entry.environmentId} label={gt`Unavailable: ${{ host: entry.host }}`}>
+            <span
+              data-agenda-host-status="unavailable"
+              className="inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <WifiOffIcon className="size-3.5 shrink-0 text-warning-foreground" />
+              <span>{entry.host}</span>
+            </span>
+          </Tip>
+        );
+      })}
+    </button>
+  );
+}
+
 export function ReviewPill({ count, onClick }: { count: number; onClick: () => void }) {
   const gt = useGT();
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-      <Button size="sm-pill" variant="default" className="pointer-events-auto" onClick={onClick}>
+    <div data-agenda-review="" className="flex shrink-0 justify-center border-b py-1.5">
+      <Button size="sm-pill" variant="default" onClick={onClick}>
         <ReviewIcon />
         {gt`Review ${{ count }}`}
       </Button>

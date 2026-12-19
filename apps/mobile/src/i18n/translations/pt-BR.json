@@ -86,6 +86,7 @@
     ],
     " no provedor para ver as alterações."
   ],
+  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " precisa de uma atualização"],
   "012e3236dca5e881": "Link de convidado ativo",
   "012ee99f555bf037": "Solicitar uma revisão",
@@ -5572,7 +5573,6 @@
     ["app"],
     ". Ele já foi copiado. O servidor conclui o login mesmo se você sair do app."
   ],
-  "665991910c13a239": "Trilha",
   "665b0fefb5dad10b": [
     [
       "count",
@@ -8297,6 +8297,7 @@
   ],
   "8faa4d870b9d92cd": "Interrompido",
   "8fad9df87dfc16db": "Pesquisar modelos ou idiomas",
+  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb40031cb85a684": "Esta sessão não pode abrir a transmissão do navegador. Reconecte para tentar novamente.",
   "8fbd7d4dc64e6ae8": [
     "O manifesto de licenças de código aberto contém uma entrada duplicada: ",
@@ -14038,6 +14039,7 @@
     " expirou. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
   "f138564b2bda6c10": "Aguardando",
+  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f162c234def3ab67": "Tentado nesta ordem. Adicione uma rota pareando este ambiente novamente com um link de outra rede.",
   "f164c9289b344ca4": ["em ", ["label"]],
   "f1717c61ed32a017": "Não foi possível carregar a página.",
