@@ -85,6 +85,49 @@ export function agendaScopeStatus(
   };
 }
 
+export function agendaHosts(environments: readonly Host[]) {
+  return distinguish(
+    environments
+      .filter((e) => e.isEnabled)
+      .map((e) => ({ id: e.environmentId, title: e.environmentLabel })),
+  );
+}
+export function agendaCandidateScopes(
+  hosts: ReturnType<typeof agendaHosts>,
+  scope: AgendaScope | NamedAgendaProject,
+  active: Pick<EnvironmentThreadShell, "environmentId" | "id" | "projectId"> | null | undefined,
+  filter: string | null,
+) {
+  const owner = typeof scope === "object" ? scope : active;
+  return hosts
+    .filter(
+      ({ id }) => (!filter || id === filter) && (scope === "all" || id === owner?.environmentId),
+    )
+    .map(({ id, title }) => ({
+      title,
+      scope: {
+        environmentId: id,
+        projectId: scope === "all" ? null : owner!.projectId,
+        threadId: scope === "thread" ? active!.id : null,
+      },
+    }));
+}
+
+export type AgendaReviewParams = {
+  readonly keys: readonly string[];
+  readonly scope: AgendaScope | NamedAgendaProject;
+  readonly current: ScopedThreadRef | null;
+};
+type RuntimeKind = "secret" | "question" | "approval";
+export type AgendaRow = Omit<AgendaItem, "kind"> & {
+  readonly kind: AgendaItem["kind"] | RuntimeKind;
+  readonly runtime?: ZenRowItem;
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly host: string;
+  readonly available: boolean;
+};
+
 export function createAgendaAtom(
   environments: Atom.Atom<
     ReadonlyArray<
