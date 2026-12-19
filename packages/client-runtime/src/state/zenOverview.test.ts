@@ -1089,10 +1089,8 @@ it("Agenda identifies unavailable connections independently when their host labe
     },
     { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
   );
-  expect(registry.get(atom).unavailable.map((source) => source.environmentId)).toEqual([
-    "one",
-    "two",
-  ]);
+  const unavailable = registry.get(atom).hostStates.filter((host) => host.status === "unavailable");
+  expect(unavailable.map((host) => host.environmentId)).toEqual(["one", "two"]);
   registry.dispose();
 });
 
