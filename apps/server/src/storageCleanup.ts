@@ -709,12 +709,13 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  type SweepSource = "event" | "scheduled" | "manual";
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
     entries: StorageCleanupReportEntry[],
     scratchRoot: string | null,
-    trigger: StorageCleanupReport["trigger"],
+    source: SweepSource,
   ) {
     // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
     const rows = yield* sql<{ worktreePath: string }>`
@@ -873,8 +874,10 @@ const make = Effect.gen(function* () {
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
     // Give the first new folder a full walk so every sweep can make progress.
     let firstMeasurement = true;
-    const refresh = trigger === "manual" ? [...orphanSizes] : [];
+    const refresh = source === "manual" ? [...orphanSizes] : [];
     for (const [key, { path }] of reported) {
+      // Thread deletion and session stops need fresh ownership checks, not a walk of unrelated folders.
+      if (source === "event") break;
       if (orphanSizes.has(key)) continue;
       const remaining = measurementDeadline - (yield* Clock.currentTimeMillis);
       if (!firstMeasurement && remaining <= 0) break;
@@ -1489,7 +1492,7 @@ const make = Effect.gen(function* () {
     serverSettings: ServerSettings,
     now: number,
     entries: StorageCleanupReportEntry[],
-    trigger: StorageCleanupReport["trigger"],
+    source: SweepSource,
   ) {
     if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
       return { waiting: false, kept: [] };
@@ -2335,7 +2338,7 @@ const make = Effect.gen(function* () {
           ) {
             const pullRequest = yield* gitManager.branchPullRequest(
               { cwd: worktreePath, branch: thread.branch },
-              { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
+              { refresh: true, retryFailure: source === "manual", includeHeadRepository: true },
             );
             const checkedOut =
               pullRequest?.state === "merged" &&
@@ -2377,7 +2380,7 @@ const make = Effect.gen(function* () {
               })).commitSha;
               const pullRequest = yield* gitManager.branchPullRequest(
                 { cwd: checkout.worktreePath, branch: thread.branch },
-                { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
+                { refresh: true, retryFailure: source === "manual", includeHeadRepository: true },
               );
               if (pullRequest === null) continue;
               const checkoutDefault =
@@ -2417,7 +2420,7 @@ const make = Effect.gen(function* () {
               if (parent.branch === null || parent.branch === thread.branch) continue;
               const pullRequest = yield* gitManager.branchPullRequest(
                 { cwd: worktreePath, branch: parent.branch },
-                { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
+                { refresh: true, retryFailure: source === "manual", includeHeadRepository: true },
               );
               const headSha = pullRequest?.headSha;
               if (
@@ -2527,7 +2530,7 @@ const make = Effect.gen(function* () {
       yield* projectStore.list({ includeDeleted: true }),
       entries,
       scratchRoot,
-      trigger,
+      source,
     );
     return { waiting, kept };
   });
@@ -2811,9 +2814,8 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
-  const sweep = Effect.fn("StorageCleanup.sweep")(function* (
-    trigger: StorageCleanupReport["trigger"],
-  ) {
+  const sweep = Effect.fn("StorageCleanup.sweep")(function* (source: SweepSource) {
+    const trigger = source === "manual" ? "manual" : "automatic";
     const deletionsAtStart = deletions;
     const now = yield* Clock.currentTimeMillis;
     const serverSettings = yield* settingsService.getSettings;
@@ -2842,7 +2844,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, trigger).pipe(
+    const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries, source).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           entries.push({
@@ -2957,11 +2959,15 @@ const make = Effect.gen(function* () {
     if (entries.length > 0) yield* Effect.logInfo("storage cleanup sweep finished", summary);
     return latestReport;
   });
-  const automaticSweepQueued = yield* Ref.make(false);
+  const automaticSweepQueued = yield* Ref.make<"scheduled" | "event" | null>(null);
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+      (completion === undefined
+        ? Ref.getAndSet(automaticSweepQueued, null).pipe(
+            Effect.flatMap((source) => sweep(source ?? "event")),
+          )
+        : sweep("manual")
+      ).pipe(
         Effect.exit,
         Effect.flatMap((exit) =>
           completion === undefined
@@ -2975,9 +2981,11 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
-  const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
-  );
+  const queueSweep = (source: "scheduled" | "event") =>
+    Ref.getAndUpdate(automaticSweepQueued, (queued) =>
+      queued === "scheduled" ? queued : source,
+    ).pipe(Effect.flatMap((queued) => (queued === null ? worker.enqueue(undefined) : Effect.void)));
+  const requestSweep = queueSweep("event");
   const runNow = Effect.gen(function* () {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
     yield* worker.enqueue(completion);
@@ -2989,7 +2997,7 @@ const make = Effect.gen(function* () {
     const events = engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
-      requestSweep.pipe(
+      queueSweep("scheduled").pipe(
         Effect.andThen(worker.drain),
         Effect.repeat(Schedule.spaced("1 hour")),
         Effect.asVoid,

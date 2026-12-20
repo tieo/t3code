@@ -2677,13 +2677,25 @@ describe("deleted thread worktrees", () => {
       fixture.setDeletedThreads([owner]);
       fixture.setThreads([]);
       fixture.setOpenSessionCwd(fixture.worktree);
+      const orphan = `${fixture.config.worktreesDir}/repository/orphan`;
       const reads = yield* stopSessionAfterStartupSweep(
         fixture,
         owner.id,
-        Effect.sync(() => fixture.setSessionLive(false)),
+        Effect.gen(function* () {
+          fixture.setSessionLive(false);
+          yield* fixture.fs.makeDirectory(orphan, { recursive: true });
+          yield* fixture.fs.writeFileString(`${orphan}/file`, "retained");
+          yield* fixture.fs.utimes(orphan, 1, 1);
+        }),
       );
       expect(reads).toBeGreaterThan(0);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+      const automatic = yield* fixture.service.latestReport;
+      expect(automatic?.entries.find((entry) => entry.path === orphan)?.bytes).toBeNull();
+      const manual = yield* fixture.service.runNow;
+      expect(manual.entries.find((entry) => entry.path === orphan)?.bytes).toBe(
+        yield* allocatedBytes(fixture.fs, `${orphan}/file`),
+      );
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
