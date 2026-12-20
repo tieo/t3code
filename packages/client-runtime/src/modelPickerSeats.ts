@@ -20,6 +20,8 @@ import {
   seatCannotRun,
   seatModelRoom,
   seatRoutingScore,
+  planUsageWindows,
+  seatWindowMeters,
   SEAT_READINGS_FRESH_MS,
 } from "@t3tools/shared/usageLimits";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
@@ -73,6 +75,7 @@ export function modelPickerSeats(
   now: number,
   projectId: ProjectId | null = null,
   pick?: SeatPick,
+  running?: ReadonlyMap<ProviderInstanceId, number>,
 ) {
   const instances = settings?.providerInstances;
   const byId = new Map(providers.map((p) => [p.instanceId, p]));
@@ -167,7 +170,7 @@ export function modelPickerSeats(
           instanceId,
           model,
           room: seatModelRoom(seat, model, now),
-          score: seatRoutingScore(seat, model, now),
+          score: seatRoutingScore(seat, model, now, running?.get(instanceId)),
         };
       });
       return (
@@ -189,8 +192,16 @@ export function modelPickerSeats(
         (!settings || resolveReportedProviderEnabled(settings, projectId, p)),
     );
     if (matches.length < 2 && pick?.tab !== tab) return [];
+    const label = (p: ServerProvider) =>
+      instances?.[p.instanceId]?.displayName || resolveProviderInstanceDisplayName(p);
+    const active = matches.find((p) => p.instanceId === current?.instanceId);
     return [
-      { label: smartLabel, pick: undefined, selected: pick?.tab !== tab, detail: "" },
+      {
+        label: smartLabel,
+        pick: undefined,
+        selected: pick?.tab !== tab,
+        detail: active && pick?.tab !== tab ? label(active) : "",
+      },
       ...matches.map((p) => {
         const usage = p.usageLimits;
         const fresh =
@@ -198,7 +209,18 @@ export function modelPickerSeats(
           !usage.unavailable &&
           !usage.needsUsageAccess &&
           now - Date.parse(usage.checkedAt) <= SEAT_READINGS_FRESH_MS;
-        const window = fresh && usage.windows.length === 1 ? usage.windows[0] : undefined;
+        const windows =
+          fresh && p.unknownSince === undefined && !usage.zeroSpendCap
+            ? planUsageWindows(p.driver, usage.windows).filter(
+                (w) => !active || !current || seatWindowMeters(p, w, current.model),
+              )
+            : [];
+        const window = windows.every((w) => !w.resetsAt || Date.parse(w.resetsAt) > now)
+          ? windows.reduce<(typeof windows)[number] | undefined>(
+              (mostUsed, w) => (!mostUsed || w.usedPercent > mostUsed.usedPercent ? w : mostUsed),
+              undefined,
+            )
+          : undefined;
         const reset = window?.resetsAt ? Date.parse(window.resetsAt) : undefined;
         const detail =
           window && (reset === undefined || reset > now)
@@ -208,7 +230,7 @@ export function modelPickerSeats(
               ].join(" · ")
             : "";
         return {
-          label: instances?.[p.instanceId]?.displayName || resolveProviderInstanceDisplayName(p),
+          label: label(p),
           pick: { tab, instanceId: p.instanceId },
           selected: pick?.tab === tab && pick.instanceId === p.instanceId,
           detail,

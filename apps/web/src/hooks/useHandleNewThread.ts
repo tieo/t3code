@@ -356,7 +356,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           if (modelSelectionOverride) {
             setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
               replaceOptions: true,
-              ...(modelSelectionOverride.seatMode ? { explicit: true } : {}),
+              ...(link?.kind === "selected" ? { explicit: true } : {}),
             });
           }
         }
@@ -452,7 +452,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (modelSelectionOverride) {
         setModelSelection(draftId, modelSelectionOverride, {
           replaceOptions: true,
-          ...(modelSelectionOverride.seatMode ? { explicit: true } : {}),
+          ...(link?.kind === "selected" ? { explicit: true } : {}),
         });
       }
       seedPrompt(draftId);

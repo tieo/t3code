@@ -17,7 +17,13 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { modelUsageState, nextUsageChange, seatModelSlug } from "@t3tools/shared/usageLimits";
+import { readThreadShells } from "../../state/entities";
+import {
+  modelUsageState,
+  nextUsageChange,
+  seatModelSlug,
+  runningSeatCounts,
+} from "@t3tools/shared/usageLimits";
 import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
@@ -607,6 +613,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     quotaTime,
     null,
     seatPick,
+    props.groupSeats ? runningSeatCounts(readThreadShells(), props.environmentId) : undefined,
   );
   const instanceEntries = props.instanceEntries
     .filter((entry) => seats.visible(entry.instanceId))

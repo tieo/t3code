@@ -1,3 +1,5 @@
+import { nextUsageChange, runningSeatCounts } from "@t3tools/shared/usageLimits";
+import { useDeadlinePassed } from "../../lib/clock";
 import {
   modelPickerAccessNotices,
   modelPickerSeats,
@@ -89,6 +91,7 @@ import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { environmentThreadShells } from "../../state/threads";
 import { useThreadReportedModelSelection } from "../../state/entities";
 import {
   setComposerDraftText,
@@ -376,14 +379,22 @@ function ThreadSettingsSessionProvider(
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
-  const [quotaTime] = useState(Date.now);
+  const [quotaTime, setQuotaTime] = useState(Date.now);
+  const nextChange = nextUsageChange(config?.providers ?? [], quotaTime);
+  if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
+    setQuotaTime(() => Date.now());
+  }
   const [seatPick, chooseSeat] = useState<SeatPick | undefined>(() =>
     props.selectedModel?.seatMode === "exact"
       ? { tab: props.selectedModel.instanceId, instanceId: props.selectedModel.instanceId }
       : undefined,
   );
+  const running = runningSeatCounts(
+    registry.get(environmentThreadShells.threadShellsAtom),
+    props.environmentId,
+  );
   const providerGroups =
-    seatPick && config
+    (seatPick || (running.size && !needsHiddenSelection)) && config
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
@@ -392,6 +403,7 @@ function ThreadSettingsSessionProvider(
             props.projectId,
             false,
             seatPick,
+            running,
           ),
         )
       : needsHiddenSelection && config

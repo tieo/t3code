@@ -1,6 +1,10 @@
 import "~/index.css";
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { serverEnvironment } from "~/state/server";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ResolvedKeybindingsConfig,
@@ -18,38 +22,6 @@ import { AccessAppealLink } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
-
-vi.mock("~/hooks/useSettings", async (importOriginal) => {
-  const hooks = await importOriginal<typeof import("~/hooks/useSettings")>();
-  return {
-    ...hooks,
-    useEnvironmentModelPreferences: (
-      id: Parameters<typeof hooks.useEnvironmentModelPreferences>[0],
-    ) => {
-      const preferences = hooks.useEnvironmentModelPreferences(id);
-      return {
-        ...preferences,
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            codex: {
-              driver: "codex",
-              seatGroup: "personal",
-              enabled: true,
-              displayName: "Pro 200 · 1",
-            },
-            other: {
-              driver: "codex",
-              seatGroup: "personal",
-              enabled: true,
-              displayName: "Pro 200 · 2",
-            },
-          },
-        },
-      };
-    },
-  };
-});
 
 it("selects an exact seat for a shared model and can return to Smart routing", async () => {
   const other = ProviderInstanceId.make("other");
@@ -69,20 +41,47 @@ it("selects an exact seat for a shared model and can return to Smart routing", a
     })),
   );
   const select = vi.fn();
-  await using screen = await render(
-    <ProviderModelPicker
-      groupSeats
-      environmentId={null}
-      activeInstanceId={instanceId}
-      model="target"
-      lockedProvider={null}
-      instanceEntries={entries}
-      modelOptionsByInstance={
-        new Map(entries.map((entry) => [entry.instanceId, entry.snapshot.models]))
-      }
-      triggerAriaLabel="Choose model"
-      onInstanceModelChange={select}
-    />,
+  const environmentId = EnvironmentId.make("picker-test");
+  const settings = serverEnvironment.settingsValueAtom(environmentId);
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(settings, {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: Object.fromEntries(
+          entries.map(({ instanceId: id }, index) => [
+            id,
+            {
+              driver: ProviderDriverKind.make("codex"),
+              seatGroup: "personal",
+              enabled: true,
+              displayName: "Pro 200 · " + (index + 1),
+            },
+          ]),
+        ),
+      }),
+    ],
+  });
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => registry.dispose());
+  registry.mount(settings);
+  stack.use(
+    await render(
+      <RegistryContext value={registry}>
+        <ProviderModelPicker
+          groupSeats
+          environmentId={environmentId}
+          activeInstanceId={instanceId}
+          model="target"
+          lockedProvider={null}
+          instanceEntries={entries}
+          modelOptionsByInstance={
+            new Map(entries.map((entry) => [entry.instanceId, entry.snapshot.models]))
+          }
+          triggerAriaLabel="Choose model"
+          onInstanceModelChange={select}
+        />
+      </RegistryContext>,
+    ),
   );
   await page.getByRole("button", { name: "Choose model" }).click();
   const smart = page.getByRole("button", { name: "Smart routing" });
