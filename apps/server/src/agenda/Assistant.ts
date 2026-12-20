@@ -45,6 +45,7 @@ import {
   isExtractorDown,
   isoPlus,
 } from "./assistantQueue.ts";
+import { readMatchSource, type MatchHistory } from "./assistantHistory.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
@@ -249,9 +250,17 @@ function closedMatches<T extends { readonly lines: ReadonlyArray<string> }>(
     .map((entry) => entry.item);
 }
 
+const historyDecision = Schema.Struct({
+  item: Schema.String,
+  relation: Schema.Literals(["repeat", "refines"]),
+  prior: Schema.String,
+  current: Schema.String,
+});
+
 /** What replay and the live queue share: reading stored messages into passes and calling the model. */
 const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   where: "store" | "temporary",
+  cachedHistory?: (history: MatchHistory) => unknown,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -348,6 +357,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const stored = hasStore
       ? yield* sql<{
           readonly id: string;
+          readonly sourceMessageId: string | null;
           readonly asker: string;
           readonly askerTitle: string | null;
           readonly asks: number;
@@ -361,7 +371,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly etaStatus: string;
           readonly etaSince: string | null;
           readonly origin: string;
-        }>`SELECT s.item_id AS id, s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
+        }>`SELECT s.item_id AS id, s.source_message_id AS "sourceMessageId", s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
             s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
             s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
@@ -521,6 +531,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const pool: ReadonlyArray<PoolItem> = [
       ...all.map((item) => ({
         ref: item.id,
+        sourceMessageId: item.sourceMessageId,
         lines: item.lines,
         thread: item.askerTitle ?? "",
         firstAt: item.createdAt,
@@ -668,10 +679,71 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     // An unparsable match answer is no suggestion; the call's record keeps the answer itself.
     const parsed = matched.answer === null ? null : parseAnswerOrNull(matched.answer);
     const unresolved = !confirmsCandidate(matchInput, parsed, resolved.result, built.input.labels);
-    const applied =
+    let applied =
       !unresolved && matched.failure === null && parsed !== null
         ? applyMatch(built.input, resolved.result, own, parsed)
         : null;
+    const suggested = applied?.suggested;
+    if (
+      cachedHistory &&
+      suggested &&
+      !matchInput.review &&
+      !own.id.startsWith(CARD_ANSWER_PREFIX)
+    ) {
+      const candidate = matchInput.candidates.find(
+        (entry) =>
+          built.input.labels[entry.id] === suggested.itemId &&
+          entry.state === "open" &&
+          entry.lines.length > 1,
+      );
+      const sourceId = built.pool.find((entry) => entry.ref === suggested.itemId)?.sourceMessageId;
+      const result = resolved.result;
+      const mine = result.requests.filter((request) => request.messageId === own.id);
+      if (
+        candidate &&
+        sourceId &&
+        (mine.length === 0 || (mine.length === 1 && mine[0]?.kind === "work")) &&
+        ![
+          result.answers,
+          result.drops,
+          result.waives,
+          result.evidence,
+          result.waits,
+          result.states,
+          result.etas,
+          result.pending,
+        ].some((entries) => entries.length)
+      ) {
+        const source = yield* readMatchSource(sql, sourceId, planned.at);
+        if (source) {
+          const decision = cachedHistory({
+            id: candidate.id,
+            original: source.original,
+            retained: candidate.lines,
+            ...(source.earlierQuestionsForContextOnly
+              ? { earlierQuestionsForContextOnly: source.earlierQuestionsForContextOnly }
+              : {}),
+            followUp: own.text,
+          });
+          const review = Schema.decodeUnknownOption(historyDecision)(decision);
+          if (Option.isSome(review)) {
+            const { item, prior, current } = review.value;
+            if (
+              item === candidate.id &&
+              prior.trim().length >= 12 &&
+              current.trim().length >= 12 &&
+              candidate.lines.some((line) => line.includes(prior)) &&
+              own.text.includes(current) &&
+              !matchInput.candidates.some(
+                (other) => other !== candidate && other.lines.some((line) => line.includes(prior)),
+              )
+            ) {
+              applied = applyMatch(built.input, result, own, review.value);
+            }
+          }
+        }
+      }
+    }
     return {
       ...called,
       system: call.system,
@@ -804,6 +876,10 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
 
 /** Replay over a database opened read-only, as the CLI runs it on a copy. */
 export const makeReplay = makeReader("temporary").pipe(Effect.map((reader) => reader.replay));
+
+/** Offline qualification supplies recorded decisions without another generation or a live writer. */
+export const makeHistoryReplay = (cached: (history: MatchHistory) => unknown) =>
+  makeReader("temporary", cached).pipe(Effect.map((reader) => reader.replay));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

@@ -60,7 +60,7 @@ const setup = (
             });
     // No request or card service: the assistant reads only messages, jobs and its own store.
     const layer = AgendaAssistant.layer.pipe(
-      Layer.provide(
+      Layer.provideMerge(
         Layer.mergeAll(
           // The model is the one outside dependency.
           Layer.effect(
@@ -213,6 +213,52 @@ it.effect("replays a pack over stored messages and applies nothing", () =>
         yield* sql`SELECT * FROM agenda_assistant_shadow_items ORDER BY item_id`,
         before,
       );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("uses only the unique answered question at the time of a cached history match", () =>
+  Effect.gen(function* () {
+    const maybe = JSON.stringify({ item: null, maybe: { item: "i1", confidence: 0.6 } });
+    const { layer, prompts } = yield* setup(["{}", maybe, "{}", maybe, "{}", maybe]);
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const question = "Should we deploy staging or wait?";
+      const text = "please fix the sidebar layout spacing and typography";
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.text',${text}) WHERE message_id='m1'`;
+      yield* sql`UPDATE agenda_assistant_shadow_items SET source_message_id='m0' WHERE item_id='shadow:open'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('shadow:open',2,'sidebar layout spacing typography','open','2026-12-15T00:00:00.000Z','test')`;
+      yield* sql`CREATE TABLE info_items (thread_id TEXT,kind TEXT,source TEXT,text TEXT,created_at TEXT,done_at TEXT,answer TEXT,withdrawn_at TEXT)`;
+      const add = (
+        quote: string,
+      ) => sql`INSERT INTO info_items VALUES (${thread},'decide','agent',${quote},
+        '2026-12-16T00:00:40.000Z','2026-12-16T00:00:50.000Z','yes','2026-12-18T00:00:00.000Z')`;
+      yield* add(question);
+      const contexts: Array<ReadonlyArray<string>> = [];
+      const replay = yield* AgendaAssistant.makeHistoryReplay((history) => {
+        contexts.push(history.earlierQuestionsForContextOnly ?? []);
+        assert.equal(history.original, "also deploy staging");
+        return {
+          item: history.id,
+          relation: "refines",
+          prior: contexts.length === 1 ? "sidebar layout spacing" : question,
+          current: text,
+        };
+      });
+      const run = () => replay({ fromSequence: 10, maxPasses: 1, pack, matchPack: pack });
+      const [first] = (yield* run()).passes;
+      assert.equal(first?.result?.requests[0]?.match?.itemId, "shadow:open");
+      yield* add("When should we deploy staging?");
+      assert.equal((yield* run()).passes[0]?.result?.requests.length, 0);
+      yield* sql`UPDATE info_items SET withdrawn_at='2026-12-16T00:00:59.000Z'`;
+      assert.equal((yield* run()).passes[0]?.result?.requests.length, 0);
+      assert.deepStrictEqual(contexts, [[question], [], []]);
+      const calls = yield* Ref.get(prompts);
+      assert.equal(calls.length, 6);
+      assert.isFalse(calls.some((prompt) => prompt.includes(question)));
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
     }).pipe(Effect.provide(layer));
   }),
 );
