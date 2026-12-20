@@ -216,6 +216,50 @@ describe("Agenda assistant answers", () => {
     closed: new Set(),
   });
 
+  it("only treats a verbatim restatement of the entire open group as a repeat", () => {
+    const lines = ["Add coverage", "verify the archive"];
+    const exact = lines.join(" and ");
+    const relation = (text: string, existing = lines, quotes = lines, state = "open") => {
+      const request = {
+        message: "m1",
+        kind: "work",
+        lines: quotes,
+        match: { item: "i1", relation: "refines" },
+      };
+      const { result } = resolveAnswer(
+        { requests: [request] },
+        {
+          ...ctx("ask"),
+          messages: new Map([["m1", { id: "request", who: "user", text }]]),
+          pool: [
+            {
+              ref: "open-item:1",
+              lines: existing,
+              state,
+              thread: "thread",
+              firstAt: "2026-12-17T10:00:00Z",
+            },
+          ],
+        },
+      );
+      return result?.requests[0]?.match?.relation;
+    };
+    assert.equal(relation(exact), "repeat");
+    assert.equal(relation(exact + "."), "repeat");
+    for (const text of [
+      exact + " on Windows.",
+      "Only " + exact,
+      exact + " by tomorrow",
+      lines.join(" instead of "),
+    ]) {
+      assert.equal(relation(text), "refines");
+    }
+    assert.equal(relation(exact, lines.slice(0, 1)), "refines");
+    assert.equal(relation(exact, lines, lines.slice(0, 1)), "refines");
+    assert.equal(relation(exact, [...lines].reverse()), "refines");
+    assert.equal(relation(exact, lines, lines, "closed done"), "refines");
+  });
+
   it("keeps a repeated clause with its sole owner and rejects ambiguous asks", () => {
     const a = "Add coverage";
     const b = "verify the archive";

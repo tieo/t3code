@@ -503,6 +503,7 @@ function fuzzy(text: string, wanted: string) {
 }
 
 export interface ResolveContext {
+  readonly pool?: ReadonlyArray<PoolItem>;
   readonly pass: "ask" | "turn";
   readonly messages: ReadonlyMap<
     string,
@@ -713,7 +714,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     const lines = Array.isArray(request.lines) ? request.lines : [];
     if (lines.length === 0) errors.push(`${where}: no lines`);
-    const relation = match?.relation;
+    let relation = match?.relation;
     if (
       match !== null &&
       relation !== "repeat" &&
@@ -729,12 +730,27 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       warnings.push(
         `${where}: ${String(relation)} on closed ${String(match?.item)} made a new item`,
       );
+    const itemId = match === null || onClosed ? null : id(ctx.items, match.item, where, "item");
+    // A quoted subset can hide a new constraint elsewhere in the message.
+    if (itemId !== null && relation === "refines" && kind === "work" && lines.length > 1 && from) {
+      const original = ctx.pool?.find(
+        (item) => item.ref === itemId && item.state === "open",
+      )?.lines;
+      if (original?.length === lines.length && original.every((line, i) => line === lines[i])) {
+        const joined = original.join(" and ");
+        const text = from.text.trim();
+        if (text === joined || text === joined + ".") {
+          relation = "repeat";
+          warnings.push(`${where}: verbatim grouped request kept as a repeat`);
+        }
+      }
+    }
     out.requests.push({
       match:
-        match === null || onClosed
+        itemId === null
           ? null
           : {
-              itemId: id(ctx.items, match.item, where, "item"),
+              itemId,
               relation: relation === "refines" || relation === "reopen" ? relation : "repeat",
             },
       kind: kind === "question" ? "question" : "work",
