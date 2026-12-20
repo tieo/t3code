@@ -362,6 +362,7 @@ export function buildModelOptions(
   projectId: ProjectId | null,
   includeHidden = false,
   pick?: SeatPick,
+  running?: ReadonlyMap<ModelSelection["instanceId"], number>,
 ): ReadonlyArray<ModelOption> {
   if (!config) {
     return computeModelOptions(
@@ -375,6 +376,17 @@ export function buildModelOptions(
     );
   }
   const now = Date.now();
+  if (running?.size)
+    return computeModelOptions(
+      now,
+      config,
+      fallbackModelSelection,
+      providerInstanceId,
+      projectId,
+      includeHidden,
+      pick,
+      running,
+    );
   let cache = modelOptionsCache.get(config);
   if (!cache || now >= cache.expiresAt) {
     cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
@@ -412,6 +424,7 @@ function computeModelOptions(
   projectId: ProjectId | null,
   includeHidden: boolean,
   pick?: SeatPick,
+  running?: ReadonlyMap<ModelSelection["instanceId"], number>,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const lockedProvider = config?.providers.find(
@@ -601,6 +614,7 @@ function computeModelOptions(
     now,
     projectId,
     pick,
+    running,
   );
   // Manage hidden models edits preferences for one concrete instance at a time.
   if (includeHidden)

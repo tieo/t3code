@@ -1,3 +1,5 @@
+import { nextUsageChange, runningSeatCounts } from "@t3tools/shared/usageLimits";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import {
   modelPickerAccessNotices,
   modelPickerSeats,
@@ -120,6 +122,7 @@ const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 /** The providers whose older models "Show more" has revealed, until the sheet opens again. */
 const expandedLegacyAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
+const seatChoiceAtom = Atom.make<SeatPick | null | undefined>(undefined).pipe(Atom.keepAlive);
 const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 
 /** The thread's model and permissions as the next message uses them: the composer's picks first. */
@@ -751,19 +754,30 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
-  const [quotaTime] = useState(Date.now);
+  const [quotaTime, setQuotaTime] = useState(Date.now);
+  const nextChange = nextUsageChange(config?.providers ?? [], quotaTime);
+  if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
+    setQuotaTime(() => Date.now());
+  }
   const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const [seatPick, chooseSeat] = useState<SeatPick | undefined>(() =>
-    selection?.seatMode === "exact"
+  const choice = useAtomValue(seatChoiceAtom);
+  const seatPick =
+    choice === undefined && selection?.seatMode === "exact"
       ? { tab: selection.instanceId, instanceId: selection.instanceId }
-      : undefined,
+      : (choice ?? undefined);
+  const chooseSeat = (value: SeatPick | undefined) =>
+    appAtomRegistry.set(seatChoiceAtom, value ?? null);
+  const running = runningSeatCounts(
+    appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+    target?.environmentId,
   );
-  const options = seatPick
-    ? buildModelOptions(config, selection, projectId, seatPick)
-    : draftTarget
-      ? draftOptions
-      : threadPicks.options;
+  const options =
+    seatPick || running.size
+      ? buildModelOptions(config, selection, projectId, seatPick, running)
+      : draftTarget
+        ? draftOptions
+        : threadPicks.options;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
@@ -1244,6 +1258,7 @@ function presentModelSheet(target: PickerTarget): void {
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
+  appAtomRegistry.set(seatChoiceAtom, undefined);
   appAtomRegistry.set(expandedLegacyAtom, new Set<string>());
   if (sheet === undefined) {
     sheet = new ViewController();

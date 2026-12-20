@@ -85,9 +85,11 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
   pick?: SeatPick,
+  running?: ReadonlyMap<ModelSelection["instanceId"], number>,
 ): ReadonlyArray<ModelOption> {
   if (config === null) return computeModelOptions(Date.now(), config, current, projectId);
   const now = Date.now();
+  if (running?.size) return computeModelOptions(now, config, current, projectId, pick, running);
   let cache = modelOptionsCache.get(config);
   if (!cache || now >= cache.expiresAt) {
     cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
@@ -122,6 +124,7 @@ function computeModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
   pick?: SeatPick,
+  running?: ReadonlyMap<ModelSelection["instanceId"], number>,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const usable = (provider: Provider) =>
@@ -184,6 +187,7 @@ function computeModelOptions(
     now,
     projectId,
     pick,
+    running,
   );
   return seats
     .project([...options.values()], (option) => ({
