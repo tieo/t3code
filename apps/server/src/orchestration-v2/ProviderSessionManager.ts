@@ -4034,9 +4034,7 @@ export const layerWithOptions = (
                   ),
                 ),
                 () =>
-                  markIdle(providerSessionId, providerThread.id, voiceOrdinal, entry.runtime).pipe(
-                    Effect.ignore,
-                  ),
+                  markIdle(providerSessionId, providerThread.id, voiceOrdinal).pipe(Effect.ignore),
               );
               const loadedThread = yield* runtime.resumeThread({
                 providerThread,
