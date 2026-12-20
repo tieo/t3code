@@ -107,7 +107,7 @@ export const pendingOwnerContinuationDeliveries = (sql: SqlClient.SqlClient, now
   sql<
     WakingContinuation & {
       readonly attempts: number;
-      readonly milestone: "verify" | "integrate" | "rollout";
+      readonly milestone: "request" | "verify" | "integrate" | "rollout";
       readonly artifactRef: string;
       readonly approvalThreadId: ThreadId;
       readonly approvalMessageId: MessageId;

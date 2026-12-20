@@ -48,6 +48,7 @@ import {
 import { readMatchSource, type MatchHistory } from "./assistantHistory.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
+import { reconcileStartedRequest } from "./OwnerContinuations.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
 import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
@@ -425,6 +426,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly sourceMessageId: string | null;
           readonly asker: string;
           readonly askerTitle: string | null;
+          readonly owner: string | null;
           readonly asks: number;
           readonly createdAt: string;
           readonly waitUntil: string | null;
@@ -436,7 +438,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly etaStatus: string;
           readonly etaSince: string | null;
           readonly origin: string;
-        }>`SELECT s.item_id AS id, s.source_message_id AS "sourceMessageId", s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
+        }>`SELECT s.item_id AS id, s.source_message_id AS "sourceMessageId", s.thread_id AS asker, s.owner_thread_id AS owner, s.origin, t.title AS "askerTitle", s.asks,
             s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
             s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
@@ -472,7 +474,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       lines: item.lines,
       asks: item.asks,
       state: itemStateText(item, at),
-      here: item.asker === threadId,
+      here: item.asker === threadId || item.owner === threadId,
       likely: false,
     }));
     const likely = new Set(
@@ -1466,6 +1468,17 @@ const make = Effect.gen(function* () {
             return "more" as const;
           }
           if (row.pass === "turn") {
+            for (const state of result.states) {
+              if (state.state === "in_progress") {
+                yield* reconcileStartedRequest(
+                  sql,
+                  state.itemId,
+                  ThreadId.make(row.threadId),
+                  RunId.make(row.key),
+                  planned.at,
+                );
+              }
+            }
             yield* recordAgendaCompletionEvidence(sql, {
               threadId: ThreadId.make(row.threadId),
               runId: RunId.make(row.key),
