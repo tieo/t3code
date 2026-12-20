@@ -10743,6 +10743,84 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "a seat that refused the thread stays off its later picks for the seat-failure window",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = yield* addRolledBackRecoveryCandidate("seat-refused-limits");
+        const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* store.apply({
+          id: EventId.make("event:seat-refused-limits:error"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("seat-refused-limits:error"),
+            threadId,
+            runId: original.id,
+            nodeId: original.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed" as const,
+            title: "Seat unavailable",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "error" as const,
+            failure: {
+              class: "seat_unavailable" as const,
+              code: null,
+              message: "Claude Code can't use your Claude subscription.",
+              resetAt: null,
+              retryable: false,
+            },
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:seat-refused-limits:run"),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...original, status: "failed" as const, completedAt: now },
+        });
+        const [held] = yield* store.getThreadUsageLimits({ threadId, now });
+        assert.strictEqual(held?.instanceId, original.providerInstanceId);
+        assert.isUndefined(held?.model);
+        assert.strictEqual(
+          Date.parse(held!.resetAt) - DateTime.toEpochMillis(now),
+          ProjectionStore.SEAT_FAILURE_WINDOW_MS,
+        );
+        const later = DateTime.add(now, {
+          milliseconds: ProjectionStore.SEAT_FAILURE_WINDOW_MS + 1000,
+        });
+        assert.deepStrictEqual(yield* store.getThreadUsageLimits({ threadId, now: later }), []);
+        // A turn the seat completes for the thread afterwards ends the refusal before the window does.
+        const afterwards = DateTime.add(now, { minutes: 5 });
+        yield* store.apply({
+          id: EventId.make("event:seat-refused-limits:worked"),
+          type: "run.created",
+          threadId,
+          occurredAt: afterwards,
+          payload: {
+            ...original,
+            id: RunId.make(`${original.id}:worked`),
+            ordinal: original.ordinal + 1,
+            status: "completed" as const,
+            completedAt: afterwards,
+          },
+        });
+        assert.deepStrictEqual(
+          yield* store.getThreadUsageLimits({ threadId, now: afterwards }),
+          [],
+        );
+      }),
+  );
+
   it.effect("a usage limit whose reset passed stays a candidate for seat moves for a day", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

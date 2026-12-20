@@ -1026,6 +1026,15 @@ const make = Effect.gen(function* () {
             !settings.continueLimitedThreadsDownModelChain
           )
             return sent;
+          // A send that queues behind a run starts on the thread's pick of that moment, which the
+          // limit recovery moves as the run ahead fails. A pin from readings taken now would undo a
+          // configure made before it starts.
+          const { runs: unfinished } = yield* orchestrator.getThreadRecords(
+            command.threadId,
+            ["runs"],
+            { runStatuses: ["queued", "preparing", "starting", "running", "waiting"] },
+          );
+          if (unfinished.length > 0) return sent;
           const limited = Option.isNone(projections)
             ? []
             : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });
@@ -1047,6 +1056,7 @@ const make = Effect.gen(function* () {
             : {
                 ...sent,
                 modelSelection: target,
+                modelPickBasis: current,
                 fullModelPick: sent.modelSelection ?? current,
               };
         }).pipe(
