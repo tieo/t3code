@@ -285,6 +285,41 @@ it.effect("builds the prompts without a model call when asked to", () =>
   }),
 );
 
+it.effect("uses separate ask and turn instructions and limits the ask to visible labels", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup([]);
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.attachments',json('[{"type":"image"}]')) WHERE message_id='m1'`;
+      for (let i = 0; i < 7; i++) {
+        const id = "extra" + i;
+        yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,created_at)
+          VALUES (${id},'assistant','open',${thread},'2026-12-15T00:00:00.000Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+          VALUES (${id},1,'unrelated','open','2026-12-15T00:00:00.000Z','test')`;
+      }
+      const replay = yield* AgendaAssistant.makeHistoryReplay(() => null, {
+        ...pack,
+        version: "turn",
+        instructions: "Review progress.",
+      });
+      const [ask, turn] = (yield* replay({
+        fromSequence: 10,
+        pack,
+        threadId: thread,
+        buildOnly: true,
+      })).passes;
+      assert.match(ask!.system, /Find the user's requests/);
+      assert.match(ask!.prompt, /user \(image attached\)/);
+      assert.isFalse(Object.values(ask!.input.labels).includes("extra0"));
+      assert.match(turn!.system, /Review progress/);
+      assert.isTrue(Object.values(turn!.input.labels).includes("extra0"));
+      assert.deepStrictEqual(yield* Ref.get(prompts), []);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // The queue (proposal sections 3.1 and 9): each failure case has its test.
 const packOn = (extra: { readonly backfillSince?: string } = {}) =>
   Effect.gen(function* () {

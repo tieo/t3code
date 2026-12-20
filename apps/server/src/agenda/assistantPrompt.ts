@@ -140,16 +140,26 @@ function renderOpenItems(input: Pick<AgendaAssistantInput, "items">): string {
  * everything that changes per call in the message, so calls between two item changes read both
  * from the cache.
  */
-export function renderCall(pack: AgendaAssistantPack, input: AgendaAssistantInput) {
+export function renderCall(
+  pack: AgendaAssistantPack,
+  input: AgendaAssistantInput,
+  context?: { readonly images: ReadonlySet<string> },
+) {
   return {
     system: `${renderSystem(pack)}\n# The open items now\n\n${renderOpenItems(input)}`,
-    user: renderInput(input, { withItems: false }),
+    user: renderInput(input, { withItems: false, context }),
   };
 }
 
 export function renderInput(
   input: AgendaAssistantInput,
-  { withItems = true }: { readonly withItems?: boolean } = {},
+  {
+    withItems = true,
+    context,
+  }: {
+    readonly withItems?: boolean;
+    readonly context?: { readonly images: ReadonlySet<string> } | undefined;
+  } = {},
 ): string {
   const out: string[] = [];
   const none = (list: ReadonlyArray<unknown>) => {
@@ -207,9 +217,13 @@ export function renderInput(
   for (const message of input.messages) {
     const limit = message.context && input.pass === "ask" ? ASK_CONTEXT_LIMIT : MESSAGE_LIMIT;
     out.push(
-      `[${message.id}] ${message.who} · ${day(message.at)}${message.context ? " (context)" : ""}`,
+      `[${message.id}] ${message.who}${context?.images.has(message.id) ? " (image attached)" : ""} · ${day(message.at)}${message.context ? " (context)" : ""}`,
     );
     const text = message.text;
+    if (context && input.pass === "ask" && message.context) {
+      out.push(text.length > 2000 ? text.slice(0, 500) + " … " + text.slice(-1500) : text, "");
+      continue;
+    }
     const long =
       message.who !== "user" && !message.context && text.length > AGENT_HEAD + AGENT_TAIL + 200;
     out.push(

@@ -258,10 +258,47 @@ const historyDecision = Schema.Struct({
   current: Schema.String,
 });
 
+// The extractor may only resolve labels it saw. Matching still needs the entire candidate pool.
+function focusAsk(input: AgendaAssistantInput): AgendaAssistantInput {
+  const fresh = input.messages.filter((m) => !m.context);
+  const text = fresh.map((m) => m.text).join("\n");
+  const pool = [
+    ...input.items,
+    ...input.closed.map((item) => ({ id: item.id, lines: [item.quote] })),
+  ];
+  const visible = new Set((pool.length <= 6 ? pool : likelyItems(pool, text, 6)).map((i) => i.id));
+  const all = input.thread.decisions;
+  const previous = input.messages.findLast((m) => m.context && m.who === "agent")?.text ?? "";
+  const related = likelyItems(
+    all.map((d) => ({ id: d.id, lines: [d.quote, ...(d.options ?? []).map((o) => o.label)] })),
+    text,
+    4,
+    0,
+  );
+  const decisions = all.filter(
+    (d) =>
+      all.length === 1 ||
+      related.some((r) => r.id === d.id) ||
+      fresh.some((m) => input.labels[m.id] === CARD_ANSWER_PREFIX + input.labels[d.id]) ||
+      (d.quote && previous.includes(d.quote)),
+  );
+  for (const d of decisions) visible.add(d.id);
+  return {
+    ...input,
+    items: input.items.filter((i) => visible.has(i.id)),
+    closed: input.closed.filter((i) => visible.has(i.id)),
+    thread: { ...input.thread, decisions },
+    labels: Object.fromEntries(
+      Object.entries(input.labels).filter(([id]) => !/^[icd]\d+$/.test(id) || visible.has(id)),
+    ),
+  };
+}
+
 /** What replay and the live queue share: reading stored messages into passes and calling the model. */
 const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   where: "store" | "temporary",
   cachedHistory?: (history: MatchHistory) => unknown,
+  turnPack?: AgendaAssistantPack,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -549,7 +586,16 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         state: `closed ${item.resolution ?? "done"}`,
       })),
     ];
-    return { input, pool };
+    if (!turnPack || planned.pass !== "ask") return { input, pool };
+    const images = new Set<string>();
+    for (const message of input.messages) {
+      if (message.context || message.who !== "user") continue;
+      const [image] = yield* sql`SELECT 1 FROM orchestration_v2_projection_messages m,
+         json_each(m.payload_json,'$.attachments') a WHERE m.message_id=${input.labels[message.id]!}
+         AND CASE WHEN a.type='object' THEN json_extract(a.value,'$.type')='image' ELSE 0 END LIMIT 1`;
+      if (image) images.add(message.id);
+    }
+    return { input, pool, focused: focusAsk(input), context: { images } };
   });
 
   /** One model call on a built input: the answer resolved, or why there is none. */
@@ -610,11 +656,11 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
    */
   const readPass = Effect.fn("AgendaAssistant.readPass")(function* (
     packs: { readonly pack: AgendaAssistantPack; readonly match: AgendaAssistantPack | null },
-    built: { readonly input: AgendaAssistantInput; readonly pool: ReadonlyArray<PoolItem> },
+    built: Effect.Success<ReturnType<typeof buildInput>>,
     planned: PlannedPass,
     modelSelection: ModelSelection,
   ) {
-    const call = renderCall(packs.pack, built.input);
+    const call = renderCall(packs.pack, built.focused ?? built.input, built.context);
     const called = yield* callModel(call, modelSelection);
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
@@ -651,7 +697,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       }
       return { ...answer, result: { ...answer.result, requests } };
     };
-    const resolved = resolveOrRefuse(called.answer, built.input, built.pool);
+    const resolved = resolveOrRefuse(called.answer, built.focused ?? built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
     const finish = (answer: Resolved, matchedId?: string) => {
       const validated = validateRefinements(answer, matchedId);
@@ -785,16 +831,18 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     planned: PlannedPass,
   ) {
     const built = yield* buildInput(threadId, planned);
-    const call = renderCall(request.pack, built.input);
+    const pack = planned.pass === "turn" && turnPack ? turnPack : request.pack;
+    const visible = built.focused ?? built.input;
     const base = {
       threadId,
       pass: planned.pass,
       fromSequence: planned.fromSequence,
       uptoSequence: planned.uptoSequence,
-      input: built.input,
+      input: visible,
     };
     const none = { result: null, warnings: [], normalized: 0, deferred: 0, match: null };
     if (request.buildOnly === true) {
+      const call = renderCall(pack, visible, built.context);
       return {
         ...base,
         ...none,
@@ -807,7 +855,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       };
     }
     const read = yield* readPass(
-      { pack: request.pack, match: request.matchPack ?? null },
+      { pack, match: request.matchPack ?? null },
       built,
       planned,
       yield* modelOf(request.modelSelection),
@@ -888,8 +936,10 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
 export const makeReplay = makeReader("temporary").pipe(Effect.map((reader) => reader.replay));
 
 /** Offline qualification supplies recorded decisions without another generation or a live writer. */
-export const makeHistoryReplay = (cached: (history: MatchHistory) => unknown) =>
-  makeReader("temporary", cached).pipe(Effect.map((reader) => reader.replay));
+export const makeHistoryReplay = (
+  cached: (history: MatchHistory) => unknown,
+  turnPack?: AgendaAssistantPack,
+) => makeReader("temporary", cached, turnPack).pipe(Effect.map((reader) => reader.replay));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
