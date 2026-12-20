@@ -71,8 +71,8 @@ describe("Agenda assistant shadow", () => {
       const sql = yield* setup;
       for (const field of ["answers", "done"] as const) {
         const decisionId = "info:" + field;
-        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,created_at)
-          VALUES (${decisionId},'decide','thread-a','open','2026-12-17T10:00:00Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+          VALUES (${decisionId},'decide','thread-a','open','card-prompt','2026-12-17T10:00:00Z')`;
         const reply = (source: string, target: string) => {
           const messageId = "message:info-answer:" + source;
           const row = { decisionId: target, messageId };
