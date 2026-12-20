@@ -103,7 +103,6 @@ function buildMobile(dir: string): string {
 }
 
 // Nitro's Gradle build signs its release with the debug key; the fork key replaces that signature.
-// Its versionCode is fixed in its Gradle file, so the release's goes in before the build.
 function buildNitro(dir: string): string {
   run(dir, "nix", [
     "shell",
@@ -117,19 +116,11 @@ function buildNitro(dir: string): string {
     "prepare:native",
   ]);
   const android = NodePath.join(dir, "android");
-  const gradleFile = NodePath.join(android, "app/build.gradle.kts");
-  const gradle = NodeFS.readFileSync(gradleFile, "utf8");
-  if ((gradle.match(/^\s*versionCode = \d+\s*$/gm) ?? []).length !== 1) {
-    throw new Error(`expected one versionCode in ${gradleFile}`);
-  }
-  NodeFS.writeFileSync(
-    gradleFile,
-    gradle.replace(/^(\s*versionCode = )\d+\s*$/m, `$1${versionCode}`),
-  );
   run(android, "./gradlew", [
     "--no-daemon",
     "--build-cache",
     "--max-workers=2",
+    `-PnitroVersionCode=${versionCode}`,
     `-PnitroUIAbis=${ABIS.join(",")}`,
     ":app:assembleRelease",
   ]);
