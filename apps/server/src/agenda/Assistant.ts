@@ -1290,7 +1290,7 @@ const make = Effect.gen(function* () {
           return "done" as const;
         }),
       )
-      .pipe(Effect.catchTag("InvalidCardAnswer", (error) => invalid(error.reason)));
+      .pipe(Effect.catchTags({ InvalidCardAnswer: (error) => invalid(error.reason) }));
     if (outcome === "done") yield* ingestMocks(ThreadId.make(row.threadId), result);
     return outcome;
   });
