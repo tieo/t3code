@@ -8580,7 +8580,10 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
 
   it.effect("an automatic switch takes queued runs pinned to the limited selection along", () =>
     Effect.gen(function* () {
-      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue("automatic");
+      const exact = { ...modelSelection, seatMode: "exact" } satisfies ModelSelection;
+      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue("automatic", [
+        ["exact", exact],
+      ]);
       yield* orchestrator.dispatch({
         type: "provider.switch",
         commandId: CommandId.make(`${threadId}:seat-move`),
@@ -8588,6 +8591,10 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
         modelSelection: switchedSelection,
         expectedModelSelection: modelSelection,
       });
+      const held = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:exact`),
+      );
+      assert.deepEqual(held?.modelSelection, exact);
       // Its own continue goes first; the queue waits for it.
       assert.equal((yield* queuedRun())?.status, "queued");
       assert.deepEqual((yield* queuedRun())?.modelSelection, switchedSelection);
