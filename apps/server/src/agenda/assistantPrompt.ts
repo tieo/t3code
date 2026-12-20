@@ -555,6 +555,46 @@ const entries = (value: unknown): ReadonlyArray<Loose> =>
     : [];
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
+type AgendaRequest = AgendaAssistantResult["requests"][number];
+
+const deadline =
+  /^by (?:today|tomorrow|tonight|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|[0-9]{4}-[0-9]{2}-[0-9]{2})$/iu;
+
+// Only recover an omitted deadline after every stored clause matches at its original offset.
+export function groupedScope(
+  request: AgendaRequest,
+  source: string,
+  pool: ReadonlyArray<PoolItem> | undefined,
+): AgendaRequest | null {
+  const { match, lines, kind } = request;
+  if (kind !== "work" || !match || match.relation === "reopen" || lines.length < 2) return request;
+  const old = pool?.find((item) => item.ref === match.itemId && item.state === "open")?.lines;
+  if (!old || old.length !== lines.length || old.some((line) => !line)) return request;
+  const text = source.trim().replace(/[.]$/, "");
+  const base = old.join(" and ");
+  if (text !== base && !text.startsWith(base + " ")) return request;
+  const offset = source.indexOf(text);
+  let start = offset;
+  for (const [i, line] of old.entries()) {
+    const span = lines[i]!;
+    if (span.start !== start || (i < old.length - 1 && span.end !== start + line.length))
+      return request;
+    start += line.length + " and ".length;
+  }
+  const last = lines.at(-1)!;
+  const end = offset + text.length;
+  const oldEnd = offset + base.length;
+  if (last.end < oldEnd) return request;
+  if (text === base) return { ...request, match: { ...match, relation: "repeat" } };
+  const quoted = match.relation === "refines" && last.end >= end;
+  if (!quoted && !deadline.test(text.slice(base.length + 1))) return null;
+  return {
+    ...request,
+    match: { ...match, relation: "refines" },
+    lines: [{ start: quoted ? last.start : oldEnd + 1, end }],
+  };
+}
+
 // Use the original spans throughout. Removing a duplicate must never create a new sole owner.
 function separateRepeats(
   requests: AgendaAssistantResult["requests"],
@@ -714,7 +754,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     const lines = Array.isArray(request.lines) ? request.lines : [];
     if (lines.length === 0) errors.push(`${where}: no lines`);
-    let relation = match?.relation;
+    const relation = match?.relation;
     if (
       match !== null &&
       relation !== "repeat" &&
@@ -731,21 +771,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
         `${where}: ${String(relation)} on closed ${String(match?.item)} made a new item`,
       );
     const itemId = match === null || onClosed ? null : id(ctx.items, match.item, where, "item");
-    // A quoted subset can hide a new constraint elsewhere in the message.
-    if (itemId !== null && relation === "refines" && kind === "work" && lines.length > 1 && from) {
-      const original = ctx.pool?.find(
-        (item) => item.ref === itemId && item.state === "open",
-      )?.lines;
-      if (original?.length === lines.length && original.every((line, i) => line === lines[i])) {
-        const joined = original.join(" and ");
-        const text = from.text.trim();
-        if (text === joined || text === joined + ".") {
-          relation = "repeat";
-          warnings.push(`${where}: verbatim grouped request kept as a repeat`);
-        }
-      }
-    }
-    out.requests.push({
+    const resolvedRequest: AgendaRequest = {
       match:
         itemId === null
           ? null
@@ -756,7 +782,11 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       kind: kind === "question" ? "question" : "work",
       messageId: from?.id ?? "",
       lines: lines.map((line, at) => cut(from, line, `${where}.lines[${at}]`)),
-    });
+    };
+    const scoped =
+      from && !errors.length ? groupedScope(resolvedRequest, from.text, ctx.pool) : resolvedRequest;
+    if (scoped === null) errors.push(where + ": unquoted grouped scope");
+    else out.requests.push(scoped);
   });
   entries(body.drops).forEach((drop, index) => {
     const where = `drops[${index}]`;

@@ -63,6 +63,7 @@ import {
   planThreadPasses,
   RECENTLY_CLOSED_LIMIT,
   applyMatch,
+  groupedScope,
   matchInputFor,
   type PoolItem,
   renderCall,
@@ -603,27 +604,36 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       return { ...called, system: call.system, resolved: null, match: null };
     }
     // Both the main pass and the match step can mark a request as a refinement.
-    const validateRefinements = (answer: Resolved): Resolved => {
-      for (const request of answer.result?.requests ?? []) {
-        const { match, messageId, lines } = request;
-        if (match?.relation !== "refines") continue;
-        const original = built.pool.find(
-          (item) => item.ref === match.itemId && item.state === "open",
-        );
-        const message = planned.messages.find((entry) => entry.id === messageId);
-        if (
-          original &&
-          message &&
-          lines.every((line) => original.lines.includes(message.text.slice(line.start, line.end)))
-        ) {
-          return {
-            ...answer,
-            result: null,
-            errors: [...answer.errors, "refinement only quotes existing lines"],
-          };
+    const validateRefinements = (answer: Resolved, matchedId?: string): Resolved => {
+      if (!answer.result) return answer;
+      const requests = [];
+      for (const request of answer.result.requests) {
+        const message = planned.messages.find((entry) => entry.id === request.messageId);
+        const scoped =
+          message && request.messageId === matchedId
+            ? groupedScope(request, message.text, built.pool)
+            : request;
+        if (!scoped)
+          return { ...answer, result: null, errors: [...answer.errors, "unquoted grouped scope"] };
+        const { match, lines } = scoped;
+        if (match?.relation === "refines" && message) {
+          const original = built.pool.find(
+            (item) => item.ref === match.itemId && item.state === "open",
+          );
+          if (
+            original &&
+            lines.every((line) => original.lines.includes(message.text.slice(line.start, line.end)))
+          ) {
+            return {
+              ...answer,
+              result: null,
+              errors: [...answer.errors, "refinement only quotes existing lines"],
+            };
+          }
         }
+        requests.push(scoped);
       }
-      return answer;
+      return { ...answer, result: { ...answer.result, requests } };
     };
     const resolved = resolveOrRefuse(called.answer, built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
@@ -657,6 +667,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       system: call.system,
       resolved: validateRefinements(
         applied === null ? resolved : { ...resolved, result: applied.result },
+        own.id,
       ),
       match: {
         system: matchCall.system,

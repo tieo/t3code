@@ -219,12 +219,18 @@ describe("Agenda assistant answers", () => {
   it("only treats a verbatim restatement of the entire open group as a repeat", () => {
     const lines = ["Add coverage", "verify the archive"];
     const exact = lines.join(" and ");
-    const relation = (text: string, existing = lines, quotes = lines, state = "open") => {
+    const resolve = (
+      text: string,
+      existing = lines,
+      quotes = lines,
+      state = "open",
+      relation = "refines",
+    ) => {
       const request = {
         message: "m1",
         kind: "work",
         lines: quotes,
-        match: { item: "i1", relation: "refines" },
+        match: { item: "i1", relation },
       };
       const { result } = resolveAnswer(
         { requests: [request] },
@@ -242,16 +248,30 @@ describe("Agenda assistant answers", () => {
           ],
         },
       );
-      return result?.requests[0]?.match?.relation;
+      return result?.requests[0];
     };
+    const relation = (...args: Parameters<typeof resolve>) => resolve(...args)?.match?.relation;
+    for (const label of ["repeat", "refines"]) {
+      const text = "  " + exact + " by tomorrow.";
+      const changed = resolve(text, lines, lines, "open", label);
+      assert.equal(changed?.match?.relation, "refines");
+      assert.deepStrictEqual(
+        changed?.lines.map((l) => text.slice(l.start, l.end)),
+        ["by tomorrow"],
+      );
+    }
+    const platform = exact + " on Windows.";
+    const changed = resolve(platform, lines, ["Add coverage", "verify the archive on Windows"]);
+    assert.deepStrictEqual(
+      changed?.lines.map((l) => platform.slice(l.start, l.end)),
+      ["verify the archive on Windows"],
+    );
     assert.equal(relation(exact), "repeat");
     assert.equal(relation(exact + "."), "repeat");
-    for (const text of [
-      exact + " on Windows.",
-      "Only " + exact,
-      exact + " by tomorrow",
-      lines.join(" instead of "),
-    ]) {
+    assert.isUndefined(relation(exact + " on Windows."));
+    assert.isUndefined(relation(exact + " but stop"));
+    assert.isUndefined(relation(exact + " by tomorrow unless I cancel"));
+    for (const text of ["Only " + exact, exact + " by tomorrow", lines.join(" instead of ")]) {
       assert.equal(relation(text), "refines");
     }
     assert.equal(relation(exact, lines.slice(0, 1)), "refines");
