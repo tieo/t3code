@@ -290,7 +290,7 @@ describe("Agenda assistant answers", () => {
     assert.equal(relation(exact, lines, lines, "closed done"), "refines");
   });
 
-  it("rejoins split repeats only for one unambiguous exact group", () => {
+  it("rejoins split repeats and quoted changes only for one unambiguous group", () => {
     const lines = ["Build the package", "inspect the archive"];
     const exact = lines.join(" and ");
     const owner = {
@@ -300,15 +300,16 @@ describe("Agenda assistant answers", () => {
       thread: "thread",
       firstAt: "2026-12-17T10:00:00Z",
     };
-    const requests = lines.map((line, i) => ({
-      message: "m1",
-      kind: "work",
-      lines: [line],
-      match: i === 0 ? { item: "i1", relation: "repeat" } : null,
-    }));
-    const resolve = (text: string, pool = [owner]) =>
+    const resolve = (text: string, pool = [owner], tail = "") =>
       resolveAnswer(
-        { requests },
+        {
+          requests: lines.map((line, i) => ({
+            message: "m1",
+            kind: "work",
+            lines: [i === 0 ? line : line + tail],
+            match: i === 0 ? { item: "i1", relation: "repeat" } : null,
+          })),
+        },
         {
           ...ctx("ask"),
           pool,
@@ -320,6 +321,23 @@ describe("Agenda assistant answers", () => {
       [2],
     );
     assert.lengthOf(resolve(exact + " on Linux")!, 2);
+    for (const tail of [" by Tuesday", " on Linux", " on macOS 15"]) {
+      const text = "  " + exact + tail + ".";
+      assert.deepStrictEqual(resolve(text, [owner], tail), [
+        {
+          kind: "work",
+          messageId: "ask",
+          match: { itemId: owner.ref, relation: "refines" },
+          lines: [{ start: text.indexOf(lines[1]!), end: text.length - 1 }],
+        },
+      ]);
+    }
+    for (const line of ["inspect the archive", "inspect the archive on Linux"]) {
+      const other = { ...owner, ref: "other", lines: [line] };
+      assert.lengthOf(resolve(exact + " on Linux", [owner, other], " on Linux")!, 2);
+    }
+    const extra = " on Linux and publish it";
+    assert.lengthOf(resolve(exact + extra, [owner], extra)!, 2);
     assert.lengthOf(resolve(exact, [owner, { ...owner, ref: "other", lines: lines.slice(1) }])!, 2);
   });
 
