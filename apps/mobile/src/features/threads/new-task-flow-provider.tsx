@@ -502,7 +502,7 @@ export function NewTaskFlowProvider(
     modelOptions: initialOptions,
   });
   const selectedModel: ModelSelection | null = resolveNewThreadModelSelection({
-    running: runningSeatCounts(threads, selectedEnvironmentId),
+    running: runningSeatCounts(threads, selectedProject?.environmentId),
     defaultSelection: selectedDefaultModel,
     explicitSelection: draftModelSelection,
     modelChain: selectedEnvironmentServerConfig?.settings.modelChain ?? [],
