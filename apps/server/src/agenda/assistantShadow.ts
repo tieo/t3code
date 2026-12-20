@@ -9,6 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { cardAnswerTarget } from "./cardAnswer.ts";
+
+class InvalidCardAnswer extends Schema.TaggedError<InvalidCardAnswer>()("InvalidCardAnswer", {
+  reason: Schema.String,
+}) {}
+
 export interface ShadowContext {
   readonly threadId: string;
   readonly at: string;
@@ -23,11 +29,48 @@ const encodeOptions = Schema.encodeSync(
 
 const shadowId = (messageId: string, start: number) => `shadow:${messageId}:${start}`;
 
+// A model can supply a real option label that the user never said.
+function ambiguousGrant(
+  input: AgendaAssistantInput,
+  answer: AgendaAssistantResult["answers"][number],
+  source: string,
+) {
+  const decisions = input.thread.decisions;
+  if (answer.option === null) return true;
+  if (decisions.length <= 1) return false;
+  const said = source.trim().toLowerCase();
+  if (!said) return true;
+  const matches = decisions.flatMap((decision) =>
+    (decision.options ?? [])
+      .filter((option) => option.label.trim().toLowerCase() === said)
+      .map((option) => ({ decisionId: input.labels[decision.id], option: option.id })),
+  );
+  const [match] = matches;
+  return (
+    matches.length !== 1 ||
+    match?.decisionId !== answer.decisionId ||
+    match.option !== answer.option
+  );
+}
+
 /** Writes one applied result. Runs inside the transaction that moves the thread's offset. */
 export const applyShadow = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { threadId, at, by, input, result }: ShadowContext,
 ) {
+  // The card can close while inference runs. Refuse the whole pass before writing any rows.
+  for (const reply of [...result.answers, ...result.done]) {
+    const target = cardAnswerTarget(reply.messageId);
+    if (target === null) continue;
+    if (!target || target !== reply.decisionId) {
+      return yield* new InvalidCardAnswer({ reason: "structured reply belongs to another card" });
+    }
+    const open = yield* sql`SELECT 1 FROM agenda_assistant_shadow_entries
+      WHERE entry_id=${target} AND kind IN ('decide','act') AND decision_state='open'`;
+    if (!open.length) {
+      return yield* new InvalidCardAnswer({ reason: "source card is closed or unavailable" });
+    }
+  }
   const textOf = new Map(
     input.messages.map((message) => [input.labels[message.id] ?? message.id, message.text]),
   );
@@ -65,11 +108,12 @@ export const applyShadow = Effect.fnUntraced(function* (
     itemId: string,
     messageId: string,
     start: number,
+    end: number | null,
     relation: string,
   ) {
     const added =
-      yield* sql`INSERT INTO agenda_assistant_shadow_asks(item_id,thread_id,message_id,start_offset,at,relation,matched_by)
-      VALUES(${itemId},${threadId},${messageId},${start},${at},${relation},${by})
+      yield* sql`INSERT INTO agenda_assistant_shadow_asks(item_id,thread_id,message_id,start_offset,end_offset,at,relation,matched_by)
+      VALUES(${itemId},${threadId},${messageId},${start},${end},${at},${relation},${by})
       ON CONFLICT(message_id,start_offset) DO NOTHING RETURNING item_id`;
     if (added.length > 0) {
       yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks+1,last_ask_at=${at} WHERE item_id=${itemId}`;
@@ -78,12 +122,13 @@ export const applyShadow = Effect.fnUntraced(function* (
 
   for (const request of result.requests) {
     const start = request.lines[0]?.start ?? 0;
+    const end = request.lines[0]?.end ?? null;
     if (request.match === null) {
       const itemId = shadowId(request.messageId, start);
       yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at)
         VALUES(${itemId},'assistant','open',${threadId},${request.messageId},${at}) ON CONFLICT(item_id) DO NOTHING`;
       yield* addLines(itemId, request.messageId, request.lines);
-      yield* ask(itemId, request.messageId, start, "first");
+      yield* ask(itemId, request.messageId, start, end, "first");
       continue;
     }
     const { itemId, relation } = request.match;
@@ -104,7 +149,7 @@ export const applyShadow = Effect.fnUntraced(function* (
       }
     }
     if (relation !== "repeat") yield* addLines(itemId, request.messageId, request.lines);
-    yield* ask(itemId, request.messageId, start, relation);
+    yield* ask(itemId, request.messageId, start, end, relation);
   }
   for (const drop of result.drops) {
     if (!(yield* known(drop.itemId))) continue;
@@ -181,6 +226,24 @@ export const applyShadow = Effect.fnUntraced(function* (
         ${pending.options === undefined ? null : encodeOptions(pending.options)},${pending.about ?? null},'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
+  // The ask and turn passes can interpret the same assent as a grant and then as completion.
+  for (const answer of result.answers) {
+    if (answer.verdict !== "go" || cardAnswerTarget(answer.messageId) !== null) continue;
+    const ambiguous = ambiguousGrant(input, answer, textOf.get(answer.messageId) ?? "");
+    yield* sql`INSERT INTO agenda_assistant_shadow_withheld_grants(entry_id,message_id)
+      SELECT entry_id,${answer.messageId} FROM agenda_assistant_shadow_entries
+      WHERE entry_id=${answer.decisionId} AND (kind='act' OR (kind='decide' AND ${ambiguous ? 1 : 0})) AND decision_state='open'
+      ON CONFLICT(entry_id,message_id) DO NOTHING`;
+  }
+  // A terminally failed ask no longer blocks the turn, but has yet to evaluate its source.
+  const eligible = (reply: { readonly decisionId: string; readonly messageId: string }) =>
+    sql`entry_id=${reply.decisionId} AND decision_state='open'
+      AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_withheld_grants
+        WHERE entry_id=${reply.decisionId} AND message_id=${reply.messageId})
+      AND (${input.pass === "ask" ? 1 : 0} OR NOT EXISTS (
+        SELECT 1 FROM agenda_assistant_queue
+        WHERE thread_id=${threadId} AND pass='ask' AND key=${reply.messageId} AND state<>'done'
+      ))`;
   for (const answer of result.answers) {
     // A partial answer is kept on the decision, which stays open for the rest.
     const partial = answer.verdict === "partial";
@@ -189,11 +252,11 @@ export const applyShadow = Effect.fnUntraced(function* (
       answer_start=${answer.start},answer_end=${answer.end},
       decision_state=${partial ? "open" : "answered"},ended_at=${partial ? null : at},
       end_reason=${partial ? null : answer.verdict}
-      WHERE entry_id=${answer.decisionId} AND decision_state='open'`;
+      WHERE ${eligible(answer)}`;
   }
   for (const done of result.done) {
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='acted',ended_at=${at},end_reason='acted'
-      WHERE entry_id=${done.decisionId} AND decision_state='open'`;
+      WHERE ${eligible(done)}`;
   }
   // Only an answer to a question the user asked becomes an entry; it holds until he sees it,
   // a later message answers it, or the topic moves on.

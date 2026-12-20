@@ -3,9 +3,14 @@ import type { AgendaAssistantInput } from "@t3tools/contracts";
 
 import {
   applyMatch,
+  confirmsCandidate,
+  finishReplayAsk,
   locate,
   matchInputFor,
   renderCall,
+  renderMatchCall,
+  replayCloseCheck,
+  verifyReplayReopen,
   parseAnswer,
   planThreadPasses,
   renderInput,
@@ -214,6 +219,217 @@ describe("Agenda assistant answers", () => {
     answers: new Map(),
     facts: new Map(),
     closed: new Set(),
+  });
+
+  it("only treats a verbatim restatement of the entire open group as a repeat", () => {
+    const lines = ["Add coverage", "verify the archive"];
+    const exact = lines.join(" and ");
+    const resolve = (
+      text: string,
+      existing = lines,
+      quotes = lines,
+      state = "open",
+      relation = "refines",
+    ) => {
+      const request = {
+        message: "m1",
+        kind: "work",
+        lines: quotes,
+        match: { item: "i1", relation },
+      };
+      const { result } = resolveAnswer(
+        { requests: [request] },
+        {
+          ...ctx("ask"),
+          messages: new Map([["m1", { id: "request", who: "user", text }]]),
+          pool: [
+            {
+              ref: "open-item:1",
+              lines: existing,
+              state,
+              thread: "thread",
+              firstAt: "2026-12-17T10:00:00Z",
+            },
+          ],
+        },
+      );
+      return result?.requests[0];
+    };
+    const relation = (...args: Parameters<typeof resolve>) => resolve(...args)?.match?.relation;
+    for (const label of ["repeat", "refines"]) {
+      const text = "  " + exact + " by tomorrow.";
+      const changed = resolve(text, lines, lines, "open", label);
+      assert.equal(changed?.match?.relation, "refines");
+      assert.deepStrictEqual(
+        changed?.lines.map((l) => text.slice(l.start, l.end)),
+        ["by tomorrow"],
+      );
+    }
+    const deadline = exact + " by tomorrow";
+    const separate = resolve(deadline, lines, [...lines, "by tomorrow"], "open", "repeat");
+    assert.equal(separate?.match?.relation, "refines");
+    assert.deepStrictEqual(
+      separate?.lines.map((l) => deadline.slice(l.start, l.end)),
+      ["by tomorrow"],
+    );
+    assert.isUndefined(
+      relation(exact + " on Windows", lines, [...lines, "on Windows"], "open", "repeat"),
+    );
+    const platform = exact + " on Windows.";
+    const changed = resolve(platform, lines, ["Add coverage", "verify the archive on Windows"]);
+    assert.deepStrictEqual(
+      changed?.lines.map((l) => platform.slice(l.start, l.end)),
+      ["verify the archive on Windows"],
+    );
+    assert.equal(relation(exact), "repeat");
+    assert.equal(relation(exact + "."), "repeat");
+    assert.isUndefined(relation(exact + " on Windows."));
+    assert.isUndefined(relation(exact + " but stop"));
+    assert.isUndefined(relation(exact + " by tomorrow unless I cancel"));
+    for (const text of ["Only " + exact, exact + " by tomorrow", lines.join(" instead of ")]) {
+      assert.equal(relation(text), "refines");
+    }
+    assert.equal(relation(exact, lines.slice(0, 1)), "refines");
+    assert.equal(relation(exact, lines, lines.slice(0, 1)), "refines");
+    assert.equal(relation(exact, [...lines].reverse()), "refines");
+    assert.equal(relation(exact, lines, lines, "closed done"), "refines");
+  });
+
+  it("rejoins split repeats and quoted changes only for one unambiguous group", () => {
+    const lines = ["Build the package", "inspect the archive"];
+    const exact = lines.join(" and ");
+    const owner = {
+      ref: "open-item:1",
+      lines,
+      state: "open",
+      thread: "thread",
+      firstAt: "2026-12-17T10:00:00Z",
+    };
+    const resolve = (text: string, pool = [owner], tail = "") =>
+      resolveAnswer(
+        {
+          requests: lines.map((line, i) => ({
+            message: "m1",
+            kind: "work",
+            lines: [i === 0 ? line : line + tail],
+            match: i === 0 ? { item: "i1", relation: "repeat" } : null,
+          })),
+        },
+        {
+          ...ctx("ask"),
+          pool,
+          messages: new Map([["m1", { id: "ask", who: "user", text }]]),
+        },
+      ).result?.requests;
+    assert.deepStrictEqual(
+      resolve(exact)?.map((q) => q.lines.length),
+      [2],
+    );
+    assert.lengthOf(resolve(exact + " on Linux")!, 2);
+    for (const tail of [" by Tuesday", " on Linux", " on macOS 15"]) {
+      const text = "  " + exact + tail + ".";
+      assert.deepStrictEqual(resolve(text, [owner], tail), [
+        {
+          kind: "work",
+          messageId: "ask",
+          match: { itemId: owner.ref, relation: "refines" },
+          lines: [{ start: text.indexOf(lines[1]!), end: text.length - 1 }],
+        },
+      ]);
+    }
+    for (const line of ["inspect the archive", "inspect the archive on Linux"]) {
+      const other = { ...owner, ref: "other", lines: [line] };
+      assert.lengthOf(resolve(exact + " on Linux", [owner, other], " on Linux")!, 2);
+    }
+    const extra = " on Linux and publish it";
+    assert.lengthOf(resolve(exact + extra, [owner], extra)!, 2);
+    assert.lengthOf(resolve(exact, [owner, { ...owner, ref: "other", lines: lines.slice(1) }])!, 2);
+  });
+
+  it("keeps a repeated clause with its sole owner and rejects ambiguous asks", () => {
+    const a = "Add coverage";
+    const b = "verify the archive";
+    const text = a + " and " + b;
+    const context = {
+      ...ctx("ask"),
+      items: new Map([
+        ["i1", "coverage"],
+        ["i2", "archive"],
+        ["i3", "other"],
+      ]),
+      messages: new Map([["m1", { id: "request", who: "user", text }]]),
+    };
+    const repeat = (item: string, ...lines: string[]) => ({
+      message: "m1",
+      kind: "work",
+      lines,
+      match: { item, relation: "repeat" },
+    });
+    for (const requests of [
+      [repeat("i1", a, b), repeat("i2", b)],
+      [repeat("i2", b), repeat("i1", b, a)],
+    ]) {
+      const { result, warnings } = resolveAnswer({ requests }, context);
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          result!.requests.map((q) => [
+            q.match!.itemId,
+            q.lines.map((line) => text.slice(line.start, line.end)),
+          ]),
+        ),
+        { coverage: [a], archive: [b] },
+      );
+      assert.lengthOf(warnings, 1);
+    }
+    for (const requests of [
+      [repeat("i1", a, b), repeat("i2", a, b)],
+      [repeat("i1", a), repeat("i2", a)],
+      [repeat("i1", a, b), repeat("i2", b), repeat("i3", a)],
+      [repeat("i1", a), repeat("i2", text)],
+    ]) {
+      assert.isNull(resolveAnswer({ requests }, context).result);
+    }
+    const grouped = resolveAnswer({ requests: [repeat("i1", a, b)] }, context);
+    assert.lengthOf(grouped.result!.requests[0]!.lines, 2);
+  });
+
+  it("binds structured answers and completions to the exact source even if it is absent", () => {
+    const quote = "Plugged in, go ahead";
+    const messages = new Map([
+      ["m1", { id: "message:info-answer:info:one", who: "user", text: quote }],
+    ]);
+    for (const field of ["answers", "done"]) {
+      const check = (target: string) =>
+        resolveAnswer(
+          { [field]: [{ message: "m1", decision: "d1", quote, verdict: "go" }] },
+          { ...ctx("ask"), messages, decisions: new Map([["d1", target]]) },
+        );
+      assert.isNotNull(check("info:one").result);
+      const wrong = check("info:one-more");
+      assert.isNull(wrong.result);
+      assert.match(wrong.errors.join(" "), /another card/);
+    }
+  });
+
+  it("keeps an approval pending without offering its own action as a choice", () => {
+    const resolve = (quote: string, action: string) => {
+      const text = "Tests passed. " + quote;
+      const { result } = resolveAnswer(
+        { pending: [{ kind: "decide", message: "m2", quote, options: [{ quote: action }] }] },
+        { ...ctx(), messages: new Map([["m2", { id: "agent", who: "agent", text }]]) },
+      );
+      assert.lengthOf(result!.pending, 1);
+      const pending = result!.pending[0]!;
+      assert.equal(text.slice(pending.start, pending.end), quote);
+      return pending;
+    };
+    assert.notProperty(resolve("Should I deploy the fix now?", "deploy the fix now"), "options");
+    assert.equal(
+      resolve("Should I deploy now or wait?", "deploy now").options?.[0]?.label,
+      "deploy now",
+    );
+    const link = "use [the mock](file:///m/a.html)";
+    assert.equal(resolve("Should we " + link + "?", link).options?.[0]?.href, "file:///m/a.html");
   });
 
   it("reads a decision's options as quotes, with the link and certainty code finds in each", () => {
@@ -578,6 +794,39 @@ describe("Agenda assistant answers", () => {
     );
   });
 
+  it("keeps only the unanswered part when a turn also lists the answered question", () => {
+    const question = "why he hasn't boutht it yet";
+    const { result } = resolveAnswer(
+      {
+        requests: [
+          { message: "m1", kind: "question", lines: [question], match: null },
+          {
+            message: "m1",
+            kind: "question",
+            lines: [question, "when its cheap again"],
+            match: null,
+          },
+          { message: "m1", kind: "work", lines: ["ask dealer"], match: null },
+        ],
+        outcome: {
+          kind: "answer",
+          message: "m4",
+          quote: "blocked until the shop opens",
+          question: { message: "m1", quote: question },
+        },
+      },
+      ctx(),
+    );
+    assert.isNotNull(result?.outcome);
+    assert.deepStrictEqual(
+      result?.requests.map((r) => [r.kind, r.lines.length]),
+      [
+        ["question", 1],
+        ["work", 1],
+      ],
+    );
+  });
+
   it("reads an item named by one of its lines as the item; leaves out a wrong optional about", () => {
     const resolved = resolveAnswer(
       {
@@ -639,6 +888,31 @@ describe("Agenda assistant answers", () => {
       relation: "reopen",
     });
     assert.strictEqual(resolved.warnings.length, 2);
+  });
+
+  it("keeps instructions about an attached thread without giving its name a task", () => {
+    const base = ctx("ask");
+    const messages = new Map(base.messages);
+    const link = "[Tools](t3-context://v1/thread/thread_tools)";
+    const text = `Measure time spent. ${link} Review the workflow.`;
+    messages.set("m4", { id: "msg-link", text, who: "user" });
+    const request = (lines: string[]) => ({ message: "m4", kind: "work", lines, match: null });
+    const resolved = resolveAnswer(
+      {
+        requests: [
+          request(["Measure time spent", "Tools", "Review the workflow"]),
+          request([link]),
+        ],
+      },
+      { ...base, messages },
+    );
+    assert.deepStrictEqual(resolved.errors, []);
+    assert.deepStrictEqual(
+      resolved.result?.requests.map((r) => r.lines.map((l) => text.slice(l.start, l.end))),
+      [["Measure time spent", "Review the workflow"]],
+    );
+    const full = resolveAnswer({ requests: [request([text])] }, { ...base, messages });
+    assert.deepStrictEqual(full.result?.requests[0]?.lines, [{ start: 0, end: text.length }]);
   });
 
   it("makes no request of a slash command", () => {
@@ -759,6 +1033,149 @@ describe("Agenda assistant match step", () => {
     outcome: null,
   };
 
+  it("keeps an unverified deliverable open even if the cached check says done", () => {
+    const pack = { version: "v", instructions: "Check.", outputFormat: "{}", examples: [] };
+    const check = {
+      thread: "Coverage",
+      latestAsk: "Add coverage and audit",
+      lines: [
+        { line: 1, quote: "Add coverage" },
+        { line: 2, quote: "audit" },
+      ],
+      evidence: [{ line: 2, named: "archive", resolved: "verified" }],
+    };
+    const audit = { line: 2, done: true, reason: "archive verified" };
+    const missing = { line: 1, done: false, reason: "no coverage receipt" };
+    const run = (lines: unknown[]) => replayCloseCheck(pack, check, () => ({ lines }));
+    assert.deepStrictEqual(run([missing, audit])?.lines, [missing, audit]);
+    for (const invalid of [[audit], [audit, audit], [{ ...missing, done: true }, audit]])
+      assert.isNull(run(invalid));
+  });
+
+  it("requires a quoted challenge before reopening and restores independent work after matching", () => {
+    const closed = [
+      {
+        ref: "open-item:closed",
+        state: "closed done",
+        thread: "Charts",
+        firstAt: message.at,
+        lines: ["Make charts"],
+      },
+    ];
+    const own = { ...message, text: "Those charts are still blank" };
+    const result = applyMatch(input, empty, own, { item: "c1" }).result;
+    const answer = { result, errors: [], warnings: [], normalized: 0, deferred: 0 };
+    const decision = {
+      completedOutcome: "Charts",
+      requestedOutcome: "Correct charts",
+      relation: "same",
+      challengeQuote: "still blank",
+    };
+    assert.equal(verifyReplayReopen(input, closed, own, answer, () => decision).result, result);
+    for (const bad of [
+      null,
+      {},
+      { ...decision, challengeQuote: "not in the message" },
+      { ...decision, relation: "uncertain" },
+    ]) {
+      assert.isNull(verifyReplayReopen(input, closed, own, answer, () => bad).result);
+    }
+    const distinct = () => ({ ...decision, relation: "distinct", challengeQuote: null });
+    assert.isNull(
+      verifyReplayReopen(input, closed, own, answer, distinct).result?.requests[0]?.match,
+    );
+    assert.equal(verifyReplayReopen(input, closed, own, answer, distinct, empty).result, empty);
+    const claimed = {
+      ...answer,
+      result: {
+        ...result,
+        evidence: [{ itemId: "open-item:closed", lineId: 1, factRef: "job:charts" }],
+      },
+    };
+    assert.isNull(verifyReplayReopen(input, closed, own, claimed, distinct).result);
+  });
+
+  it("defers weak question links but retains explicit output requests in replay", () => {
+    const resolve = (text: string, raw: unknown, repeat = false) => {
+      const own = { ...message, text };
+      const result = repeat
+        ? applyMatch(input, empty, own, { item: "i1", relation: "repeat" }).result
+        : empty;
+      return finishReplayAsk(input, own, raw, {
+        result,
+        deferred: 0,
+        warnings: [],
+        errors: [],
+        normalized: 0,
+      });
+    };
+    for (const text of ["memory?", "im back. decisions? mocks?"]) {
+      const deferred = resolve(text, {}, true);
+      assert.equal(deferred.deferred, 1);
+      assert.deepStrictEqual(deferred.result?.requests, []);
+    }
+    assert.equal(resolve("haiku? sessions?", {}, true).result?.requests.length, 1);
+    const text = "ok give me the decisions visually";
+    assert.deepStrictEqual(resolve(text, {}).result?.requests, [
+      { kind: "work", match: null, messageId: message.id, lines: [{ start: 0, end: text.length }] },
+    ]);
+    assert.deepStrictEqual(resolve(text, { answers: [] }).result?.requests, []);
+    assert.deepStrictEqual(resolve("give me a link if it works", {}).result?.requests, []);
+  });
+
+  it("retains both quotes when a grouped match is rejected without dependent claims", () => {
+    const built = { ...input, items: input.items.map((item) => ({ ...item, likely: true })) };
+    const request = {
+      kind: "work" as const,
+      messageId: message.id,
+      match: { itemId: "open-item:sweep", relation: "refines" as const },
+      lines: [
+        { start: 0, end: 30 },
+        { start: 31, end: message.text.length },
+      ],
+    };
+    const result = { ...empty, requests: [request] };
+    const check = matchInputFor(built, pool, result, message, true)!;
+    assert.equal(check.groupedTarget, request.match.itemId);
+    const grouped = {
+      ...check,
+      lines: ["One"],
+      candidates: [
+        { id: "i1", thread: "Other", firstAt: message.at, state: "open", lines: ["One", "Two"] },
+      ],
+    };
+    const pack = { version: "v", instructions: "Read.", outputFormat: "{}", examples: [] };
+    assert.include(renderMatchCall(pack, grouped, true).user, "REQUEST CLAUSES");
+    assert.include(renderMatchCall(pack, { ...grouped, lines: [] }, true).user, "i1.2");
+    for (const bad of [
+      { item: "i1.3", relation: "repeat" },
+      { item: "i2", relation: "repeat" },
+      { maybe: { item: "i1.3" } },
+    ]) {
+      assert.isFalse(confirmsCandidate(grouped, bad, result, built.labels, true));
+    }
+    const independent = { item: null, maybe: null, reason: "Separate verification" };
+    assert.isTrue(confirmsCandidate(check, independent, result, built.labels));
+    for (const bad of [null, { item: null }, { ...independent, maybe: { item: "i2" } }]) {
+      assert.isFalse(confirmsCandidate(check, bad, result, built.labels));
+    }
+    assert.isFalse(
+      confirmsCandidate(
+        check,
+        independent,
+        {
+          ...result,
+          evidence: [{ itemId: request.match.itemId, lineId: 1, factRef: "job:archive" }],
+        },
+        built.labels,
+      ),
+    );
+    assert.deepStrictEqual(
+      applyMatch(built, result, message, independent, check.groupedTarget).result.requests,
+      [{ ...request, match: null }],
+    );
+  });
+
   it("turns an unlinked new request into an ask on the item the step names, offering every open item", () => {
     const result = {
       ...empty,
@@ -801,6 +1218,10 @@ describe("Agenda assistant match step", () => {
         },
       ],
     };
+    assert.strictEqual(
+      matchInputFor({ ...input, items: [], closed: [], labels: {} }, [], empty, message),
+      null,
+    );
     assert.strictEqual(matchInputFor(input, pool, linked, message), null);
     assert.strictEqual(matchInputFor(input, pool, empty, { ...message, text: "ok go" }), null);
   });

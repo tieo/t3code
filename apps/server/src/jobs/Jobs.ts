@@ -32,6 +32,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as OwnerContinuationEvents from "../agenda/OwnerContinuationEvents.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { installAgendaJobs } from "../agenda/Changes.ts";
@@ -104,6 +106,7 @@ export interface JobsShape {
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
     readonly receiptOnlyOnSuccess?: boolean | undefined;
+    readonly continuation?: OwnerContinuations.ContinuationRef | undefined;
   }) => Effect.Effect<
     {
       readonly jobId: T3JobId;
@@ -318,6 +321,14 @@ const make = Effect.gen(function* () {
     );
   }
 
+  yield* OwnerContinuations.installOwnerContinuations(sql).pipe(
+    Effect.mapError(storageError("install continuation bindings for")),
+  );
+
+  yield* OwnerContinuationEvents.installOwnerContinuationEvents(sql).pipe(
+    Effect.mapError(storageError("install continuation events for")),
+  );
+
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const infos = yield* Notices.Notices;
@@ -421,13 +432,44 @@ const make = Effect.gen(function* () {
       env,
       survivesRestart: true,
     });
-    yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
+    const createdAt = yield* now;
+    const insertJob =
+      sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
-        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending',
+        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${createdAt}, 'pending',
         ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
-      Effect.mapError(storageError("record")),
-    );
+        Effect.mapError(storageError("record")),
+      );
+    const continuation = input.continuation;
+    if (continuation === undefined) {
+      yield* insertJob;
+    } else {
+      const recorded = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const bound = yield* OwnerContinuations.bindOwnerContinuationJob(
+              sql,
+              continuation,
+              input.threadId,
+              jobId,
+            );
+            if (bound) yield* insertJob;
+            return bound;
+          }),
+        )
+        .pipe(Effect.mapError(storageError("record the continuation for")));
+      if (!recorded) {
+        yield* Effect.try({
+          try: () => NodeFS.rmSync(dir, { recursive: true, force: true }),
+          catch: storageError("remove the rejected job directory of"),
+        });
+        return yield* new JobsError({
+          reason: "invalid",
+          detail: "The continuation revision is no longer ready for this job's thread.",
+        });
+      }
+    }
     yield* Effect.try({
       try: () => {
         const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
@@ -716,6 +758,101 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const wakeOwnerContinuations = Effect.fn("Jobs.wakeOwnerContinuations")(function* () {
+    const checkedAt = yield* now;
+    const inputFor = (wake: OwnerContinuationEvents.WakingContinuation) => ({
+      ownerThreadId: wake.ownerThreadId,
+      terminalRunId: wake.terminalRunId,
+      now: checkedAt,
+    });
+    const signals = yield* OwnerContinuationEvents.pendingOwnerContinuationSignals(sql);
+    for (const signal of signals) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (signal.terminalRunId !== null) {
+            const candidate = { ...signal, terminalRunId: signal.terminalRunId };
+            yield* OwnerContinuations.queueOwnerContinuation(sql, candidate, inputFor(candidate));
+          }
+          yield* OwnerContinuationEvents.markOwnerContinuationSignalHandled(sql, signal);
+        }),
+      );
+    }
+    const deliveries = yield* OwnerContinuationEvents.pendingOwnerContinuationDeliveries(
+      sql,
+      checkedAt,
+    );
+    for (const wake of deliveries) {
+      const attempts = wake.attempts + 1;
+      if (!(yield* OwnerContinuations.isOwnerContinuationAdmissible(sql, wake, inputFor(wake)))) {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "stale",
+          attempts,
+        );
+        continue;
+      }
+      const digest = NodeCrypto.createHash("sha256")
+        .update(`${wake.revision}:${wake.requestId}`)
+        .digest("hex");
+      const summary = `Continue Agenda request ${wake.requestId} at revision ${wake.revision}.`;
+      const text = `${summary} Authorized milestone: ${wake.milestone} ${wake.artifactRef}. Approval evidence: message ${wake.approvalMessageId} in thread ${wake.approvalThreadId}.`;
+      const sent = yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:owner-continuation:${digest}`),
+          messageId: MessageId.make(`message:owner-continuation:${digest}`),
+          threadId: wake.ownerThreadId,
+          text,
+          attachments: [],
+          notification: {
+            source: {
+              kind: "monitor",
+              ownerContinuation: {
+                requestId: wake.requestId,
+                revision: wake.revision,
+                terminalRunId: wake.terminalRunId,
+              },
+            },
+            outcome: "completed",
+            summary,
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(Effect.result);
+      if (sent._tag === "Success") {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(sql, wake, "sent", attempts);
+      } else if (attempts >= MAX_WAKE_ATTEMPTS) {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "exhausted",
+          attempts,
+        );
+        yield* Effect.logError("Could not deliver the authorized request continuation", {
+          requestId: wake.requestId,
+          revision: wake.revision,
+          ownerThreadId: wake.ownerThreadId,
+          cause: sent.failure,
+        });
+      } else {
+        const delay = Math.min(WAKE_RETRY_MAX_MS, WAKE_RETRY_BASE_MS * 2 ** (attempts - 1));
+        const retryAt = DateTime.formatIso(
+          DateTime.add(yield* DateTime.now, { milliseconds: delay }),
+        );
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "retry",
+          attempts,
+          retryAt,
+        );
+      }
+    }
+  });
+
   // One sweep at a time: a timed sweep beside another would send one job's wake twice.
   const sweepLock = Semaphore.makeUnsafe(1);
   const sweep: JobsShape["sweep"] = Effect.gen(function* () {
@@ -756,6 +893,11 @@ const make = Effect.gen(function* () {
             error: error.message,
           }),
         ),
+      ),
+    );
+    yield* wakeOwnerContinuations().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not process owner continuations", { cause }),
       ),
     );
     yield* prune();

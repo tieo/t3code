@@ -122,6 +122,11 @@ async function runStage({
     writeReceipt(receiptsDir, {
       ...meta,
       stage,
+      runtime: {
+        kind: meta.runtime?.kind ?? "unknown",
+        imageId: meta.runtime?.imageId ?? null,
+        ci: env.CI === "true" ? true : env.CI === "false" ? false : null,
+      },
       reused: false,
       exitCode: code,
       startedAt: started.toISOString(),
@@ -142,6 +147,7 @@ function writeReusedReceipt(receiptsDir, { stage, meta, reusedFromSha }) {
   return writeReceipt(receiptsDir, {
     ...meta,
     stage,
+    runtime: { kind: "unknown", imageId: null, ci: null },
     reused: true,
     reusedFromSha,
     exitCode: null,

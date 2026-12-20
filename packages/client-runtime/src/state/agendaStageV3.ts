@@ -125,12 +125,6 @@ export function agendaThreadStateOf(
   }
 }
 
-/** The tick under a finger on the track, or null when the track holds none. */
-export function agendaTrackIndex(x: number, width: number, count: number) {
-  if (count <= 0 || width <= 0) return null;
-  return Math.min(count - 1, Math.max(0, Math.floor((x / width) * count)));
-}
-
 /** The scope a Left or Right key moves to: the next segment that is not disabled, none past either end. */
 export function agendaScopeStep<Scope extends string>(
   segments: readonly { readonly scope: Scope; readonly disabled: boolean }[],

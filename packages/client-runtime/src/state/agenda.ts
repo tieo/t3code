@@ -3,6 +3,7 @@ import { msg, type M } from "gt-i18n";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { sessionDeniesScope, type createEnvironmentSessionAtoms } from "./session.ts";
 import type { AgendaItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentConnectionSummary } from "./presentation.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -23,20 +24,65 @@ function distinguish<T extends { title: string }>(items: readonly T[]) {
     return { ...item, title: item.title + " (" + index + ")" };
   });
 }
-export function agendaUnavailableHost(
-  unavailable: readonly { readonly environmentId: EnvironmentId; readonly host: string }[],
+/** Whether a scope's list reads this host: All projects reads every host, a chat or project only the chat's own. */
+function scopeReads(
+  environmentId: EnvironmentId,
   scope: string,
   currentEnvironmentId: EnvironmentId | null | undefined,
-): string | null {
-  const seen = new Set<string>();
-  const labels: string[] = [];
-  for (const { environmentId, host } of unavailable) {
-    if (scope !== "all" && currentEnvironmentId !== environmentId) continue;
-    if (!host || seen.has(host)) continue;
-    seen.add(host);
-    labels.push(host);
-  }
-  return labels.length > 0 ? labels.join(", ") : null;
+  filter: string | null | undefined,
+) {
+  return (
+    (!filter || environmentId === filter) &&
+    (scope === "all" || currentEnvironmentId === environmentId)
+  );
+}
+export type AgendaRowSource = {
+  readonly host: string;
+  readonly project: string | null;
+  readonly full: string;
+};
+
+/** Host/project label for a row: host alone when project is missing, null when neither is present. */
+export function agendaRowSource(host: string, project: string | null): AgendaRowSource | null {
+  const h = host.trim();
+  const p = project?.trim() || null;
+  if (!h && !p) return null;
+  if (!h) return { host: "", project: p, full: p! };
+  return { host: h, project: p, full: p ? `${h}/${p}` : h };
+}
+
+export type AgendaHostLoadStatus = "answered" | "loading" | "connecting" | "unavailable";
+
+export type AgendaHostState = {
+  readonly environmentId: EnvironmentId;
+  readonly host: string;
+  readonly status: AgendaHostLoadStatus;
+  readonly count: number;
+  readonly since: number;
+};
+
+/**
+ * The hosts a scope reads and what is known of each: the loading strip, the unavailable banner,
+ * and whether an empty list may say nothing is held (only once every host read answered).
+ */
+export function agendaScopeStatus(
+  data: { readonly hostStates: readonly AgendaHostState[] },
+  scope: string,
+  currentEnvironmentId: EnvironmentId | null | undefined,
+  filter?: string | null,
+) {
+  const hosts = data.hostStates.filter((entry) =>
+    scopeReads(entry.environmentId, scope, currentEnvironmentId, filter),
+  );
+  const unavailable = [
+    ...new Set(hosts.filter((h) => h.status === "unavailable" && h.host).map((h) => h.host)),
+  ];
+  return {
+    hosts,
+    loading: hosts.some((h) => h.status === "loading" || h.status === "connecting"),
+    known: hosts.length > 0 && hosts.every((h) => h.status === "answered"),
+    unavailableHost: unavailable.length > 0 ? unavailable.join(", ") : null,
+  };
 }
 
 export function agendaHosts(environments: readonly Host[]) {
@@ -95,18 +141,30 @@ export function createAgendaAtom(
   session: Pick<ReturnType<typeof createEnvironmentSessionAtoms>, "sessionStateAtom">,
 ) {
   const last = new Map<EnvironmentId, { items: readonly AgendaItem[]; backlog: number }>();
+  const statusSince = new Map<EnvironmentId, { status: AgendaHostLoadStatus; at: number }>();
   return Atom.make((get) => {
     const rows: AgendaRow[] = [];
     const hosts = new Map<EnvironmentId, string>();
-    const unavailable: { environmentId: EnvironmentId; host: string }[] = [];
+    const hostStates: AgendaHostState[] = [];
     const enabled = get(environments).filter((m) => m.isEnabled);
+    const hostLabels = new Map(agendaHosts(enabled).map((h) => [h.id, h.title]));
+    const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
     for (const id of last.keys()) if (!enabled.some((m) => m.environmentId === id)) last.delete(id);
-    for (const { environmentId, environmentLabel: host, connectionState } of enabled) {
+    for (const id of statusSince.keys())
+      if (!enabled.some((m) => m.environmentId === id)) statusSince.delete(id);
+    for (const { environmentId, environmentLabel, connectionState } of enabled) {
+      const host = hostLabels.get(environmentId) ?? environmentLabel;
+      const recordState = (status: AgendaHostLoadStatus, count: number) => {
+        const prev = statusSince.get(environmentId);
+        const at = prev && prev.status === status ? prev.at : now;
+        statusSince.set(environmentId, { status, at });
+        hostStates.push({ environmentId, host, status, count, since: at });
+      };
       if (
         sessionDeniesScope(get(session.sessionStateAtom(environmentId)), AuthOrchestrationReadScope)
       ) {
         last.delete(environmentId);
-        unavailable.push({ environmentId, host });
+        recordState("unavailable", 0);
         continue;
       }
       const result =
@@ -125,9 +183,14 @@ export function createAgendaAtom(
           backlog: result.value.assistantBacklog,
         });
         hosts.set(environmentId, host);
-      } else if (result === null || AsyncResult.isFailure(result)) {
-        unavailable.push({ environmentId, host });
+        recordState("answered", result.value.items.length);
+      } else if (connectionState === "connecting") {
+        recordState("connecting", 0);
+      } else if (result !== null && !AsyncResult.isFailure(result)) {
+        recordState("loading", 0);
+      } else {
         if (result !== null) last.delete(environmentId);
+        recordState("unavailable", 0);
       }
       for (const item of last.get(environmentId)?.items ?? [])
         rows.push({
@@ -145,9 +208,8 @@ export function createAgendaAtom(
     return {
       rows,
       hosts,
-      unavailable,
+      hostStates,
       assistantBacklog,
-      known: enabled.length > 0 && unavailable.length === 0,
     };
   });
 }

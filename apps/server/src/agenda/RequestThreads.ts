@@ -18,6 +18,8 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+import { requestScope } from "./OwnerContinuations.ts";
+
 const refuse = (message: string) => new InfoItemsError({ message });
 
 const quoted = (text: string) => `> ${text.replaceAll("\n", "\n> ")}`;
@@ -69,9 +71,10 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   const [item] = yield* sql<{
     readonly threadId: string;
     readonly ownerThreadId: string | null;
+    readonly scope: string;
     readonly text: string;
   }>`
-    SELECT s.thread_id AS "threadId", s.owner_thread_id AS "ownerThreadId",
+    SELECT (${requestScope(sql, input.itemId)}) AS scope, s.thread_id AS "threadId", s.owner_thread_id AS "ownerThreadId",
       COALESCE((SELECT l.quote FROM agenda_assistant_shadow_lines l WHERE l.item_id=s.item_id
         ORDER BY l.line_id LIMIT 1), '') AS text
     FROM agenda_assistant_shadow_items s WHERE s.item_id=${input.itemId} AND s.state='open'`.pipe(
@@ -108,12 +111,25 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   }
 
   const storedAsks = yield* sql<StoreAsk>`
-    SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
-      (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
-        WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
-          AND l.start_offset=a.start_offset LIMIT 1) AS "end"
-    FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
-    ORDER BY a.at, a.message_id`.pipe(Effect.mapError(fail));
+    WITH spans AS (
+      SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
+        COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
+          WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
+            AND l.start_offset=a.start_offset LIMIT 1)) AS "end", a.at
+      FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
+      UNION ALL
+      SELECT l.source_thread_id,l.source_message_id,l.start_offset,l.end_offset,min(a.at)
+      FROM agenda_assistant_shadow_lines l
+      JOIN agenda_assistant_shadow_asks a ON a.item_id=l.item_id
+        AND a.thread_id=l.source_thread_id AND a.message_id=l.source_message_id
+      WHERE l.item_id=${input.itemId} AND l.start_offset IS NOT NULL AND l.end_offset IS NOT NULL
+        AND l.status='open'
+      GROUP BY l.line_id HAVING min(a.start_offset)<l.start_offset
+        AND max(a.start_offset=l.start_offset)=0
+    )
+    SELECT "threadId","messageId",start,"end" FROM spans ORDER BY at,"messageId",start`.pipe(
+    Effect.mapError(fail),
+  );
   const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask))).filter(
     (text) => text !== "",
   );
@@ -141,7 +157,35 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
     .pipe(
       Effect.mapError((error) => refuse(`Could not start the thread: ${String(error.message)}`)),
     );
-  yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${launched.threadId}
-    WHERE item_id=${input.itemId}`.pipe(Effect.mapError(fail));
+  yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const bound =
+          yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${launched.threadId}
+      WHERE item_id=${input.itemId} AND state='open'
+        AND (owner_thread_id IS NULL OR owner_thread_id=${launched.threadId})
+        AND (${requestScope(sql, input.itemId)})=${item.scope}
+      RETURNING item_id`;
+        if (!bound.length) return yield* refuse(`No open request has the id ${input.itemId}.`);
+        // Only a successful explicit start can authorize recovery. Model-assigned owners have no receipt.
+        if (
+          asks.length === 0 ||
+          asks.length !== storedAsks.length ||
+          launched.threadId !== threadId
+        )
+          return;
+        yield* sql`INSERT INTO agenda_request_starts(item_id,owner_thread_id,asker_thread_id,message_id,scope)
+      SELECT s.item_id,s.owner_thread_id,s.thread_id,s.source_message_id,${item.scope}
+      FROM agenda_assistant_shadow_items s
+      JOIN orchestration_v2_projection_messages m ON m.thread_id=s.thread_id AND m.message_id=s.source_message_id
+      WHERE s.item_id=${input.itemId} AND s.origin='assistant' AND m.role='user' AND m.streaming=0
+        AND json_extract(m.payload_json,'$.createdBy')='user'
+        AND json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
+        AND EXISTS (SELECT 1 FROM agenda_assistant_shadow_asks a WHERE a.item_id=s.item_id
+          AND a.thread_id=m.thread_id AND a.message_id=m.message_id)
+      ON CONFLICT(item_id) DO NOTHING`;
+      }),
+    )
+    .pipe(Effect.mapError(fail));
   return { threadId: launched.threadId, created: true } satisfies AgendaStartRequestThreadResult;
 });

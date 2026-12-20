@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgendaRow } from "./agenda.ts";
-import { createAgendaAtom } from "./agenda.ts";
+import { agendaRowSource, agendaScopeStatus, createAgendaAtom } from "./agenda.ts";
 import {
   agendaThreadStates,
   agendaEffectiveScope,
@@ -226,7 +226,6 @@ describe("order", () => {
       JSON.stringify([env, "d-1"]),
       JSON.stringify([env, "d-2"]),
     ]);
-    expect(full.track.ticks).toHaveLength(100);
     expect(full.review.count).toBe(100);
     expect(full.counts).toEqual({ chat: 200, project: 300, all: 300 });
   });
@@ -657,5 +656,123 @@ describe("agendaThreadStates", () => {
       "idle",
       undefined,
     ]);
+  });
+
+  it.each(["offline", "reconnecting"] as const)(
+    "an empty chat or project is known while a host outside it is %s",
+    (connectionState) => {
+      const registry = AtomRegistry.make();
+      const atom = createAgendaAtom(
+        Atom.make([
+          {
+            environmentId: env,
+            environmentLabel: "a",
+            isEnabled: true,
+            connectionState: "connected" as const,
+          },
+          {
+            environmentId: other,
+            environmentLabel: "b",
+            isEnabled: true,
+            connectionState,
+          },
+        ]),
+        {
+          agendaLive: () => Atom.make(AsyncResult.success({ items: [], assistantBacklog: 0 })),
+        } as never,
+        { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+      );
+      const data = registry.get(atom);
+      const status = (scope: string, current: EnvironmentId, filter?: string) => {
+        const { known, unavailableHost, loading } = agendaScopeStatus(data, scope, current, filter);
+        return { known, unavailableHost, loading };
+      };
+      for (const scope of ["chat", "project"]) {
+        expect(status(scope, env)).toEqual({ known: true, unavailableHost: null, loading: false });
+        expect(status(scope, other)).toEqual({
+          known: false,
+          unavailableHost: "b",
+          loading: false,
+        });
+      }
+      expect(status("all", env)).toEqual({ known: false, unavailableHost: "b", loading: false });
+      expect(status("all", env, env)).toEqual({
+        known: true,
+        unavailableHost: null,
+        loading: false,
+      });
+      registry.dispose();
+    },
+  );
+
+  it("tracks per-host loading, connecting, answered and unavailable states and distinguishes duplicate host labels", () => {
+    const third = EnvironmentId.make("env-3");
+    const fourth = EnvironmentId.make("env-4");
+    const registry = AtomRegistry.make();
+    const atom = createAgendaAtom(
+      Atom.make([
+        {
+          environmentId: env,
+          environmentLabel: "build-host",
+          isEnabled: true,
+          connectionState: "connected" as const,
+        },
+        {
+          environmentId: other,
+          environmentLabel: "build-host",
+          isEnabled: true,
+          connectionState: "connected" as const,
+        },
+        {
+          environmentId: third,
+          environmentLabel: "desktop",
+          isEnabled: true,
+          connectionState: "connecting" as const,
+        },
+        {
+          environmentId: fourth,
+          environmentLabel: "laptop",
+          isEnabled: true,
+          connectionState: "offline" as const,
+        },
+      ]),
+      {
+        agendaLive: ({ environmentId }: { environmentId: EnvironmentId }) =>
+          environmentId === env
+            ? Atom.make(AsyncResult.success({ items: [], assistantBacklog: 0 }))
+            : Atom.make(AsyncResult.initial()),
+      } as never,
+      { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+    );
+    const data = registry.get(atom);
+    const allStatus = agendaScopeStatus(data, "all", env);
+    expect(allStatus.loading).toBe(true);
+    expect(allStatus.known).toBe(false);
+    expect(allStatus.unavailableHost).toBe("laptop");
+    expect(allStatus.hosts.map((h) => [h.host, h.status, h.count])).toEqual([
+      ["build-host (1)", "answered", 0],
+      ["build-host (2)", "loading", 0],
+      ["desktop", "connecting", 0],
+      ["laptop", "unavailable", 0],
+    ]);
+    const chatStatus = agendaScopeStatus(data, "chat", env);
+    expect(chatStatus.loading).toBe(false);
+    expect(chatStatus.known).toBe(true);
+    expect(chatStatus.unavailableHost).toBeNull();
+    registry.dispose();
+  });
+
+  it("formats host/project source labels and omits the slash when project is missing", () => {
+    expect(agendaRowSource("server", "project")).toEqual({
+      host: "server",
+      project: "project",
+      full: "server/project",
+    });
+    expect(agendaRowSource("desktop", null)).toEqual({
+      host: "desktop",
+      project: null,
+      full: "desktop",
+    });
+    expect(agendaRowSource("  ", "")).toBeNull();
   });
 });

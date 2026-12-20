@@ -201,6 +201,19 @@ function stringFlag(values: Map<string, string | true>, name: string, fallback?:
   );
 }
 
+function focusedTest(values: Map<string, string | true>): string | undefined {
+  if (!values.has("preflight")) return undefined;
+  const file = stringFlag(values, "preflight");
+  if (
+    file.startsWith("-") ||
+    !/^[\w./-]+\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) ||
+    file.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error("--preflight requires a repository-relative test file");
+  }
+  return file;
+}
+
 function sha256(file: string): string {
   return NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
 }
@@ -498,12 +511,15 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const logDir = stringFlag(values, "logs");
   const checkBase = stringFlag(values, "check-base", base);
   const cwd = process.cwd();
+  const preflight = focusedTest(values);
+  const imageId = values.get("image-id");
   const receipts: ReceiptContext = {
     dir: stringFlag(values, "receipts"),
     meta: {
       tag: stringFlag(values, "tag"),
       sha: read("git", ["rev-parse", "HEAD"], cwd),
-      mode: values.has("validate-only") ? "validation" : "gate",
+      mode: preflight ? "preflight" : values.has("validate-only") ? "validation" : "gate",
+      ...(typeof imageId === "string" ? { runtime: { kind: "container", imageId } } : {}),
       worker: stringFlag(values, "worker"),
       lease: stringFlag(values, "lease"),
       control: values.has("control") ? stringFlag(values, "control") : null,
@@ -527,6 +543,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     log(`${name} done in ${elapsed(start)}`);
   };
 
+  if (preflight) run("git", ["ls-files", "--error-unmatch", "--", preflight], { cwd, env });
   step("Install dependencies", "pnpm", [
     "install",
     "--frozen-lockfile",
@@ -536,6 +553,27 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   NodeFS.rmSync(logDir, { recursive: true, force: true });
   NodeFS.mkdirSync(logDir, { recursive: true });
 
+  if (preflight) {
+    const code = await runStage({
+      stage: "focused-preflight",
+      command: "vp",
+      args: ["test", "run", preflight],
+      cwd,
+      env,
+      log: NodePath.join(logDir, "focused-preflight.log"),
+      root: cwd,
+      receiptsDir: receipts.dir,
+      meta: { ...receipts.meta, selection: [preflight] },
+      reportArgs: (report: string) => [
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${report}`,
+      ],
+    });
+    if (code !== 0) throw new Error(`Focused preflight failed. See ${logDir}`);
+    log(`Focused preflight passed. Receipts in ${receipts.dir}`);
+    return;
+  }
   if (values.has("browser-only")) {
     const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
     const failed = await runSuites(web, cwd, env, logDir, receipts, "browser");
@@ -804,6 +842,7 @@ function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
   const archiveOnly = values.has("archive-only");
+  const preflight = focusedTest(values);
   const browserOnly = values.has("browser-only");
   const android = values.has("android");
   const repo = NodePath.join(
@@ -992,6 +1031,7 @@ function build(values: Map<string, string | true>): void {
       "--lease",
       NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim(),
       ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
+      ...(preflight ? ["--preflight", preflight] : []),
       ...(values.has("validation-key")
         ? ["--validation-key", stringFlag(values, "validation-key")]
         : []),
@@ -1017,6 +1057,7 @@ function build(values: Map<string, string | true>): void {
     console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
     return;
   }
+  if (preflight) return;
   if (values.has("validate-only")) {
     console.log(GATE_PREFIX + JSON.stringify({ sha, imageId }));
     if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
@@ -1470,6 +1511,10 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
 }
 
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
+  const preflight = focusedTest(values);
+  if (preflight && (values.has("connector") || values.has("validate-only"))) {
+    throw new Error("--preflight cannot be combined with --connector or --validate-only");
+  }
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const mem = stringFlag(
@@ -1483,7 +1528,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     : values.has("mem") || values.has("connector") || values.has("validate-only")
       ? mem
       : asks.checks;
-  const dryRun = values.get("dry-run") === true;
+  const dryRun = preflight !== undefined || values.get("dry-run") === true;
   if (values.has("skip-android") && values.get("skip-android") !== true) {
     throw new Error("--skip-android takes no value");
   }
@@ -1494,11 +1539,12 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
-  const checkBase = values.has("validate-only")
-    ? undefined
-    : values.has("check-base")
-      ? resolveSha(stringFlag(values, "check-base"))
-      : previousCliCheckBase(sha);
+  const checkBase =
+    preflight || values.has("validate-only")
+      ? undefined
+      : values.has("check-base")
+        ? resolveSha(stringFlag(values, "check-base"))
+        : previousCliCheckBase(sha);
   if (checkBase) log(`Affected checks use ${checkBase} as their base.`);
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
@@ -1568,7 +1614,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             // One label per step, never per commit: heavy-queue learns a label's peak from its
             // past runs and raises an ask below it, so each step's ask follows what it used.
             "--label",
-            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}`,
+            `fork-${preflight ? "preflight" : kind === "checks" && values.has("validate-only") ? "validation" : kind}`,
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
             ...(kind === "browser" ? ["--quiet"] : []),
@@ -1593,6 +1639,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ...(archiveOnly ? ["--archive-only"] : []),
             ...(kind === "browser" ? ["--browser-only"] : []),
             ...(kind === "android" ? ["--android"] : []),
+            ...(preflight ? ["--preflight", preflight] : []),
             ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
             ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
@@ -1691,6 +1738,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       validationKey?: string;
     };
   };
+  if (preflight) {
+    await worker("checks");
+    return;
+  }
   if (values.has("validate-only")) {
     const checks = worker("checks");
     const [output] = await allOrStop<[string, void]>([
@@ -1934,8 +1985,9 @@ try {
     ) {
       throw new Error("Invalid connector flags. Use --connector with optional --dry-run.");
     }
-    if (exitFile || values.get("foreground") === true) await release(values);
-    else exitCode = await releaseInUnit(values);
+    if (exitFile || values.get("foreground") === true || values.has("preflight")) {
+      await release(values);
+    } else exitCode = await releaseInUnit(values);
   }
 } catch (error) {
   console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);

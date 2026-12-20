@@ -1,3 +1,4 @@
+import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import type {
   AgendaEtaDisplay,
   AgendaBlockedTarget,
@@ -363,37 +364,29 @@ export function AgendaRowView(
     readonly row: AgendaRowViewV3;
     readonly eta: AgendaEtaDisplay | null;
     readonly blockedTarget: AgendaBlockedTarget;
-    readonly project: string | null;
+    readonly source: AgendaRowSource | null;
     readonly age: string;
     readonly now: number;
-    readonly lit?: boolean;
     readonly dismiss?: RowDismiss | undefined;
     /** Screen reader focus lands on this row, as when an undo window hands it over. */
     readonly focus?: boolean;
     readonly onFocused?: () => void;
   } & AgendaRowActions,
 ) {
-  const { row, dismiss } = props;
+  const { row, dismiss, source } = props;
   const colors = useZenColors();
   const gt = useGT();
   const hover = row.subject;
   const chips = agendaRowChips(row, props.eta, props.blockedTarget);
   const open = useScreenReaderFocus(props.focus === true, props.onFocused);
-  const normalizedProject = props.project?.trim().toLowerCase() || null;
+  const normalizedProject = source?.project?.trim().toLowerCase() || null;
   const normalizedTitle = row.title?.trim().toLowerCase() || null;
-  const normalizedThreadName =
-    row.kind === "request" && row.thread.state !== "none"
-      ? row.thread.name?.trim().toLowerCase() || null
-      : null;
-  const showProject =
-    Boolean(props.project) &&
-    (normalizedProject === null || normalizedThreadName !== normalizedProject);
   const showTitle =
     row.kind !== "request" &&
     Boolean(row.title) &&
     (normalizedProject === null || normalizedTitle !== normalizedProject);
   const body = (
-    <View style={{ backgroundColor: props.lit ? colors.selected : colors.bg }}>
+    <View style={{ backgroundColor: colors.bg }}>
       <View className="flex-row items-start">
         <View className="min-h-[48px] flex-1 justify-center px-4 py-1.5">
           <Pressable
@@ -414,7 +407,7 @@ export function AgendaRowView(
               >
                 {row.subject}
               </Text>
-              <Text style={{ color: colors.muted, fontSize: 12 }}>{props.age}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12, flexShrink: 0 }}>{props.age}</Text>
             </View>
             {row.kind === "answer" && row.questionText ? (
               <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>
@@ -423,13 +416,22 @@ export function AgendaRowView(
             ) : null}
           </Pressable>
           <View className="flex-row items-center gap-x-2 overflow-hidden">
-            {showProject ? (
+            {source ? (
               <Text
                 numberOfLines={1}
+                accessibilityLabel={source.full}
                 onPress={props.onOpen}
-                style={{ color: colors.zen, fontSize: 12, flexShrink: 1 }}
+                style={{ fontSize: 12, flexShrink: 1 }}
               >
-                {props.project}
+                {source.host ? (
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{source.host}</Text>
+                ) : null}
+                {source.host && source.project ? (
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>/</Text>
+                ) : null}
+                {source.project ? (
+                  <Text style={{ color: colors.ink, fontSize: 12 }}>{source.project}</Text>
+                ) : null}
               </Text>
             ) : null}
             {showTitle ? (

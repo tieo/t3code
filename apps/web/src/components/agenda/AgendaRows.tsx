@@ -1,3 +1,4 @@
+import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import type {
   AgendaAnswerView,
   AgendaBlockedOn,
@@ -29,6 +30,21 @@ import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Tip } from "./Tip";
+
+/** Host/project label: muted host and slash, normal-colour project, single-line truncated. */
+export function SourceChip({ source }: { source: AgendaRowSource }) {
+  return (
+    <Tip label={source.full}>
+      <span data-agenda-source="" className="min-w-0 shrink truncate text-xs">
+        {source.host ? <span className="text-muted-foreground">{source.host}</span> : null}
+        {source.host && source.project ? (
+          <span className="px-px text-muted-foreground">/</span>
+        ) : null}
+        {source.project ? <span className="text-foreground">{source.project}</span> : null}
+      </span>
+    </Tip>
+  );
+}
 
 /** Marks a row the agent promised on its own. */
 export function PromisedTag() {
@@ -195,14 +211,14 @@ export type RowDismiss = {
 
 export function AgendaRow({
   row,
-  project,
+  source,
   actions,
   current,
   dismiss,
 }: {
   row: AgendaRowViewV3;
-  /** The project's name in All projects, otherwise null. */
-  project: string | null;
+  /** The host/project label in All projects, otherwise null. */
+  source: AgendaRowSource | null;
   actions: RowActions;
   current: boolean;
   dismiss?: RowDismiss | undefined;
@@ -210,7 +226,7 @@ export function AgendaRow({
   const gt = useGT();
   const request = row.kind === "request" ? row : null;
   const thread = request && request.thread.state !== "none" ? request.thread : null;
-  const sub = [project, row.title && row.title !== project ? row.title : null].filter(Boolean);
+  const titleText = row.title && row.title !== source?.project ? row.title : null;
   const status = request
     ? [
         request.state === "in_progress" ? (
@@ -238,7 +254,7 @@ export function AgendaRow({
         ) : null,
       ].filter(Boolean)
     : [];
-  const context = [row.kind === "answer" ? row.questionText : null, ...sub].filter(Boolean);
+  const context = [row.kind === "answer" ? row.questionText : null, titleText].filter(Boolean);
   const hasInlineMeta = status.length > 0 || row.promised;
   return (
     <li
@@ -274,8 +290,9 @@ export function AgendaRow({
               </time>
             </span>
           </button>
-          {context.length > 0 || hasInlineMeta ? (
+          {source || context.length > 0 || hasInlineMeta ? (
             <div className="flex min-w-0 items-center gap-x-2 overflow-hidden">
+              {source ? <SourceChip source={source} /> : null}
               {context.length > 0 ? (
                 <span
                   data-agenda-question={row.kind === "answer" && row.questionText ? "" : undefined}

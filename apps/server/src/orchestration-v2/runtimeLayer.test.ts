@@ -72,6 +72,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
+import * as AgendaRequests from "../agenda/Requests.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
@@ -412,7 +414,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -4163,6 +4165,207 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { threadId, activeRun, wakeRun };
     });
 
+  it.effect.each(["recovered", "still failed", "failed again"] as const)(
+    "revalidates a queued monitor alert when its subject is %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const key = (part: string) => `monitor-${scenario.replaceAll(" ", "-")}-${part}`;
+        const subject = yield* queuedWatchWake(key("subject"));
+        const recipient = yield* queuedWatchWake(key("recipient"));
+        const failedRun = subject.wakeRun;
+        const now = yield* DateTime.now;
+        const update = (run: typeof failedRun, status: "completed" | "failed", suffix: string) => ({
+          id: EventId.make(key(suffix)),
+          type: "run.updated" as const,
+          threadId: run.threadId,
+          occurredAt: now,
+          payload: { ...run, status, queuePosition: null, completedAt: now },
+        });
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${key("subject-initial")}`),
+          events: [
+            update(failedRun, "failed", "initial-failure"),
+            update(subject.activeRun, "completed", "initial-older-run"),
+          ],
+        });
+        const send = (id: string, runId?: typeof failedRun.id) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(key(id)),
+            threadId: recipient.threadId,
+            messageId: MessageId.make(key(id)),
+            text: id,
+            attachments: [],
+            createdBy: runId === undefined ? "user" : "agent",
+            creationSource: runId === undefined ? "mcp" : "server",
+            dispatchMode: { type: "queue_after_active" },
+            ...(runId === undefined
+              ? {}
+              : {
+                  explicitQueue: true as const,
+                  notification: {
+                    source: {
+                      kind: "monitor" as const,
+                      failedRun: { threadId: subject.threadId, runId },
+                    },
+                    outcome: "failed" as const,
+                    summary: id,
+                  },
+                }),
+          });
+        yield* send("monitor-first-alert", failedRun.id);
+        if (scenario !== "still failed") {
+          const messageId = MessageId.make(key("subject-next"));
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(key("subject-next")),
+            threadId: subject.threadId,
+            messageId,
+            text: "Try the operation again",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          const newerRun = (yield* orchestrator.getThreadProjection(subject.threadId)).runs.find(
+            (run) => run.userMessageId === messageId,
+          );
+          assert.isDefined(newerRun);
+          yield* eventSink.write({
+            commandId: CommandId.make(`command:runtime-reconcile:${key("subject-newer")}`),
+            events: [
+              update(newerRun, scenario === "recovered" ? "completed" : "failed", "newer-run"),
+            ],
+          });
+          if (scenario === "failed again") yield* send("monitor-new-alert", newerRun.id);
+        }
+        yield* send("ordinary-user-message");
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${key("recipient-completed")}`),
+          events: [
+            update(recipient.activeRun, "completed", "recipient-done"),
+            update(recipient.wakeRun, "completed", "recipient-fixture-wake-cleared"),
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(key("start-recipient-queue")),
+          threadId: recipient.threadId,
+        });
+        const after = yield* orchestrator.getThreadProjection(recipient.threadId);
+        const runFor = (id: string) => after.runs.find((run) => run.userMessageId === key(id));
+        assert.equal(
+          runFor("monitor-first-alert")?.status,
+          scenario === "still failed" ? "starting" : "cancelled",
+        );
+        assert.isTrue(after.messages.some((message) => message.id === key("monitor-first-alert")));
+        assert.equal(
+          runFor("ordinary-user-message")?.status,
+          scenario === "recovered" ? "starting" : "queued",
+        );
+        if (scenario === "failed again") {
+          assert.equal(runFor("monitor-new-alert")?.status, "starting");
+        }
+      }),
+  );
+
+  it.effect.each([false, true])(
+    "admits a durable owner continuation only with a receipt (%s)",
+    (authorized) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* OwnerContinuations.installOwnerContinuations(sql);
+        // The runtime test layer owns no Jobs service.
+        yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL)`;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const prefix = `owner-continuation-${authorized}`;
+        const { threadId, activeRun, wakeRun } = yield* queuedWatchWake(prefix);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${prefix}`),
+          events: [activeRun, wakeRun].map((run) => ({
+            id: EventId.make(`${prefix}:terminal:${run.id}`),
+            type: "run.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              status: "completed" as const,
+              queuePosition: null,
+              completedAt: now,
+            },
+          })),
+        });
+        const { itemId: requestId } = yield* Effect.gen(function* () {
+          const requests = yield* AgendaRequests.Requests;
+          const request = yield* requests.create({
+            kind: "request",
+            askerThreadId: threadId,
+            text: "Verify the candidate.",
+          });
+          yield* requests.bindThread({ itemId: request.itemId, threadId });
+          return request;
+        }).pipe(Effect.provide(AgendaRequests.layer.pipe(Layer.provide(NodeCrypto.layer))));
+        const ref = { requestId, revision: 1 };
+        if (authorized) {
+          assert.isTrue(
+            yield* OwnerContinuations.recordOwnerContinuation(sql, {
+              ...ref,
+              ownerThreadId: threadId,
+              milestone: "verify",
+              artifactRef: "candidate:verification",
+              approval: { threadId, messageId: MessageId.make(`${prefix}-active`) },
+              progressMessageId: null,
+              state: { kind: "ready" },
+            }),
+          );
+          assert.isTrue(
+            yield* OwnerContinuations.queueOwnerContinuation(sql, ref, {
+              ownerThreadId: threadId,
+              terminalRunId: wakeRun.id,
+              now: DateTime.formatIso(now),
+            }),
+          );
+        }
+        const messageId = MessageId.make(`${prefix}-wake`);
+        const command = {
+          type: "message.dispatch" as const,
+          commandId: CommandId.make(`${prefix}-wake`),
+          threadId,
+          messageId,
+          text: "Verify the candidate.",
+          attachments: [],
+          createdBy: "agent" as const,
+          creationSource: "server" as const,
+          dispatchMode: { type: "queue_after_active" as const },
+          notification: {
+            source: {
+              kind: "monitor" as const,
+              ownerContinuation: { ...ref, terminalRunId: wakeRun.id },
+            },
+            outcome: "completed" as const,
+            summary: "Verify the candidate",
+          },
+        };
+        yield* orchestrator.dispatch(command);
+        yield* orchestrator.dispatch(command);
+        const runs = (yield* orchestrator.getThreadProjection(threadId)).runs.filter(
+          (run) => run.userMessageId === messageId,
+        );
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          [authorized ? "starting" : "cancelled"],
+        );
+        const receipts = yield* sql`
+        SELECT admitted_at FROM owner_continuation_wakes WHERE request_id = ${requestId}
+      `;
+        assert.deepEqual(receipts, authorized ? [{ admitted_at: DateTime.formatIso(now) }] : []);
+      }),
+  );
+
   // regression: #29898 settle on merge cancelled a watch wake queued behind the finished run
   it.effect("automatic settlement defers a held wake only within the queued-turn grace", () =>
     Effect.gen(function* () {
@@ -6188,6 +6391,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
     "notification",
     "delegated-completion",
     "scheduled-task",
+    "other-session",
     "user",
     "limited-user",
   ] as const)(
@@ -6267,7 +6471,12 @@ it.layer(layerTest)("snooze queued runs", (it) => {
           creationSource:
             kind === "user" || kind === "limited-user" || kind === "scheduled-task"
               ? "web"
-              : "server",
+              : kind === "other-session"
+                ? "mcp"
+                : "server",
+          ...(kind === "other-session"
+            ? { senderThreadId: ThreadId.make("snooze-queued-sender") }
+            : {}),
           ...(kind === "notification"
             ? {
                 notification: {

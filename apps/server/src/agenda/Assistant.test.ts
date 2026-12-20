@@ -60,7 +60,7 @@ const setup = (
             });
     // No request or card service: the assistant reads only messages, jobs and its own store.
     const layer = AgendaAssistant.layer.pipe(
-      Layer.provide(
+      Layer.provideMerge(
         Layer.mergeAll(
           // The model is the one outside dependency.
           Layer.effect(
@@ -217,6 +217,52 @@ it.effect("replays a pack over stored messages and applies nothing", () =>
   }),
 );
 
+it.effect("uses only the unique answered question at the time of a cached history match", () =>
+  Effect.gen(function* () {
+    const maybe = JSON.stringify({ item: null, maybe: { item: "i1", confidence: 0.6 } });
+    const { layer, prompts } = yield* setup(["{}", maybe, "{}", maybe, "{}", maybe]);
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const question = "Should we deploy staging or wait?";
+      const text = "please fix the sidebar layout spacing and typography";
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.text',${text}) WHERE message_id='m1'`;
+      yield* sql`UPDATE agenda_assistant_shadow_items SET source_message_id='m0' WHERE item_id='shadow:open'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('shadow:open',2,'sidebar layout spacing typography','open','2026-12-15T00:00:00.000Z','test')`;
+      yield* sql`CREATE TABLE info_items (thread_id TEXT,kind TEXT,source TEXT,text TEXT,created_at TEXT,done_at TEXT,answer TEXT,withdrawn_at TEXT)`;
+      const add = (
+        quote: string,
+      ) => sql`INSERT INTO info_items VALUES (${thread},'decide','agent',${quote},
+        '2026-12-16T00:00:40.000Z','2026-12-16T00:00:50.000Z','yes','2026-12-18T00:00:00.000Z')`;
+      yield* add(question);
+      const contexts: Array<ReadonlyArray<string>> = [];
+      const replay = yield* AgendaAssistant.makeHistoryReplay((history) => {
+        contexts.push(history.earlierQuestionsForContextOnly ?? []);
+        assert.equal(history.original, "also deploy staging");
+        return {
+          item: history.id,
+          relation: "refines",
+          prior: contexts.length === 1 ? "sidebar layout spacing" : question,
+          current: text,
+        };
+      });
+      const run = () => replay({ fromSequence: 10, maxPasses: 1, pack, matchPack: pack });
+      const [first] = (yield* run()).passes;
+      assert.equal(first?.result?.requests[0]?.match?.itemId, "shadow:open");
+      yield* add("When should we deploy staging?");
+      assert.equal((yield* run()).passes[0]?.result?.requests.length, 0);
+      yield* sql`UPDATE info_items SET withdrawn_at='2026-12-16T00:00:59.000Z'`;
+      assert.equal((yield* run()).passes[0]?.result?.requests.length, 0);
+      assert.deepStrictEqual(contexts, [[question], [], []]);
+      const calls = yield* Ref.get(prompts);
+      assert.equal(calls.length, 6);
+      assert.isFalse(calls.some((prompt) => prompt.includes(question)));
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("builds the prompts without a model call when asked to", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup([]);
@@ -234,6 +280,56 @@ it.effect("builds the prompts without a model call when asked to", () =>
       assert.strictEqual(replayed.passes[0]!.answer, null);
       assert.deepStrictEqual(replayed.passes[0]!.input.labels, { m1: "m0", i1: "shadow:open" });
       assert.strictEqual(replayed.passes[0]!.uptoSequence, 0);
+      assert.deepStrictEqual(yield* Ref.get(prompts), []);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("uses separate ask and turn instructions and limits the ask to visible labels", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup([]);
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.attachments',json('[{"type":"image"}]')) WHERE message_id='m1'`;
+      for (let i = 0; i < 7; i++) {
+        const id = "extra" + i;
+        yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,created_at)
+          VALUES (${id},'assistant','open',${thread},'2026-12-15T00:00:00.000Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+          VALUES (${id},1,'unrelated','open','2026-12-15T00:00:00.000Z','test')`;
+      }
+      yield* sql`UPDATE agenda_assistant_shadow_items SET origin='legacy' WHERE item_id='extra6'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the printer' WHERE item_id='shadow:closed'`;
+      const replay = yield* AgendaAssistant.makeHistoryReplay(() => null, {
+        ...pack,
+        version: "turn",
+        instructions: "Review progress.",
+      });
+      const [ask, turn] = (yield* replay({
+        fromSequence: 10,
+        pack,
+        threadId: thread,
+        buildOnly: true,
+      })).passes;
+      assert.isDefined(ask);
+      assert.isDefined(turn);
+      const bounded = yield* replay({
+        fromSequence: 10,
+        uptoSequence: 10,
+        pack,
+        threadId: thread,
+        buildOnly: true,
+      });
+      assert.deepStrictEqual(bounded.passes, [ask]);
+      assert.deepStrictEqual(bounded.planned, { ask: 1, turn: 0 });
+      assert.match(ask.system, /Find the user's requests/);
+      assert.match(ask.prompt, /user \(image attached\)/);
+      assert.isFalse(Object.values(ask.input.labels).includes("extra0"));
+      assert.match(turn.system, /Review progress/);
+      assert.equal(turn.input.labels.i1, "extra6");
+      assert.deepStrictEqual(turn.input.closed, []);
+      assert.isTrue(Object.values(turn.input.labels).includes("extra0"));
       assert.deepStrictEqual(yield* Ref.get(prompts), []);
     }).pipe(Effect.provide(layer));
   }),
@@ -303,6 +399,170 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
       // A thread read for the first time starts at its run.
       assert.include((yield* Ref.get(prompts))[0], "Fixed and pushed.");
       assert.notInclude((yield* Ref.get(prompts))[0], "also deploy staging");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect(
+  "holds an ambiguous cross-thread link without crediting progress before a correction",
+  () =>
+    Effect.gen(function* () {
+      const settings = (yield* packOn()).agendaAssistant;
+      const ask = {
+        requests: [
+          {
+            message: "m2",
+            kind: "work",
+            lines: ["fix the sidebar"],
+            match: { item: "i1", relation: "refines" },
+          },
+        ],
+      };
+      const { layer, prompts } = yield* setup(
+        [
+          JSON.stringify({
+            ...ask,
+            evidence: [{ item: "i1", line: 1, message: "m2", quote: "fix the sidebar" }],
+          }),
+          JSON.stringify({ item: null, maybe: { item: "i2", confidence: 0.72 } }),
+          JSON.stringify(ask),
+          JSON.stringify({ item: "i2", relation: "refines" }),
+        ],
+        { agendaAssistant: { ...settings, matchPackPath: settings.packPath } },
+      );
+      yield* Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=${JSON.stringify({ text: "please fix the sidebar layout spacing", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+        yield* sql`UPDATE agenda_assistant_shadow_items SET thread_id='other' WHERE item_id='shadow:open'`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,created_at)
+        VALUES ('sidebar','assistant','open','sidebar-thread','2026-12-15T12:00:00.000Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('sidebar',1,'please fix the sidebar layout spacing','open','2026-12-15T12:00:00.000Z','test')`;
+        yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+        yield* drain;
+        assert.include((yield* Ref.get(prompts))[1], "COMPETING ITEMS");
+        assert.deepInclude(yield* rowOf, { state: "waiting", attempts: 1 });
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_evidence`, []);
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM agenda_assistant_shadow_lines WHERE source_message_id='m1'`,
+          [],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, []);
+        assert.isNull((yield* offsetOf)?.sequence ?? null);
+        yield* TestClock.adjust("1 minute");
+        yield* drain;
+        assert.deepStrictEqual(
+          (yield* callsOf).map((call) => call.state),
+          ["invalid", "applied"],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT item_id FROM agenda_assistant_shadow_asks`, [
+          { item_id: "sidebar" },
+        ]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id FROM agenda_assistant_shadow_lines WHERE source_message_id='m1'`,
+          [{ item_id: "sidebar" }],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
+  Effect.gen(function* () {
+    const answer = JSON.stringify({
+      requests: [
+        {
+          message: "m1",
+          kind: "work",
+          lines: ["fix the sidebar"],
+          match: { item: "i1", relation: "refines" },
+        },
+      ],
+    });
+    const { layer, prompts } = yield* setup([answer], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar' WHERE item_id='shadow:open'`;
+      yield* sql`UPDATE agenda_intake SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1', payload_json=${JSON.stringify({ text: "fix the sidebar by tomorrow", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      yield* queueTurn;
+      yield* drain;
+      assert.include((yield* Ref.get(prompts))[0], "fix the sidebar by tomorrow");
+      assert.deepStrictEqual(yield* sql`SELECT state,error FROM agenda_assistant_calls`, [
+        { state: "invalid", error: "refinement only quotes existing lines" },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, []);
+      assert.isNull((yield* offsetOf)?.sequence ?? null);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("includes a delayed ask in the turn that answered it", () =>
+  Effect.gen(function* () {
+    const ask = JSON.stringify({
+      requests: [{ message: "m2", kind: "work", lines: ["fix the sidebar"], match: null }],
+    });
+    const { layer, prompts } = yield* setup([ask, "{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-17T00:00:00Z"));
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+      yield* queueTurn;
+      yield* drain;
+      yield* drain;
+      const turn = (yield* Ref.get(prompts))[1]!;
+      assert.include(turn.split("CODE FACTS")[0], "fix the sidebar");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a failed ask cannot complete a user action through the turn before its retry", () =>
+  Effect.gen(function* () {
+    const turn = JSON.stringify({ done: [{ decision: "d1", message: "m1" }] });
+    const retry = JSON.stringify({
+      requests: [{ message: "m2", kind: "work", lines: ["fix the sidebar"], match: null }],
+      answers: [{ message: "m2", decision: "d1", quote: "please", verdict: "go" }],
+    });
+    const { layer, prompts } = yield* setup(["invalid", "invalid", turn, retry], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-17T00:00:00Z"));
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,thread_id,kind,quote,decision_state,message_id,created_at)
+        VALUES ('sign-in',${thread},'act','Approve the sign-in','open','prompt','2026-12-16T00:00:00.000Z')`;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+      yield* queueTurn;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      yield* drain;
+      assert.include((yield* Ref.get(prompts))[2]!, "please fix the sidebar");
+      assert.deepStrictEqual(
+        yield* sql`SELECT pass,state FROM agenda_assistant_queue ORDER BY queue_id`,
+        [
+          { pass: "ask", state: "failed" },
+          { pass: "turn", state: "done" },
+        ],
+      );
+      const action = sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id='sign-in'`;
+      assert.deepStrictEqual(yield* action, [{ state: "open" }]);
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_withheld_grants`, 0);
+      yield* Stream.runHead((yield* AgendaAssistant.AgendaAssistant).scan());
+      yield* drain;
+      assert.deepStrictEqual(yield* action, [{ state: "open" }]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT start_offset AS start FROM agenda_assistant_shadow_asks WHERE message_id='m1'`,
+        [{ start: 7 }],
+      );
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_withheld_grants`, 1);
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -426,6 +686,23 @@ it.effect("retries a call that failed on its own, later", () =>
       assert.strictEqual(row?.attempts, 1);
       assert.isNotNull(row?.nextAt);
       assert.strictEqual((yield* (yield* AgendaAssistant.AgendaAssistant).status()).paused, null);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("backs off a pass defect before the queue drains again", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(
+      () => Effect.die("unexpected failure"),
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      yield* drain;
+      assert.strictEqual((yield* Ref.get(prompts)).length, 1);
+      assert.deepInclude(yield* rowOf, { state: "waiting", attempts: 1 });
     }).pipe(Effect.provide(layer));
   }),
 );

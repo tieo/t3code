@@ -100,6 +100,15 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_calls_at ON agenda_assistant_calls(at)`;
       // Phase 1 shadow of the request store: the shape the Agenda will read, written only by the
       // assistant and read by nothing the user sees. A real item it names is mirrored under its id.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_turn_completion_evidence (
+        thread_id TEXT NOT NULL, run_id TEXT NOT NULL, sequence INTEGER NOT NULL, evidence_json TEXT NOT NULL,
+        PRIMARY KEY(thread_id, run_id)
+      ) WITHOUT ROWID`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_request_starts (
+        item_id TEXT PRIMARY KEY, owner_thread_id TEXT NOT NULL UNIQUE,
+        asker_thread_id TEXT NOT NULL, message_id TEXT NOT NULL, scope TEXT NOT NULL,
+        last_run_id TEXT, remaining INTEGER
+      ) WITHOUT ROWID`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_items (
     item_id TEXT PRIMARY KEY, origin TEXT NOT NULL, state TEXT NOT NULL, thread_id TEXT NOT NULL,
     source_message_id TEXT, asks INTEGER NOT NULL DEFAULT 0, last_ask_at TEXT, lines_moved_at TEXT,
@@ -120,6 +129,12 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
           );
         }
       }
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_items_thread
+        ON agenda_assistant_shadow_items(thread_id) WHERE state='open'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_items_owner
+        ON agenda_assistant_shadow_items(owner_thread_id) WHERE state='open'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_calls_queue
+        ON agenda_assistant_calls(queue_id, upto_sequence) WHERE state='applied' AND pass='turn'`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_eta_history (
     item_id TEXT NOT NULL, at TEXT NOT NULL, eta_at TEXT, status TEXT NOT NULL, why TEXT NOT NULL,
     message_id TEXT, start_offset INTEGER, end_offset INTEGER
@@ -134,9 +149,14 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
   ) WITHOUT ROWID`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_asks (
     item_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NOT NULL, start_offset INTEGER NOT NULL,
-    at TEXT NOT NULL, relation TEXT NOT NULL, matched_by TEXT NOT NULL,
+    end_offset INTEGER, at TEXT NOT NULL, relation TEXT NOT NULL, matched_by TEXT NOT NULL,
     PRIMARY KEY(message_id,start_offset)
   ) WITHOUT ROWID`;
+      const askEnd =
+        yield* sql`SELECT 1 FROM pragma_table_info('agenda_assistant_shadow_asks') WHERE name='end_offset'`;
+      if (askEnd.length === 0) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_asks ADD COLUMN end_offset INTEGER`;
+      }
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_asks_item ON agenda_assistant_shadow_asks(item_id)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_evidence (
     evidence_id INTEGER PRIMARY KEY, item_id TEXT NOT NULL, line_id INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -151,6 +171,10 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     created_at TEXT NOT NULL, ended_at TEXT, end_reason TEXT
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_thread ON agenda_assistant_shadow_entries(thread_id,decision_state)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_withheld_grants (
+    entry_id TEXT NOT NULL, message_id TEXT NOT NULL,
+    PRIMARY KEY (entry_id, message_id)
+  ) WITHOUT ROWID`;
       const entryColumns = new Set(
         (yield* sql<{ readonly name: string }>`
           SELECT name FROM pragma_table_info('agenda_assistant_shadow_entries')`).map(
@@ -213,6 +237,9 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     missing TEXT, reason TEXT, PRIMARY KEY(entry_id,option_id)
   ) WITHOUT ROWID`;
 
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_human_position ON agenda_intake(thread_id,sequence DESC) WHERE role='user'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_shadow_source ON agenda_assistant_shadow_items(thread_id,source_message_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_shadow_question ON agenda_assistant_shadow_entries(thread_id,question_message_id)`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_thread_position ON agenda_intake(thread_id,sequence DESC)`;
       // Each position identifies a single committed event in this environment.
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_reviews (

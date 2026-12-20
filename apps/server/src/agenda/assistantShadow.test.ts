@@ -66,6 +66,163 @@ const apply = (result: Partial<AgendaAssistantResult>, at = "2026-12-17T10:06:00
   );
 
 describe("Agenda assistant shadow", () => {
+  it.effect("refuses a stale or redirected card reply before applying any sibling change", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      for (const field of ["answers", "done"] as const) {
+        const decisionId = "info:" + field;
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+          VALUES (${decisionId},'decide','thread-a','open','card-prompt','2026-12-17T10:00:00Z')`;
+        const reply = (source: string, target: string) => {
+          const messageId = "message:info-answer:" + source;
+          const row = { decisionId: target, messageId };
+          return field === "answers"
+            ? { answers: [{ ...row, start: 0, end: 3, verdict: "go" as const }] }
+            : { done: [row] };
+        };
+        for (const bad of [reply("missing", decisionId), reply("missing", "missing")]) {
+          const failure = yield* Effect.flip(
+            apply({ ...bad, pending: [{ kind: "act", messageId: "msg-agent", start: 0, end: 5 }] }),
+          );
+          assert.equal(failure._tag, "InvalidCardAnswer");
+        }
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM agenda_assistant_shadow_entries WHERE kind='act'`,
+          0,
+        );
+        const valid = reply(decisionId, decisionId);
+        yield* apply(valid);
+        assert.deepStrictEqual(
+          yield* sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+          [{ state: field === "answers" ? "answered" : "acted" }],
+        );
+        assert.equal((yield* Effect.flip(apply(valid)))._tag, "InvalidCardAnswer");
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps the work and requires new evidence for a withheld action across passes", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const text = "3 yes you can. and do the refund flow for 2";
+      const start = text.indexOf("do the refund");
+      const messageId = "msg-user";
+      const decisionId = "info:sign-in";
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+        VALUES (${decisionId},'act','thread-a','open','card-prompt','2026-12-17T10:00:00Z')`;
+      const source = {
+        ...input,
+        messages: [{ id: "m1", who: "user", at: "2026-12-17T10:00:00Z", context: false, text }],
+      } satisfies AgendaAssistantInput;
+      const write = applyShadow(sql, {
+        threadId: "thread-a",
+        at: "2026-12-17T10:06:00Z",
+        by: "assistant:test",
+        input: { ...source, pass: "ask" },
+        result: {
+          ...none,
+          requests: [
+            {
+              kind: "work",
+              match: { itemId: "shadow:real", relation: "repeat" },
+              messageId,
+              lines: [{ start, end: text.length }],
+            },
+          ],
+          answers: [{ decisionId, messageId, start: 0, end: 14, verdict: "go" }],
+        },
+      });
+      yield* sql.withTransaction(write);
+      yield* sql.withTransaction(write);
+      yield* sql.withTransaction(
+        applyShadow(sql, {
+          threadId: "thread-a",
+          at: "2026-12-17T10:07:00Z",
+          by: "assistant:test",
+          input: source,
+          result: { ...none, done: [{ decisionId, messageId }] },
+        }),
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT item_id AS id,start_offset AS start FROM agenda_assistant_shadow_asks WHERE message_id=${messageId}`,
+        [{ id: "shadow:real", start }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT decision_state AS state,answer_message_id AS answer FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+        [{ state: "open", answer: null }],
+      );
+      yield* applyShadow(sql, {
+        threadId: "thread-a",
+        at: "2026-12-17T10:08:00Z",
+        by: "assistant:test",
+        input: {
+          ...input,
+          labels: { m1: "later-user" },
+          messages: [
+            {
+              id: "m1",
+              who: "user",
+              at: "2026-12-17T10:08:00Z",
+              context: false,
+              text: "I approved the sign-in on my phone.",
+            },
+          ],
+        },
+        result: { ...none, done: [{ decisionId, messageId: "later-user" }] },
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+        [{ state: "acted" }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "holds ambiguous assent across passes and accepts a unique choice in the user's own words",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const decisionId = "editor";
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+        VALUES (${decisionId},'decide','thread-a','open','prompt','2026-12-17T10:00:00Z')`;
+        const answer = (messageId: string, text: string, option: string | null, other: string) =>
+          applyShadow(sql, {
+            threadId: "thread-a",
+            at: "2026-12-17T10:08:00Z",
+            by: "assistant:test",
+            input: {
+              ...input,
+              pass: "ask",
+              labels: { m1: messageId, d1: decisionId, d2: "layout" },
+              messages: [
+                { id: "m1", who: "user", at: "2026-12-17T10:07:00Z", context: false, text },
+              ],
+              thread: {
+                ...input.thread,
+                decisions: [
+                  { id: "d1", quote: "Editor?", options: [{ id: "outline", label: "Outline" }] },
+                  { id: "d2", quote: "Layout?", options: [{ id: "other", label: other }] },
+                ],
+              },
+            },
+            result: {
+              ...none,
+              answers: [
+                { messageId, decisionId, start: 0, end: text.length, verdict: "go", option },
+              ],
+            },
+          });
+        yield* answer("ambiguous", "y go", null, "Compact");
+        yield* answer("invented", "y go", "outline", "Compact");
+        yield* answer("duplicate", "Outline", "outline", "Outline");
+        yield* apply({ done: [{ decisionId, messageId: "ambiguous" }] });
+        const state = sql`SELECT decision_state AS state,answer_option_id AS choice FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`;
+        assert.deepStrictEqual(yield* state, [{ state: "open", choice: null }]);
+        yield* answer("explicit", "Outline", "outline", "Compact");
+        assert.deepStrictEqual(yield* state, [{ state: "answered", choice: "outline" }]);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("writes a new request as a shadow item of the user's words", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
@@ -122,6 +279,10 @@ describe("Agenda assistant shadow", () => {
           { id: "shadow:done", origin: "assistant", state: "open", asks: 2, reopened: 1 },
           { id: "shadow:real", origin: "assistant", state: "open", asks: 2, reopened: 0 },
         ],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT start_offset AS start, end_offset AS end FROM agenda_assistant_shadow_asks WHERE relation='repeat'`,
+        [{ start: 7, end: 22 }],
       );
       assert.deepStrictEqual(
         yield* sql`SELECT item_id AS id, reopened_by_message_id AS message FROM agenda_assistant_shadow_close_misses`,

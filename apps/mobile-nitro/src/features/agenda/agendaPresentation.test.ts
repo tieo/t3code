@@ -11,7 +11,6 @@ import {
   agendaEtaDisplay,
   agendaThreadChipView,
   agendaThreadStateOf,
-  agendaTrackMarks,
   etaIsWarning,
   LINE_ICON,
 } from "./agendaPresentation.ts";
@@ -97,7 +96,6 @@ describe("agenda list sections", () => {
     expect(result.sections[0]!.rows).toHaveLength(50);
     expect(result.sections[0]!.more).toBe(75);
     expect(result.sections.find((s) => s.id === "works")!.total).toBe(175);
-    expect(agendaTrackMarks(result.track, result.track.ticks[0] ?? null)).toHaveLength(125 + 1);
   });
 });
 

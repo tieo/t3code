@@ -16,6 +16,7 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -44,7 +45,11 @@ import {
   isExtractorDown,
   isoPlus,
 } from "./assistantQueue.ts";
+import { readMatchSource, type MatchHistory } from "./assistantHistory.ts";
+import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
+import { reconcileStartedRequest } from "./OwnerContinuations.ts";
+import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
 import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -55,16 +60,23 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   itemStateText,
+  finishReplayAsk,
   likelyItems,
+  wordsOf,
   parseAnswer,
   type PlannedPass,
   planThreadPasses,
   RECENTLY_CLOSED_LIMIT,
   applyMatch,
+  confirmsCandidate,
+  groupedScope,
   matchInputFor,
   type PoolItem,
   renderCall,
   renderMatchCall,
+  renderHistoryCall,
+  verifyReplayReopen,
+  type ReopenLookup,
   type Resolved,
   turnSliceLength,
   resolveAnswer,
@@ -77,7 +89,6 @@ const CALL_TIMEOUT = "60 seconds";
 const REPLAY_CONCURRENCY = 3;
 const DEFAULT_REPLAY_PASSES = 20;
 const RECENTLY_CLOSED_DAYS = 30;
-const CARD_ANSWER_PREFIX = "message:info-answer:";
 
 export class AgendaAssistantStorageError extends Schema.TaggedError<AgendaAssistantStorageError>()(
   "AgendaAssistantStorageError",
@@ -151,7 +162,11 @@ export class AgendaAssistant extends Context.Service<
 >()("t3/agenda/Assistant/AgendaAssistant") {}
 
 /** The model's answer resolved against the labels of the input it read. */
-function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved {
+function resolveOrRefuse(
+  answer: string,
+  input: AgendaAssistantInput,
+  pool: ReadonlyArray<PoolItem>,
+): Resolved {
   let parsed: unknown;
   try {
     parsed = parseAnswer(answer);
@@ -169,6 +184,7 @@ function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved 
   const items = new Map([...byPrefix("i"), ...byPrefix("c")]);
   return resolveAnswer(parsed, {
     pass: input.pass,
+    pool,
     messages: new Map(
       input.messages.map((message) => [
         message.id,
@@ -217,6 +233,25 @@ function parseAnswerOrNull(text: string): unknown {
 const storageError = (operation: string) => (cause: unknown) =>
   new AgendaAssistantStorageError({ operation, cause });
 
+// The paired evaluation scores the original task title and uses recency to break ties.
+function replayClosedMatches<T extends { readonly text: string; readonly closedAt: string | null }>(
+  items: ReadonlyArray<T>,
+  text: string,
+) {
+  const want = wordsOf(text);
+  return items
+    .map((item) => ({
+      item,
+      score: [...wordsOf(item.text)].filter((word) => want.has(word)).length,
+    }))
+    .filter((entry) => entry.score > 0)
+    .sort(
+      (a, b) => b.score - a.score || (b.item.closedAt ?? "").localeCompare(a.item.closedAt ?? ""),
+    )
+    .slice(0, RECENTLY_CLOSED_LIMIT)
+    .map((entry) => entry.item);
+}
+
 /** Rare words a closed item shares with the new messages, weighted by how few closed items hold them. */
 function closedMatches<T extends { readonly lines: ReadonlyArray<string> }>(
   items: ReadonlyArray<T>,
@@ -240,9 +275,55 @@ function closedMatches<T extends { readonly lines: ReadonlyArray<string> }>(
     .map((entry) => entry.item);
 }
 
+const historyDecision = Schema.Struct({
+  item: Schema.String,
+  relation: Schema.Literals(["repeat", "refines"]),
+  prior: Schema.String,
+  current: Schema.String,
+});
+
+// The extractor may only resolve labels it saw. Matching still needs the entire candidate pool.
+function focusAsk(input: AgendaAssistantInput): AgendaAssistantInput {
+  const fresh = input.messages.filter((m) => !m.context);
+  const text = fresh.map((m) => m.text).join("\n");
+  const pool = [
+    ...input.items,
+    ...input.closed.map((item) => ({ id: item.id, lines: [item.quote] })),
+  ];
+  const visible = new Set((pool.length <= 6 ? pool : likelyItems(pool, text, 6)).map((i) => i.id));
+  const all = input.thread.decisions;
+  const previous = input.messages.findLast((m) => m.context && m.who === "agent")?.text ?? "";
+  const related = likelyItems(
+    all.map((d) => ({ id: d.id, lines: [d.quote, ...(d.options ?? []).map((o) => o.label)] })),
+    text,
+    4,
+    0,
+  );
+  const decisions = all.filter(
+    (d) =>
+      all.length === 1 ||
+      related.some((r) => r.id === d.id) ||
+      fresh.some((m) => input.labels[m.id] === CARD_ANSWER_PREFIX + input.labels[d.id]) ||
+      (d.quote && previous.includes(d.quote)),
+  );
+  for (const d of decisions) visible.add(d.id);
+  return {
+    ...input,
+    items: input.items.filter((i) => visible.has(i.id)),
+    closed: input.closed.filter((i) => visible.has(i.id)),
+    thread: { ...input.thread, decisions },
+    labels: Object.fromEntries(
+      Object.entries(input.labels).filter(([id]) => !/^[icd]\d+$/.test(id) || visible.has(id)),
+    ),
+  };
+}
+
 /** What replay and the live queue share: reading stored messages into passes and calling the model. */
 const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   where: "store" | "temporary",
+  cachedHistory?: (history: MatchHistory, call: ReturnType<typeof renderHistoryCall>) => unknown,
+  turnPack?: AgendaAssistantPack,
+  reopen?: ReopenLookup,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -274,12 +355,14 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const rows = yield* sql<{
       readonly messageId: string;
       readonly who: "user" | "agent" | "other";
+      readonly sender: string | null;
       readonly sequence: number | null;
       readonly runId: string | null;
       readonly createdAt: string;
       readonly text: string | null;
     }>`SELECT m.message_id AS "messageId", i.sequence, m.run_id AS "runId",
         m.created_at AS "createdAt", json_extract(m.payload_json,'$.text') AS text,
+        json_extract(m.payload_json,'$.senderThreadId') AS sender,
         CASE
           WHEN m.role='assistant' THEN 'agent'
           WHEN json_extract(m.payload_json,'$.createdBy')='user'
@@ -300,6 +383,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const messages: StoredMessage[] = rows.map((row, index) => ({
       id: row.messageId,
       who: row.who,
+      forwarded: row.sender !== null,
       sequence:
         row.sequence ??
         (firstPositioned === -1 || index < firstPositioned
@@ -339,8 +423,10 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const stored = hasStore
       ? yield* sql<{
           readonly id: string;
+          readonly sourceMessageId: string | null;
           readonly asker: string;
           readonly askerTitle: string | null;
+          readonly owner: string | null;
           readonly asks: number;
           readonly createdAt: string;
           readonly waitUntil: string | null;
@@ -352,7 +438,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly etaStatus: string;
           readonly etaSince: string | null;
           readonly origin: string;
-        }>`SELECT s.item_id AS id, s.thread_id AS asker, s.origin, t.title AS "askerTitle", s.asks,
+        }>`SELECT s.item_id AS id, s.source_message_id AS "sourceMessageId", s.thread_id AS asker, s.owner_thread_id AS owner, s.origin, t.title AS "askerTitle", s.asks,
             s.created_at AS "createdAt", s.wait_until AS "waitUntil", s.closed_at AS "closedAt", s.resolution,
             s.work_state AS "workState", COALESCE(s.blocked_on_label,s.blocked_on_kind) AS "blockedOn",
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
@@ -380,13 +466,15 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       text: linesOf.get(item.id)?.[0] ?? "",
     }));
     const all = withLines.filter((item) => item.closedAt === null || item.closedAt > at);
+    // Paired histories append newly extracted requests after the legacy snapshot.
+    if (turnPack) all.sort((a, b) => Number(b.origin === "legacy") - Number(a.origin === "legacy"));
     const items = all.map((item, index) => ({
       id: label("i", index, item.id),
       quote: item.text,
       lines: item.lines,
       asks: item.asks,
       state: itemStateText(item, at),
-      here: item.asker === threadId,
+      here: item.asker === threadId || item.owner === threadId,
       likely: false,
     }));
     const likely = new Set(
@@ -395,10 +483,11 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         newText,
       ),
     );
-    const closed = closedMatches(
-      withLines.filter((item) => item.closedAt !== null && item.closedAt <= at),
-      newText,
-    ).map((item) => ({ ...item, closedAt: item.closedAt ?? at }));
+    const completed = withLines.filter((item) => item.closedAt !== null && item.closedAt <= at);
+    const matches = turnPack
+      ? replayClosedMatches(completed, newText)
+      : closedMatches(completed, newText);
+    const closed = matches.map((item) => ({ ...item, closedAt: item.closedAt ?? at }));
     const thread = yield* sql<{ readonly title: string }>`
       SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}`;
     const shadowEntries = hasStore
@@ -512,6 +601,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const pool: ReadonlyArray<PoolItem> = [
       ...all.map((item) => ({
         ref: item.id,
+        sourceMessageId: item.sourceMessageId,
         lines: item.lines,
         thread: item.askerTitle ?? "",
         firstAt: item.createdAt,
@@ -525,7 +615,16 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         state: `closed ${item.resolution ?? "done"}`,
       })),
     ];
-    return { input, pool };
+    if (!turnPack || planned.pass !== "ask") return { input, pool };
+    const images = new Set<string>();
+    for (const message of input.messages) {
+      if (message.context || message.who !== "user") continue;
+      const [image] = yield* sql`SELECT 1 FROM orchestration_v2_projection_messages m,
+         json_each(m.payload_json,'$.attachments') a WHERE m.message_id=${input.labels[message.id]!}
+         AND CASE WHEN a.type='object' THEN json_extract(a.value,'$.type')='image' ELSE 0 END LIMIT 1`;
+      if (image) images.add(message.id);
+    }
+    return { input, pool, focused: focusAsk(input), context: { images } };
   });
 
   /** One model call on a built input: the answer resolved, or why there is none. */
@@ -586,41 +685,181 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
    */
   const readPass = Effect.fn("AgendaAssistant.readPass")(function* (
     packs: { readonly pack: AgendaAssistantPack; readonly match: AgendaAssistantPack | null },
-    built: { readonly input: AgendaAssistantInput; readonly pool: ReadonlyArray<PoolItem> },
+    built: Effect.Success<ReturnType<typeof buildInput>>,
     planned: PlannedPass,
     modelSelection: ModelSelection,
   ) {
-    const call = renderCall(packs.pack, built.input);
+    const call = renderCall(packs.pack, built.focused ?? built.input, built.context);
     const called = yield* callModel(call, modelSelection);
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
     }
-    const resolved = resolveOrRefuse(called.answer, built.input);
+    // Both the main pass and the match step can mark a request as a refinement.
+    const validateRefinements = (answer: Resolved, matchedId?: string): Resolved => {
+      if (!answer.result) return answer;
+      const requests = [];
+      for (const request of answer.result.requests) {
+        const message = planned.messages.find((entry) => entry.id === request.messageId);
+        const scoped =
+          message && request.messageId === matchedId
+            ? groupedScope(request, message.text, built.pool)
+            : request;
+        if (!scoped)
+          return { ...answer, result: null, errors: [...answer.errors, "unquoted grouped scope"] };
+        const { match, lines } = scoped;
+        if (match?.relation === "refines" && message) {
+          const original = built.pool.find(
+            (item) => item.ref === match.itemId && item.state === "open",
+          );
+          if (
+            original &&
+            lines.every((line) => original.lines.includes(message.text.slice(line.start, line.end)))
+          ) {
+            return {
+              ...answer,
+              result: null,
+              errors: [...answer.errors, "refinement only quotes existing lines"],
+            };
+          }
+        }
+        requests.push(scoped);
+      }
+      return { ...answer, result: { ...answer.result, requests } };
+    };
+    const resolved = resolveOrRefuse(called.answer, built.focused ?? built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
+    const finish = (answer: Resolved, matchedId?: string) => {
+      const reviewed =
+        turnPack && own
+          ? verifyReplayReopen(
+              built.input,
+              built.pool,
+              own,
+              answer,
+              reopen,
+              matchedId ? (resolved.result ?? undefined) : undefined,
+            )
+          : answer;
+      const validated = validateRefinements(reviewed, matchedId);
+      return cachedHistory && own && !own.forwarded && !own.id.startsWith(CARD_ANSWER_PREFIX)
+        ? finishReplayAsk(built.input, own, parseAnswerOrNull(called.answer ?? ""), validated)
+        : validated;
+    };
     const matchInput =
       packs.match === null || own === undefined
         ? null
-        : matchInputFor(built.input, built.pool, resolved.result, own);
+        : matchInputFor(built.input, built.pool, resolved.result, own, cachedHistory !== undefined);
     if (
       packs.match === null ||
       matchInput === null ||
       resolved.result === null ||
       own === undefined
     ) {
-      return { ...called, system: call.system, resolved, match: null };
+      return {
+        ...called,
+        system: call.system,
+        resolved: finish(resolved),
+        match: null,
+      };
     }
-    const matchCall = renderMatchCall(packs.match, matchInput);
+    if (matchInput.review && matchInput.candidates.length !== 2) {
+      return {
+        ...called,
+        system: call.system,
+        resolved: { ...resolved, result: null, errors: ["missing cross-thread item"] },
+        match: null,
+      };
+    }
+    const matchCall = renderMatchCall(packs.match, matchInput, turnPack !== undefined);
     const matched = yield* callModel(matchCall, modelSelection);
     // An unparsable match answer is no suggestion; the call's record keeps the answer itself.
     const parsed = matched.answer === null ? null : parseAnswerOrNull(matched.answer);
-    const applied =
-      matched.failure === null && parsed !== null
-        ? applyMatch(built.input, resolved.result, own, parsed)
+    const unresolved = !confirmsCandidate(
+      matchInput,
+      parsed,
+      resolved.result,
+      built.input.labels,
+      turnPack !== undefined,
+    );
+    let applied =
+      !unresolved && matched.failure === null && parsed !== null
+        ? applyMatch(built.input, resolved.result, own, parsed, matchInput.groupedTarget)
         : null;
+    const suggested = applied?.suggested;
+    if (
+      cachedHistory &&
+      suggested &&
+      !matchInput.review &&
+      !own.id.startsWith(CARD_ANSWER_PREFIX)
+    ) {
+      const candidate = matchInput.candidates.find(
+        (entry) =>
+          built.input.labels[entry.id] === suggested.itemId &&
+          entry.state === "open" &&
+          entry.lines.length > 1,
+      );
+      const sourceId = built.pool.find((entry) => entry.ref === suggested.itemId)?.sourceMessageId;
+      const result = resolved.result;
+      const mine = result.requests.filter((request) => request.messageId === own.id);
+      if (
+        candidate &&
+        sourceId &&
+        (mine.length === 0 || (mine.length === 1 && mine[0]?.kind === "work")) &&
+        ![
+          result.answers,
+          result.drops,
+          result.waives,
+          result.evidence,
+          result.waits,
+          result.states,
+          result.etas,
+          result.pending,
+        ].some((entries) => entries.length)
+      ) {
+        const source = yield* readMatchSource(sql, sourceId, planned.at);
+        if (source) {
+          const history = {
+            id: candidate.id,
+            original: source.original,
+            retained: candidate.lines,
+            ...(source.earlierQuestionsForContextOnly
+              ? { earlierQuestionsForContextOnly: source.earlierQuestionsForContextOnly }
+              : {}),
+            followUp: own.text,
+          };
+          const decision = cachedHistory(history, renderHistoryCall(history));
+          const review = Schema.decodeUnknownOption(historyDecision)(decision);
+          if (Option.isSome(review)) {
+            const { item, prior, current } = review.value;
+            if (
+              item === candidate.id &&
+              prior.trim().length >= 12 &&
+              current.trim().length >= 12 &&
+              candidate.lines.some((line) => line.includes(prior)) &&
+              own.text.includes(current) &&
+              !matchInput.candidates.some(
+                (other) => other !== candidate && other.lines.some((line) => line.includes(prior)),
+              )
+            ) {
+              applied = applyMatch(built.input, result, own, review.value);
+            }
+          }
+        }
+      }
+    }
     return {
       ...called,
       system: call.system,
-      resolved: applied === null ? resolved : { ...resolved, result: applied.result },
+      resolved: unresolved
+        ? {
+            ...resolved,
+            result: null,
+            errors: [...resolved.errors, "unresolved cross-thread match"],
+          }
+        : (applied?.suggested || matched.failure || parsed === null ? validateRefinements : finish)(
+            applied === null ? resolved : { ...resolved, result: applied.result },
+            own.id,
+          ),
       match: {
         system: matchCall.system,
         prompt: matchCall.user,
@@ -639,16 +878,18 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     planned: PlannedPass,
   ) {
     const built = yield* buildInput(threadId, planned);
-    const call = renderCall(request.pack, built.input);
+    const pack = planned.pass === "turn" && turnPack ? turnPack : request.pack;
+    const visible = built.focused ?? built.input;
     const base = {
       threadId,
       pass: planned.pass,
       fromSequence: planned.fromSequence,
       uptoSequence: planned.uptoSequence,
-      input: built.input,
+      input: visible,
     };
     const none = { result: null, warnings: [], normalized: 0, deferred: 0, match: null };
     if (request.buildOnly === true) {
+      const call = renderCall(pack, visible, built.context);
       return {
         ...base,
         ...none,
@@ -661,7 +902,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       };
     }
     const read = yield* readPass(
-      { pack: request.pack, match: request.matchPack ?? null },
+      { pack, match: request.matchPack ?? null },
       built,
       planned,
       yield* modelOf(request.modelSelection),
@@ -740,6 +981,13 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
 
 /** Replay over a database opened read-only, as the CLI runs it on a copy. */
 export const makeReplay = makeReader("temporary").pipe(Effect.map((reader) => reader.replay));
+
+/** Offline qualification supplies recorded decisions without another generation or a live writer. */
+export const makeHistoryReplay = (
+  cached: (history: MatchHistory, call: ReturnType<typeof renderHistoryCall>) => unknown,
+  turnPack?: AgendaAssistantPack,
+  reopen?: ReopenLookup,
+) => makeReader("temporary", cached, turnPack, reopen).pipe(Effect.map((reader) => reader.replay));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -1164,57 +1412,80 @@ const make = Effect.gen(function* () {
     }
     yield* pause(null, false);
     const resolved = called.resolved!;
-    if (resolved.result === null) {
+    const invalid = Effect.fnUntraced(function* (reason: string) {
       const next = afterInvalidAnswer(row.attempts, at);
-      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), next.attempts);
+      yield* record("invalid", reason, next.attempts);
       yield* setRow(row.queueId, next.state, {
         attempts: next.attempts,
         nextAt: next.state === "waiting" ? next.nextAt : null,
         error: "invalid answer",
       });
       return next.state;
-    }
+    });
+    if (resolved.result === null) return yield* invalid(resolved.errors.join("; ").slice(0, 2_000));
     const result = resolved.result;
-    const outcome = yield* sql.withTransaction(
-      Effect.gen(function* () {
-        const still =
-          row.pass === "turn"
-            ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,
+    const outcome = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const still =
+            row.pass === "turn"
+              ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,
                   assistant_sequence,assistant_at,assistant_message_id)
                 VALUES(${row.threadId},0,0,0,${planned.uptoSequence},${planned.at},${planned.lastMessageId})
                 ON CONFLICT(thread_id) DO UPDATE SET assistant_sequence=excluded.assistant_sequence,
                   assistant_at=excluded.assistant_at,assistant_message_id=excluded.assistant_message_id
                 WHERE assistant_at IS ${offset.at} AND assistant_message_id IS ${offset.messageId}
                 RETURNING thread_id`
-            : yield* sql`SELECT queue_id FROM agenda_assistant_queue
+              : yield* sql`SELECT queue_id FROM agenda_assistant_queue
                 WHERE queue_id=${row.queueId} AND state='running' AND upto_sequence=${row.uptoSequence}`;
-        if (still.length === 0) {
-          yield* record("late", null, row.attempts + 1);
-          // An edited message already put its ask back in the queue; a turn's messages were read.
+          if (still.length === 0) {
+            yield* record("late", null, row.attempts + 1);
+            // An edited message already put its ask back in the queue; a turn's messages were read.
+            if (row.pass === "turn") {
+              yield* setRow(row.queueId, "dropped", {
+                attempts: row.attempts + 1,
+                error: "read by a newer pass",
+              });
+            }
+            return "dropped" as const;
+          }
+          // Later passes read the store as of their last message, even when both waited in the queue.
+          yield* applyShadow(sql, {
+            threadId: row.threadId,
+            at: planned.at,
+            by: `assistant:${pack.version}`,
+            input: built.input,
+            result,
+          });
+          yield* record("applied", null, row.attempts + 1);
+          if (planned.more) {
+            yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
+            return "more" as const;
+          }
           if (row.pass === "turn") {
-            yield* setRow(row.queueId, "dropped", {
-              attempts: row.attempts + 1,
-              error: "read by a newer pass",
+            for (const state of result.states) {
+              if (state.state === "in_progress") {
+                yield* reconcileStartedRequest(
+                  sql,
+                  state.itemId,
+                  ThreadId.make(row.threadId),
+                  RunId.make(row.key),
+                  planned.at,
+                );
+              }
+            }
+            yield* recordAgendaCompletionEvidence(sql, {
+              threadId: ThreadId.make(row.threadId),
+              runId: RunId.make(row.key),
+              sequence: planned.uptoSequence,
+              at: planned.at,
             });
           }
-          return "dropped" as const;
-        }
-        yield* applyShadow(sql, {
-          threadId: row.threadId,
-          at,
-          by: `assistant:${pack.version}`,
-          input: built.input,
-          result,
-        });
-        yield* record("applied", null, row.attempts + 1);
-        if (planned.more) {
-          yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
-          return "more" as const;
-        }
-        yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
-        return "done" as const;
-      }),
-    );
+          yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
+          return "done" as const;
+        }),
+      )
+      .pipe(Effect.catchTags({ InvalidCardAnswer: (error) => invalid(error.reason) }));
     if (outcome === "done") yield* ingestMocks(ThreadId.make(row.threadId), result);
     return outcome;
   });
@@ -1397,17 +1668,22 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* setRow(row.queueId, "running", { attempts: row.attempts });
             return yield* runRow(row, loaded).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Agenda assistant pass failed", {
+              Effect.catchCause((cause) => {
+                const next = afterRowFailure(row.attempts, at);
+                return Effect.logWarning("Agenda assistant pass failed", {
                   queueId: row.queueId,
                   cause,
                 }).pipe(
                   Effect.andThen(
-                    setRow(row.queueId, "waiting", { attempts: row.attempts + 1, nextAt: at }),
+                    setRow(row.queueId, next.state, {
+                      attempts: next.attempts,
+                      nextAt: next.state === "waiting" ? next.nextAt : null,
+                      error: "Agenda assistant pass failed",
+                    }),
                   ),
                   Effect.as("error" as const),
-                ),
-              ),
+                );
+              }),
             );
           }),
         { concurrency: loaded.concurrency },
