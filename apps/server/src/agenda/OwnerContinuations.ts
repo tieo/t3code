@@ -1,4 +1,4 @@
-import type { MessageId, OpenItemId, T3JobId, ThreadId } from "@t3tools/contracts";
+import type { MessageId, OpenItemId, RunId, T3JobId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -27,6 +27,11 @@ export const installOwnerContinuations = Effect.fn("OwnerContinuations.install")
     owner_thread_id TEXT NOT NULL, milestone TEXT NOT NULL,
     approval_thread_id TEXT NOT NULL, approval_message_id TEXT NOT NULL,
     progress_message_id TEXT, state TEXT NOT NULL, dependency_thread_id TEXT,
+    PRIMARY KEY (request_id, revision)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE TABLE IF NOT EXISTS owner_continuation_wakes (
+    request_id TEXT NOT NULL, revision INTEGER NOT NULL, owner_thread_id TEXT NOT NULL,
+    terminal_run_id TEXT NOT NULL, queued_at TEXT NOT NULL, admitted_at TEXT,
     PRIMARY KEY (request_id, revision)
   ) WITHOUT ROWID`;
   yield* sql`CREATE TABLE IF NOT EXISTS owner_continuation_jobs (
@@ -74,4 +79,80 @@ export const bindOwnerContinuationJob = Effect.fn("OwnerContinuations.bindJob")(
     WHERE revision = ${ref.revision} AND owner_thread_id = ${ownerThreadId} AND state = 'ready'
     RETURNING job_id`;
   return inserted.length === 1;
+});
+
+interface ContinuationAdmission {
+  readonly ownerThreadId: ThreadId;
+  readonly terminalRunId: RunId;
+  readonly now: string;
+  readonly wakeRunId?: RunId;
+}
+
+const eligible = (
+  sql: SqlClient.SqlClient,
+  ref: ContinuationRef,
+  input: ContinuationAdmission,
+) => sql`
+  SELECT revision.request_id, revision.revision, revision.owner_thread_id
+  FROM (${current(sql, ref.requestId)}) AS revision
+  JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = revision.owner_thread_id
+  WHERE revision.revision = ${ref.revision} AND revision.owner_thread_id = ${input.ownerThreadId}
+    AND revision.state = 'ready'
+    AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+    AND (
+      json_extract(thread.payload_json, '$.snoozedUntil') IS NULL OR
+      julianday(json_extract(thread.payload_json, '$.snoozedUntil')) <= julianday(${input.now})
+    )
+    AND EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs AS run
+      WHERE run.run_id = ${input.terminalRunId} AND run.thread_id = revision.owner_thread_id
+        AND run.status = 'completed'
+        AND run.ordinal = (
+          SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
+          WHERE thread_id = run.thread_id AND run_id IS NOT ${input.wakeRunId ?? null}
+        )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE thread_id = revision.owner_thread_id AND run_id IS NOT ${input.wakeRunId ?? null}
+        AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runtime_requests
+      WHERE thread_id = revision.owner_thread_id AND resolved_at IS NULL
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM owner_continuation_jobs AS binding
+      JOIN t3_jobs AS job ON job.job_id = binding.job_id
+      WHERE binding.request_id = revision.request_id AND job.state = 'running'
+    )`;
+
+export const queueOwnerContinuation = Effect.fn("OwnerContinuations.queue")(function* (
+  sql: SqlClient.SqlClient,
+  ref: ContinuationRef,
+  input: ContinuationAdmission,
+) {
+  const inserted = yield* sql`
+    INSERT OR IGNORE INTO owner_continuation_wakes (
+      request_id, revision, owner_thread_id, terminal_run_id, queued_at
+    )
+    SELECT request_id, revision, owner_thread_id, ${input.terminalRunId}, ${input.now}
+    FROM (${eligible(sql, ref, input)})
+    RETURNING request_id`;
+  return inserted.length === 1;
+});
+
+// Call from the transaction that admits the T3 wake so its receipt commits with delivery.
+export const admitOwnerContinuation = Effect.fn("OwnerContinuations.admit")(function* (
+  sql: SqlClient.SqlClient,
+  ref: ContinuationRef,
+  input: ContinuationAdmission,
+) {
+  const updated = yield* sql`
+    UPDATE owner_continuation_wakes SET admitted_at = ${input.now}
+    WHERE request_id = ${ref.requestId} AND revision = ${ref.revision} AND admitted_at IS NULL
+      AND owner_thread_id = ${input.ownerThreadId} AND terminal_run_id = ${input.terminalRunId}
+      AND EXISTS (${eligible(sql, ref, input)})
+    RETURNING request_id`;
+  return updated.length === 1;
 });
