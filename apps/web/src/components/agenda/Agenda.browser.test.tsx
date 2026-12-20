@@ -543,25 +543,3 @@ it("an answer that cannot be read shows the failure with Retry, then the text", 
   await expect.element(screen.getByText("Second try")).toBeVisible();
   await expect.element(screen.getByText("The thread holds the rest.")).toBeVisible();
 });
-
-it("the track lights the first Needs you row that is scrolled to", async () => {
-  const rows = Array.from({ length: 60 }, (_, index) =>
-    row({
-      kind: "decide",
-      id: `n-${index}`,
-      text: `Decision ${index}?`,
-      section: "needs_you",
-      priority: index,
-    }),
-  );
-  await using screen = await render(
-    <ListHarness list={listOf(rows, { pageSize: 60 })} actions={rowActions()} />,
-  );
-  const scroller = document.querySelector<HTMLElement>("[data-agenda-scroll]")!;
-  scroller.scrollTop = 1500;
-  scroller.dispatchEvent(new Event("scroll"));
-  await expect
-    .poll(() => document.querySelector("[data-agenda-track]")?.getAttribute("aria-valuenow"))
-    .not.toBe("1");
-  void screen;
-});

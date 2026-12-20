@@ -116,24 +116,6 @@ export function agendaThreadStateOf(shell: ShellStatus): AgendaThreadState {
   return settled ? "done" : "idle";
 }
 
-export type AgendaTrackMark =
-  | { readonly kind: "tick"; readonly key: string; readonly lit: boolean }
-  | { readonly kind: "block"; readonly section: string };
-
-/** One tick per item that needs the user, then one block per later section; the first visible tick is lit. */
-export function agendaTrackMarks(
-  track: { readonly ticks: readonly string[]; readonly blocks: readonly string[] },
-  firstVisibleKey: string | null,
-): AgendaTrackMark[] {
-  const lit = track.ticks.includes(firstVisibleKey ?? "")
-    ? firstVisibleKey
-    : (track.ticks[0] ?? null);
-  return [
-    ...track.ticks.map((key) => ({ kind: "tick" as const, key, lit: key === lit })),
-    ...track.blocks.map((section) => ({ kind: "block" as const, section })),
-  ];
-}
-
 /** Scope segments wrap below the header at 320 dp; at 411 dp the list shows labels and an item shows icons. */
 export const AGENDA_COMPACT_WIDTH = 360;
 export const SCOPE_ICONS = { chat: "bubble.left", project: "folder", all: "globe" } as const;
