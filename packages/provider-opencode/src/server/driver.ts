@@ -104,6 +104,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+const decodeInstanceSettings = Schema.decodeUnknownEffect(OpenCodeSettings);
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");
@@ -114,9 +115,7 @@ export const readOpenCodeThreadSpend = Effect.fn("OpenCode.readThreadSpend")(fun
 ) {
   if (entry.driver !== DRIVER_KIND || entry.enabled === false || entry.usageAccess !== "allowed")
     return undefined;
-  const settings = yield* Schema.decodeUnknownEffect(OpenCodeSettings)(entry.config ?? {}).pipe(
-    Effect.option,
-  );
+  const settings = yield* decodeInstanceSettings(entry.config ?? {}).pipe(Effect.option);
   if (Option.isNone(settings) || settings.value.serverUrl) return undefined;
   const variable = (name: string) =>
     entry.environment?.findLast((item) => item.name === name)?.value;

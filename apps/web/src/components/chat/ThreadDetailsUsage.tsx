@@ -365,40 +365,39 @@ function OpenRouterUsageRow({
     </div>
   );
   return (
-    <Collapsible className="col-span-3 min-w-0 tabular-nums">
-      <CollapsibleTrigger
-        render={<ThreadDetailsControl multiline />}
-        className="group/credits gap-2 text-xs"
-      >
-        <span className="min-w-0 whitespace-normal wrap-anywhere">
-          {gt`Thread`} {total === null ? gt`Unavailable` : formatUsd(total, locale)}
-        </span>
-        {percent !== null && (
-          <span
-            aria-hidden
-            className="h-[3px] min-w-6 flex-1 overflow-hidden rounded-full bg-muted-foreground/30 group-aria-expanded/credits:hidden"
-          >
-            <span
-              className="block h-full rounded-full bg-warning-foreground"
-              style={{ width: `${percent}%` }}
-            />
+    <Collapsible className="col-span-3 min-w-0">
+      <CollapsibleTrigger render={<ThreadDetailsControl multiline />} className="group/credits">
+        <span className="flex w-full min-w-0 items-center gap-2 text-xs tabular-nums">
+          <span className="min-w-0 whitespace-normal wrap-anywhere">
+            {gt`Thread`} {total === null ? gt`Unavailable` : formatUsd(total, locale)}
           </span>
-        )}
-        <span className="ms-auto text-end whitespace-normal text-warning-foreground">
-          {balance === null
-            ? gt`OpenRouter credits` + " · " + gt`Unavailable`
-            : gt`${{ amount: formatUsd(balance, locale) }} left`}
-        </span>
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-            "-rotate-90 group-aria-expanded/credits:rotate-0 rtl:group-aria-[expanded=false]/credits:rotate-90",
+          {percent !== null && (
+            <span
+              aria-hidden
+              className="h-[3px] min-w-6 flex-1 overflow-hidden rounded-full bg-muted-foreground/30 group-aria-expanded/credits:hidden"
+            >
+              <span
+                className="block h-full rounded-full bg-warning-foreground"
+                style={{ width: `${percent}%` }}
+              />
+            </span>
           )}
-        />
+          <span className="ms-auto text-end whitespace-normal text-warning-foreground">
+            {balance === null
+              ? gt`OpenRouter credits` + " · " + gt`Unavailable`
+              : gt`${{ amount: formatUsd(balance, locale) }} left`}
+          </span>
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+              "-rotate-90 group-aria-expanded/credits:rotate-0 rtl:group-aria-[expanded=false]/credits:rotate-90",
+            )}
+          />
+        </span>
       </CollapsibleTrigger>
       <CollapsiblePanel>
-        <div className="mx-2.5 divide-y divide-border/65 text-muted-foreground [&>dl]:space-y-1 [&>dl]:py-2">
+        <div className="mx-2.5 divide-y divide-border/65 text-muted-foreground tabular-nums [&>dl]:space-y-1 [&>dl]:py-2">
           <dl>
             {row(gt`Thread total`, total === null ? gt`Unavailable` : detail.format(total), true)}
             {threadSpend && row(gt`This session`, detail.format(threadSpend.directUsd))}

@@ -4616,8 +4616,11 @@ const layerWsRpc = (
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
-          [WS_METHODS.serverGetThreadSpend]: (input) =>
-            Effect.gen(function* () {
+          [WS_METHODS.serverGetThreadSpend]: Effect.fn("Ws.getThreadSpend")(
+            function* (input: {
+              readonly threadId: ThreadId;
+              readonly instanceId: ProviderInstanceId;
+            }) {
               const settings = yield* serverSettings.getSettings;
               const entry = settings.providerInstances[input.instanceId];
               if (entry?.driver !== "opencode" || entry.usageAccess !== "allowed") return null;
@@ -4646,7 +4649,9 @@ const layerWsRpc = (
                 nativeSessionIds.push(ref.nativeId);
               }
               return (yield* readOpenCodeThreadSpend(entry, nativeSessionIds)) ?? null;
-            }).pipe(Effect.orElseSucceed(() => null)),
+            },
+            Effect.orElseSucceed(() => null),
+          ),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverGetRequestTiming]: (_input) =>
             readRequestTiming().pipe(Effect.provideService(SqlClient.SqlClient, sql)),
