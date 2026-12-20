@@ -78,7 +78,12 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     const blocked = yield* read();
     assert.equal(blocked.state, "outstanding");
     if (blocked.state !== "outstanding") return yield* Effect.die("Missing blocked scope");
-    assert.isAbove(blocked.blocked, 0);
+    assert.equal(blocked.blocked, 1);
+    assert.equal(blocked.outstanding, 1);
+    assert.deepEqual(
+      blocked.lines.map((line) => line.blockedOnKind),
+      ["user", null],
+    );
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='in_progress', blocked_on_kind=NULL`;
     yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE line_id=1`;
     yield* sql`INSERT INTO agenda_assistant_shadow_evidence (

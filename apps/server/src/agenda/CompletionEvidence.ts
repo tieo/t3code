@@ -32,14 +32,14 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
   threadId: ThreadId,
   appliedAt: string,
 ) {
-  const scope = sql`
+  const goals = sql`
     SELECT item.item_id AS "itemId", line.line_id AS "lineId",
       line.source_message_id AS "sourceMessageId", line.status,
       CASE
         WHEN item.work_state = 'needs_user' THEN 'user'
         WHEN item.work_state = 'blocked' THEN COALESCE(item.blocked_on_kind, 'unknown')
         ELSE NULL
-      END AS "blockedOnKind",
+      END AS "itemBlock",
       (
         SELECT evidence.ref FROM agenda_assistant_shadow_evidence AS evidence
         WHERE evidence.item_id = line.item_id AND evidence.line_id = line.line_id
@@ -58,19 +58,24 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
     WHERE item.state = 'open' AND item.origin != 'promise' AND line.status != 'waived'
       AND (item.thread_id = ${threadId} OR item.owner_thread_id = ${threadId})
   `;
+  const scope = sql`
+    SELECT "itemId", "lineId", "sourceMessageId", status, "evidenceRef",
+      CASE WHEN status != 'claimed' OR "evidenceRef" IS NULL THEN "itemBlock" END AS "blockedOnKind"
+    FROM (${goals})
+  `;
   const [counts] = yield* sql<{
     readonly tracked: number;
     readonly outstanding: number;
     readonly blocked: number;
   }>`
     SELECT count(*) AS tracked,
-      count(*) FILTER (WHERE "blockedOnKind" IS NOT NULL OR status != 'claimed' OR "evidenceRef" IS NULL) AS outstanding,
+      count(*) FILTER (WHERE status != 'claimed' OR "evidenceRef" IS NULL) AS outstanding,
       count(*) FILTER (WHERE "blockedOnKind" IS NOT NULL) AS blocked
     FROM (${scope})`;
   const { tracked, outstanding, blocked } = counts!;
   const lines = yield* sql<typeof CompletionLine.Type>`
     SELECT * FROM (${scope})
-    ORDER BY ("blockedOnKind" IS NULL AND status = 'claimed' AND "evidenceRef" IS NOT NULL),
+    ORDER BY (status = 'claimed' AND "evidenceRef" IS NOT NULL),
       "itemId", "lineId" LIMIT ${MAX_LINES}`;
   const state =
     tracked === 0
