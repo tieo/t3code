@@ -192,7 +192,7 @@ describe("makeCodexVoice", () => {
           transport: { type: "webrtc", sdp: "v=offer\r\n" },
           version: "v3",
           clientManagedHandoffs: true,
-          includeStartupContext: true,
+          includeStartupContext: false,
           voice: "cove",
         },
       });
