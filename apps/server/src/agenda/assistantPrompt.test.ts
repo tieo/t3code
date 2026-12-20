@@ -370,6 +370,27 @@ describe("Agenda assistant answers", () => {
     assert.lengthOf(grouped.result!.requests[0]!.lines, 2);
   });
 
+  it("keeps an approval pending without offering its own action as a choice", () => {
+    const resolve = (quote: string, action: string) => {
+      const text = "Tests passed. " + quote;
+      const { result } = resolveAnswer(
+        { pending: [{ kind: "decide", message: "m2", quote, options: [{ quote: action }] }] },
+        { ...ctx(), messages: new Map([["m2", { id: "agent", who: "agent", text }]]) },
+      );
+      assert.lengthOf(result!.pending, 1);
+      const pending = result!.pending[0]!;
+      assert.equal(text.slice(pending.start, pending.end), quote);
+      return pending;
+    };
+    assert.notProperty(resolve("Should I deploy the fix now?", "deploy the fix now"), "options");
+    assert.equal(
+      resolve("Should I deploy now or wait?", "deploy now").options?.[0]?.label,
+      "deploy now",
+    );
+    const link = "use [the mock](file:///m/a.html)";
+    assert.equal(resolve("Should we " + link + "?", link).options?.[0]?.href, "file:///m/a.html");
+  });
+
   it("reads a decision's options as quotes, with the link and certainty code finds in each", () => {
     const text =
       "Which layout?\n- A: Stream [mock](file:///srv/mocks/a.html) (Recommended, 80 %)\n- B: Board, see /srv/mocks/b.html\n- C: Columns";
