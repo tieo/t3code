@@ -47,6 +47,23 @@ export const reportUnstartedSend = Effect.fn("StartFailureReport.reportUnstarted
     ) {
       return;
     }
+    if (
+      thread.lineage.relationshipToParent === "subagent" &&
+      thread.lineage.parentThreadId === senderThreadId
+    ) {
+      const { contextTransfers } = yield* threads.getThreadRecords(input.threadId, [
+        "contextTransfers",
+      ]);
+      if (
+        contextTransfers.some(
+          (transfer) =>
+            transfer.type === "subagent_spawn" &&
+            transfer.sourceThreadId === senderThreadId &&
+            transfer.targetRunId === run.id,
+        )
+      )
+        return;
+    }
     const sender = yield* threads.getThreadShell(senderThreadId);
     if (sender === null || sender.deletedAt !== null || sender.archivedAt !== null) return;
 
