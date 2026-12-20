@@ -147,12 +147,25 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     expect(view().actions.map((a) => a.label)).toEqual(["Cancel"]);
     view().actions[0]!.onPress();
     expect(registry.get(editor.atom)).toBeNull();
-    editor.open("id", mSource);
+    editor.open("id", mSource, "rewind");
     await missing.promise;
+    const staged = Promise.withResolvers<void>();
+    const unwatch = registry.subscribe(editor.atom, (state) => {
+      if (state?.changes.current.deletes.size) staged.resolve();
+    });
     found = true;
     view()
       .actions.find((a) => a.label === "Retry")!
       .onPress();
+    await staged.promise;
+    unwatch();
+    expect([...registry.get(editor.atom)!.changes.current.deletes]).toEqual(["event"]);
+    expect(view().input).toBeNull();
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain(
+      WS_METHODS.sessionEditorArmApply,
+    );
+    editor.change({ type: "undo" });
+    editor.open("id", mSource);
     await ready.promise;
     expect(view().input?.value).toBe("full".repeat(900));
     expect(view().menu.map((action) => action.id)).toContain("insert-agent");

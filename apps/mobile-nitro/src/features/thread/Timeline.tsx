@@ -334,7 +334,12 @@ const USER_META_LAYOUT = {
   gap: 4,
   marginRight: 2,
 } as const;
-const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const ASSISTANT_META_LAYOUT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 4,
+} as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -856,6 +861,9 @@ const UserMessage = memo(function UserMessage(props: {
             {formatMessageTime(message.createdAt)}
           </Text>
           {text.length > 0 ? <CopyButton text={shown} /> : null}
+          {!message.streaming ? (
+            <SessionMessageEditor {...threadRef} messageId={message.id} action={28} />
+          ) : null}
         </View>
         {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
@@ -923,6 +931,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={text} size={30} />
+          {!message.streaming ? (
+            <SessionMessageEditor {...threadRef} messageId={message.id} action={30} />
+          ) : null}
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>

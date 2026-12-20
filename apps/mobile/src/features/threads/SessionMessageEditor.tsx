@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/sessionEditor";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react-native";
-import { View, Pressable, ScrollView } from "react-native";
+import { View, Pressable, ScrollView, type ColorValue } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Menu } from "../../components/ui/Menu";
@@ -19,7 +19,16 @@ import { appAtomRegistry } from "../../state/atom-registry";
 
 const sessions = createNativeSessionEditor(connectionAtomRuntime, appAtomRegistry);
 
-export function SessionMessageEditor(props: ScopedThreadRef & { readonly messageId: string }) {
+export function SessionMessageEditor(
+  props: ScopedThreadRef & {
+    readonly messageId: string;
+    readonly action?: {
+      readonly button: number;
+      readonly icon: number;
+      readonly tintColor: ColorValue;
+    };
+  },
+) {
   const m = useMessages();
 
   const permitted = useAtomValue(sessions.permission(props.environmentId));
@@ -27,21 +36,29 @@ export function SessionMessageEditor(props: ScopedThreadRef & { readonly message
   const state = useAtomValue(editor.atom, (current) =>
     sessionEditorForMessage(current, props.messageId),
   );
-  if (!permitted) return null;
-  if (state === false) return <View className="h-8" />;
-  const open = () => editor.open(props.messageId, m);
-  if (!state)
-    return (
+  if (!permitted || state === false) return null;
+  const { action } = props;
+  if (action) {
+    if (state) return null;
+    return (["edit", "rewind"] as const).map((kind) => (
       <Pressable
+        key={kind}
         accessibilityRole="button"
-        accessibilityLabel={m(msg("Edit session"))}
-        onPress={open}
-        hitSlop={6}
-        className="size-8 items-center justify-center"
+        accessibilityLabel={kind === "edit" ? m(msg("Edit session")) : m(msg("Go back to here"))}
+        onPress={() => editor.open(props.messageId, m, kind)}
+        hitSlop={2}
+        className="items-center justify-center active:opacity-50"
+        style={{ width: action.button, height: action.button }}
       >
-        <SymbolView name="pencil" size={14} tintColorClassName="accent-foreground-secondary" />
+        <SymbolView
+          name={kind === "edit" ? "pencil" : "arrow.uturn.backward"}
+          size={action.icon}
+          tintColor={action.tintColor}
+        />
       </Pressable>
-    );
+    ));
+  }
+  if (!state) return null;
   return <ActiveEditor threadRef={props} editor={editor} state={state} />;
 }
 

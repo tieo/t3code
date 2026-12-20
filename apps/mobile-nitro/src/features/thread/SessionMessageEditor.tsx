@@ -1,3 +1,4 @@
+import { Pressable } from "../../ui/Pressable.tsx";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useEffect, useEffectEvent } from "react";
@@ -32,21 +33,36 @@ function focusOnMount(input: TextInputRef | null) {
 
 const sessions = createNativeSessionEditor(connectionAtomRuntime, appAtomRegistry);
 
-export function SessionMessageEditor(props: ScopedThreadRef & { readonly messageId: string }) {
+export function SessionMessageEditor(
+  props: ScopedThreadRef & { readonly messageId: string; readonly action?: 28 | 30 },
+) {
   const m = useMessages();
 
+  const theme = useTheme();
   const permitted = useAtomValue(sessions.permission(props.environmentId));
   const editor = sessions.forThread(props);
   const state = useAtomValue(editor.atom, (current) =>
     sessionEditorForMessage(current, props.messageId),
   );
-  if (!permitted) return null;
-  if (state === false) return <View layout={{ height: 40 }} />;
-  const open = () => editor.open(props.messageId, m);
-  if (!state)
-    return (
-      <Button label={m(msg("Edit session"))} icon="pencil" onPress={open} compact tone="text" />
-    );
+  if (!permitted || state === false) return null;
+  const { action } = props;
+  if (action) {
+    if (state) return null;
+    return (["edit", "rewind"] as const).map((kind) => (
+      <Pressable
+        key={kind}
+        onPress={() => editor.open(props.messageId, m, kind)}
+        layout={{ width: action, height: action, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon
+          name={kind === "edit" ? "pencil" : "arrow.uturn.backward"}
+          size={13}
+          color={theme.iconSubtle}
+        />
+      </Pressable>
+    ));
+  }
+  if (!state) return null;
   return <ActiveEditor threadRef={props} editor={editor} state={state} />;
 }
 
