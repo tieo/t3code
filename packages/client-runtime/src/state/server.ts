@@ -1915,6 +1915,19 @@ export function createServerEnvironmentAtoms<R, E>(
       }),
     }),
     /** Per-model startup time and tokens per second over each model's latest completed turns. */
+    threadSpend: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:thread-spend",
+      idleTtlMs: 0,
+      execute: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.serverGetThreadSpend> & {
+          readonly checkedAt: string;
+        },
+      ) =>
+        request(WS_METHODS.serverGetThreadSpend, {
+          threadId: input.threadId,
+          instanceId: input.instanceId,
+        }).pipe(Effect.timeout("5 seconds")),
+    }),
     requestTiming: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:request-timing",
       tag: WS_METHODS.serverGetRequestTiming,

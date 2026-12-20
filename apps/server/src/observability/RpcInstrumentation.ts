@@ -126,6 +126,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.webPushList]: "webPush",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
+  [WS_METHODS.serverGetThreadSpend]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverGetRequestTiming]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",

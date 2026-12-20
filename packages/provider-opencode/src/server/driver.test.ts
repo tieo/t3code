@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
@@ -36,6 +37,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as ProviderMaintenance from "@t3tools/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
+import { openRouterUsageLimits } from "./usageLimits.ts";
 import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
 import {
   OPENCODE_2_RESPONSES,
@@ -177,6 +179,94 @@ const makeOpenCode2ProjectInstance = (
   });
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
+  it.effect(
+    "scopes OpenRouter account reads to the authorized local instance and its own key",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const directory = NodePath.join(home, ".config", "openrouter");
+        const keyPath = NodePath.join(directory, "key");
+        const probe = (apiKey: string, allowed = true, baseURL?: string) =>
+          openRouterUsageLimits({
+            config: JSON.stringify({
+              enabled_providers: ["openrouter"],
+              provider: { openrouter: { options: { apiKey, baseURL } } },
+            }),
+            enabled: true,
+            serverUrl: "",
+            usageAccess: Effect.succeed(allowed),
+          })!.pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const reference = `{file:${keyPath}}`;
+        const denied = yield* probe(reference, false).pipe(
+          Effect.provideService(HttpClient.HttpClient, noHttp),
+        );
+        assert.strictEqual(denied.needsUsageAccess, true);
+        for (const blocked of [
+          probe("{file:/another/account}"),
+          probe(reference, true, "https://proxy.invalid"),
+        ]) {
+          const result = yield* blocked.pipe(Effect.provideService(HttpClient.HttpClient, noHttp));
+          assert.strictEqual(result.unavailable?.reason, "unsupported");
+        }
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(keyPath, "sk-or-v1-test\n");
+        const freeDaily = { used: 5, limit: 5, remaining: 0 };
+        const server = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
+            assert.strictEqual(Option.getOrUndefined(init)?.redirect, "error");
+            assert.include(
+              ["https://openrouter.ai/api/v1/key", "https://openrouter.ai/api/v1/credits"],
+              request.url,
+            );
+            assert.strictEqual(request.headers.authorization, "Bearer sk-or-v1-test");
+            assert.strictEqual(request.method, "GET");
+            const data =
+              request.url === "https://openrouter.ai/api/v1/key"
+                ? {
+                    usage: 3,
+                    usage_daily: 0,
+                    usage_weekly: 1,
+                    usage_monthly: 2,
+                    limit: null,
+                    limit_remaining: null,
+                    limit_reset: null,
+                    free_model_daily_requests: freeDaily,
+                  }
+                : { total_credits: 25, total_usage: 10 };
+            return HttpClientResponse.fromWeb(request, Response.json({ data }));
+          }),
+        );
+        const result = yield* probe(reference).pipe(
+          Effect.provideService(HttpClient.HttpClient, server),
+        );
+        assert.deepStrictEqual(result.windows, []);
+        assert.deepStrictEqual(result.openRouter, {
+          totalCredits: 25,
+          totalUsage: 10,
+          keyUsage: 3,
+          usageDaily: 0,
+          usageWeekly: 1,
+          usageMonthly: 2,
+          freeDaily,
+        });
+        const partial = HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ data: { total_credits: 25, total_usage: 10 } }),
+            ),
+          ),
+        );
+        const failed = yield* probe("sk-or-v1-test").pipe(
+          Effect.provideService(HttpClient.HttpClient, partial),
+        );
+        assert.strictEqual(failed.unavailable?.reason, "probeFailed");
+        assert.isUndefined(failed.openRouter);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
       const instance = yield* create({}, noHttp);

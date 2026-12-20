@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AuthDiagnosticsReadScope,
+  type ThreadId,
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
@@ -16,6 +19,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatUsd } from "@t3tools/shared/usageFormat";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
@@ -28,13 +32,14 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatShortTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -92,9 +97,11 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
+  threadId,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
+  readonly threadId?: ThreadId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -111,6 +118,15 @@ export function ThreadDetailsUsage({
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
+  const canReadSpend = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
+  const spend = useEnvironmentQuery(
+    limits?.openRouter && providerInstanceId && threadId && canReadSpend
+      ? serverEnvironment.threadSpend({
+          environmentId,
+          input: { threadId, instanceId: providerInstanceId, checkedAt: limits.checkedAt },
+        })
+      : null,
+  );
   const notice = limits && limitsNotice(limits, m);
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
@@ -175,6 +191,12 @@ export function ThreadDetailsUsage({
             environmentId={environmentId}
             instanceId={providerInstanceId}
             providers={providers}
+          />
+        ) : limits?.openRouter ? (
+          <OpenRouterUsageRow
+            usage={limits.openRouter}
+            checkedAt={limits.checkedAt}
+            threadSpend={spend.data ?? undefined}
           />
         ) : notice && quotas.length === 0 ? (
           <UsageRow
@@ -294,6 +316,135 @@ export function ThreadDetailsUsage({
         })}
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+interface ThreadSpend {
+  readonly directUsd: number;
+  readonly childrenUsd: number;
+  readonly childCount: number;
+}
+
+function OpenRouterUsageRow({
+  usage,
+  checkedAt,
+  threadSpend,
+}: {
+  readonly usage: NonNullable<ServerProviderUsageLimits["openRouter"]>;
+  readonly checkedAt: string;
+  readonly threadSpend: ThreadSpend | undefined;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const balance = usage.totalCredits - usage.totalUsage;
+  const percent = usage.totalCredits > 0 ? Math.max(0, balance / usage.totalCredits) * 100 : null;
+  const total = threadSpend ? threadSpend.directUsd + threadSpend.childrenUsd : null;
+  const free = usage.freeDaily;
+  const detail = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 4,
+  });
+  const row = (label: string, value: string, heading = false) => (
+    <div
+      className={cn(
+        "flex items-baseline justify-between gap-2",
+        heading && "font-medium text-foreground",
+      )}
+    >
+      <dt className="min-w-0 wrap-anywhere">{label}</dt>
+      <dd className="text-end text-foreground select-text">{value}</dd>
+    </div>
+  );
+  return (
+    <Collapsible className="col-span-3 min-w-0 tabular-nums">
+      <CollapsibleTrigger
+        render={<ThreadDetailsControl multiline />}
+        className="group/credits gap-2 text-xs"
+      >
+        <span className="min-w-0 whitespace-normal wrap-anywhere">
+          {gt`Thread`} {total === null ? gt`Unavailable` : formatUsd(total, locale)}
+        </span>
+        {percent !== null && (
+          <span
+            aria-hidden
+            className="h-[3px] min-w-6 flex-1 overflow-hidden rounded-full bg-muted-foreground/30 group-aria-expanded/credits:hidden"
+          >
+            <span
+              className="block h-full rounded-full bg-warning-foreground"
+              style={{ width: `${percent}%` }}
+            />
+          </span>
+        )}
+        <span className="ms-auto text-end whitespace-normal text-warning-foreground">
+          {gt`${{ amount: formatUsd(balance, locale) }} left`}
+        </span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+            "-rotate-90 group-aria-expanded/credits:rotate-0 rtl:group-aria-[expanded=false]/credits:rotate-90",
+          )}
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="mx-2.5 divide-y divide-border/65 text-muted-foreground [&>dl]:space-y-1 [&>dl]:py-2">
+          <dl>
+            {row(gt`Thread total`, total === null ? gt`Unavailable` : detail.format(total), true)}
+            {threadSpend && row(gt`This session`, detail.format(threadSpend.directUsd))}
+            {threadSpend &&
+              threadSpend.childCount > 0 &&
+              row(
+                gt`Child sessions (${{ count: threadSpend.childCount }})`,
+                detail.format(threadSpend.childrenUsd),
+              )}
+          </dl>
+          <dl>
+            {row(gt`OpenRouter credits`, gt`${{ amount: detail.format(balance) }} left`, true)}
+            {row(gt`Total credits`, detail.format(usage.totalCredits))}
+            {row(gt`Account spend`, detail.format(usage.totalUsage))}
+          </dl>
+          <dl>
+            {row(gt`API key spend`, detail.format(usage.keyUsage), true)}
+            {row(gt`Today`, detail.format(usage.usageDaily))}
+            {row(gt`This week`, detail.format(usage.usageWeekly))}
+            {row(gt`This month`, detail.format(usage.usageMonthly))}
+            {row(
+              usage.limitReset === "daily"
+                ? gt`Daily key budget`
+                : usage.limitReset === "weekly"
+                  ? gt`Weekly key budget`
+                  : usage.limitReset === "monthly"
+                    ? gt`Monthly key budget`
+                    : gt`Key budget`,
+              usage.limit === undefined ? gt`No key budget` : detail.format(usage.limit),
+            )}
+            {usage.limitRemaining !== undefined &&
+              row(gt({ context: "remaining usage" })`Left`, detail.format(usage.limitRemaining))}
+          </dl>
+          {free && (
+            <dl>
+              {row(
+                gt`Free requests today`,
+                gt`${{ remaining: free.remaining.toLocaleString(locale) }} of ${{ limit: free.limit.toLocaleString(locale) }} left`,
+                true,
+              )}
+            </dl>
+          )}
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <Link
+              to="/usage"
+              onClick={openUsageLimits}
+              className="hover:text-foreground hover:underline"
+            >{gt`Open usage`}</Link>
+            <time dateTime={checkedAt}>
+              {formatShortTimestamp(checkedAt, timestampFormat, locale)}
+            </time>
+          </div>
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
