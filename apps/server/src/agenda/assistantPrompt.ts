@@ -936,13 +936,24 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
             });
     const summary = trimmed(entry.summary);
     const context = trimmed(entry.context);
+    const question = cut(from, entry.quote, where);
+    const only = options.length === 1 ? options[0] : undefined;
+    const actionOnly =
+      entry.kind === "decide" &&
+      from !== undefined &&
+      only !== undefined &&
+      !only.href &&
+      only.start >= question.start &&
+      only.end <= question.end &&
+      /^should (?:I|we)\s+$/i.test(from.text.slice(question.start, only.start)) &&
+      /^\s*\?$/.test(from.text.slice(only.end, question.end));
     out.pending.push({
       kind: entry.kind === "act" ? "act" : "decide",
       messageId: from?.id ?? "",
-      ...cut(from, entry.quote, where),
+      ...question,
       ...(summary === undefined ? {} : { summary }),
       ...(context === undefined ? {} : { context }),
-      ...(options.length > 0 ? { options } : {}),
+      ...(options.length > 0 && !actionOnly ? { options } : {}),
       ...about(entry.about, where),
     });
   });
