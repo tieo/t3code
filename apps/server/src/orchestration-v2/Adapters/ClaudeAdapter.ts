@@ -938,6 +938,27 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   }
 }
 
+class ClaudeSeatUnavailableError extends Schema.TaggedError<ClaudeSeatUnavailableError>()(
+  "ClaudeSeatUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "Claude could not start because this host has no eligible account.";
+  }
+}
+
+export function claudeStartupFailure(status: string, stderr: string, cause: unknown) {
+  // The launcher lists private account names after the refusal. Keep them out of the cause chain.
+  if (/^(?:claude: )?no seat can take a claude here:/mu.test(stderr)) {
+    return new ClaudeSeatUnavailableError();
+  }
+  return new ClaudeCodeStartupExitError({
+    status,
+    guidance: providerProcessExitGuidance(stderr),
+    cause,
+  });
+}
+
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
   "ClaudeMcpRegistrationTimeoutError",
   { phase: Schema.Literals(["initialize", "setMcpServers"]) },
@@ -2164,12 +2185,19 @@ export const makeClaudeQueryRunner = (
                 }
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
                 const startupExit = answered ? undefined : claudeProcessExit(cause);
+                const startupFailure =
+                  startupExit === undefined
+                    ? undefined
+                    : claudeStartupFailure(startupExit.status, stderrTail, cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
                   yield* logFailure("Warning")("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
                     status: startupExit.status,
-                    stderr: stderrTail,
+                    stderr:
+                      startupFailure instanceof ClaudeSeatUnavailableError
+                        ? startupFailure.message
+                        : stderrTail,
                   });
                 }
                 return yield* queryRunnerError(
@@ -2178,13 +2206,7 @@ export const makeClaudeQueryRunner = (
                     : conversationMissing ||
                         (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                       ? new ClaudeConversationNotFoundError({ cause })
-                      : startupExit !== undefined
-                        ? new ClaudeCodeStartupExitError({
-                            status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
-                            cause,
-                          })
-                        : cause,
+                      : (startupFailure ?? cause),
                   "fromAsyncIterable",
                 );
               }),

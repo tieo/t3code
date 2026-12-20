@@ -50,7 +50,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { isProviderStartFailure, makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -9116,6 +9116,27 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(Exit.isFailure(resumedNext));
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it("stops automatic starts after a launcher seat refusal and keeps ordinary exits retryable", () => {
+    const failure = (stderr: string) =>
+      new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+        method: "fromAsyncIterable",
+        cause: ClaudeAdapter.claudeStartupFailure(
+          "Claude Code process exited with code 1",
+          stderr,
+          new Error(stderr),
+        ),
+      });
+    const refused = failure(
+      "claude: no seat can take a claude here: /private/account: not signed in, another: no plan\n",
+    );
+    assert.isFalse(isProviderStartFailure(refused));
+    const message = makeProviderFailure({ cause: refused, class: "transport_error" }).message;
+    assert.include(message, "no eligible account");
+    assert.notInclude(message, "/private/account");
+    assert.isTrue(isProviderStartFailure(failure("Connection refused")));
+    assert.isTrue(isProviderStartFailure(failure("")));
+  });
 
   it.effect(
     "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",
