@@ -537,7 +537,7 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
-  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin:/run/current-system/sw/bin; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
   'cd -P -- "$1" || exit 125',
   "shift",
   'exec "$@" 3<&-',

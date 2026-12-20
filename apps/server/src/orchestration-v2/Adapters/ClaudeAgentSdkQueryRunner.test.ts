@@ -781,7 +781,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   it.effect("stops the CLI when the server that started it goes away", () =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(
-        ["trap '' TERM", 'exec /bin/sleep 600 > "$(dirname "$0")/alive"'].join("\n"),
+        ["trap '' TERM", 'PATH="${PATH#*:}" exec sleep 600 > alive'].join("\n"),
       );
       const dir = NodePath.dirname(cli);
       const shadowSleep = NodePath.join(dir, "bin", "sleep");
@@ -792,7 +792,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         command: cli,
         args: [],
         cwd: dir,
-        env: { ...process.env, PATH: `${NodePath.dirname(shadowSleep)}:/usr/bin:/bin` },
+        env: { ...process.env, PATH: `${NodePath.dirname(shadowSleep)}:${process.env.PATH}` },
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
         signal: new AbortController().signal,
       }) as NodeChildProcess.ChildProcess;
