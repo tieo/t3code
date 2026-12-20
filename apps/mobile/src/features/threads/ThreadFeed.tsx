@@ -523,6 +523,7 @@ const USER_MESSAGE_COPY_MENU_ACTIONS = [
 ];
 
 function UserMessageCopyButton(props: {
+  readonly actionSize?: { readonly button: number; readonly icon: number };
   readonly text: string;
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
@@ -537,8 +538,8 @@ function UserMessageCopyButton(props: {
       onBeforeCopy={props.onBeforeCopy}
       onCopy={props.onCopy}
       tintColor={props.tintColor}
-      buttonSize={28}
-      iconSize={13}
+      buttonSize={props.actionSize?.button ?? 28}
+      iconSize={props.actionSize?.icon ?? 13}
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
@@ -2198,7 +2199,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
+        <View className="mt-1 flex-row flex-wrap items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
@@ -2206,6 +2207,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             tintColor={iconSubtleColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
+          />
+          <SessionMessageEditor
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            messageId={message.id}
+            action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
           />
           <AssistantShareButton
             text={renderedText}
@@ -2976,7 +2983,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View className="mt-1 flex-row flex-wrap items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -3034,6 +3041,7 @@ function renderFeedEntry(
               ) : null}
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
+                  actionSize={props.replyActionSize}
                   text={renderedText}
                   onBeforeCopy={props.onCancelPendingWorkRowCopy}
                   onCopy={
@@ -3047,6 +3055,14 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
+                />
+              ) : null}
+              {!entry.pendingMessage && !message.streaming ? (
+                <SessionMessageEditor
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
                 />
               ) : null}
             </View>

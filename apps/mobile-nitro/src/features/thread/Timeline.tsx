@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { SessionMessageEditor } from "./SessionMessageEditor.tsx";
 import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
@@ -163,6 +164,7 @@ function useActions(): TimelineActions {
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
+    readonly pending?: boolean;
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
     readonly pendingMediaLabel?: string;
     readonly pendingFileLabel?: string;
@@ -322,6 +324,7 @@ const AUTOMATION_BODY_LAYOUT = {
   paddingBottom: 12,
 } as const;
 const AUTOMATION_META_LAYOUT = {
+  flexWrap: "wrap",
   flexDirection: "row",
   alignItems: "center",
   gap: 8,
@@ -331,13 +334,21 @@ const AUTOMATION_LINK_LAYOUT = {
   minHeight: 28,
   justifyContent: "center",
 } as const;
+const USER_ACTION_SIZE = Platform.OS === "android" ? 48 : 28;
+const REPLY_ACTION_SIZE = Platform.OS === "android" ? 48 : 30;
 const USER_META_LAYOUT = {
+  flexWrap: "wrap",
   flexDirection: "row",
   alignItems: "center",
   gap: 4,
   marginRight: 2,
 } as const;
-const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const ASSISTANT_META_LAYOUT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 4,
+} as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -700,9 +711,17 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {text.length > 0 ? <CopyButton text={shown} size={USER_ACTION_SIZE} /> : null}
+            {!message.streaming ? (
+              <SessionMessageEditor
+                {...threadRef}
+                messageId={message.id}
+                action={USER_ACTION_SIZE}
+              />
+            ) : null}
           </View>
         ) : null}
+        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -768,6 +787,7 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const editable = !props.entry.pending && !message.streaming;
   const recordings = props.entry.pendingRecordings ?? [];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
@@ -876,9 +896,12 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
+          {text.length > 0 ? <CopyButton text={shown} size={USER_ACTION_SIZE} /> : null}
+          {editable ? (
+            <SessionMessageEditor {...threadRef} messageId={message.id} action={USER_ACTION_SIZE} />
+          ) : null}
         </View>
-        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
+        {editable ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -940,7 +963,14 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={message.text} size={30} />
+          <CopyButton text={message.text} size={REPLY_ACTION_SIZE} />
+          {!message.streaming ? (
+            <SessionMessageEditor
+              {...threadRef}
+              messageId={message.id}
+              action={REPLY_ACTION_SIZE}
+            />
+          ) : null}
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>

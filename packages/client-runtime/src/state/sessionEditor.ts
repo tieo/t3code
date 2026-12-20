@@ -107,6 +107,7 @@ type Field = {
   readonly insert: boolean;
 };
 interface NativeEditor {
+  readonly openAction?: "edit" | "rewind";
   readonly pageOffset?: number;
   readonly cancelRead?: (() => void) | null;
   readonly confirm?: string | null;
@@ -277,7 +278,10 @@ export function createNativeSessionEditor<R, E>(
             running: turnRunning,
             error: failure,
           });
-          if (!pending && selected) edit(selected);
+          if (!pending && selected) {
+            if (current.openAction === "rewind") rewind();
+            else edit(selected);
+          }
         },
         true,
       );
@@ -310,7 +314,7 @@ export function createNativeSessionEditor<R, E>(
         true,
       );
     };
-    const open = (messageId: string, m: M) => {
+    const open = (messageId: string, m: M, openAction: "edit" | "rewind" = "edit") => {
       const current = read();
       if (current && !canSwitchMessage(current)) return;
       if (current?.pending) {
@@ -321,6 +325,7 @@ export function createNativeSessionEditor<R, E>(
         }
       }
       const initial: NativeEditor = {
+        openAction,
         token: {},
         targets: current?.targets ?? new Map(),
         messageId,
@@ -489,6 +494,11 @@ export function createNativeSessionEditor<R, E>(
       const targets = new Map(current.targets);
       const anchor = current.row.uuid;
       const uuids = uuidsAfter(oldestFirst(current.page.rows), anchor);
+      if (
+        !uuids.length &&
+        !current.changes.current.inserts.some((insert) => insert.afterUuid === anchor)
+      )
+        return;
       const going = new Set(uuids);
       for (const row of current.page.rows) if (going.has(row.uuid)) targets.set(row.uuid, row);
       update({ targets });
@@ -737,7 +747,7 @@ export function sessionEditorControls(
   if (state.confirm === "discard") {
     confirm(m(msg("Discard changes")), "discard", editor.close);
   } else if (!row && !state.pending && !panel) {
-    add(m(msg("Retry")), () => editor.open(state.messageId, m), "primary");
+    add(m(msg("Retry")), () => editor.open(state.messageId, m, state.openAction), "primary");
     if (count) {
       add(m(msg("Changes")) + " (" + count + ")", () => editor.update({ panel: "changes" }));
       add(m(msg("Discard changes")), () => editor.update({ confirm: "discard" }), "danger");
@@ -960,6 +970,7 @@ export function sessionEditorControls(
       } else add(m(msg("Apply")), () => editor.apply("now"), "primary");
     }
 
+    if (!count && state.openAction === "rewind" && !state.error) lines.push(m(msg("No changes")));
     if (!count) add(m(msg("Close")), editor.close);
   }
   if (row && !panel && !state.pending && !state.confirm && canSwitchMessage(state)) {

@@ -345,6 +345,7 @@ function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"
   return {
     type: "message",
     id: pending.messageId,
+    pending: true,
     createdAt: pending.createdAt,
     pendingRecordings: recordings.filter((file) => "path" in file),
     pendingMediaLabel: media.join(", "),
