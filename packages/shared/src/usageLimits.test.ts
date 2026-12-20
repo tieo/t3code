@@ -23,6 +23,7 @@ import {
   limitedSendSelection,
   modelUsageState,
   seatModelRoom,
+  runningSeatCounts,
   usageReadingsShowFull,
   paceOf,
   paceRemainingPercent,
@@ -659,6 +660,64 @@ describe("new thread model chain", () => {
         personal,
       ),
     ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("spends expiring quota on new sessions while keeping explicit and warm selections", () => {
+    const first = seat("agy-a", antigravity, 30, ["gemini-neon"]);
+    const second = seat("agy-b", antigravity, 40, ["gemini-neon"]);
+    const expiring = {
+      ...second,
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [{ ...window, usedPercent: 40, resetsAt: new Date(now + 60000).toISOString() }],
+      },
+    };
+    const current = { instanceId: first.instanceId, model: "gemini-neon" };
+    const input = {
+      defaultSelection: current,
+      modelChain: chain,
+      providers: [first, expiring],
+      settings: settings(personal),
+      now,
+    };
+    expect(resolveNewThreadModelSelection(input).selection?.instanceId).toBe(second.instanceId);
+    expect(
+      resolveNewThreadModelSelection({ ...input, explicitSelection: current }).selection,
+    ).toEqual(current);
+    expect(
+      limitedSendSelection({ ...input, current, requested: undefined, projectId: null }),
+    ).toBeNull();
+    const environmentId = EnvironmentId.make("home");
+    const running = {
+      environmentId,
+      providerInstanceId: second.instanceId,
+      latestRun: { status: "running" },
+    };
+    const counts = runningSeatCounts(
+      [
+        running,
+        { ...running, environmentId: EnvironmentId.make("other") },
+        { ...running, latestRun: { status: "running", turnEnded: true } },
+      ],
+      environmentId,
+    );
+    expect(counts.get(second.instanceId)).toBe(1);
+    expect(resolveNewThreadModelSelection({ ...input, running: counts }).selection).toEqual(
+      current,
+    );
+    expect(resolveNewThreadModelSelection({ ...input, now: now + 60000 }).selection).toEqual(
+      current,
+    );
+    const constrained = {
+      ...expiring,
+      usageLimits: {
+        ...expiring.usageLimits,
+        windows: [...expiring.usageLimits.windows, { ...window, id: "week", usedPercent: 99 }],
+      },
+    };
+    expect(
+      resolveNewThreadModelSelection({ ...input, providers: [first, constrained] }).selection,
+    ).toEqual(current);
   });
 
   it("starts the first entry on the seat of its group with the most room", () => {

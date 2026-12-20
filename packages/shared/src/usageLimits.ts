@@ -299,14 +299,52 @@ export function modelUsageState(
   return resetsAt === undefined ? { state: "full" } : { state: "full", resetsAt };
 }
 
-/**
- * The best candidate by one rule for new threads and limited threads alike: the first entry with a
- * seat whose readings show room, on its seat with the most room; failing that the first entry with
- * a seat whose readings cannot tell; never a seat whose readings show it full.
+/** A new turn shares each allowance with the turns already using that seat. */
+export function runningSeatCounts(
+  threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly latestRun: { readonly status: string; readonly turnEnded?: boolean } | null;
+  }>,
+  environmentId: EnvironmentId | null | undefined,
+) {
+  const counts = new Map<ProviderInstanceId, number>();
+  for (const thread of threads) {
+    if (
+      thread.environmentId !== environmentId ||
+      thread.latestRun?.status !== "running" ||
+      thread.latestRun.turnEnded
+    )
+      continue;
+    const id = thread.providerInstanceId;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Adjust remaining quota by the gap between elapsed time and consumption.
+ * The tightest applicable window governs. A near reset can at most double
+ * the headroom so the last fraction of a quota cannot dominate a fresh seat.
  */
+export function seatRoutingScore(seat: ServerProvider, model: string, now: number, running = 0) {
+  let score = Infinity;
+  for (const window of planUsageWindows(seat.driver, seat.usageLimits?.windows ?? [])) {
+    if (!seatWindowMeters(seat, window, model)) continue;
+    const used = window.usedPercent / 100;
+    const elapsed = elapsedShare(window, now);
+    const pace = elapsed === null ? 1 : 1 + elapsed - used;
+    score = Math.min(score, (100 - window.usedPercent) * pace);
+  }
+  return Number.isFinite(score) ? score / (1 + running) : undefined;
+}
+
 export function pickBySeatRoom<
   Entry,
-  Candidate extends { readonly room: SeatModelRoom; readonly instanceId: string },
+  Candidate extends {
+    readonly room: SeatModelRoom;
+    readonly instanceId: string;
+    readonly score?: number | undefined;
+  },
 >(
   entries: ReadonlyArray<Entry>,
   candidatesOf: (entry: Entry) => ReadonlyArray<Candidate>,
@@ -318,8 +356,8 @@ export function pickBySeatRoom<
         .filter((candidate) => candidate.room._tag === tag)
         .sort(
           (a, b) =>
-            (b.room._tag === "room" ? b.room.percentLeft : 0) -
-              (a.room._tag === "room" ? a.room.percentLeft : 0) ||
+            (b.room._tag === "room" ? (b.score ?? b.room.percentLeft) : 0) -
+              (a.room._tag === "room" ? (a.score ?? a.room.percentLeft) : 0) ||
             a.instanceId.localeCompare(b.instanceId),
         )[0];
       if (pick !== undefined) return { entry, candidate: pick };
@@ -341,6 +379,7 @@ function chainSeatCandidates(
   projectId: ProjectId | null | undefined,
   limited: ReadonlyArray<ThreadUsageLimit> = [],
   runtimeMode?: RuntimeMode,
+  running?: ReadonlyMap<ProviderInstanceId, number>,
 ) {
   const groupOf = (instanceId: ProviderInstanceId) =>
     settings.providerInstances[instanceId]?.seatGroup;
@@ -369,6 +408,7 @@ function chainSeatCandidates(
       {
         instanceId: seat.instanceId,
         model,
+        score: seatRoutingScore(seat, model, now, running?.get(seat.instanceId)),
         room: limitedByThread(limited, seat, model, now)
           ? FULL_ROOM
           : seatModelRoom(seat, model, now),
@@ -483,6 +523,7 @@ export function importedSessionStartSelection(input: {
  * stands.
  */
 export function resolveNewThreadModelSelection(input: {
+  readonly running?: ReadonlyMap<ProviderInstanceId, number>;
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
   readonly modelChain: ReadonlyArray<ModelChainEntry>;
@@ -551,6 +592,7 @@ export function resolveNewThreadModelSelection(input: {
       input.projectId,
       limited,
       input.runtimeMode,
+      input.running,
     ),
   );
   if (

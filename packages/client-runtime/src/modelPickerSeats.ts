@@ -14,7 +14,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { modelFavoriteChanges, resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
-import { pickBySeatRoom, seatCannotRun, seatModelRoom } from "@t3tools/shared/usageLimits";
+import {
+  pickBySeatRoom,
+  seatCannotRun,
+  seatModelRoom,
+  seatRoutingScore,
+} from "@t3tools/shared/usageLimits";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 type Favorite = ModelPreferences["favorites"][number];
@@ -147,7 +152,14 @@ export function modelPickerSeats(
       if (eligible.length <= 1) return eligible[0] ?? bucket[0]!;
       const candidates = eligible.map((row) => {
         const { provider: instanceId, model } = identify(row);
-        return { row, instanceId, model, room: seatModelRoom(byId.get(instanceId)!, model, now) };
+        const seat = byId.get(instanceId)!;
+        return {
+          row,
+          instanceId,
+          model,
+          room: seatModelRoom(seat, model, now),
+          score: seatRoutingScore(seat, model, now),
+        };
       });
       return (
         pickBySeatRoom([null], () => candidates)?.candidate ??

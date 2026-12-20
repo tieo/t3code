@@ -17,6 +17,7 @@ import {
   quotaEpochSupersedesLimit,
   type SeatModelRoom,
   seatModelRoom,
+  seatRoutingScore,
   seatModelsMayShareQuota,
   seatRunsRuntimeMode,
   seatWindowMeters,
@@ -121,6 +122,7 @@ interface SeatCandidate {
   readonly instanceId: ProviderInstanceId;
   readonly selection: ModelSelection;
   readonly room: SeatModelRoom;
+  readonly score: number | undefined;
 }
 
 function canRecoverOnSeat(
@@ -177,6 +179,7 @@ function entryCandidates(
           model: model.slug,
           ...(entry.options === undefined ? {} : { options: entry.options }),
         },
+        score: seatRoutingScore(provider, model.slug, nowMs),
         room: roomBesideLimits(provider, model.slug, context, nowMs),
       },
     ];
@@ -313,6 +316,7 @@ function limitedThreadPlan(
         provider,
         instanceId,
         selection: { instanceId, model: model.slug },
+        score: seatRoutingScore(provider, model.slug, nowMs),
         room: roomBesideLimits(provider, model.slug, context, nowMs),
       }));
   });
