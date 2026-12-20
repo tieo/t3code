@@ -1473,6 +1473,7 @@ it.effect(
         providerRegistry: providerRegistryLayer,
         prefix: "t3-mcp-pending-configure-",
         name: "mcp-pending-configure",
+        settings: { providerRecoveryOwner: "external" },
         environmentDescriptor: {
           environmentId,
           label: "Test",
@@ -1494,25 +1495,27 @@ it.effect(
       const eventSink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
 
+      const seedIdle = (id: ThreadId, exact = false) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${id}`),
+          threadId: id,
+          projectId: threadProjectId,
+          title: `Thread ${id}`,
+          modelSelection: exact ? { ...codexPick, seatMode: "exact" } : codexPick,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
       const seedActive = (id: ThreadId) =>
         Effect.gen(function* () {
           const sessionId = ProviderSessionId.make(`session:${id}`);
           const providerThreadId = ProviderThreadId.make(`provider-thread:${id}`);
           const runId = RunId.make(`run:${id}:1`);
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`create:${id}`),
-            threadId: id,
-            projectId: threadProjectId,
-            title: `Thread ${id}`,
-            modelSelection: codexPick,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-          });
+          yield* seedIdle(id);
           yield* projections.apply({
             id: EventId.make(`${id}:session`),
             type: "provider-session.attached",
@@ -1601,6 +1604,31 @@ it.effect(
       const selfThreadId = ThreadId.make("thread:mcp-busy-self");
       const busyRun = yield* seedActive(busyThreadId);
       const selfRun = yield* seedActive(selfThreadId);
+
+      const move = (threadId: ThreadId) =>
+        callAs(clientScope("full-access"), "t3_thread_move_seat", {
+          threadId,
+          fromInstanceId: codexId,
+          modelSelection: claudePick,
+        });
+      const idle = ThreadId.make("thread:smart");
+      const exact = ThreadId.make("thread:exact");
+      yield* seedIdle(idle);
+      yield* seedIdle(exact, true);
+      expect((yield* move(idle)).isError).toBe(false);
+      expect((yield* projections.getThreadProjection(idle)).thread.modelSelection).toEqual(
+        claudePick,
+      );
+      expect((yield* move(idle)).isError).toBe(true);
+      expect((yield* move(exact)).isError).toBe(true);
+      expect((yield* projections.getThreadProjection(exact)).thread.modelSelection).toEqual({
+        ...codexPick,
+        seatMode: "exact",
+      });
+      expect((yield* move(busyThreadId)).isError).toBe(true);
+      expect(
+        (yield* projections.getThreadProjection(busyThreadId)).thread.pendingModelSelection,
+      ).toBeUndefined();
 
       // 1) Configure another thread with an active run -> returns pending, read shows pending,
       //    second configure replaces pending, completing run applies it before the next run starts.
