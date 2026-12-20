@@ -1015,6 +1015,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Ws.OrchestrationDispatchWsRpcGroup,
         Ws.VcsStatusAndWorkspaceWsRpcGroup,
         Ws.TerminalWsRpcGroup,
+        Ws.OpenItemsWsRpcGroup,
       );
 
       const layerBenchmarkWsRoute = Ws.makeWsRoute((connection) =>
@@ -1035,6 +1036,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               }),
               Ws.layerVcsStatusAndWorkspaceWsRpc,
               Ws.layerTerminalWsRpc,
+              Ws.layerOpenItemsWsRpc,
             ),
           ),
         ),

@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   PeerLinkError,
   type PersonalSettingsDocument,
+  PERSONAL_SETTINGS_MAX_BYTES,
   PersonalSettingsSyncResponse,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -257,7 +258,7 @@ describe("personal settings sync", () => {
     const { layer, merges } = harness({
       seed: PEER,
       status: 200,
-      body: `{"document":{"entries":{},"pad":"${"x".repeat(300 * 1024)}"}}`,
+      body: `{"document":{"entries":{},"pad":"${"x".repeat(PERSONAL_SETTINGS_MAX_BYTES + 1)}"}}`,
     });
     return Effect.gen(function* () {
       const sync = yield* PersonalSettingsSync;

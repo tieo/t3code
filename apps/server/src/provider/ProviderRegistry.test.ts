@@ -917,6 +917,7 @@ it.layer(
           ...provider,
           workspaceModels: [workspaceModel],
         } satisfies ProviderWorkspaceSnapshot,
+        undefined,
         "high",
       );
       const descriptor =

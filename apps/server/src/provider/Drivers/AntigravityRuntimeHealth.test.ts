@@ -77,7 +77,7 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
                 'if [ "$1" = "acp" ] && [ "$2" = "--help" ]; then exit 0; fi',
               ]
             : []),
-          `export T3_ACP_AGENT_VERSION=${version === "variable" ? `$(cat ${shellQuote(versionFile)})` : shellQuote(version)}`,
+          'export T3_ACP_AGENT_VERSION="$version"',
           `exec ${shellQuote(node)} ${shellQuote(agent)} "$@"`,
           "",
         ].join("\n"),

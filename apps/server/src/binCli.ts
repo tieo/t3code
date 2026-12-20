@@ -21,6 +21,7 @@ import type { exportCommand } from "./cli/export.ts";
 import type { jobCommand } from "./cli/jobs.ts";
 import type { migratePathsCommand } from "./cli/migratePaths.ts";
 import type { probeCommand } from "./cli/probe.ts";
+import { PROBE_DESCRIPTION } from "./cli/probeDescription.ts";
 import type { providersCommand } from "./cli/providers.ts";
 import type { settingsCommand } from "./cli/settings.ts";
 import type { appCommand } from "./cli/app.ts";
@@ -365,8 +366,7 @@ function makeSubcommandEntries(
     },
     {
       name: "probe",
-      description:
-        "Prove a running server serves clients: sign in with a probe token, run one turn in a hidden project and delete it.",
+      description: PROBE_DESCRIPTION,
       load: () => import("./cli/probe.ts").then((m) => m.probeCommand),
     },
     {

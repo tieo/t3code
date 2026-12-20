@@ -1315,6 +1315,13 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const OPEN_ITEMS_WS_RPC_TAGS = [
+  WS_METHODS.openItemsSubscribe,
+  WS_METHODS.openItemsClose,
+  WS_METHODS.openItemsReopen,
+] as const;
+export const OpenItemsWsRpcGroup = pickServerWsRpcGroup(OPEN_ITEMS_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1323,6 +1330,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...OPEN_ITEMS_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1331,7 +1339,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof OPEN_ITEMS_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3323,6 +3332,22 @@ export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.t
   }),
 );
 
+export const layerOpenItemsWsRpc = OpenItemsWsRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const openItems = yield* Requests.Requests;
+    const toOpenItemsError = (error: { readonly message: string }) =>
+      new OpenItemsError({ message: error.message });
+    return OpenItemsWsRpcGroup.of({
+      [WS_METHODS.openItemsSubscribe]: (_input) =>
+        openItems.subscribeOpen().pipe(Stream.mapError(toOpenItemsError)),
+      [WS_METHODS.openItemsClose]: (input) =>
+        openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
+      [WS_METHODS.openItemsReopen]: (input) =>
+        openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
+    });
+  }),
+);
+
 export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3400,6 +3425,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerOpenItemsWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -3430,9 +3456,6 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
-        const openItems = yield* Requests.Requests;
-        const toOpenItemsError = (error: { readonly message: string }) =>
-          new OpenItemsError({ message: error.message });
         const infoItems = yield* Notices.Notices;
         const agendaAssistant = yield* AgendaAssistant.AgendaAssistant;
         const toInfoItemsError = (error: { readonly message: string }) =>
@@ -4101,12 +4124,6 @@ const layerWsRpc = (
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
             workflowDefinitions.save(input.name, input.source),
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
-          [WS_METHODS.openItemsSubscribe]: (_input) =>
-            openItems.subscribeOpen().pipe(Stream.mapError(toOpenItemsError)),
-          [WS_METHODS.openItemsClose]: (input) =>
-            openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
-          [WS_METHODS.openItemsReopen]: (input) =>
-            openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
           [WS_METHODS.agendaCandidateWatch]: (scope) =>
             Stream.unwrap(
               serverEnvironment.getEnvironmentId.pipe(

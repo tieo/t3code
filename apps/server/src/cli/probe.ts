@@ -34,6 +34,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { RpcClient, RpcClientError, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+import { EXIT_USAGE_LIMIT, PROBE_DESCRIPTION, PROBE_EXIT_CODES } from "./probeDescription.ts";
 
 /**
  * `t3 probe` proves a running server serves clients end to end, the way the web and mobile
@@ -50,17 +51,6 @@ export const ProbeStep = Schema.Literals([
   "cleanup",
 ]);
 export type ProbeStep = typeof ProbeStep.Type;
-
-const PROBE_EXIT_CODES: Record<ProbeStep, number> = {
-  connect: 2,
-  auth: 3,
-  create: 4,
-  "turn start": 5,
-  reply: 6,
-  cleanup: 7,
-};
-/** The provider refused the turn for its usage limit: T3 itself answered. */
-const EXIT_USAGE_LIMIT = 10;
 
 const PROBE_SCOPES = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
 const PROBE_PROJECT_TITLE = "T3 Code probe";
@@ -530,13 +520,7 @@ export const probeCommand = Command.make("probe", {
     Flag.withDefault("~/.cache/t3code-probe"),
   ),
 }).pipe(
-  Command.withDescription(
-    `Prove a running server serves clients: sign in with a probe token, run one turn in a hidden project and delete it. Exits 0 when it works, ${EXIT_USAGE_LIMIT} when the provider is at its usage limit, else the failed step's code: ${Object.entries(
-      PROBE_EXIT_CODES,
-    )
-      .map(([step, code]) => `${code} ${step}`)
-      .join(", ")}.`,
-  ),
+  Command.withDescription(PROBE_DESCRIPTION),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const token = yield* readToken(flags.tokenFile).pipe(
