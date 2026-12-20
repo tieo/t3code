@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { CallPortError, createCallDriver, type CallCapture } from "./callDriver.ts";
+import { CallPortError, createCallDriver, type CallCapture, type CallPorts } from "./callDriver.ts";
 import {
   latestFocus,
   replyOf,
@@ -22,6 +22,7 @@ export type AgendaCallThread = {
 };
 
 export type AgendaCallDeps = {
+  readonly ownership?: CallPorts["ownership"];
   /** The host the call talks to, or null when none is connected. */
   readonly environmentId: () => string | null;
   /** The assistant's thread on that host, created when it has none. */
@@ -114,6 +115,7 @@ export function createAgendaCallAdapter(deps: AgendaCallDeps) {
   }
 
   const driver = createCallDriver({
+    ...(deps.ownership && { ownership: deps.ownership }),
     now: deps.now,
     every: deps.every,
     openCapture: deps.openCapture,

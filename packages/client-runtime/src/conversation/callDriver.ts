@@ -3,6 +3,8 @@
  * call machine asks for and feeds the machine what happens. A client supplies the ports (capture,
  * send, play); the loop itself is the same on web and native.
  */
+import { CALL_BUSY, type CallOwnership } from "./callOwnership.ts";
+export { clientCallOwnership } from "./callOwnership.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -38,6 +40,7 @@ export interface CallCapture {
 }
 
 export interface CallPorts {
+  readonly ownership?: CallOwnership;
   openCapture(): Promise<CallCapture>;
   /** Puts the user's words into the assistant's conversation as the call's `turn`. */
   send(turn: number, text: string): Promise<void>;
@@ -90,6 +93,16 @@ export function createCallDriver(
         trace.push({ phase: state.phase, at: driver.ports.now(), turn: state.turn });
       }
     }
+    if (
+      state.phase === "starting" &&
+      event.type === "start" &&
+      driver.ports.ownership?.claim(driver) === false
+    ) {
+      dispatch({ type: "failed", kind: "voice_unavailable", message: CALL_BUSY });
+      return;
+    }
+    if (state.phase === "ended" || state.phase === "failed")
+      driver.ports.ownership?.release(driver);
     for (const effect of step.effects) run(effect);
     if (changed || step.effects.length > 0) notify();
   }

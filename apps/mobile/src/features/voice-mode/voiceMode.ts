@@ -1,3 +1,4 @@
+import { clientCallOwnership } from "@t3tools/client-runtime/conversation/callDriver";
 import { getMessages, msg } from "gt-react-native";
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
@@ -53,6 +54,7 @@ function createPeerConnection(): VoicePeerConnection {
 }
 
 export const voiceMode = new VoiceModeController({
+  ownership: clientCallOwnership,
   validateTarget: makeVoiceSessionValidator(runOnConnectionRuntime),
   createPeerConnection,
   getMicrophone: () => loadWebRTC().mediaDevices.getUserMedia({ audio: true }),

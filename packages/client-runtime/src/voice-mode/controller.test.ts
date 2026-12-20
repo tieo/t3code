@@ -1,3 +1,5 @@
+import { createCallDriver } from "../conversation/callDriver.ts";
+import { CallOwnership } from "../conversation/callOwnership.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -71,6 +73,40 @@ async function startConversation() {
 }
 
 describe("VoiceModeController", () => {
+  it("keeps Agenda and native calls exclusive through connection and pause", async () => {
+    const ownership = new CallOwnership();
+    const fake = makeFakePlatform();
+    const voice = new VoiceModeController({ ...fake.platform, ownership });
+    let captures = 0;
+    const agenda = createCallDriver({
+      ownership,
+      openCapture: async () => {
+        captures++;
+        return { level: () => 0, cancel: () => undefined, stop: async () => "" };
+      },
+      now: () => 0,
+      every: () => () => undefined,
+      play: async () => undefined,
+      send: async () => undefined,
+    });
+    const connecting = voice.start(target);
+    await agenda.start();
+    expect(agenda.getState().phase).toBe("failed");
+    expect(captures).toBe(0);
+    await connecting;
+    voice.stop();
+    await agenda.start();
+    expect(captures).toBe(1);
+    agenda.pause();
+    await voice.start(target);
+    expect(voice.getState().error).toBeTruthy();
+    expect(fake.sessions).toHaveLength(1);
+    agenda.end();
+    await voice.start(target);
+    expect(fake.sessions).toHaveLength(2);
+    voice.stop();
+  });
+
   it("sends the locally gathered ICE candidates with the offer", async () => {
     const fake = makeFakePlatform();
     const ready = Promise.withResolvers<void>();
