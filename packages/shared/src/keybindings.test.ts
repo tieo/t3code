@@ -368,11 +368,11 @@ describe("Zen defaults", () => {
   it.each([
     ["<", "Comma", "zen.overview"],
     [">", "Period", "zen.toggle"],
-  ])("mod+shift with %s (%s) runs only %s", (key, code, command) => {
-    const event = { key, code, metaKey: false, ctrlKey: true, shiftKey: true, altKey: false };
+  ])("macOS Command+Shift with %s (%s) matches only %s", (key, code, command) => {
+    const event = { key, code, metaKey: true, ctrlKey: false, shiftKey: true, altKey: false };
     expect(
       DEFAULT_RESOLVED_KEYBINDINGS.filter((rule) =>
-        matchesKeybindingShortcut(event, rule.shortcut, "Linux x86_64"),
+        matchesKeybindingShortcut(event, rule.shortcut, "MacIntel"),
       ).map((rule) => rule.command),
     ).toEqual([command]);
   });
