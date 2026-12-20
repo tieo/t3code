@@ -1206,9 +1206,10 @@ const make = Effect.gen(function* () {
           }
           return "dropped" as const;
         }
+        // Later passes read the store as of their last message, even when both waited in the queue.
         yield* applyShadow(sql, {
           threadId: row.threadId,
-          at,
+          at: planned.at,
           by: `assistant:${pack.version}`,
           input: built.input,
           result,
@@ -1223,7 +1224,7 @@ const make = Effect.gen(function* () {
             threadId: ThreadId.make(row.threadId),
             runId: RunId.make(row.key),
             sequence: planned.uptoSequence,
-            at,
+            at: planned.at,
           });
         }
         yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });

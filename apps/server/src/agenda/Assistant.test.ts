@@ -329,6 +329,27 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
   }),
 );
 
+it.effect("includes a delayed ask in the turn that answered it", () =>
+  Effect.gen(function* () {
+    const ask = JSON.stringify({
+      requests: [{ message: "m2", kind: "work", lines: ["fix the sidebar"], match: null }],
+    });
+    const { layer, prompts } = yield* setup([ask, "{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-17T00:00:00Z"));
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+      yield* queueTurn;
+      yield* drain;
+      yield* drain;
+      const turn = (yield* Ref.get(prompts))[1]!;
+      assert.include(turn.split("CODE FACTS")[0], "fix the sidebar");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("reads a run larger than one pass in consecutive passes, its start included", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup(["{}", "{}"], yield* packOn());
