@@ -10731,7 +10731,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
-          reportsSteerAcceptance: true,
           startTurn: (turnInput) => startCompletedVoiceTurn(turnInput) ?? startCodexTurn(turnInput),
           steerTurn: Effect.fn("CodexAdapter.steerTurn")(
             function* (turnInput) {
