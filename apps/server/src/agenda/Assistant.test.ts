@@ -312,6 +312,8 @@ it.effect("uses separate ask and turn instructions and limits the ask to visible
         threadId: thread,
         buildOnly: true,
       })).passes;
+      assert.isDefined(ask);
+      assert.isDefined(turn);
       const bounded = yield* replay({
         fromSequence: 10,
         uptoSequence: 10,
@@ -321,13 +323,13 @@ it.effect("uses separate ask and turn instructions and limits the ask to visible
       });
       assert.deepStrictEqual(bounded.passes, [ask]);
       assert.deepStrictEqual(bounded.planned, { ask: 1, turn: 0 });
-      assert.match(ask!.system, /Find the user's requests/);
-      assert.match(ask!.prompt, /user \(image attached\)/);
-      assert.isFalse(Object.values(ask!.input.labels).includes("extra0"));
-      assert.match(turn!.system, /Review progress/);
-      assert.equal(turn!.input.labels.i1, "extra6");
-      assert.deepStrictEqual(turn!.input.closed, []);
-      assert.isTrue(Object.values(turn!.input.labels).includes("extra0"));
+      assert.match(ask.system, /Find the user's requests/);
+      assert.match(ask.prompt, /user \(image attached\)/);
+      assert.isFalse(Object.values(ask.input.labels).includes("extra0"));
+      assert.match(turn.system, /Review progress/);
+      assert.equal(turn.input.labels.i1, "extra6");
+      assert.deepStrictEqual(turn.input.closed, []);
+      assert.isTrue(Object.values(turn.input.labels).includes("extra0"));
       assert.deepStrictEqual(yield* Ref.get(prompts), []);
     }).pipe(Effect.provide(layer));
   }),
