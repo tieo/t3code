@@ -31,6 +31,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2Notification,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
@@ -235,6 +236,7 @@ export interface ThreadManagementSendInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
+  readonly notification?: OrchestrationV2Notification;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly fixedModelSelection?: true;
   readonly senderThreadId?: ThreadId;
@@ -1533,6 +1535,7 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
       messageId: input.messageId,
+      ...(input.notification === undefined ? {} : { notification: input.notification }),
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
@@ -1579,7 +1582,13 @@ const make = Effect.gen(function* () {
     if (
       message === undefined ||
       run === undefined ||
-      (turnItem === null && run.status !== "queued")
+      (turnItem === null &&
+        run.status !== "queued" &&
+        !(
+          run.status === "cancelled" &&
+          message.notification?.source.kind === "monitor" &&
+          message.notification.source.failedRun !== undefined
+        ))
     ) {
       return yield* new ThreadManagementDurableRunProjectionError({
         threadId: input.threadId,

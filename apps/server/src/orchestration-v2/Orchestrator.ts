@@ -3229,16 +3229,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } as Event;
     });
 
-  const writeSystemEvents =
+  const writeSystemEventsChecked =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (
       events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
       effects: ReadonlyArray<PendingOrchestrationEffectV2> = [],
-      options: { readonly updateDelegatedCompletionOnly?: boolean } = {},
+      options: {
+        readonly updateDelegatedCompletionOnly?: boolean;
+        readonly onlyIf?: Effect.Effect<boolean>;
+      } = {},
     ) {
       const withIds = yield* Effect.forEach(events, (event) => makeSystemEvent(event));
-      yield* eventSink.writeWithEffects({ events: withIds, effects, ...options });
+      return yield* eventSink.writeWithEffects({ events: withIds, effects, ...options });
     });
+  const writeSystemEvents = (...args: Parameters<typeof writeSystemEventsChecked>) =>
+    writeSystemEventsChecked(...args).pipe(Effect.asVoid);
+
+  const failedMonitorRun = (notification: OrchestrationV2Notification | undefined) =>
+    notification?.source.kind === "monitor" ? notification.source.failedRun : undefined;
+
+  const failedMonitorRunIsCurrent = Effect.fnUntraced(
+    function* (subject: NonNullable<ReturnType<typeof failedMonitorRun>>, wakeRunId: RunId) {
+      const { runs } = yield* projectionStore.getThreadRecords(subject.threadId, ["runs"], {
+        latestRunLimit: 2,
+      });
+      const latest = runs.findLast((run) => run.id !== wakeRunId);
+      return (
+        latest?.id === subject.runId &&
+        (latest.status === "failed" || latest.status === "interrupted")
+      );
+    },
+    (effect, subject) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not verify monitor wake validity", { subject, cause }).pipe(
+            Effect.as(true),
+          ),
+        ),
+      ),
+  );
 
   const completionDeliveryRun = (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
@@ -4290,21 +4319,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
           subagentIds: [storedQueuedRun.delegatedTaskId],
         })).subagents[0]?.cancelledRunId !== undefined;
-      if (
-        !staleReminder &&
-        !cancelledTaskFollowUp &&
-        !isStalePullRequestWatchWake(projection, storedQueuedRun)
-      )
-        break;
+      const wakeRunId = storedQueuedRun.id;
+      const subject = failedMonitorRun(
+        projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId)
+          ?.notification,
+      );
+      const staleMonitor =
+        subject === undefined
+          ? undefined
+          : failedMonitorRunIsCurrent(subject, wakeRunId).pipe(Effect.map((current) => !current));
+      const obsolete =
+        staleReminder ||
+        cancelledTaskFollowUp ||
+        isStalePullRequestWatchWake(projection, storedQueuedRun);
+      if (!obsolete && (staleMonitor === undefined || !(yield* staleMonitor))) break;
       if (external !== undefined) return;
-      yield* writeSystemEvents(
+      const cancelled = yield* writeSystemEventsChecked(
         queuedRunCancellationEvents(
           projection,
           storedQueuedRun,
           yield* DateTime.now,
           latestExecutedRun(projection.runs)?.completedAt,
         ),
+        [],
+        ...(!obsolete && staleMonitor !== undefined ? [{ onlyIf: staleMonitor }] : []),
       );
+      if (cancelled.length === 0) break;
       projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       storedQueuedRun = nextQueuedRun(projection);
     }
@@ -5456,7 +5496,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }).pipe(
               Effect.andThen(Ref.update(external.effects, (existing) => [...existing, ...effects])),
             );
-    yield* writeStart(
+    const monitorSubject =
+      external === undefined ? failedMonitorRun(queuedMessage.notification) : undefined;
+    const writeStartChecked: typeof writeSystemEventsChecked =
+      external === undefined
+        ? writeSystemEventsChecked
+        : (events, effects = []) =>
+            writeStart(events, effects).pipe(
+              Effect.as(events as Array<OrchestrationV2DomainEvent>),
+            );
+    const started = yield* writeStartChecked(
       [
         ...(thread === projection.thread
           ? []
@@ -5715,8 +5764,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: { type: "provider-turn.start", runId: queuedRun.id, fromQueue: true },
         },
       ],
+      monitorSubject === undefined
+        ? {}
+        : { onlyIf: failedMonitorRunIsCurrent(monitorSubject, queuedRun.id) },
     );
-    return "started" as const;
+    return started.length === 0 ? ("stale-monitor" as const) : ("started" as const);
   });
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
@@ -5772,7 +5824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     let outcome = yield* attempt(options);
     if (outcome === "retry") outcome = yield* attempt();
-    while (outcome === "oversized-hold") {
+    while (outcome === "oversized-hold" || outcome === "stale-monitor") {
       outcome = yield* attempt();
     }
     return outcome === "started";
@@ -13454,7 +13506,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = holdingInQueue || (queueBehindRun !== undefined && startsOrQueuesRun);
+    const conditionalMonitor = failedMonitorRun(notification) !== undefined;
+    const shouldQueue =
+      holdingInQueue || ((queueBehindRun !== undefined || conditionalMonitor) && startsOrQueuesRun);
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -25238,7 +25292,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       committed.committed &&
       command.type === "message.dispatch" &&
-      isBufferedProviderNotification(command) &&
+      (isBufferedProviderNotification(command) ||
+        failedMonitorRun(command.notification) !== undefined) &&
       committed.storedEvents.some(
         ({ event }) =>
           event.type === "run.created" &&
