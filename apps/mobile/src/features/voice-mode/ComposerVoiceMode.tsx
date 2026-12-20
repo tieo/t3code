@@ -38,11 +38,13 @@ export function ComposerVoiceModeButton(props: {
   const live = props.phase !== "idle";
   return (
     <Pressable
-      accessibilityLabel={live ? gt`End voice conversation` : gt`Start voice conversation`}
-      accessibilityRole="button"
+      accessible={!live}
+      focusable={!live}
+      accessibilityLabel={live ? undefined : gt`Start voice conversation`}
+      accessibilityRole={live ? undefined : "button"}
       accessibilityElementsHidden={live}
       importantForAccessibility={live ? "no-hide-descendants" : "auto"}
-      accessibilityState={{ disabled: props.disabled, selected: live }}
+      accessibilityState={live ? undefined : { disabled: props.disabled }}
       className="size-[48px] shrink-0 items-center justify-center active:opacity-70"
       disabled={props.disabled}
       onPress={props.onPress}
