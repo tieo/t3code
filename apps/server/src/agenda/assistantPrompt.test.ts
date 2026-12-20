@@ -890,6 +890,31 @@ describe("Agenda assistant answers", () => {
     assert.strictEqual(resolved.warnings.length, 2);
   });
 
+  it("keeps instructions about an attached thread without giving its name a task", () => {
+    const base = ctx("ask");
+    const messages = new Map(base.messages);
+    const link = "[Tools](t3-context://v1/thread/thread_tools)";
+    const text = `Measure time spent. ${link} Review the workflow.`;
+    messages.set("m4", { id: "msg-link", text, who: "user" });
+    const request = (lines: string[]) => ({ message: "m4", kind: "work", lines, match: null });
+    const resolved = resolveAnswer(
+      {
+        requests: [
+          request(["Measure time spent", "Tools", "Review the workflow"]),
+          request([link]),
+        ],
+      },
+      { ...base, messages },
+    );
+    assert.deepStrictEqual(resolved.errors, []);
+    assert.deepStrictEqual(
+      resolved.result?.requests.map((r) => r.lines.map((l) => text.slice(l.start, l.end))),
+      [["Measure time spent", "Review the workflow"]],
+    );
+    const full = resolveAnswer({ requests: [request([text])] }, { ...base, messages });
+    assert.deepStrictEqual(full.result?.requests[0]?.lines, [{ start: 0, end: text.length }]);
+  });
+
   it("makes no request of a slash command", () => {
     const base = ctx();
     const messages = new Map(base.messages);

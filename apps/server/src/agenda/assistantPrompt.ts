@@ -7,6 +7,7 @@ import {
   type AgendaAssistantPack,
   type AgendaAssistantResult,
 } from "@t3tools/contracts";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -845,6 +846,14 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
         `${where}: ${String(relation)} on closed ${String(match?.item)} made a new item`,
       );
     const itemId = match === null || onClosed ? null : id(ctx.items, match.item, where, "item");
+    const references = from ? collectComposerContextReferences(from.text) : [];
+    const spans = lines
+      .map((line, at) => cut(from, line, `${where}.lines[${at}]`))
+      .filter((span) => !references.some((ref) => ref.start <= span.start && span.end <= ref.end));
+    if (spans.length !== lines.length) {
+      warnings.push(`${where}: omitted lines quoting only attached context`);
+      if (spans.length === 0) return;
+    }
     const resolvedRequest: AgendaRequest = {
       match:
         itemId === null
@@ -855,7 +864,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
             },
       kind: kind === "question" ? "question" : "work",
       messageId: from?.id ?? "",
-      lines: lines.map((line, at) => cut(from, line, `${where}.lines[${at}]`)),
+      lines: spans,
     };
     const scoped =
       from && !errors.length ? groupedScope(resolvedRequest, from.text, ctx.pool) : resolvedRequest;
