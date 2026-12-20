@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { InfoItemId, MessageId, OpenItemId, ThreadId } from "@t3tools/contracts";
+import { InfoItemId, MessageId, OpenItemId, RunId, ThreadId } from "@t3tools/contracts";
 import { AgentScope, type HandedOverScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -386,6 +386,73 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
         durableJobs.map((row) => row.job_id),
         [job.jobId, ordinaryJob.jobId],
       );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("admits a completed owner only once for a current authorized request", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const layer = jobsLayer({ stateDir, dispatched: [], launches: false });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const jobs = yield* Jobs.Jobs;
+      const ownerThreadId = threadId;
+      // Run 5597 had a completed turn and an empty task checkpoint. The authorization is synthetic.
+      const terminalRunId = RunId.make("run:completed-owner");
+      const now = "2026-12-20T10:00:00.000Z";
+      const requestId = OpenItemId.make("open-item:pending-verification");
+      const input = { ownerThreadId, terminalRunId, now };
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${ownerThreadId}, 'project:test', 'Owner', 'codex', 'auto', 'default',
+        ${now}, ${now}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+      ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', 'completed', ${now}, ${now}, '{}')`;
+
+      const record = (revision: number, state: OwnerContinuations.ContinuationState) =>
+        OwnerContinuations.recordOwnerContinuation(sql, {
+          requestId,
+          revision,
+          ownerThreadId,
+          milestone: "verify",
+          approval: { threadId: ownerThreadId, messageId: MessageId.make("message:approval") },
+          progressMessageId: null,
+          state,
+        });
+      const queue = (revision: number) =>
+        OwnerContinuations.queueOwnerContinuation(sql, { requestId, revision }, input);
+      const admit = (revision: number) =>
+        OwnerContinuations.admitOwnerContinuation(sql, { requestId, revision }, input);
+
+      assert.isFalse(yield* queue(1));
+      assert.isTrue(yield* record(1, { kind: "approval-required" }));
+      assert.isFalse(yield* queue(1));
+      assert.isTrue(
+        yield* record(2, { kind: "dependency", threadId: ThreadId.make("thread:dependency") }),
+      );
+      assert.isFalse(yield* queue(2));
+      assert.isTrue(yield* record(3, { kind: "paused" }));
+      assert.isFalse(yield* queue(3));
+      assert.isTrue(yield* record(4, { kind: "ready" }));
+      const relevantJob = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        continuation: { requestId, revision: 4 },
+      });
+      assert.isFalse(yield* queue(4));
+      yield* sql`UPDATE t3_jobs SET state = 'exited' WHERE job_id = ${relevantJob.jobId}`;
+      yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      assert.isTrue(yield* queue(4));
+      assert.isFalse(yield* queue(4));
+      assert.isTrue(yield* record(5, { kind: "ready" }));
+      assert.isFalse(yield* admit(4));
+      assert.isTrue(yield* queue(5));
+      assert.isTrue(yield* admit(5));
+      assert.isFalse(yield* admit(5));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
