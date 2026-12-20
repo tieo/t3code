@@ -549,11 +549,19 @@ function AgendaPanel({ current }: AgendaProps) {
         </div>
       </header>
       {store.query !== null && opened === null ? (
-        <div className="border-b p-2">
+        <div role="search" className="border-b p-2">
           <Input
             type="search"
             autoFocus
             aria-label={gt`Search`}
+            placeholder={gt`Search`}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              useAgenda.setState({ query: null, loaded: {} });
+              search.current?.focus({ preventScroll: true });
+            }}
             value={store.query}
             onChange={(event) =>
               useAgenda.setState({ query: event.currentTarget.value, loaded: {} })
