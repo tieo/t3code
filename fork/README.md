@@ -93,6 +93,11 @@ publishes the same release from a machine with `gh` signed in:
 node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground] [--skip-android]
 ```
 
+Run a single repository-relative test file in the release container with
+`node fork/releaser/release.ts --host <ssh-host> --rev <pushed-revision> --preflight <test-file>`.
+The run uses the release environment and writes a focused stage receipt beside
+the release logs without building or publishing an archive.
+
 For the relay connector, `node fork/releaser/release.ts --connector` lets
 `remote-run` select a worker with room for two cores and 2 GiB. Automatic placement
 uses the worker's managed Node at `/etc/t3-build/bin/node`. An explicit `--host`

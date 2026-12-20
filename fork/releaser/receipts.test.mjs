@@ -48,6 +48,7 @@ test("a stage over one passing, one failing and one skipped case leaves one rece
           tag: "fork-v1-abc1234",
           sha: "a".repeat(40),
           mode: "gate",
+          runtime: { kind: "container", imageId: "d".repeat(64) },
           worker: "host",
           lease: "0::/lease",
           control: null,
@@ -76,6 +77,11 @@ test("a stage over one passing, one failing and one skipped case leaves one rece
     NodeAssert.equal(receipt.sha, "a".repeat(40));
     NodeAssert.equal(receipt.inputFingerprint, "f".repeat(64));
     NodeAssert.equal(receipt.control, null);
+    NodeAssert.deepEqual(receipt.runtime, {
+      kind: "container",
+      imageId: "d".repeat(64),
+      ci: true,
+    });
     NodeAssert.ok(!JSON.stringify(receipt).includes("AssertionError"));
 
     await runStage({
@@ -83,13 +89,17 @@ test("a stage over one passing, one failing and one skipped case leaves one rece
       command: process.execPath,
       args: ["-e", ""],
       cwd: root,
-      env: process.env,
+      env: { ...process.env, CI: "false" },
       log: NodePath.join(scratch, "again.log"),
       root,
       receiptsDir,
       meta: { tag: "fork-v1-abc1234" },
     });
-    NodeAssert.equal(NodeFS.readdirSync(receiptsDir).length, 2);
+    const files = NodeFS.readdirSync(receiptsDir);
+    NodeAssert.equal(files.length, 2);
+    const second = files.find((file) => file !== first[0]);
+    const raw = JSON.parse(NodeFS.readFileSync(NodePath.join(receiptsDir, second), "utf8"));
+    NodeAssert.deepEqual(raw.runtime, { kind: "unknown", imageId: null, ci: false });
   } finally {
     NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
@@ -107,6 +117,7 @@ test("a stage standing in for a run is a receipt without cases, marked reused", 
     NodeAssert.equal(receipt.reused, true);
     NodeAssert.equal(receipt.reusedFromSha, "c".repeat(40));
     NodeAssert.deepEqual(receipt.cases, []);
+    NodeAssert.deepEqual(receipt.runtime, { kind: "unknown", imageId: null, ci: null });
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
