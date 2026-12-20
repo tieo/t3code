@@ -483,6 +483,20 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
+  it.each([
+    { key: "<", code: "Comma", agenda: "zen.overview", effort: "composer.decreaseEffort" },
+    { key: ">", code: "Period", agenda: "zen.toggle", effort: "composer.increaseEffort" },
+  ])("routes Linux Ctrl+Shift+$code by composer focus", ({ key, code, agenda, effort }) => {
+    const chord = event({ key, code, ctrlKey: true, shiftKey: true });
+    const resolve = (composerFocus: boolean) =>
+      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { composerFocus, editableFocus: composerFocus },
+      });
+    assert.equal(resolve(false), agenda);
+    assert.equal(resolve(true), effort);
+  });
+
   it("keeps the two effort shortcuts distinct on French AZERTY and Dvorak", () => {
     const resolve = (code: string, key: string) =>
       resolveShortcutCommand(

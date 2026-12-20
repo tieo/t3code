@@ -96,8 +96,16 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+p", command: "filePicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+f", command: "projectSearch.toggle", when: "!terminalFocus" },
   { key: "mod+u", command: "usage.open", when: "!terminalFocus" },
-  { key: "mod+shift+.", command: "zen.toggle", when: "!terminalFocus" },
-  { key: "mod+shift+,", command: "zen.overview", when: "!terminalFocus" },
+  {
+    key: "mod+shift+.",
+    command: "zen.toggle",
+    when: "!terminalFocus && (isMac || !composerFocus)",
+  },
+  {
+    key: "mod+shift+,",
+    command: "zen.overview",
+    when: "!terminalFocus && (isMac || !composerFocus)",
+  },
   { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
@@ -147,12 +155,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "ctrl+shift+,",
     command: "composer.decreaseEffort",
-    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+    when: "!terminalFocus && !previewFocus && (composerFocus || (isMac && !editableFocus))",
   },
   {
     key: "ctrl+shift+.",
     command: "composer.increaseEffort",
-    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+    when: "!terminalFocus && !previewFocus && (composerFocus || (isMac && !editableFocus))",
   },
   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
