@@ -420,8 +420,13 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    const reason = this.reason === undefined ? "" : ` (${this.reason})`;
-    return `Git command failed in ${this.operation}: ${this.detail}${reason} (working directory ${this.cwd})`;
+    const statusFetch =
+      this.operation === "GitVcsDriver.fetchRemoteForStatus" ||
+      this.operation === "GitVcsDriver.fetchRemoteForStatus.download";
+    const exit = statusFetch && this.exitCode !== undefined ? ` (exit ${this.exitCode})` : "";
+    const category = this.reason ?? (statusFetch ? "unclassified" : undefined);
+    const reason = category === undefined ? "" : ` (${category})`;
+    return `Git command failed in ${this.operation}: ${this.detail}${exit}${reason} (working directory ${this.cwd})`;
   }
 }
 

@@ -2528,7 +2528,19 @@ it("keeps the background Git fetch detail and reason after redacting the checkou
   const report = scrubReportText(error.message);
 
   assert.include(report, detail);
-  assert.include(report, "authentication_failed");
+  assert.include(report, "(exit 128) (authentication_failed)");
+  const unknown = new GitCommandError({
+    operation: "GitVcsDriver.fetchRemoteForStatus.download",
+    command: "git",
+    cwd: checkout,
+    detail: "Background Git fetch failed while downloading remote objects.",
+    exitCode: 1,
+    cause: new Error("private diagnostic"),
+  });
+  const scrubbed = scrubReportText(unknown.message);
+  assert.include(scrubbed, "(exit 1) (unclassified)");
+  assert.notInclude(scrubbed, "private diagnostic");
+  assert.notInclude(scrubbed, checkout);
   assert.notInclude(report, checkout);
 });
 
