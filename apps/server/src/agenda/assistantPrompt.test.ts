@@ -578,6 +578,39 @@ describe("Agenda assistant answers", () => {
     );
   });
 
+  it("keeps only the unanswered part when a turn also lists the answered question", () => {
+    const question = "why he hasn't boutht it yet";
+    const { result } = resolveAnswer(
+      {
+        requests: [
+          { message: "m1", kind: "question", lines: [question], match: null },
+          {
+            message: "m1",
+            kind: "question",
+            lines: [question, "when its cheap again"],
+            match: null,
+          },
+          { message: "m1", kind: "work", lines: ["ask dealer"], match: null },
+        ],
+        outcome: {
+          kind: "answer",
+          message: "m4",
+          quote: "blocked until the shop opens",
+          question: { message: "m1", quote: question },
+        },
+      },
+      ctx(),
+    );
+    assert.isNotNull(result?.outcome);
+    assert.deepStrictEqual(
+      result?.requests.map((r) => [r.kind, r.lines.length]),
+      [
+        ["question", 1],
+        ["work", 1],
+      ],
+    );
+  });
+
   it("reads an item named by one of its lines as the item; leaves out a wrong optional about", () => {
     const resolved = resolveAnswer(
       {
