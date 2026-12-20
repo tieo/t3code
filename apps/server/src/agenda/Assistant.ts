@@ -602,6 +602,29 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
     }
+    // Both the main pass and the match step can mark a request as a refinement.
+    const validateRefinements = (answer: Resolved): Resolved => {
+      for (const request of answer.result?.requests ?? []) {
+        const { match, messageId, lines } = request;
+        if (match?.relation !== "refines") continue;
+        const original = built.pool.find(
+          (item) => item.ref === match.itemId && item.state === "open",
+        );
+        const message = planned.messages.find((entry) => entry.id === messageId);
+        if (
+          original &&
+          message &&
+          lines.every((line) => original.lines.includes(message.text.slice(line.start, line.end)))
+        ) {
+          return {
+            ...answer,
+            result: null,
+            errors: [...answer.errors, "refinement only quotes existing lines"],
+          };
+        }
+      }
+      return answer;
+    };
     const resolved = resolveOrRefuse(called.answer, built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
     const matchInput =
@@ -614,7 +637,12 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       resolved.result === null ||
       own === undefined
     ) {
-      return { ...called, system: call.system, resolved, match: null };
+      return {
+        ...called,
+        system: call.system,
+        resolved: validateRefinements(resolved),
+        match: null,
+      };
     }
     const matchCall = renderMatchCall(packs.match, matchInput);
     const matched = yield* callModel(matchCall, modelSelection);
@@ -627,7 +655,9 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     return {
       ...called,
       system: call.system,
-      resolved: applied === null ? resolved : { ...resolved, result: applied.result },
+      resolved: validateRefinements(
+        applied === null ? resolved : { ...resolved, result: applied.result },
+      ),
       match: {
         system: matchCall.system,
         prompt: matchCall.user,

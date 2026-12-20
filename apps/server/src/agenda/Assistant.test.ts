@@ -329,6 +329,36 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
   }),
 );
 
+it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
+  Effect.gen(function* () {
+    const answer = JSON.stringify({
+      requests: [
+        {
+          message: "m1",
+          kind: "work",
+          lines: ["fix the sidebar"],
+          match: { item: "i1", relation: "refines" },
+        },
+      ],
+    });
+    const { layer } = yield* setup([answer], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar' WHERE item_id='shadow:open'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=${JSON.stringify({ text: "fix the sidebar by tomorrow", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      yield* queueTurn;
+      yield* drain;
+      assert.deepStrictEqual(yield* sql`SELECT state,error FROM agenda_assistant_calls`, [
+        { state: "invalid", error: "refinement only quotes existing lines" },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, []);
+      assert.isNull((yield* offsetOf)?.sequence ?? null);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("includes a delayed ask in the turn that answered it", () =>
   Effect.gen(function* () {
     const ask = JSON.stringify({
