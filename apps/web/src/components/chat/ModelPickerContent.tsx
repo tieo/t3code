@@ -592,7 +592,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
     setQuotaTime(() => Date.now());
   }
-  const [seatPick, setSeatPick] = useState<SeatPick>(() =>
+  const [seatPick, setSeatPick] = useState<SeatPick | undefined>(() =>
     props.exactSeat
       ? { tab: props.activeInstanceId, instanceId: props.activeInstanceId }
       : undefined,
