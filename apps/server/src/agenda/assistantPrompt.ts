@@ -562,6 +562,8 @@ type AgendaRequest = AgendaAssistantResult["requests"][number];
 const deadline =
   /^by (?:today|tomorrow|tonight|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|[0-9]{4}-[0-9]{2}-[0-9]{2})$/iu;
 
+const platform = /^on (?:Linux|Windows|macOS|Android|iOS|FreeBSD)(?: [0-9]+(?:\.[0-9]+)*)?$/iu;
+
 // Only recover an omitted deadline after every stored clause matches at its original offset.
 export function groupedScope(
   request: AgendaRequest,
@@ -601,16 +603,24 @@ export function groupedScope(
   };
 }
 
-function joinSplitRepeat(requests: AgendaRequest[], ctx: ResolveContext) {
+function joinSplitRepeat(requests: AgendaRequest[], ctx: ResolveContext): AgendaRequest[] {
   const first = requests[0];
   const match = first?.match;
   if (!first || match?.relation !== "repeat" || !ctx.pool) return requests;
   const owner = ctx.pool.find((item) => item.state === "open" && item.ref === match.itemId);
   if (!owner || owner.lines.length !== requests.length) return requests;
   const message = [...ctx.messages.values()].find((m) => m.id === first.messageId);
-  const text = owner.lines.join(" and ");
-  if (!message || message.text.trim().replace(/[.]$/, "") !== text) return requests;
-  let start = message.text.indexOf(text);
+  if (!message) return requests;
+  const base = owner.lines.join(" and ");
+  const text = message.text.trim().replace(/[.]$/, "");
+  const changed = text !== base;
+  if (changed) {
+    const tail = text.slice(base.length + 1);
+    if (!text.startsWith(base + " ") || !(deadline.test(tail) || platform.test(tail)))
+      return requests;
+  }
+  const offset = message.text.indexOf(text);
+  let start = offset;
   for (const [i, line] of owner.lines.entries()) {
     const request = requests[i]!;
     if (
@@ -621,16 +631,25 @@ function joinSplitRepeat(requests: AgendaRequest[], ctx: ResolveContext) {
     )
       return requests;
     const span = request.lines[0]!;
-    if (!line || span.start !== start || span.end !== start + line.length) return requests;
+    const end =
+      changed && i === owner.lines.length - 1 ? offset + text.length : start + line.length;
+    if (!line || span.start !== start || span.end !== end) return requests;
+    const quoted = message.text.slice(start, end);
     // A detached clause may belong to a different open request.
     if (
       i > 0 &&
       ctx.pool.some(
-        (other) => other !== owner && other.state === "open" && other.lines.includes(line),
+        (other) =>
+          other !== owner &&
+          other.state === "open" &&
+          (other.lines.includes(line) || other.lines.includes(quoted)),
       )
     )
       return requests;
     start = span.end + " and ".length;
+  }
+  if (changed) {
+    return [{ ...first, match: { ...match, relation: "refines" }, lines: requests.at(-1)!.lines }];
   }
   return [{ ...first, lines: requests.flatMap((request) => request.lines) }];
 }
