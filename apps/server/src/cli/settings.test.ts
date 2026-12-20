@@ -42,6 +42,7 @@ it.effect("settings set turns a key and a JSON value into a checked settings pat
       ["delegateCompactWindowTokens", "50000", "Invalid value for delegateCompactWindowTokens"],
       ["delegateCompactWindowTokens", "{", "is not JSON"],
       ["agendaAssistant.noSuchField", "1", "Invalid value for agendaAssistant.noSuchField"],
+      ["providerInstances", '{"extra":{"driver":"opencode"}}', "Name a field of the instance"],
       ["providerInstances.codex", "{}", "Name a field of the instance"],
     ] as const) {
       const refused = yield* Effect.flip(settingsChangeRequest(key, raw));

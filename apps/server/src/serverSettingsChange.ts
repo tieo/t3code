@@ -122,7 +122,8 @@ export const settingsChange = Effect.fn("serverSettingsChange.request")(function
 ) {
   const path = yield* settablePath(key);
   const [head, ...rest] = path;
-  if (head === PROVIDER_INSTANCES && rest.length > 0) {
+  // A top-level patch replaces all instances and disconnects omitted providers.
+  if (head === PROVIDER_INSTANCES) {
     const [instanceId, ...field] = rest;
     if (instanceId === undefined || field.length === 0) {
       return yield* refused(`Name a field of the instance: ${PROVIDER_INSTANCES}.<id>.<field>.`);
