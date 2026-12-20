@@ -25,7 +25,7 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useAgendaActionCount();
+  const agendaCount = useAgendaActionCount();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const lastNativeQueryRef = useRef(search.value);
@@ -55,7 +55,7 @@ function SidebarColumnHeader(
       items: props.filter.items,
     },
     onOpenSettings: props.onOpenSettings,
-    zenOverview: { count: zenCount, onPress: openAgenda },
+    agenda: { count: agendaCount, onPress: openAgenda },
     resolve: m,
   });
 

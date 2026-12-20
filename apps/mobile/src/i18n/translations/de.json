@@ -2122,7 +2122,6 @@
   ],
   "265adff271fa10c4": "Verbinde in den Einstellungen eine Umgebung, um einen Thread zu starten.",
   "265b5694c307f960": "Thread-Nachrichten werden durchsucht…",
-  "266a010d448c9318": "Zen-Übersicht",
   "266afba0a5935799": "Pulls",
   "2677b2dcc81ecb76": "Quelltext anzeigen",
   "267814be0b7b15ce": "Kein Modell installiert · Wähle eines zum Herunterladen",
@@ -7350,7 +7349,6 @@
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "82e06f1c9780e8ed": [["days"], " T."],
   "8307e928c5f662f2": "Getrennt · gespeicherte Nutzung wird angezeigt",
-  "830daa783a6d6a52": "Zen-Übersicht",
   "830ed4961b01d18e": "Wiederherstellung nach Limit konnte nicht geändert werden.",
   "8312a274eac915b3": ["Die Umgebung meldete HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7884,7 +7882,6 @@
   "8ba15fd303692673": "Projektnamen speichern",
   "8ba17ef39c0af4ea": "Vorzeitig beendet",
   "8bac05ba4a2e72e0": ["Der lokale Verbindungskatalog konnte nicht migriert werden: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9419,6 +9416,7 @@
     ["host"],
     " von diesem Gerät und füge es erneut hinzu."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Titel",
   "a08fea400d088350": [
     [
@@ -10874,7 +10872,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "Audio bleibt auf diesem Gerät und wird hier transkribiert.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Kontext wird kopiert…",
   "ba013365eeb16a3c": "Einen Ordner öffnen oder ein Repository klonen",
   "ba2b444c4aebc6ec": "Diese Verbindung kann den Branch des Threads nicht aktualisieren.",
@@ -14617,7 +14614,6 @@
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "fa8fc2599c4baea4": [["program"], " abgelehnt"],
   "fa96493137f6517a": "Die Live-Aktivitätseinstellung der Umgebung konnte nicht geändert werden.",
-  "fa96c3e416ff50f7": ["Zen-Übersicht, ", ["count"], " warten"],
   "faa445c38ffaeb3f": "Feedback-Hinweis schließen",
   "faa750474945192c": [
     [

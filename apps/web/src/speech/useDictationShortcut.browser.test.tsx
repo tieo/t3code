@@ -17,11 +17,13 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  onSubmit,
   onSubmitKey,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  onSubmit?: () => void;
   onSubmitKey?: (event: KeyboardEvent) => void;
 }) {
   useDictationSubmissionShortcut({
@@ -34,6 +36,7 @@ function Probe({
     disabled: false,
     terminalOpen: false,
     modelPickerOpen: false,
+    ...(onSubmit ? { onSubmit } : {}),
     ...(targetRef ? { targetRef } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
@@ -43,11 +46,11 @@ function Probe({
 const press = (repeat = false) =>
   window.dispatchEvent(
     new KeyboardEvent("keydown", {
-      key: "D",
+      key: "d",
       code: "KeyD",
-      ctrlKey: !/Mac/i.test(navigator.platform),
-      metaKey: /Mac/i.test(navigator.platform),
-      shiftKey: true,
+      ctrlKey: true,
+      metaKey: false,
+      shiftKey: false,
       cancelable: true,
       repeat,
     }),
@@ -93,7 +96,26 @@ it("stops the draft that started a hold when the chord is released after its edi
   expect(speech.stop).not.toHaveBeenCalled();
 });
 
-it("cancels the draft that started a hold on Escape after another editor replaced it", async () => {
+it("submits immediately when Ctrl+D is pressed again while recording", async () => {
+  const speech = actions(true, "toggle");
+  const onSubmit = vi.fn();
+  await using screen = await render(<Probe speech={speech} onSubmit={onSubmit} />);
+  expect(press()).toBe(false);
+  expect(speech.start).toHaveBeenCalledOnce();
+  await screen.rerender(
+    <Probe
+      speech={{ ...speech, state: { ...speech.state, phase: "recording" } }}
+      onSubmit={onSubmit}
+    />,
+  );
+  press(true);
+  expect(onSubmit).not.toHaveBeenCalled();
+  press();
+  expect(onSubmit).toHaveBeenCalledOnce();
+  expect(speech.stop).not.toHaveBeenCalled();
+});
+
+it("stops the draft that started a hold on Escape after another editor replaced it", async () => {
   const speech = actions(true);
   const bound = { stop: vi.fn(async () => {}), cancel: vi.fn() };
   speech.bindRecording = () => bound;
@@ -101,7 +123,9 @@ it("cancels the draft that started a hold on Escape after another editor replace
   press();
   await screen.rerender(<Probe key="second" speech={actions(true)} />);
   window.dispatchEvent(escape());
-  expect(bound.cancel).toHaveBeenCalledOnce();
+  await speech.start.mock.results[0]?.value;
+  expect(bound.stop).toHaveBeenCalledOnce();
+  expect(bound.cancel).not.toHaveBeenCalled();
 });
 
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
@@ -141,7 +165,7 @@ it.each([
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft" }));
     await speech.start.mock.results[0]?.value;
     expect(speech.stop).not.toHaveBeenCalled();
-    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta", code: "MetaLeft" }));
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", code: "ControlLeft" }));
     await speech.start.mock.results[0]?.value;
     expect(speech.stop).toHaveBeenCalledTimes(stops);
   },
@@ -155,7 +179,7 @@ const recording = () => ({
   state: { phase: "recording" as const, error: null, errorAction: null },
 });
 
-it("cancels the recording on Escape outside other shown dictation editors", async () => {
+it("stops the recording to keep editing on Escape outside other shown dictation editors", async () => {
   const speech = recording();
   const reviewRef = createRef<HTMLTextAreaElement>();
   const commentRef = createRef<HTMLTextAreaElement>();
@@ -181,7 +205,8 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.focus();
     control.dispatchEvent(escape());
   }
-  expect(speech.cancel).toHaveBeenCalledTimes(2);
+  expect(speech.stop).toHaveBeenCalledTimes(2);
+  expect(speech.cancel).not.toHaveBeenCalled();
 });
 
 function StashComposer({ speech }: { speech: ShortcutInput["speech"] }) {
@@ -223,20 +248,20 @@ it.each([
     await expect
       .element(screen.getByRole("list", { name: "Stashed prompts" }))
       .not.toBeInTheDocument();
-    expect(speech.cancel).not.toHaveBeenCalled();
+    expect(speech.stop).not.toHaveBeenCalled();
     await act(async () => control.focus());
     await userEvent.keyboard("{Escape}");
-    expect(speech.cancel).toHaveBeenCalledOnce();
+    expect(speech.stop).toHaveBeenCalledOnce();
   },
 );
 
-it("cancels dictation on Escape from a control the open stash drawer does not serve", async () => {
+it("stops dictation on Escape from a control the open stash drawer does not serve", async () => {
   const speech = recording();
   await using screen = await render(<StashComposer speech={speech} />);
   const row = screen.getByRole("button", { name: "Thread row" }).element() as HTMLElement;
   await act(async () => row.focus());
   await userEvent.keyboard("{Escape}");
-  expect(speech.cancel).toHaveBeenCalledOnce();
+  expect(speech.stop).toHaveBeenCalledOnce();
   await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
 });
 
@@ -257,7 +282,7 @@ it("leaves Escape to an open find bar unless the terminal has focus outside it",
       </div>
     </>,
   );
-  for (const [name, cancels] of [
+  for (const [name, stops] of [
     ["Thread row", 0],
     ["Terminal", 1],
     ["Find in terminal", 1],
@@ -265,7 +290,7 @@ it("leaves Escape to an open find bar unless the terminal has focus outside it",
     const control = screen.getByLabelText(name).element() as HTMLElement;
     control.focus();
     control.dispatchEvent(escape());
-    expect(speech.cancel).toHaveBeenCalledTimes(cancels);
+    expect(speech.stop).toHaveBeenCalledTimes(stops);
   }
 });
 
@@ -290,5 +315,5 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   expect(submit).toHaveBeenCalledTimes(1);
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
-  expect(speech.cancel).toHaveBeenCalledOnce();
+  expect(speech.stop).toHaveBeenCalledOnce();
 });

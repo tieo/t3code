@@ -2480,6 +2480,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
+    onSubmit: () => composerFormRef.current?.requestSubmit(),
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
   const dictationLevelFloats =

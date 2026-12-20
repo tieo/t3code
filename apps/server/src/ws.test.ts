@@ -4580,7 +4580,7 @@ it.effect(
           key: "mod+d",
           command: "diff.toggle",
           when: "false",
-          replace: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+          replace: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus && isMac" },
           overridesOnly: true,
           keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
         },

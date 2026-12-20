@@ -2131,7 +2131,6 @@
   ],
   "265adff271fa10c4": "Connectez un environnement dans les Paramètres pour démarrer un fil.",
   "265b5694c307f960": "Recherche dans les messages des fils…",
-  "266a010d448c9318": "Vue d’ensemble de Zen",
   "266afba0a5935799": "PR",
   "2677b2dcc81ecb76": "Afficher la source",
   "267814be0b7b15ce": "Aucun modèle installé · Choisissez-en un à télécharger",
@@ -7356,7 +7355,6 @@
   "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
   "82e06f1c9780e8ed": [["days"], " j"],
   "8307e928c5f662f2": "Déconnecté · utilisation enregistrée affichée",
-  "830daa783a6d6a52": "Vue d’ensemble de Zen",
   "830ed4961b01d18e": "Impossible de modifier la récupération après limite.",
   "8312a274eac915b3": ["L’environnement a renvoyé HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7898,7 +7896,6 @@
   "8ba15fd303692673": "Enregistrer le nom du projet",
   "8ba17ef39c0af4ea": "Terminée prématurément",
   "8bac05ba4a2e72e0": ["Impossible de migrer le catalogue local des connexions : ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9443,6 +9440,7 @@
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Titre",
   "a08fea400d088350": [
     [
@@ -10888,7 +10886,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "L’audio reste sur cet appareil et y est transcrit.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Copie du contexte…",
   "ba013365eeb16a3c": "Ouvrir un dossier ou cloner un dépôt",
   "ba2b444c4aebc6ec": "Cette connexion ne peut pas mettre à jour la branche du fil.",
@@ -14621,7 +14618,6 @@
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "fa8fc2599c4baea4": [["program"], " refusé"],
   "fa96493137f6517a": "Impossible de mettre à jour la préférence d’activités en direct de l’environnement.",
-  "fa96c3e416ff50f7": ["Vue d’ensemble de Zen, ", ["count"], " en attente"],
   "faa445c38ffaeb3f": "Ignorer l’avis de commentaires",
   "faa750474945192c": [
     [

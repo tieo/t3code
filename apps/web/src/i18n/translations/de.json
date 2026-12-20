@@ -392,7 +392,6 @@
   "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
   "03f150efa96ec728": "Zu Windows wechseln",
   "03f60bfa49fac05f": [["environment"], " ist offline"],
-  "040a4a8ceb796aed": "Die angehefteten Notizen konnten nicht gesendet werden",
   "040f1a995e264cab": "Browser-Viewport an der unteren rechten Ecke skalieren",
   "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
   "041b79d69a47936f": "Mit einer eingereihten Nachricht umlenken",
@@ -1179,7 +1178,6 @@
   "0cb3ef0a31d378bd": [["count"], " Std."],
   "0cb5a221e9e13a4e": "Der Agent liest hier die Logs und den Quellcode von T3 Code und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
   "0cb6a967590dccb3": ["Name der Umgebungsvariable ", ["number"]],
-  "0cb7dcee8d3bfa94": "Es hat länger als einen Tag gewartet.",
   "0cba1f5dd57f69fe": "Verstanden",
   "0cbc5e6e10555c6d": "Erfüllt",
   "0cc7fef8947a1735": "Installiere das Aufnahme-Hilfsprogramm neu und prüfe dann erneut.",
@@ -2123,7 +2121,6 @@
   "17cac761b50ad02a": "Falschschreibung",
   "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
   "17d60a07476eb42f": "Reviewer",
-  "17d816f9f12bebda": "Dieses Gerät konnte nicht speichern, was noch gesendet werden soll",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Einige Aufgaben warten auf Lese- oder Schreibvorgänge.",
   "1802ae99e5708939": [["name"], " für Diktat verwenden?"],
@@ -2358,7 +2355,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "Die angehefteten Notizen wurden nicht gesendet",
   "1b2183fa95a0b204": [["provider"], " über ", ["environment"]],
   "1b2f5a8deec6762f": "simulator unterstützung xcode android studio sdk avd laufzeit",
   "1b394c980ee7868d": "Berechtigungen werden geprüft…",
@@ -3642,7 +3638,6 @@
     }
   ],
   "29996e99c60908c9": "Kontext vor dem Senden komprimiert",
-  "29a12371719f5c37": "Dieses Gerät kann gerade keine Änderungen speichern. Versuch es gleich noch einmal.",
   "29a18fcd5f9d57b0": [["serverLabel"], " aktualisiert"],
   "29b296900c01419b": "Ungültige Webhook-Einstellungen",
   "29b733563e67f413": "Automatische Aufnahme ist hier nicht verfügbar. Wähle stattdessen ein Fenster.",
@@ -4337,7 +4332,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Es bleibt in diesem Fenster und wird von hier gesendet. Lass das Fenster offen.",
   "30a1e6aebc984cc5": [
     "Gezählt als ",
     {
@@ -4574,7 +4568,6 @@
   "335f16c766b675f9": "Die Hosts wurden danach durchsucht. Versuche weniger Wörter oder suche nach Nummer, Autor oder Branch.",
   "336454176dc64618": "Entwurf",
   "336b538d6e55ed78": "Wird neu gestartet…",
-  "3372d09908f4443c": "Eine offline geschriebene Nachricht konnte nicht gesendet werden",
   "33822b085993c953": "CPU-Durchschnitt",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Aktuelle Ansicht speichern…",
@@ -8757,6 +8750,7 @@
   "5cc9980a293fe634": "Zustellungen werden geladen…",
   "5cc9bde4f295839d": "Teste einen Snapshot des aktuellen Fensters. Wenn macOS fragt, ob die Fensterauswahl umgangen werden soll, wähle „Erlauben“. Das Testbild wird verworfen.",
   "5ccb5d6ac62fb4c4": "Der DPoP-Nachweis für die Relay-Anfrage konnte nicht erstellt werden.",
+  "5ccc92eedff94ea6": "Conversation Mode: Start or End",
   "5ccdfad88d67abce": "Thread-Pfad",
   "5ccfc760cd68a2d6": "Vollbild öffnen",
   "5cd31e4a180d5252": [["count"], " fertig"],
@@ -9896,7 +9890,6 @@
       }
     ]
   ],
-  "69985f3257490105": "Nachricht konnte nicht gesendet werden",
   "699cbc0e36dd2d82": [["host"], " konnte keine WebSocket-Verbindung herstellen."],
   "69a369f4b19909de": "Bildschirmaufnahme",
   "69ab232e17f6e4b2": "Abmelden",
@@ -13332,7 +13325,6 @@
   "8bab2d861adc005b": "Bereit zum Mergen",
   "8babdbdd84de9c84": "Bereit zum Speichern.",
   "8bae99285e3f8243": "Standardbreite des Viewports",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Client-Registrierung",
   "8bcb2174415df170": "Ergebnis",
   "8bd361a5eab11ad6": [
@@ -14306,7 +14298,6 @@
   "9687446be04c134d": "Verbindungsprüfungen erfolgreich",
   "9689a1f05388dacc": "Dieser Browser kann den WebRTC-Stream dieses Geräts nicht abspielen.",
   "968e6c674606ef15": "Screenreader-Ansagen auf Standard zurücksetzen",
-  "9696ea5ac782776a": "Was noch gesendet werden soll, ließ sich nicht ändern",
   "9698567b5b6edd9d": [["path"], " ausklappen"],
   "9699d255b374e215": "Was es tun darf",
   "969a58ef2619f301": [
@@ -14690,7 +14681,6 @@
   "9b1681b19080b539": "Erinnerungen nicht verfügbar",
   "9b207e808b17bba9": "Verknüpfung von Pull Requests nach Status aufheben",
   "9b20df3e21a3d401": "Umbenennen",
-  "9b2273a9a2920122": "Eine offline gegebene Antwort konnte nicht gesendet werden",
   "9b2c37550a7641c3": "Upload konnte nicht gestartet werden",
   "9b383f94f8f2773c": ["Werktags um ", ["time"]],
   "9b43664a04147b5d": "Der ACP konnte nicht vorbereitet werden.",
@@ -17068,7 +17058,6 @@
   "b22224bfce87b5d0": "Anhang wird noch hochgeladen",
   "b2278352631abb42": "Änderungen angefordert",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Zen verlassen",
   "b2343e2cb2022cae": "Fehlgeschlagen",
   "b23a66a116d450a0": "nutzung kontingent limit verschieben konto wechseln fortsetzen",
   "b248f0d328e78d43": "Archivierte Threads werden geladen",
@@ -19150,7 +19139,6 @@
     ]
   ],
   "c8c340250b01324a": [["ref"], " vom Upstream aktualisiert"],
-  "c8cb96b82fb1d2f3": "Ein anderes Fenster hat zuerst seine eigene Antwort gesendet.",
   "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21390,7 +21378,6 @@
   "de5331276861cb54": "Nachricht kopieren",
   "de57709b5c104ab0": "Braucht ein Projekt und den Anbieter Replay (dev), den Dev-Server starten.",
   "de5c52c3f47ff209": "Von T3 Code gesendet",
-  "de5dd95927ea9cdb": "Erneut senden",
   "de704e778acd2c95": "Terminals verwenden",
   "de72b84d2f8f75a2": "Keine Warnungen oder Fehler gefunden.",
   "de748d475a22455f": [["count"], " MB"],
@@ -21582,7 +21569,6 @@
   ],
   "e092f36585c645c5": "Gib eine Portnummer ein, um sie weiterzuleiten",
   "e09777ac514010b6": "Thread-Kontext wird geladen…",
-  "e09b5c2a7aed376f": "Ihre Anfrage ist beendet. Sie stehen im Nachrichtenfeld des Threads.",
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
   "e0b62c22a23eb272": "Nur eingeladene Personen",
   "e0b808b15d869b20": "Suchtreffer",
@@ -22820,7 +22806,6 @@
   "ed2bb78baf496744": "Kopplungslink der gehosteten App",
   "ed33043f6024489c": "Verbinde eine Umgebung, um die Diagnose zu sehen.",
   "ed3ad83cd5f9a146": "Personen konnten auf dem Host nicht gesucht werden",
-  "ed3e38074ae85052": "Rückgängigmachen fehlgeschlagen",
   "ed3e5bfacce01990": "Review verworfen, vor den neuesten Commits",
   "ed41217140d59b44": "Bis zur Zurücksetzung zurückstellen",
   "ed540e076c53684e": "Designs lesen",
@@ -23173,7 +23158,6 @@
     ["label"],
     " wurde in der npm-Registry dieser Umgebung nicht gefunden."
   ],
-  "f188695fee2dba31": "Thread öffnen",
   "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge sie dann zum Chat hinzu.",
   "f192df1431dc553d": ["in ", ["app"], " angesehen"],
   "f196ae267ebfc28d": "Lesedurchsatz",

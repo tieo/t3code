@@ -13,6 +13,7 @@ type AgendaState = {
   /** Keys moved to the end of the queue with Later, oldest first. */
   later: readonly string[];
   loaded: Partial<Record<AgendaSectionIdV3, number>>;
+  pendingCallToggle: boolean;
 };
 
 export const useAgenda = create<AgendaState>(() => ({
@@ -24,11 +25,12 @@ export const useAgenda = create<AgendaState>(() => ({
   opened: null,
   later: [],
   loaded: {},
+  pendingCallToggle: false,
 }));
 
 export function closeAgenda() {
   const { opener } = useAgenda.getState();
-  useAgenda.setState({ open: false, opener: null, opened: null });
+  useAgenda.setState({ open: false, opener: null, opened: null, pendingCallToggle: false });
   opener?.focus({ preventScroll: true });
 }
 function openAgenda(opener: HTMLElement | null = null) {
@@ -37,6 +39,23 @@ function openAgenda(opener: HTMLElement | null = null) {
 export function toggleAgenda(opener: HTMLElement | null = null) {
   if (useAgenda.getState().open) return closeAgenda();
   openAgenda(opener);
+}
+export function requestAgendaCallToggle() {
+  if (useAgenda.getState().open) {
+    useAgenda.setState({ pendingCallToggle: true });
+    return;
+  }
+  useAgenda.setState({
+    open: true,
+    opener: null,
+    host: null,
+    query: null,
+    opened: null,
+    pendingCallToggle: true,
+  });
+}
+export function consumeAgendaCallToggle() {
+  useAgenda.setState({ pendingCallToggle: false });
 }
 export function setAgendaScope(scope: AgendaScopeV3) {
   useAgenda.setState({ scope, loaded: {}, host: null });

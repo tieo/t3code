@@ -2121,7 +2121,6 @@
   ],
   "265adff271fa10c4": "Conecta un entorno en Ajustes para iniciar un hilo.",
   "265b5694c307f960": "Buscando en los mensajes de los hilos…",
-  "266a010d448c9318": "Resumen de Zen",
   "266afba0a5935799": "PR",
   "2677b2dcc81ecb76": "Mostrar el código fuente",
   "267814be0b7b15ce": "No hay ningún modelo instalado · Elige uno para descargar",
@@ -7327,7 +7326,6 @@
   "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "82e06f1c9780e8ed": [["days"], " d"],
   "8307e928c5f662f2": "Desconectado · se muestra el uso guardado",
-  "830daa783a6d6a52": "Resumen de Zen",
   "830ed4961b01d18e": "No se pudo cambiar la recuperación tras el límite.",
   "8312a274eac915b3": ["El entorno devolvió HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7869,7 +7867,6 @@
   "8ba15fd303692673": "Guardar nombre del proyecto",
   "8ba17ef39c0af4ea": "Terminó antes de tiempo",
   "8bac05ba4a2e72e0": ["No se pudo migrar el catálogo de conexiones local: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9414,6 +9411,7 @@
     ["host"],
     " de este dispositivo y vuelve a añadirlo."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Título",
   "a08fea400d088350": [
     [
@@ -10868,7 +10866,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "El audio se queda en este dispositivo y se transcribe aquí.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Copiando contexto…",
   "ba013365eeb16a3c": "Abre una carpeta o clona un repositorio",
   "ba2b444c4aebc6ec": "Esta conexión no puede actualizar la rama del hilo.",
@@ -14590,7 +14587,6 @@
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "fa8fc2599c4baea4": ["Se rechazó ", ["program"]],
   "fa96493137f6517a": "No se pudo actualizar la preferencia de actividades en directo del entorno.",
-  "fa96c3e416ff50f7": ["Resumen de Zen, ", ["count"], " en espera"],
   "faa445c38ffaeb3f": "Descartar aviso de comentarios",
   "faa750474945192c": [
     [

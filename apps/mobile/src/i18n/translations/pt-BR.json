@@ -2129,7 +2129,6 @@
   ],
   "265adff271fa10c4": "Conecte um ambiente em Configurações para iniciar uma thread.",
   "265b5694c307f960": "Pesquisando nas mensagens das threads…",
-  "266a010d448c9318": "Visão geral do Zen",
   "266afba0a5935799": "PRs",
   "2677b2dcc81ecb76": "Mostrar código-fonte",
   "267814be0b7b15ce": "Nenhum modelo instalado · Escolha um para baixar",
@@ -7317,7 +7316,6 @@
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "82e06f1c9780e8ed": [["days"], "d"],
   "8307e928c5f662f2": "Desconectado · mostrando o uso salvo",
-  "830daa783a6d6a52": "Visão geral do Zen",
   "830ed4961b01d18e": "Não foi possível alterar a recuperação de limite.",
   "8312a274eac915b3": ["O ambiente retornou HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7859,7 +7857,6 @@
   "8ba15fd303692673": "Salvar nome do projeto",
   "8ba17ef39c0af4ea": "Encerrada antes do fim",
   "8bac05ba4a2e72e0": ["Não foi possível migrar o catálogo local de conexões: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9410,6 +9407,7 @@
     ["host"],
     " deste dispositivo e adicione-o novamente."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Título",
   "a08fea400d088350": [
     [
@@ -10854,7 +10852,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "O áudio fica neste dispositivo e é transcrito aqui.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Copiando contexto…",
   "ba013365eeb16a3c": "Abra uma pasta ou clone um repositório",
   "ba2b444c4aebc6ec": "Esta conexão não pode atualizar o branch da thread.",
@@ -14571,7 +14568,6 @@
   "fa8c2a354a92a66a": ["Esta thread continua em ", ["machine"]],
   "fa8fc2599c4baea4": [["program"], " recusado"],
   "fa96493137f6517a": "Não foi possível atualizar a preferência de Atividades ao Vivo do ambiente.",
-  "fa96c3e416ff50f7": ["Visão geral do Zen, aguardando: ", ["count"]],
   "faa445c38ffaeb3f": "Dispensar aviso de feedback",
   "faa750474945192c": [
     [

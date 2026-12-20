@@ -1,4 +1,3 @@
-import { Platform } from "react-native";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -109,7 +108,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
-  zenOverview: Platform.OS === "android" ? "checklist" : "water.waves",
+  agenda: "checklist",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -403,13 +402,10 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsUsage"),
       },
       {
-        key: "zenOverview",
+        key: "agenda",
         kind: "action",
-        title:
-          Platform.OS === "android"
-            ? gt`Agenda`
-            : gt({ context: "command, opens the overview of every session" })`Zen overview`,
-        searchTerms: ["zen", "results", "requests", "needs you", "owed", "status", "eta"],
+        title: gt`Agenda`,
+        searchTerms: ["agenda", "results", "requests", "needs you", "owed", "status", "eta"],
         run: openAgenda,
       },
       {

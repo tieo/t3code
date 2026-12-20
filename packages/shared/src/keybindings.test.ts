@@ -364,7 +364,7 @@ describe("extractKeybindingOverrides", () => {
   });
 });
 
-describe("Zen defaults", () => {
+describe("Agenda defaults on macOS", () => {
   it.each([
     ["<", "Comma", "zen.overview"],
     [">", "Period", "zen.toggle"],

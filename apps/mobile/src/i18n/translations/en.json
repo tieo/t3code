@@ -2087,7 +2087,6 @@
   ],
   "265adff271fa10c4": "Connect an environment in Settings to start a thread.",
   "265b5694c307f960": "Searching thread messages…",
-  "266a010d448c9318": "Zen overview",
   "266afba0a5935799": "Pulls",
   "2677b2dcc81ecb76": "Show source",
   "267814be0b7b15ce": "No model installed · Choose one to download",
@@ -7213,7 +7212,6 @@
   "82da957e7e4f0b27": "Could not stop workflow",
   "82e06f1c9780e8ed": [["days"], "d"],
   "8307e928c5f662f2": "Disconnected · showing saved usage",
-  "830daa783a6d6a52": "Zen overview",
   "830ed4961b01d18e": "Could not change limit recovery.",
   "8312a274eac915b3": ["Environment returned HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7747,7 +7745,6 @@
   "8ba15fd303692673": "Save project name",
   "8ba17ef39c0af4ea": "Ended early",
   "8bac05ba4a2e72e0": ["Could not migrate the local connection catalog: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9286,6 +9283,7 @@
     ["host"],
     " from this device and add it again."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Title",
   "a08fea400d088350": [
     [
@@ -10699,7 +10697,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "Audio stays on this device and is transcribed here.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Copying context…",
   "ba013365eeb16a3c": "Open a folder or clone a repository",
   "ba2b444c4aebc6ec": "This connection cannot update the thread's branch.",
@@ -14344,7 +14341,6 @@
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "fa8fc2599c4baea4": ["Declined ", ["program"]],
   "fa96493137f6517a": "Could not update the environment's Live Activity preference.",
-  "fa96c3e416ff50f7": ["Zen overview, ", ["count"], " waiting"],
   "faa445c38ffaeb3f": "Dismiss feedback notice",
   "faa750474945192c": [
     [

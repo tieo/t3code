@@ -2105,7 +2105,6 @@
   ],
   "265adff271fa10c4": "Anslut en miljö i Inställningar för att starta en tråd.",
   "265b5694c307f960": "Söker i trådmeddelanden…",
-  "266a010d448c9318": "Zen-översikt",
   "266afba0a5935799": "PR",
   "2677b2dcc81ecb76": "Visa källa",
   "267814be0b7b15ce": "Ingen modell installerad · Välj en att ladda ned",
@@ -7251,7 +7250,6 @@
   "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
   "82e06f1c9780e8ed": [["days"], " d"],
   "8307e928c5f662f2": "Frånkopplad · visar sparad användning",
-  "830daa783a6d6a52": "Zen-översikt",
   "830ed4961b01d18e": "Kunde inte ändra återhämtning efter gräns.",
   "8312a274eac915b3": ["Miljön returnerade HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -7793,7 +7791,6 @@
   "8ba15fd303692673": "Spara projektnamn",
   "8ba17ef39c0af4ea": "Avslutad i förtid",
   "8bac05ba4a2e72e0": ["Kunde inte migrera den lokala anslutningskatalogen: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9335,6 +9332,7 @@
     ["host"],
     " från den här enheten och lägg till den igen."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Titel",
   "a08fea400d088350": [
     [
@@ -10767,7 +10765,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "Ljudet stannar på den här enheten och transkriberas här.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Kopierar kontext…",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
   "ba2b444c4aebc6ec": "Den här anslutningen kan inte uppdatera trådens gren.",
@@ -14430,7 +14427,6 @@
   "fa8c2a354a92a66a": ["Den här tråden fortsätter på ", ["machine"]],
   "fa8fc2599c4baea4": ["Avböjde ", ["program"]],
   "fa96493137f6517a": "Det gick inte att uppdatera miljöns inställning för liveaktiviteter.",
-  "fa96c3e416ff50f7": ["Zen-översikt, väntar: ", ["count"]],
   "faa445c38ffaeb3f": "Stäng feedbackmeddelandet",
   "faa750474945192c": [
     [

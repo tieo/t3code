@@ -391,7 +391,6 @@
   "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
   "03f150efa96ec728": "Cambiar a Windows",
   "03f60bfa49fac05f": [["environment"], " no tiene conexión"],
-  "040a4a8ceb796aed": "No se pudieron enviar las notas fijadas",
   "040f1a995e264cab": "Cambiar el tamaño del viewport desde la esquina inferior derecha",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "041b79d69a47936f": "Redirigir con un mensaje en cola",
@@ -1180,7 +1179,6 @@
   "0cb3ef0a31d378bd": [["count"], " h"],
   "0cb5a221e9e13a4e": "Aquí el agente lee los registros y el código fuente de T3 Code, y pregunta antes de aplicar una corrección o publicar nada.",
   "0cb6a967590dccb3": ["Nombre de la variable de entorno ", ["number"]],
-  "0cb7dcee8d3bfa94": "Esperó más de un día.",
   "0cba1f5dd57f69fe": "Entendido",
   "0cbc5e6e10555c6d": "Cumplido",
   "0cc7fef8947a1735": "Prueba a reinstalar el asistente de captura y vuelve a comprobarlo.",
@@ -2125,7 +2123,6 @@
   "17cac761b50ad02a": "Error ortográfico",
   "17cd422cc04c96ad": [["name"], " tiene poca memoria"],
   "17d60a07476eb42f": "Revisores",
-  "17d816f9f12bebda": "Este dispositivo no pudo guardar lo que espera para enviarse",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Algunas tareas esperan a que finalicen las lecturas o escrituras en disco.",
   "1802ae99e5708939": ["¿Usar ", ["name"], " para el dictado?"],
@@ -2365,7 +2362,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "Las notas fijadas no se enviaron",
   "1b2183fa95a0b204": [["provider"], " a través de ", ["environment"]],
   "1b2f5a8deec6762f": "simulador compatibilidad xcode android studio sdk avd runtime",
   "1b394c980ee7868d": "Comprobando permisos…",
@@ -3647,7 +3643,6 @@
     }
   ],
   "29996e99c60908c9": "Contexto compactado antes de enviar",
-  "29a12371719f5c37": "Este dispositivo no puede guardar cambios ahora. Inténtalo de nuevo en un momento.",
   "29a18fcd5f9d57b0": [["serverLabel"], " actualizado"],
   "29b296900c01419b": "Ajustes de webhook no válidos",
   "29b733563e67f413": "La captura automática no está disponible aquí. Elige una ventana.",
@@ -4345,7 +4340,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Se queda en esta ventana y se envía desde aquí. Mantén la ventana abierta.",
   "30a1e6aebc984cc5": [
     "Contado como ",
     {
@@ -4581,7 +4575,6 @@
   "335f16c766b675f9": "Se buscó en los hosts. Prueba con menos palabras o busca por número, autor o rama.",
   "336454176dc64618": "Borrador",
   "336b538d6e55ed78": "Reiniciando…",
-  "3372d09908f4443c": "No se pudo enviar un mensaje escrito sin conexión",
   "33822b085993c953": "CPU media",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Guardar vista actual…",
@@ -8743,6 +8736,7 @@
   "5cc9980a293fe634": "Cargando entregas…",
   "5cc9bde4f295839d": "Prueba una captura de la ventana actual. Si macOS pide omitir su selector de ventanas, elige Permitir. La imagen de prueba se descarta.",
   "5ccb5d6ac62fb4c4": "No se pudo crear la prueba DPoP de la solicitud al relay.",
+  "5ccc92eedff94ea6": "Conversation Mode: Start or End",
   "5ccdfad88d67abce": "Ruta de navegación del hilo",
   "5ccfc760cd68a2d6": "Abrir a pantalla completa",
   "5cd31e4a180d5252": [["count"], " terminados"],
@@ -9898,7 +9892,6 @@
     ["branch"],
     "\". Puedes continuar en esta ref o crear una ref de funcionalidad y ejecutar allí la misma acción."
   ],
-  "69985f3257490105": "No se pudo enviar el mensaje",
   "699cbc0e36dd2d82": [["host"], " no pudo establecer una conexión WebSocket."],
   "69a369f4b19909de": "Grabación de pantalla",
   "69ab232e17f6e4b2": "Dar de baja",
@@ -13325,7 +13318,6 @@
   "8bab2d861adc005b": "Lista para fusionar",
   "8babdbdd84de9c84": "Listo para guardar.",
   "8bae99285e3f8243": "Ancho de viewport predeterminado",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Registro del cliente",
   "8bcb2174415df170": "Resultado",
   "8bd361a5eab11ad6": [
@@ -14290,7 +14282,6 @@
   "9687446be04c134d": "Comprobaciones de conexión superadas",
   "9689a1f05388dacc": "Este navegador no puede reproducir la transmisión WebRTC de este dispositivo.",
   "968e6c674606ef15": "Restablecer los anuncios del lector de pantalla al valor predeterminado",
-  "9696ea5ac782776a": "No se pudo cambiar lo que espera para enviarse",
   "9698567b5b6edd9d": ["Expandir ", ["path"]],
   "9699d255b374e215": "Lo que puede hacer",
   "969a58ef2619f301": [
@@ -14675,7 +14666,6 @@
   "9b1681b19080b539": "Memoria no disponible",
   "9b207e808b17bba9": "Desvincular pull requests por estado",
   "9b20df3e21a3d401": "Renombrar",
-  "9b2273a9a2920122": "No se pudo enviar una respuesta dada sin conexión",
   "9b2c37550a7641c3": "No se pudo iniciar la subida",
   "9b383f94f8f2773c": ["Entre semana a las ", ["time"]],
   "9b43664a04147b5d": "No se pudo preparar el ACP.",
@@ -17040,7 +17030,6 @@
   "b22224bfce87b5d0": "El adjunto aún se está subiendo",
   "b2278352631abb42": "Cambios solicitados",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Salir de Zen",
   "b2343e2cb2022cae": "Fallidas",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Cargando hilos archivados",
@@ -19122,7 +19111,6 @@
     ]
   ],
   "c8c340250b01324a": ["Se actualizó ", ["ref"], " desde upstream"],
-  "c8cb96b82fb1d2f3": "Otra ventana envió primero su propia respuesta.",
   "c8cd74c7315ff2e9": ["Contexto no disponible, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21321,7 +21309,6 @@
   "de5331276861cb54": "Copiar mensaje",
   "de57709b5c104ab0": "Necesita un proyecto y el proveedor Replay (dev), que inician los servidores de desarrollo.",
   "de5c52c3f47ff209": "Enviado por T3 Code",
-  "de5dd95927ea9cdb": "Enviar de nuevo",
   "de704e778acd2c95": "Usar terminales",
   "de72b84d2f8f75a2": "No se encontraron advertencias ni errores.",
   "de748d475a22455f": [["count"], " MB"],
@@ -21508,7 +21495,6 @@
   ],
   "e092f36585c645c5": "Escribe un número de puerto para reenviarlo",
   "e09777ac514010b6": "Cargando el contexto del hilo…",
-  "e09b5c2a7aed376f": "Su solicitud terminó. Están en el cuadro de mensaje del hilo.",
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "e0b62c22a23eb272": "Solo personas invitadas",
   "e0b808b15d869b20": "Coincidencias de búsqueda",
@@ -22756,7 +22742,6 @@
   "ed2bb78baf496744": "Enlace de emparejamiento de la app alojada",
   "ed33043f6024489c": "Conecta un entorno para ver el diagnóstico.",
   "ed3ad83cd5f9a146": "No se pudieron buscar usuarios en el host",
-  "ed3e38074ae85052": "No se pudo deshacer",
   "ed3e5bfacce01990": "Revisión descartada, antes de los últimos commits",
   "ed41217140d59b44": "Posponer hasta que se restablezca",
   "ed540e076c53684e": "Leer los temas",
@@ -23106,7 +23091,6 @@
     ["label"],
     " en el registro npm de este entorno."
   ],
-  "f188695fee2dba31": "Abrir el hilo",
   "f18898795b277134": "Responde o descarta primero la pregunta y luego añádelo al chat.",
   "f192df1431dc553d": ["visto en ", ["app"]],
   "f196ae267ebfc28d": "Rendimiento de lectura",

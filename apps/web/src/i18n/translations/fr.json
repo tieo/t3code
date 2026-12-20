@@ -396,7 +396,6 @@
   "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
   "03f150efa96ec728": "Passer à Windows",
   "03f60bfa49fac05f": [["environment"], " est hors ligne"],
-  "040a4a8ceb796aed": "Impossible d’envoyer les notes épinglées",
   "040f1a995e264cab": "Redimensionner la fenêtre d’affichage depuis le coin inférieur droit",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "041b79d69a47936f": "Réorienter avec un message en file d’attente",
@@ -1195,7 +1194,6 @@
   "0cb3ef0a31d378bd": [["count"], " h"],
   "0cb5a221e9e13a4e": "L’agent lit ici les journaux et le code source de T3 Code, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
   "0cb6a967590dccb3": ["Nom de la variable d’environnement ", ["number"]],
-  "0cb7dcee8d3bfa94": "Il a attendu plus d’un jour.",
   "0cba1f5dd57f69fe": "J’ai compris",
   "0cbc5e6e10555c6d": "Satisfait",
   "0cc7fef8947a1735": "Essayez de réinstaller l’assistant de capture, puis vérifiez à nouveau.",
@@ -2143,7 +2141,6 @@
   "17cac761b50ad02a": "Faute d’orthographe",
   "17cd422cc04c96ad": [["name"], " manque de mémoire"],
   "17d60a07476eb42f": "Relecteurs",
-  "17d816f9f12bebda": "Cet appareil n'a pas pu enregistrer ce qui attend d'être envoyé",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Certaines tâches attendent la fin des lectures ou écritures sur le disque.",
   "1802ae99e5708939": ["Utiliser ", ["name"], " pour la dictée ?"],
@@ -2383,7 +2380,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "Les notes épinglées n’ont pas été envoyées",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "1b2f5a8deec6762f": "prise en charge simulateur xcode android studio sdk avd runtime",
   "1b394c980ee7868d": "Vérification des autorisations…",
@@ -3667,7 +3663,6 @@
     }
   ],
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "29a12371719f5c37": "Cet appareil ne peut pas enregistrer de modifications pour le moment. Réessaie dans un instant.",
   "29a18fcd5f9d57b0": [["serverLabel"], " mis à jour"],
   "29b296900c01419b": "Paramètres du webhook non valides",
   "29b733563e67f413": "La capture automatique n’est pas disponible ici. Choisissez plutôt une fenêtre.",
@@ -4360,7 +4355,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte.",
   "30a1e6aebc984cc5": [
     "Compté comme ",
     {
@@ -4596,7 +4590,6 @@
   "335f16c766b675f9": "La recherche a porté sur les hôtes. Essayez moins de mots, ou cherchez par numéro, auteur ou branche.",
   "336454176dc64618": "Brouillon",
   "336b538d6e55ed78": "Redémarrage…",
-  "3372d09908f4443c": "Un message écrit hors ligne n’a pas pu être envoyé",
   "33822b085993c953": "CPU moyen",
   "3389f948f6b748a9": [["action"], " : ", ["agent"]],
   "3392a38671707f35": "Enregistrer la vue actuelle…",
@@ -8777,6 +8770,7 @@
   "5cc9980a293fe634": "Chargement des livraisons…",
   "5cc9bde4f295839d": "Testez une capture de la fenêtre actuelle. Si macOS demande de contourner son sélecteur de fenêtres, choisissez Autoriser. L’image de test est supprimée.",
   "5ccb5d6ac62fb4c4": "Impossible de créer la preuve DPoP de la requête au relais.",
+  "5ccc92eedff94ea6": "Conversation Mode: Start or End",
   "5ccdfad88d67abce": "Fil d’Ariane du fil",
   "5ccfc760cd68a2d6": "Ouvrir en plein écran",
   "5cd31e4a180d5252": [["count"], " terminé(s)"],
@@ -9929,7 +9923,6 @@
     ["branch"],
     " ». Vous pouvez continuer sur cette ref ou créer une ref de fonctionnalité et y lancer la même action."
   ],
-  "69985f3257490105": "Impossible d'envoyer le message",
   "699cbc0e36dd2d82": [["host"], " n’a pas pu établir de connexion WebSocket."],
   "69a369f4b19909de": "Enregistrement de l’écran",
   "69ab232e17f6e4b2": "Désinscrire",
@@ -13373,7 +13366,6 @@
   "8bab2d861adc005b": "Prête à fusionner",
   "8babdbdd84de9c84": "Prêt à enregistrer.",
   "8bae99285e3f8243": "Largeur d’affichage par défaut",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Enregistrement du client",
   "8bcb2174415df170": "Résultat",
   "8bd361a5eab11ad6": [
@@ -14348,7 +14340,6 @@
   "9687446be04c134d": "Vérifications de connexion réussies",
   "9689a1f05388dacc": "Ce navigateur ne peut pas lire le flux WebRTC de cet appareil.",
   "968e6c674606ef15": "Réinitialiser les annonces du lecteur d’écran à la valeur par défaut",
-  "9696ea5ac782776a": "Impossible de modifier ce qui attend d’être envoyé",
   "9698567b5b6edd9d": ["Développer ", ["path"]],
   "9699d255b374e215": "Ce qu’il peut faire",
   "969a58ef2619f301": [
@@ -14733,7 +14724,6 @@
   "9b1681b19080b539": "Mémoire indisponible",
   "9b207e808b17bba9": "Dissocier des pull requests par état",
   "9b20df3e21a3d401": "Renommer",
-  "9b2273a9a2920122": "Une réponse donnée hors ligne n’a pas pu être envoyée",
   "9b2c37550a7641c3": "L’envoi n’a pas pu démarrer",
   "9b383f94f8f2773c": ["En semaine à ", ["time"]],
   "9b43664a04147b5d": "L’ACP n’a pas pu être préparé.",
@@ -17104,7 +17094,6 @@
   "b22224bfce87b5d0": "Pièce jointe en cours d’envoi",
   "b2278352631abb42": "Modifications demandées",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Quitter Zen",
   "b2343e2cb2022cae": "En échec",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Chargement des fils archivés",
@@ -19184,7 +19173,6 @@
     ]
   ],
   "c8c340250b01324a": [["ref"], " mis à jour depuis l’upstream"],
-  "c8cb96b82fb1d2f3": "Une autre fenêtre a envoyé sa propre réponse en premier.",
   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21408,7 +21396,6 @@
   "de5331276861cb54": "Copier le message",
   "de57709b5c104ab0": "Nécessite un projet et le fournisseur Replay (dev), que les serveurs de dev démarrent.",
   "de5c52c3f47ff209": "Envoyé par T3 Code",
-  "de5dd95927ea9cdb": "Renvoyer",
   "de704e778acd2c95": "Utiliser les terminaux",
   "de72b84d2f8f75a2": "Aucun avertissement ni erreur trouvé.",
   "de748d475a22455f": [["count"], " Mo"],
@@ -21596,7 +21583,6 @@
   ],
   "e092f36585c645c5": "Saisis un numéro de port pour le rediriger",
   "e09777ac514010b6": "Chargement du contexte du fil…",
-  "e09b5c2a7aed376f": "Leur demande est terminée. Elles sont dans la zone de message du fil.",
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "e0b62c22a23eb272": "Seulement les personnes invitées",
   "e0b808b15d869b20": "Résultats de recherche",
@@ -22852,7 +22838,6 @@
   "ed2bb78baf496744": "Lien d’appairage de l’app hébergée",
   "ed33043f6024489c": "Connectez un environnement pour voir les diagnostics.",
   "ed3ad83cd5f9a146": "Impossible de rechercher des utilisateurs sur l’hôte",
-  "ed3e38074ae85052": "Impossible d’annuler",
   "ed3e5bfacce01990": "Revue rejetée, avant les derniers commits",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "ed540e076c53684e": "Lire les thèmes",
@@ -23210,7 +23195,6 @@
     ["label"],
     " dans le registre npm de cet environnement."
   ],
-  "f188695fee2dba31": "Ouvrir le fil",
   "f18898795b277134": "Répondez à la question ou ignorez-la d’abord, puis ajoutez-la à la discussion.",
   "f192df1431dc553d": ["vus dans ", ["app"]],
   "f196ae267ebfc28d": "Débit de lecture",

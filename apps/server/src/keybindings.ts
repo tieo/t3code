@@ -142,6 +142,17 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  {
+    id: "composer.dictation:ctrl+d",
+    match: { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
+    replaceWith: defaultKeybinding("composer.dictation", "ctrl+d"),
+  },
+  {
+    id: "diff.toggle:mod+shift+d",
+    match: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
+    add: defaultKeybinding("diff.toggle", "mod+shift+d"),
+    replaceWith: defaultKeybinding("diff.toggle", "mod+d"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {

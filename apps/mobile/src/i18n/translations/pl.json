@@ -2186,7 +2186,6 @@
   ],
   "265adff271fa10c4": "Connect an environment in Settings to start a thread.",
   "265b5694c307f960": "Przeszukiwanie wiadomości wątków…",
-  "266a010d448c9318": "Przegląd Zen",
   "266afba0a5935799": "Pulle",
   "2677b2dcc81ecb76": "Pokaż źródło",
   "267814be0b7b15ce": "Brak zainstalowanego modelu · Wybierz jeden do pobrania",
@@ -7757,7 +7756,6 @@
   "82da957e7e4f0b27": "Nie udało się zatrzymać workflow",
   "82e06f1c9780e8ed": [["days"], " d."],
   "8307e928c5f662f2": "Rozłączono · wyświetlanie zapisanego użycia",
-  "830daa783a6d6a52": "Przegląd Zen",
   "830ed4961b01d18e": "Nie udało się zmienić odzyskiwania limitu.",
   "8312a274eac915b3": ["Środowisko zwróciło HTTP ", ["status"], "."],
   "83152226298ed84d": [
@@ -8332,7 +8330,6 @@
     "Nie udało się przeprowadzić migracji lokalnego katalogu połączeń: ",
     ["cause"]
   ],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -10049,6 +10046,7 @@
     ["host"],
     " z tego urządzenia i dodaj ponownie."
   ],
+  "a06bfd411e3c914b": ["Agenda, ", ["count"], " waiting"],
   "a08dc15d5a75f0af": "Tytuł",
   "a08fea400d088350": [
     [
@@ -11610,7 +11608,6 @@
     ]
   ],
   "b9ae8ebd3b9b0fa2": "Audio zostaje na tym urządzeniu i jest tu transkrybowane.",
-  "b9bc4afd10a7f04c": "Zen",
   "b9cf50b7e7b1bc54": "Kopiowanie kontekstu…",
   "ba013365eeb16a3c": "Otwórz folder albo sklonuj repozytorium",
   "ba2b444c4aebc6ec": "To połączenie nie może zaktualizować gałęzi wątku.",
@@ -15668,7 +15665,6 @@
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "fa8fc2599c4baea4": ["Odrzucone ", ["program"]],
   "fa96493137f6517a": "Nie udało się zaktualizować preferencji Live Activity środowiska.",
-  "fa96c3e416ff50f7": ["Przegląd Zen, oczekujących: ", ["count"]],
   "faa445c38ffaeb3f": "Odrzuć powiadomienie o feedbacku",
   "faa750474945192c": [
     [

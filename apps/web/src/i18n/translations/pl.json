@@ -425,7 +425,6 @@
   "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
   "03f150efa96ec728": "Przełącz na Windows",
   "03f60bfa49fac05f": [["environment"], " jest offline"],
-  "040a4a8ceb796aed": "Nie udało się wysłać przypiętych notatek",
   "040f1a995e264cab": "Zmiana rozmiaru viewportu przeglądarki z prawego dolnego rogu",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "041b79d69a47936f": "Steruj wiadomością w kolejce",
@@ -1265,7 +1264,6 @@
   "0cb3ef0a31d378bd": [["count"], "h"],
   "0cb5a221e9e13a4e": "Agent czyta tutaj logi i kod T3 Code i pyta, zanim zastosuje poprawkę albo coś opublikuje.",
   "0cb6a967590dccb3": ["Nazwa zmiennej środowiskowej ", ["number"]],
-  "0cb7dcee8d3bfa94": "Czekało dłużej niż dzień.",
   "0cba1f5dd57f69fe": "Rozumiem",
   "0cbc5e6e10555c6d": "Spełnione",
   "0cc7fef8947a1735": "Spróbuj przeinstalować pomocnika przechwytywania, a następnie sprawdź ponownie.",
@@ -2252,7 +2250,6 @@
   "17cac761b50ad02a": "Literówka",
   "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "17d60a07476eb42f": "Recenzenci",
-  "17d816f9f12bebda": "To urządzenie nie mogło zapisać tego, co czeka na wysłanie",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Niektóre zadania czekają na odczyt lub zapis danych na dysku.",
   "1802ae99e5708939": ["Użyć ", ["name"], " do dyktowania?"],
@@ -2496,7 +2493,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "Przypięte notatki nie zostały wysłane",
   "1b2183fa95a0b204": [["provider"], " przez ", ["environment"]],
   "1b2f5a8deec6762f": "wsparcie symulatora xcode android studio sdk avd środowisko uruchomieniowe",
   "1b394c980ee7868d": "Sprawdzanie uprawnień…",
@@ -3863,7 +3859,6 @@
     }
   ],
   "29996e99c60908c9": "Kontekst skompaktowano przed wysłaniem",
-  "29a12371719f5c37": "To urządzenie nie może teraz zapisać zmian. Spróbuj ponownie za chwilę.",
   "29a18fcd5f9d57b0": [["serverLabel"], " zaktualizowany"],
   "29b296900c01419b": "Nieprawidłowe ustawienia webhooka",
   "29b733563e67f413": "Automatyczne przechwytywanie nie jest tu dostępne. Zamiast tego wybierz okno.",
@@ -4575,7 +4570,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Zostaje w tym oknie i stąd zostanie wysłane. Nie zamykaj okna.",
   "30a1e6aebc984cc5": [
     "Liczone jako ",
     {
@@ -4823,7 +4817,6 @@
   "335f16c766b675f9": "Przeszukano hosty. Spróbuj mniejszej liczby słów albo wyszukaj po numerze, autorze lub gałęzi.",
   "336454176dc64618": "Wersja robocza",
   "336b538d6e55ed78": "Ponowne uruchamianie…",
-  "3372d09908f4443c": "Nie udało się wysłać wiadomości napisanej offline",
   "33822b085993c953": "Średnia CPU",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Zapisz bieżący widok…",
@@ -9269,6 +9262,7 @@
   "5cc9980a293fe634": "Ładowanie dostaw…",
   "5cc9bde4f295839d": "Przetestuj snapshot bieżącego okna. Jeśli macOS zapyta o pominięcie swojego selektora okien, wybierz Zezwalaj. Obraz testowy jest odrzucany.",
   "5ccb5d6ac62fb4c4": "Nie udało się utworzyć dowodu DPoP żądania relay.",
+  "5ccc92eedff94ea6": "Conversation Mode: Start or End",
   "5ccdfad88d67abce": "Ścieżka nawigacyjna wątku",
   "5ccfc760cd68a2d6": "Otwórz na pełnym ekranie",
   "5cd31e4a180d5252": [["count"], " gotowe"],
@@ -10502,7 +10496,6 @@
     ["branch"],
     "\\\". Możesz kontynuować na tym refie lub utworzyć ref funkcjonalności i wykonać to samo działanie tam."
   ],
-  "69985f3257490105": "Nie udało się wysłać wiadomości",
   "699cbc0e36dd2d82": [["host"], " nie mógł nawiązać połączenia WebSocket."],
   "69a369f4b19909de": "Nagrywanie ekranu",
   "69ab232e17f6e4b2": "Wyrejestruj",
@@ -14171,7 +14164,6 @@
   "8bab2d861adc005b": "Gotowe do scalenia",
   "8babdbdd84de9c84": "Gotowe do zapisania.",
   "8bae99285e3f8243": "Domyślna szerokość viewportu",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Rejestracja klienta",
   "8bcb2174415df170": "Wynik",
   "8bd361a5eab11ad6": [
@@ -15201,7 +15193,6 @@
   "9687446be04c134d": "Sprawdzenia połączenia powiodły się",
   "9689a1f05388dacc": "Ta przeglądarka nie może odtwarzać strumienia WebRTC tego urządzenia.",
   "968e6c674606ef15": "Zresetuj komunikaty czytnika ekranu do domyślnych",
-  "9696ea5ac782776a": "Nie udało się zmienić tego, co czeka na wysłanie",
   "9698567b5b6edd9d": ["Rozwiń ", ["path"]],
   "9699d255b374e215": "Co może robić",
   "969a58ef2619f301": [
@@ -15600,7 +15591,6 @@
   "9b1681b19080b539": "Pamięć niedostępna",
   "9b207e808b17bba9": "Odwiąż pull requesty według stanu",
   "9b20df3e21a3d401": "Zmień nazwę",
-  "9b2273a9a2920122": "Nie udało się wysłać odpowiedzi udzielonej offline",
   "9b2c37550a7641c3": "Przesyłanie nie mogło się rozpocząć",
   "9b383f94f8f2773c": ["W dni robocze o ", ["time"]],
   "9b43664a04147b5d": "Nie udało się przygotować ACP.",
@@ -18188,7 +18178,6 @@
   "b22224bfce87b5d0": "Załącznik nadal przesyłany",
   "b2278352631abb42": "Zażądano zmian",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Opuść Zen",
   "b2343e2cb2022cae": "Nie przechodzą",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Wczytywanie zarchiwizowanych wątków",
@@ -20441,7 +20430,6 @@
     ]
   ],
   "c8c340250b01324a": ["Zaktualizowano ", ["ref"], " z upstreamu"],
-  "c8cb96b82fb1d2f3": "Inne okno wysłało najpierw własną odpowiedź.",
   "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -22850,7 +22838,6 @@
   "de5331276861cb54": "Kopiuj wiadomość",
   "de57709b5c104ab0": "Wymaga projektu i dostawcy Replay (dev), które uruchamiają serwery deweloperskie.",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
-  "de5dd95927ea9cdb": "Wyślij ponownie",
   "de704e778acd2c95": "Korzystanie z terminali",
   "de72b84d2f8f75a2": "Nie znaleziono ostrzeżeń ani błędów.",
   "de748d475a22455f": [["count"], " MB"],
@@ -23040,7 +23027,6 @@
   ],
   "e092f36585c645c5": "Wpisz numer portu, aby go przekierować",
   "e09777ac514010b6": "Wczytywanie kontekstu wątku…",
-  "e09b5c2a7aed376f": "Ich prośba się zakończyła. Są w polu wiadomości wątku.",
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
   "e0b62c22a23eb272": "Tylko zaproszone osoby",
   "e0b808b15d869b20": "Dopasowania wyszukiwania",
@@ -24343,7 +24329,6 @@
   "ed2bb78baf496744": "Link parowania aplikacji hostowanej",
   "ed33043f6024489c": "Połącz środowisko, aby zobaczyć diagnostykę.",
   "ed3ad83cd5f9a146": "Nie udało się przeszukać użytkowników na hoście",
-  "ed3e38074ae85052": "Nie udało się cofnąć",
   "ed3e5bfacce01990": "Odrzucono przegląd, przed najnowszymi commitami",
   "ed41217140d59b44": "Uśpij do resetu",
   "ed540e076c53684e": "Przeczytaj motywy",
@@ -24711,7 +24696,6 @@
     ["label"],
     " w rejestrze npm tego środowiska."
   ],
-  "f188695fee2dba31": "Otwórz wątek",
   "f18898795b277134": "Najpierw odpowiedz na pytanie albo je odrzuć, a następnie dodaj je do czatu.",
   "f192df1431dc553d": ["przeglągnięto w ", ["app"]],
   "f196ae267ebfc28d": "Przepustowość odczytu",
