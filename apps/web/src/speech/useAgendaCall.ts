@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CallPortError,
+  clientCallOwnership,
   createCallDriver,
   type CallDriver,
 } from "@t3tools/client-runtime/conversation/callDriver";
@@ -274,6 +275,7 @@ export function useAgendaCall(input: {
 
   const [driver] = useState<CallDriver>(() =>
     createCallDriver({
+      ownership: clientCallOwnership,
       now: () => performance.now(),
       every: (ms, tick) => {
         const handle = window.setInterval(tick, ms);

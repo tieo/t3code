@@ -923,7 +923,7 @@ importers:
         version: 7.29.7(supports-color@8.1.1)
       '@config-plugins/react-native-webrtc':
         specifier: 15.0.2
-        version: 15.0.2(861052346dfdd1a6f487b21362f64eab)
+        version: 15.0.2(c77618de06c2253cdb6876eb29af73dd)
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
@@ -16632,9 +16632,9 @@ snapshots:
     dependencies:
       zod: 4.6.7
 
-  '@config-plugins/react-native-webrtc@15.0.2(861052346dfdd1a6f487b21362f64eab)':
+  '@config-plugins/react-native-webrtc@15.0.2(c77618de06c2253cdb6876eb29af73dd)':
     dependencies:
-      expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
+      expo: 58.0.26(dfa35d41ba88e0494f616bda1d8630a0)
     transitivePeerDependencies:
       - '@babel/core'
       - '@expo/dom-webview'

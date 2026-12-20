@@ -799,7 +799,7 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
 }
 
 // Voices the Codex realtime V3 session accepts (`thread/realtime/listVoices`
-// v1 list). An empty value lets Codex use its own configured default.
+// v3 list). An empty value lets Codex use its own configured default.
 const CODEX_VOICE_OPTIONS = [
   { value: "", label: "Codex default" },
   { value: "cove", label: "Cove" },

@@ -1,3 +1,4 @@
+import { clientCallOwnership } from "@t3tools/client-runtime/conversation/callDriver";
 import { getMessages, msg } from "gt-react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -68,6 +69,7 @@ const runOnConnectionRuntime = (
 const openSession = makeVoiceSessionOpener(runOnConnectionRuntime);
 
 const platform: VoiceModePlatform = {
+  ownership: clientCallOwnership,
   // The DOM's overloaded addEventListener does not fit the structural `never`
   // listener in VoicePeerConnection, though the runtime shape matches.
   createPeerConnection: () => new RTCPeerConnection() as unknown as VoicePeerConnection,

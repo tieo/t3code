@@ -1,3 +1,4 @@
+import { clientCallOwnership } from "@t3tools/client-runtime/conversation/callDriver";
 import type { CallState } from "@t3tools/client-runtime/conversation/callMachine";
 import { AppState } from "react-native";
 import { useSyncExternalStore } from "react";
@@ -5,7 +6,10 @@ import { createAgendaCallAdapter } from "@t3tools/client-runtime/conversation/ag
 import { agendaCallPorts } from "./agendaCallPorts";
 
 let environmentId: string | null = null;
-const adapter = createAgendaCallAdapter(agendaCallPorts(() => environmentId));
+const adapter = createAgendaCallAdapter({
+  ...agendaCallPorts(() => environmentId),
+  ownership: clientCallOwnership,
+});
 const { driver } = adapter;
 
 // Once the system's microphone setting grants access, a call that failed on it starts by itself.

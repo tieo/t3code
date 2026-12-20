@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- WebRTC lifecycle runs on platform callbacks, outside an Effect runtime.
+import { CALL_BUSY, type CallOwnership } from "../conversation/callOwnership.ts";
 import { mSource, msg, type M } from "gt-i18n";
 import type { ProviderVoiceSessionEvent, ProviderVoiceTranscriptRole } from "@t3tools/contracts";
 
@@ -55,6 +56,7 @@ export interface VoiceSessionHandlers {
 }
 
 export interface VoiceModePlatform {
+  readonly ownership?: CallOwnership;
   readonly resolveMessage?: M;
   readonly validateTarget?: (target: VoiceSessionTarget) => Promise<void>;
   readonly createPeerConnection: () => VoicePeerConnection;
@@ -248,6 +250,15 @@ export class VoiceModeController {
       levelTimer: null,
       sampling: false,
     };
+    if (this.platform.ownership?.claim(session) === false) {
+      this.setState({
+        ...INITIAL_VOICE_MODE_STATE,
+        muted: this.state.muted,
+        target,
+        error: CALL_BUSY,
+      });
+      return;
+    }
     this.session = session;
     this.setState({
       ...INITIAL_VOICE_MODE_STATE,
@@ -444,6 +455,7 @@ export class VoiceModeController {
 
   private teardown(session: ActiveSession): void {
     if (this.session === session) this.session = null;
+    this.platform.ownership?.release(session);
     if (session.connectTimer) clearTimeout(session.connectTimer);
     if (session.levelTimer) clearInterval(session.levelTimer);
     session.cancelIceGathering?.();
