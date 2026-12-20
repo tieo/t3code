@@ -68,7 +68,7 @@ export function limitsNotice(
     return resolve(msg("Allow usage access to show this agent's limits."));
   }
   if (limits.unavailable?.reason === "unsupported") {
-    return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
+    return limits.unavailable.message ?? resolve(msg("No limits reported."));
   }
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
@@ -90,7 +90,7 @@ export function collectLimitNotices(
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
-      // A bare unsupported means the account has no limits; an external usage link shows its message.
+      // Skip unsupported probes without details. External usage links carry their own message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
         (!limits.unavailable.message || limits.externalUsage)
