@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { InfoItemId, ThreadId } from "@t3tools/contracts";
+import { InfoItemId, MessageId, OpenItemId, ThreadId } from "@t3tools/contracts";
 import { AgentScope, type HandedOverScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +22,7 @@ import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -334,6 +335,59 @@ it.effect(
         assert.lengthOf(dispatched, 4);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("binds a job only to the current ready revision owned by its thread", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const layer = jobsLayer({ stateDir, dispatched: [], launches: false });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const jobs = yield* Jobs.Jobs;
+      const requestId = OpenItemId.make("open-item:job-binding");
+      const entry = {
+        requestId,
+        revision: 1,
+        ownerThreadId: threadId,
+        milestone: "verify",
+        approval: { threadId, messageId: MessageId.make("message:approval") },
+        progressMessageId: null,
+        state: { kind: "ready" },
+      } as const;
+
+      const record = (revision: OwnerContinuations.ContinuationRevision) =>
+        OwnerContinuations.recordOwnerContinuation(sql, revision);
+      const start = (revision: number, owner = threadId) =>
+        jobs.start({
+          threadId: owner,
+          command: "true",
+          cwd: stateDir,
+          continuation: { requestId, revision },
+        });
+
+      assert.isTrue(yield* record(entry));
+      assert.isFalse(yield* record(entry));
+      assert.isFalse(yield* record({ ...entry, revision: 3 }));
+      assert.isTrue(
+        yield* Effect.flip(start(1, ThreadId.make("thread:another-owner"))).pipe(
+          Effect.map((failure) => failure.reason === "invalid"),
+        ),
+      );
+      const job = yield* start(1);
+      const ordinaryJob = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      assert.isTrue(yield* record({ ...entry, revision: 2, state: { kind: "paused" } }));
+      assert.equal((yield* Effect.flip(start(1))).reason, "invalid");
+      assert.equal((yield* Effect.flip(start(2))).reason, "invalid");
+      const boundJobs =
+        yield* sql`SELECT job_id, request_id, revision FROM owner_continuation_jobs`;
+      assert.deepEqual(boundJobs, [{ job_id: job.jobId, request_id: requestId, revision: 1 }]);
+      const durableJobs = yield* sql<{ job_id: string }>`SELECT job_id FROM t3_jobs`;
+      assert.sameMembers(
+        durableJobs.map((row) => row.job_id),
+        [job.jobId, ordinaryJob.jobId],
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("defers a completed job's wake until server activation", () =>

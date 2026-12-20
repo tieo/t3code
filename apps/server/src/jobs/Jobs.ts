@@ -32,6 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { installAgendaJobs } from "../agenda/Changes.ts";
@@ -104,6 +105,7 @@ export interface JobsShape {
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
     readonly receiptOnlyOnSuccess?: boolean | undefined;
+    readonly continuation?: OwnerContinuations.ContinuationRef | undefined;
   }) => Effect.Effect<
     {
       readonly jobId: T3JobId;
@@ -318,6 +320,10 @@ const make = Effect.gen(function* () {
     );
   }
 
+  yield* OwnerContinuations.installOwnerContinuations(sql).pipe(
+    Effect.mapError(storageError("install continuation bindings for")),
+  );
+
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const infos = yield* Notices.Notices;
@@ -421,13 +427,44 @@ const make = Effect.gen(function* () {
       env,
       survivesRestart: true,
     });
-    yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
+    const createdAt = yield* now;
+    const insertJob =
+      sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
-        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending',
+        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${createdAt}, 'pending',
         ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
-      Effect.mapError(storageError("record")),
-    );
+        Effect.mapError(storageError("record")),
+      );
+    const continuation = input.continuation;
+    if (continuation === undefined) {
+      yield* insertJob;
+    } else {
+      const recorded = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const bound = yield* OwnerContinuations.bindOwnerContinuationJob(
+              sql,
+              continuation,
+              input.threadId,
+              jobId,
+            );
+            if (bound) yield* insertJob;
+            return bound;
+          }),
+        )
+        .pipe(Effect.mapError(storageError("record the continuation for")));
+      if (!recorded) {
+        yield* Effect.try({
+          try: () => NodeFS.rmSync(dir, { recursive: true, force: true }),
+          catch: storageError("remove the rejected job directory of"),
+        });
+        return yield* new JobsError({
+          reason: "invalid",
+          detail: "The continuation revision is no longer ready for this job's thread.",
+        });
+      }
+    }
     yield* Effect.try({
       try: () => {
         const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
