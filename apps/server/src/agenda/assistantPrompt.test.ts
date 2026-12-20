@@ -260,6 +260,16 @@ describe("Agenda assistant answers", () => {
         ["by tomorrow"],
       );
     }
+    const deadline = exact + " by tomorrow";
+    const separate = resolve(deadline, lines, [...lines, "by tomorrow"], "open", "repeat");
+    assert.equal(separate?.match?.relation, "refines");
+    assert.deepStrictEqual(
+      separate?.lines.map((l) => deadline.slice(l.start, l.end)),
+      ["by tomorrow"],
+    );
+    assert.isUndefined(
+      relation(exact + " on Windows", lines, [...lines, "on Windows"], "open", "repeat"),
+    );
     const platform = exact + " on Windows.";
     const changed = resolve(platform, lines, ["Add coverage", "verify the archive on Windows"]);
     assert.deepStrictEqual(
@@ -278,6 +288,39 @@ describe("Agenda assistant answers", () => {
     assert.equal(relation(exact, lines, lines.slice(0, 1)), "refines");
     assert.equal(relation(exact, [...lines].reverse()), "refines");
     assert.equal(relation(exact, lines, lines, "closed done"), "refines");
+  });
+
+  it("rejoins split repeats only for one unambiguous exact group", () => {
+    const lines = ["Build the package", "inspect the archive"];
+    const exact = lines.join(" and ");
+    const owner = {
+      ref: "open-item:1",
+      lines,
+      state: "open",
+      thread: "thread",
+      firstAt: "2026-12-17T10:00:00Z",
+    };
+    const requests = lines.map((line, i) => ({
+      message: "m1",
+      kind: "work",
+      lines: [line],
+      match: i === 0 ? { item: "i1", relation: "repeat" } : null,
+    }));
+    const resolve = (text: string, pool = [owner]) =>
+      resolveAnswer(
+        { requests },
+        {
+          ...ctx("ask"),
+          pool,
+          messages: new Map([["m1", { id: "ask", who: "user", text }]]),
+        },
+      ).result?.requests;
+    assert.deepStrictEqual(
+      resolve(exact)?.map((q) => q.lines.length),
+      [2],
+    );
+    assert.lengthOf(resolve(exact + " on Linux")!, 2);
+    assert.lengthOf(resolve(exact, [owner, { ...owner, ref: "other", lines: lines.slice(1) }])!, 2);
   });
 
   it("keeps a repeated clause with its sole owner and rejects ambiguous asks", () => {

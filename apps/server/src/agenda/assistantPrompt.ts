@@ -569,7 +569,9 @@ export function groupedScope(
   const { match, lines, kind } = request;
   if (kind !== "work" || !match || match.relation === "reopen" || lines.length < 2) return request;
   const old = pool?.find((item) => item.ref === match.itemId && item.state === "open")?.lines;
-  if (!old || old.length !== lines.length || old.some((line) => !line)) return request;
+  if (!old || old.length < 2 || old.some((line) => !line)) return request;
+  const extra = lines.length === old.length + 1;
+  if (!extra && old.length !== lines.length) return request;
   const text = source.trim().replace(/[.]$/, "");
   const base = old.join(" and ");
   if (text !== base && !text.startsWith(base + " ")) return request;
@@ -581,18 +583,54 @@ export function groupedScope(
       return request;
     start += line.length + " and ".length;
   }
-  const last = lines.at(-1)!;
+  const last = lines[old.length - 1]!;
   const end = offset + text.length;
   const oldEnd = offset + base.length;
   if (last.end < oldEnd) return request;
+  const tail = lines[old.length];
+  if (tail && (last.end !== oldEnd || tail.start !== oldEnd + 1 || tail.end < end)) return request;
   if (text === base) return { ...request, match: { ...match, relation: "repeat" } };
-  const quoted = match.relation === "refines" && last.end >= end;
+  const quoted = !extra && match.relation === "refines" && last.end >= end;
   if (!quoted && !deadline.test(text.slice(base.length + 1))) return null;
   return {
     ...request,
     match: { ...match, relation: "refines" },
     lines: [{ start: quoted ? last.start : oldEnd + 1, end }],
   };
+}
+
+function joinSplitRepeat(requests: AgendaRequest[], ctx: ResolveContext) {
+  const first = requests[0];
+  const match = first?.match;
+  if (!first || match?.relation !== "repeat" || !ctx.pool) return requests;
+  const owner = ctx.pool.find((item) => item.state === "open" && item.ref === match.itemId);
+  if (!owner || owner.lines.length !== requests.length) return requests;
+  const message = [...ctx.messages.values()].find((m) => m.id === first.messageId);
+  const text = owner.lines.join(" and ");
+  if (!message || message.text.trim().replace(/[.]$/, "") !== text) return requests;
+  let start = message.text.indexOf(text);
+  for (const [i, line] of owner.lines.entries()) {
+    const request = requests[i]!;
+    if (
+      request.kind !== "work" ||
+      request.messageId !== first.messageId ||
+      request.lines.length !== 1 ||
+      (i > 0 && request.match)
+    )
+      return requests;
+    const span = request.lines[0]!;
+    if (!line || span.start !== start || span.end !== start + line.length) return requests;
+    // A detached clause may belong to a different open request.
+    if (
+      i > 0 &&
+      ctx.pool.some(
+        (other) => other !== owner && other.state === "open" && other.lines.includes(line),
+      )
+    )
+      return requests;
+    start = span.end + " and ".length;
+  }
+  return [{ ...first, lines: requests.flatMap((request) => request.lines) }];
 }
 
 // Use the original spans throughout. Removing a duplicate must never create a new sole owner.
@@ -1119,7 +1157,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     });
   }
   if (!errors.length && out.requests.length > 1) {
-    out.requests = separateRepeats(out.requests, errors, warnings);
+    out.requests = separateRepeats(joinSplitRepeat(out.requests, ctx), errors, warnings);
   }
   return { result: errors.length > 0 ? null : out, errors, warnings, normalized, deferred };
 }
