@@ -62,7 +62,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -82,6 +82,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -785,7 +786,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
     ]
-      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
+      .filter((tool) => {
+        const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+        return (
+          Context.get(tool.annotations, Tool.Readonly) &&
+          enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+          enabledWhen !== McpInvocationContext.linkedCallersOnly
+        );
+      })
       .map((tool) => `mcp__t3-code__${tool.name}`)
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
@@ -2423,14 +2431,13 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
             };
           });
         const record = (name: string) =>
-          h.harness
-            .eventsOf("turn_item.updated")
-            .find(
-              (event) =>
-                event.turnItem.type === "approval_request" &&
-                event.turnItem.nativeItemRef?.nativeId === `tool-${name}` &&
-                event.turnItem.status === "completed",
-            );
+          h.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId === `tool-${name}` &&
+              event.turnItem.status === "completed",
+          );
 
         const safety = yield* ask(
           "safety-check",
@@ -2444,7 +2451,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.equal(safety.request.status, "resolved", "Full access answers a safety check");
         assert.equal(safety.request.decision, "accept");
         assert.equal(safety.result?.behavior, "allow");
-        const safetyRecord = record("safety-check")?.turnItem;
+        const safetyRecord = (yield* record("safety-check")).turnItem;
         assert.equal(
           safetyRecord?.type === "approval_request" ? safetyRecord.title : undefined,
           ProviderAdapter.FULL_ACCESS_ANSWER_TITLE,
@@ -2476,7 +2483,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           const planned = yield* ask(name, toolName, input);
           assert.equal(planned.request.status, "resolved", `Full access answers ${name}`);
           assert.equal(planned.result?.behavior, "allow");
-          assert.isDefined(record(name));
+          yield* record(name);
         }
 
         const planHook = yield* ask(
