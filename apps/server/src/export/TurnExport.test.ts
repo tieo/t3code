@@ -26,6 +26,7 @@ const insertRun = (input: {
   readonly startedAt: string;
   readonly completedAt: string;
   readonly toolMs: number;
+  readonly ordinal?: number;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -44,7 +45,7 @@ const insertRun = (input: {
     yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
       run_id: runId,
       thread_id: threadId,
-      ordinal: 1,
+      ordinal: input.ordinal ?? 1,
       provider: driver,
       status: "completed",
       requested_at: startedAt,
@@ -443,14 +444,20 @@ it.effect("links a wake, a subagent call and a background command to what they w
       threadId: "thread:links",
       runId: "run:links",
       startedAt: "2026-12-10T10:00:00.000Z",
-      completedAt: "2026-12-10T10:05:00.000Z",
+      completedAt: "2026-12-10T10:01:00.000Z",
       toolMs: 100,
     });
-    const item = (id: string, ordinal: number, type: string, payload: Record<string, unknown>) =>
+    const item = (
+      id: string,
+      ordinal: number,
+      type: string,
+      payload: Record<string, unknown>,
+      runId = "run:links",
+    ) =>
       sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
         turn_item_id: id,
         thread_id: "thread:links",
-        run_id: "run:links",
+        run_id: runId,
         ordinal,
         type,
         status: "completed",
@@ -479,16 +486,32 @@ it.effect("links a wake, a subagent call and a background command to what they w
       completedAt: "2026-12-10T10:03:00.000Z",
       updatedAt: "2026-12-10T10:03:00.000Z",
     });
-    // The wake that told the agent the command finished, a minute after it started.
-    yield* item("item:wake", 4, "notification", {
-      source: { kind: "background_command" },
-      outcome: "completed",
-      summary: 'Command "sleep 60; echo done" finished',
-      detail: "sleep 60; echo done",
+    const cursor = kinds(yield* exportLines({ since: 0 }), "cursor")[0]?.next as number;
+    yield* insertRun({
+      driver: "claudeAgent",
+      threadId: "thread:links",
+      runId: "run:later",
+      ordinal: 2,
       startedAt: "2026-12-10T10:01:02.000Z",
-      completedAt: "2026-12-10T10:01:02.000Z",
-      updatedAt: "2026-12-10T10:01:02.000Z",
+      completedAt: "2026-12-10T10:07:00.000Z",
+      toolMs: 100,
     });
+    // The wake that told the agent the command finished, a minute after it started.
+    yield* item(
+      "item:wake",
+      4,
+      "notification",
+      {
+        source: { kind: "background_command" },
+        outcome: "completed",
+        summary: 'Command "sleep 60; echo done" finished',
+        detail: "sleep 60; echo done",
+        startedAt: "2026-12-10T10:01:02.000Z",
+        completedAt: "2026-12-10T10:01:02.000Z",
+        updatedAt: "2026-12-10T10:01:02.000Z",
+      },
+      "run:later",
+    );
     const lines = yield* exportLines({ since: 0 });
     expect(kinds(lines, "tool_call")).toMatchObject([
       { itemId: "item:run:links" },
@@ -502,11 +525,12 @@ it.effect("links a wake, a subagent call and a background command to what they w
         backgroundDurationMs: 61_000,
       },
       { itemId: "item:sub", childThreadId: "thread:subagent:child", subagentId: "node:sub" },
+      { itemId: "item:run:later" },
     ]);
     expect(kinds(lines, "wake")).toMatchObject([
       {
         threadId: "thread:links",
-        runId: "run:links",
+        runId: "run:later",
         source: "background_command",
         outcome: "completed",
         detail: "sleep 60; echo done",
@@ -514,5 +538,19 @@ it.effect("links a wake, a subagent call and a background command to what they w
         backgroundTaskId: "btest123",
       },
     ]);
+    expect(kinds(yield* exportLines({ since: cursor }), "wake")).toEqual(kinds(lines, "wake"));
+
+    yield* item("item:overlap", 5, "command_execution", {
+      input: "sleep 60; echo done",
+      output: "Command running in background with ID: bother.",
+      completedAt: "2026-12-10T10:00:02.300Z",
+      updatedAt: "2026-12-10T10:00:02.300Z",
+    });
+    for (const since of [0, cursor]) {
+      const [ambiguous] = kinds(yield* exportLines({ since }), "wake");
+      expect(ambiguous?.itemId).toBe("item:wake");
+      expect(ambiguous?.commandItemId).toBeUndefined();
+      expect(ambiguous?.backgroundTaskId).toBeUndefined();
+    }
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

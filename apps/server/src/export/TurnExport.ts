@@ -76,34 +76,45 @@ const backgroundTaskIdOf = (item: Json): string | undefined =>
     ? BACKGROUND_ACK.exec(str(item.output) ?? "")?.[1]
     : undefined;
 
-/** The wake that ends each background command: the first one with its text after it launched. */
-function matchBackgroundFinishes(
-  commands: ReadonlyArray<Json>,
-  wakes: ReadonlyArray<Json>,
-): ReadonlyMap<string, BackgroundFinish> {
-  const finishes = new Map<string, BackgroundFinish>();
-  const used = new Set<Json>();
-  const byEnd = [...commands].sort((a, b) =>
-    (str(a.completedAt) ?? "").localeCompare(str(b.completedAt) ?? ""),
-  );
-  for (const command of byEnd) {
-    const id = str(command.id);
-    const wake = wakes.find(
-      (candidate) =>
-        !used.has(candidate) &&
-        candidate.threadId === command.threadId &&
-        candidate.detail === command.input &&
-        (str(candidate.updatedAt) ?? "") >= (str(command.completedAt) ?? ""),
-    );
-    if (id === undefined || wake === undefined) continue;
-    used.add(wake);
-    finishes.set(id, {
-      at: str(wake.updatedAt) ?? "",
-      outcome: str(wake.outcome),
-      wakeId: str(wake.id),
-    });
+function backgroundText(item: Json) {
+  const kind = obj(item.source).kind;
+  if (item.type === "notification" && (kind === "background_command" || kind === "command")) {
+    return str(item.detail);
   }
-  return finishes;
+  return backgroundTaskIdOf(item) === undefined ? undefined : str(item.input);
+}
+
+function matchBackgroundFinishes(items: ReadonlyArray<Json>) {
+  const finishes = new Map<string, BackgroundFinish>();
+  const launchedBy = new Map<string, { commandItemId: string; taskId: string }>();
+  // Legacy notifications carry the command text but no task id. Once identical launches
+  // overlap, neither completion order nor timestamps identify the winner.
+  const active = new Map<string, { count: number; launch: Json | undefined }>();
+  for (const item of items) {
+    const text = backgroundText(item);
+    const id = str(item.id);
+    if (!text || !id) continue;
+    const key = JSON.stringify([item.threadId, text]);
+    const pending = active.get(key);
+    if (item.type === "command_execution") {
+      if (!pending) active.set(key, { count: 1, launch: item });
+      else {
+        pending.count++;
+        pending.launch = undefined;
+      }
+      continue;
+    }
+    if (!pending) continue;
+    if (--pending.count === 0) active.delete(key);
+    if (!pending.launch) continue;
+    const commandItemId = str(pending.launch.id);
+    const taskId = backgroundTaskIdOf(pending.launch);
+    const at = str(item.updatedAt);
+    if (!commandItemId || !taskId || !at) continue;
+    finishes.set(commandItemId, { at, outcome: str(item.outcome), wakeId: id });
+    launchedBy.set(id, { commandItemId, taskId });
+  }
+  return { finishes, launchedBy };
 }
 
 /** A wake line from a notification item: what woke the run, with the links the item holds. */
@@ -404,52 +415,43 @@ export const exportTurns = (input: {
                   WHERE turn_item_id IN ${sql.in(orphanIds)}`).map((row) => [row.id, row]),
               );
 
-        // A background command ends with a wake in a later run of its thread, so those are read
-        // thread-wide and matched by the command's text.
         const parsedRunItems = new Map(
           [...runItems].map(([runId, rows]) => [runId, rows.map((row) => parse(row.payload))]),
         );
         const parsedOrphans = new Map(
           [...orphans].map(([itemId, orphan]) => [itemId, parse(orphan.payload)]),
         );
-        const backgroundCommands = [...parsedRunItems.values(), [...parsedOrphans.values()]]
-          .flat()
-          .filter((item) => backgroundTaskIdOf(item) !== undefined);
-        const wakeRows =
-          backgroundCommands.length === 0
+        // A page may contain either half of a pair. Read only receipts and notifications
+        // for its command texts, including competing launches outside this chunk.
+        const backgroundThreads = new Set<string>();
+        const texts = new Set<string>();
+        for (const items of [...parsedRunItems.values(), parsedOrphans.values()]) {
+          for (const item of items) {
+            const text = backgroundText(item);
+            const thread = str(item.threadId);
+            if (text && thread) {
+              backgroundThreads.add(thread);
+              texts.add(text);
+            }
+          }
+        }
+        const history =
+          texts.size === 0
             ? []
-            : yield* sql<{ readonly payload: string }>`
-                SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
-                WHERE thread_id IN ${sql.in([
-                  ...new Set(backgroundCommands.flatMap((command) => str(command.threadId) ?? [])),
-                ])}
-                  AND type = 'notification'
-                  AND json_extract(payload_json, '$.source.kind') = 'background_command'
-                  AND updated_at >= ${backgroundCommands.reduce(
-                    (earliest, command) =>
-                      (str(command.completedAt) ?? earliest) < earliest
-                        ? (str(command.completedAt) ?? earliest)
-                        : earliest,
-                    "9999",
-                  )}
-                ORDER BY updated_at`;
-        const finishes = matchBackgroundFinishes(
-          backgroundCommands,
-          wakeRows.map((row) => parse(row.payload)),
-        );
-
-        const launchedBy = new Map(
-          backgroundCommands.flatMap((command) => {
-            const wakeId = finishes.get(str(command.id) ?? "")?.wakeId;
-            return wakeId === undefined
-              ? []
-              : [
-                  [
-                    wakeId,
-                    { commandItemId: str(command.id) ?? "", taskId: backgroundTaskIdOf(command) },
-                  ] as const,
-                ];
-          }),
+            : yield* sql<Row>`
+          SELECT CASE type WHEN 'command_execution' THEN json_extract(payload_json,'$.completedAt')
+                      ELSE updated_at END AS key, payload_json AS payload
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id IN ${sql.in([...backgroundThreads])}
+            AND type IN ('command_execution','notification')
+            AND (type = 'notification' OR instr(payload_json,'Command running in background with ID: ') > 0)
+            AND CASE type WHEN 'command_execution' THEN json_extract(payload_json,'$.input')
+                          ELSE json_extract(payload_json,'$.detail') END
+                IN (SELECT value FROM json_each(${JSON.stringify([...texts])}))
+            AND key IS NOT NULL
+          ORDER BY key, type, turn_item_id`;
+        const { finishes, launchedBy } = matchBackgroundFinishes(
+          history.map((row) => parse(row.payload)),
         );
 
         const wantedThreads = new Set<string>(ids("thread"));
