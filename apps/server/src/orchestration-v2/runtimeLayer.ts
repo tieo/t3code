@@ -163,6 +163,7 @@ const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerRuntimePolicyProvided,
       layerEventSink,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,

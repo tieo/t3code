@@ -89,7 +89,14 @@ export function makeVoiceSessionValidator(
           const session = projection.providerSessions.find(
             (session) => session.id === providerThread?.providerSessionId,
           );
-          if (!session || !["ready", "running", "waiting"].includes(session.status)) {
+          const resumable =
+            session?.status === "stopped" &&
+            providerThread?.nativeThreadRef?.nativeId != null &&
+            !providerThread.pendingTranscriptEdit;
+          if (
+            !session ||
+            (!resumable && !["ready", "running", "waiting"].includes(session.status))
+          ) {
             return yield* new VoiceSessionUnavailable({
               message: resolveMessage(
                 msg`The provider session is no longer running. Send a message first.`,
