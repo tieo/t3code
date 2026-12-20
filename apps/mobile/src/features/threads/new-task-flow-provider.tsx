@@ -556,7 +556,7 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = normalizeSelectionOptions(
+    const { seatMode: _previousMode, ...selection } = normalizeSelectionOptions(
       options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
       option.providerDriver,
       option.capabilities,

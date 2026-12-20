@@ -359,6 +359,11 @@ describe("mobile model options", () => {
     expect(resolveSelectableModelSelection(config, removed, null)).toBeNull();
     expect(isModelSelectionUnavailable(config, disabled, null)).toBe(true);
     expect(isModelSelectionUnavailable(config, removed, null)).toBe(false);
+    for (const seat of [removed, disabled]) {
+      const exact = { ...seat, seatMode: "exact" as const };
+      expect(resolveSelectableModelSelection(config, exact, null)).toBe(exact);
+      expect(isModelSelectionUnavailable(config, exact, null)).toBe(true);
+    }
     expect(resolveSelectableModelSelection(null, disabled, null)).toBe(disabled);
   });
 

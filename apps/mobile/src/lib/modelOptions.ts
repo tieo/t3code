@@ -211,7 +211,7 @@ export function isModelSelectionUnavailable(
     return true;
   }
   return (
-    driver === "antigravity" &&
+    (driver === "antigravity" || selection.seatMode === "exact") &&
     (!provider ||
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
@@ -230,14 +230,14 @@ export function describeUnavailableModelSelection(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
   const driver = selectionDriver(config, selection.instanceId);
+  const label = providerDisplayLabel({
+    driver: driver ?? selection.instanceId,
+    displayName:
+      provider?.displayName ??
+      config?.settings?.providerInstances[selection.instanceId]?.displayName,
+    instanceId: selection.instanceId,
+  });
   if (isDriverDisallowed(config, driver)) {
-    const label = providerDisplayLabel({
-      driver: driver ?? selection.instanceId,
-      displayName:
-        provider?.displayName ??
-        config?.settings?.providerInstances[selection.instanceId]?.displayName,
-      instanceId: selection.instanceId,
-    });
     return {
       title: m(msg("Provider not allowed")),
       detail: m(
@@ -251,10 +251,8 @@ export function describeUnavailableModelSelection(
         detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
-        detail: m(
-          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
-        ),
+        title: m(msg`${{ provider: label }} model unavailable`),
+        detail: m(msg`Set up ${{ provider: label }} on web or desktop, or choose another model.`),
       };
 }
 
@@ -263,7 +261,7 @@ export function resolveSelectableModelSelection(
   selection: ModelSelection | null,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  if (!selection || !config) {
+  if (!selection || !config || selection.seatMode === "exact") {
     return selection;
   }
   const provider = config.providers.find(
