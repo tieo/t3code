@@ -960,6 +960,8 @@ const make = Effect.gen(function* () {
           const now = yield* DateTime.now;
           const nowMs = DateTime.toEpochMillis(now);
           const sent = yield* withoutEchoOfMovedPick(command, current);
+          if (current.seatMode === "exact" || sent.modelSelection?.seatMode === "exact")
+            return sent;
           const picksOther =
             sent.modelSelection !== undefined &&
             !modelSelectionsEqual(sent.modelSelection, current);
