@@ -28,6 +28,14 @@ describe("resolveUnstartedThreadModelSelection", () => {
   it("replaces an unstarted thread's seed whose agent is disabled", () => {
     const disabled = [codexProvider({ enabled: false, status: "disabled" })];
     expect(resolveUnstartedThreadModelSelection(unstarted, disabled, () => claude)).toBe(claude);
+    const exact = { ...codex, seatMode: "exact" as const };
+    expect(
+      resolveUnstartedThreadModelSelection(
+        { ...unstarted, modelSelection: exact },
+        disabled,
+        () => claude,
+      ),
+    ).toBe(exact);
   });
 
   it("keeps the seed while its agent is still being checked, or once the thread started", () => {

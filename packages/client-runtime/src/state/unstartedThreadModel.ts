@@ -13,6 +13,7 @@ export function resolveUnstartedThreadModelSelection(
   resolveDefault: () => ModelSelection | null,
 ): ModelSelection {
   const selection = thread.modelSelection;
+  if (selection.seatMode === "exact") return selection;
   if (thread.latestRun !== null || thread.itemCount > 0 || thread.runtime) return selection;
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
   const unusable =
