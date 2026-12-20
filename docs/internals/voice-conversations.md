@@ -27,8 +27,8 @@ keeps its native delivery and records the spoken request in the active run. An i
 orchestrator-owned and there is no provider-initiated run yet, so
 [CodexAdapter](../../apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts)
 interrupts that turn and, once it settles, offers a `voice` continuation. The
-request then runs as an ordinary user message, and Codex's history keeps a stub
-of the interrupted turn. Captions are ephemeral and are not persisted.
+request then runs as an ordinary user message. If Codex finishes before the
+interrupt arrives, the adapter imports the completed turn to avoid running it twice. Captions are ephemeral and are not persisted.
 
 A thread needs an existing provider session binding before voice can start,
 because Codex attaches realtime to an existing provider thread.
