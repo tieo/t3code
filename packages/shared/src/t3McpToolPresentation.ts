@@ -411,6 +411,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
+  t3_thread_move_seat: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
   t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
   t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
   t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
