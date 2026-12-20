@@ -523,6 +523,7 @@ const USER_MESSAGE_COPY_MENU_ACTIONS = [
 ];
 
 function UserMessageCopyButton(props: {
+  readonly actionSize?: { readonly button: number; readonly icon: number };
   readonly text: string;
   readonly onBeforeCopy: () => void;
   readonly onCopy: (() => Promise<void>) | undefined;
@@ -537,8 +538,8 @@ function UserMessageCopyButton(props: {
       onBeforeCopy={props.onBeforeCopy}
       onCopy={props.onCopy}
       tintColor={props.tintColor}
-      buttonSize={28}
-      iconSize={13}
+      buttonSize={props.actionSize?.button ?? 28}
+      iconSize={props.actionSize?.icon ?? 13}
     />
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
@@ -3053,6 +3054,7 @@ function renderFeedEntry(
               ) : null}
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
+                  actionSize={props.replyActionSize}
                   text={renderedText}
                   onBeforeCopy={props.onCancelPendingWorkRowCopy}
                   onCopy={
@@ -3073,7 +3075,7 @@ function renderFeedEntry(
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   messageId={message.id}
-                  action={{ button: 28, icon: 13, tintColor: iconSubtleColor }}
+                  action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
                 />
               ) : null}
             </View>

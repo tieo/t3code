@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { SessionMessageEditor } from "./SessionMessageEditor.tsx";
 import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
@@ -330,7 +331,10 @@ const AUTOMATION_LINK_LAYOUT = {
   minHeight: 28,
   justifyContent: "center",
 } as const;
+const USER_ACTION_SIZE = Platform.OS === "android" ? 48 : 28;
+const REPLY_ACTION_SIZE = Platform.OS === "android" ? 48 : 30;
 const USER_META_LAYOUT = {
+  flexWrap: "wrap",
   flexDirection: "row",
   alignItems: "center",
   gap: 4,
@@ -686,9 +690,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {text.length > 0 ? <CopyButton text={shown} size={USER_ACTION_SIZE} /> : null}
             {!message.streaming ? (
-              <SessionMessageEditor {...threadRef} messageId={message.id} action={28} />
+              <SessionMessageEditor
+                {...threadRef}
+                messageId={message.id}
+                action={USER_ACTION_SIZE}
+              />
             ) : null}
           </View>
         ) : null}
@@ -867,9 +875,9 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
+          {text.length > 0 ? <CopyButton text={shown} size={USER_ACTION_SIZE} /> : null}
           {editable ? (
-            <SessionMessageEditor {...threadRef} messageId={message.id} action={28} />
+            <SessionMessageEditor {...threadRef} messageId={message.id} action={USER_ACTION_SIZE} />
           ) : null}
         </View>
         {editable ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
@@ -937,9 +945,13 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={text} size={30} />
+          <CopyButton text={text} size={REPLY_ACTION_SIZE} />
           {!message.streaming ? (
-            <SessionMessageEditor {...threadRef} messageId={message.id} action={30} />
+            <SessionMessageEditor
+              {...threadRef}
+              messageId={message.id}
+              action={REPLY_ACTION_SIZE}
+            />
           ) : null}
           {canQuote && hasText ? (
             <Pressable

@@ -34,7 +34,7 @@ function focusOnMount(input: TextInputRef | null) {
 const sessions = createNativeSessionEditor(connectionAtomRuntime, appAtomRegistry);
 
 export function SessionMessageEditor(
-  props: ScopedThreadRef & { readonly messageId: string; readonly action?: 28 | 30 },
+  props: ScopedThreadRef & { readonly messageId: string; readonly action?: 28 | 30 | 48 },
 ) {
   const m = useMessages();
 
