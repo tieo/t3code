@@ -164,6 +164,42 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
     }),
   );
 
+  it.effect("delivers promoted voice items with both Codex reference spellings", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const client = yield* CodexClient.make(stdio);
+      const received = yield* Queue.unbounded<unknown>();
+      const base = {
+        type: "bemItemPromoted",
+        id: "voice-item",
+        realtimeSessionId: "call",
+        presentation: { type: "wholeItem" },
+      };
+      for (const method of [
+        "thread/realtime/item/started",
+        "thread/realtime/item/completed",
+      ] as const) {
+        yield* client.handleServerNotification(method, (payload) =>
+          Queue.offer(received, payload).pipe(Effect.asVoid),
+        );
+        for (const refs of [
+          { turnId: "turn", itemId: "item" },
+          { turn_id: "turn", item_id: "item" },
+        ]) {
+          const params = { threadId: "thread", item: { ...base, ...refs } };
+          yield* Queue.offer(
+            input,
+            new TextEncoder().encode(JSON.stringify({ method, params }) + "\n"),
+          );
+          assert.deepEqual(yield* Queue.take(received), {
+            threadId: "thread",
+            item: { ...base, turn_id: "turn", item_id: "item" },
+          });
+        }
+      }
+    }).pipe(Effect.timeout("5 seconds")),
+  );
+
   it.effect("warns once about a notification that fails to decode and keeps dispatching", () =>
     Effect.gen(function* () {
       const secret = "codex-notification-secret-sentinel";
