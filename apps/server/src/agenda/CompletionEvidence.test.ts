@@ -1,0 +1,103 @@
+import { assert, it } from "@effect/vitest";
+import { RunId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  readAgendaCompletionEvidence,
+  recordAgendaCompletionEvidence,
+} from "./CompletionEvidence.ts";
+import { installAgendaSchema } from "./Schema.ts";
+
+it.effect("uses the applied turn receipt and retains each unfinished user goal", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* installAgendaSchema(sql);
+    const threadId = ThreadId.make("thread:completion");
+    let runId = RunId.make("run:completion");
+    let ordinal = 0;
+    const now = "2026-12-20T11:00:00Z";
+    const read = () => readAgendaCompletionEvidence(sql, { threadId, runId });
+    assert.equal((yield* read()).state, "off");
+    yield* sql`INSERT INTO agenda_checkpoint (source, first_sequence) VALUES ('assistant', 1)`;
+    assert.equal((yield* read()).state, "pending");
+    const apply = Effect.fnUntraced(function* () {
+      ordinal += 1;
+      runId = RunId.make(`run:completion:${ordinal}`);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+      ) VALUES (${runId}, ${threadId}, ${ordinal}, 'codex', 'completed', ${now}, ${now}, '{}')`;
+      const [queue] = yield* sql<{ queue_id: number }>`INSERT INTO agenda_assistant_queue (
+        thread_id, pass, key, upto_sequence, upto_at, state, created_at, updated_at
+      ) VALUES (${threadId}, 'turn', ${runId}, ${ordinal}, ${now}, 'waiting', ${now}, ${now}) RETURNING queue_id`;
+      assert.equal((yield* read()).state, "pending");
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO agenda_assistant_calls (
+          queue_id, thread_id, pass, upto_sequence, pack_version, attempts, state, at
+        ) VALUES (${queue!.queue_id}, ${threadId}, 'turn', ${ordinal}, 'fixture', 1, 'applied', ${now})`;
+          yield* recordAgendaCompletionEvidence(sql, {
+            threadId,
+            runId,
+            sequence: ordinal,
+            at: now,
+          });
+        }),
+      );
+    });
+    yield* apply();
+    assert.equal((yield* read()).state, "untracked");
+    yield* sql`INSERT INTO agenda_assistant_shadow_items (
+      item_id, origin, state, thread_id, source_message_id, created_at
+    ) VALUES ('request', 'assistant', 'open', ${threadId}, 'message:user', ${now})`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_lines (
+      item_id, line_id, quote, source_message_id, status, status_at, status_by
+    ) VALUES ('request', 1, 'Add coverage', 'message:user', 'open', ${now}, 'fixture'),
+      ('request', 2, 'Verify history audit archive', 'message:user', 'claimed', ${now}, 'fixture')`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_evidence (
+      item_id, line_id, kind, ref, by, at
+    ) VALUES ('request', 2, 'receipt', 'archive-receipt', 'fixture', ${now})`;
+    yield* apply();
+    const partial = yield* read();
+    assert.equal(partial.state, "outstanding");
+    if (partial.state !== "outstanding") return yield* Effect.die("Missing partial scope");
+    assert.equal(partial.outstanding, 1);
+    assert.deepEqual(
+      partial.lines.map((line) => line.lineId),
+      [1, 2],
+    );
+    assert.deepEqual(
+      partial.lines.map((line) => line.evidenceRef),
+      [null, "archive-receipt"],
+    );
+    yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='blocked', blocked_on_kind='user'`;
+    yield* apply();
+    const blocked = yield* read();
+    assert.equal(blocked.state, "outstanding");
+    if (blocked.state !== "outstanding") return yield* Effect.die("Missing blocked scope");
+    assert.isAbove(blocked.blocked, 0);
+    yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='in_progress', blocked_on_kind=NULL`;
+    yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE line_id=1`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_evidence (
+      item_id, line_id, kind, ref, by, at
+    ) VALUES ('request', 1, 'statement', 'said-done', 'fixture', ${now})`;
+    yield* apply();
+    assert.equal((yield* read()).state, "outstanding");
+    yield* sql`INSERT INTO agenda_assistant_shadow_evidence (
+      item_id, line_id, kind, ref, by, at
+    ) VALUES ('request', 1, 'check', 'coverage-test', 'fixture', ${now})`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_items (
+      item_id, origin, state, thread_id, created_at, closed_at, resolution
+    ) VALUES ('declined', 'assistant', 'closed', ${threadId}, ${now}, ${now}, 'dropped')`;
+    yield* apply();
+    const complete = yield* read();
+    assert.equal(complete.state, "reported_complete");
+    if (complete.state !== "reported_complete") return yield* Effect.die("Missing completed scope");
+    assert.equal(complete.declined, 1);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+    ) VALUES ('run:newer', ${threadId}, ${ordinal + 1}, 'codex', 'completed', ${now}, ${now}, '{}')`;
+    assert.equal((yield* read()).state, "pending");
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

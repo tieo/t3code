@@ -100,6 +100,10 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_calls_at ON agenda_assistant_calls(at)`;
       // Phase 1 shadow of the request store: the shape the Agenda will read, written only by the
       // assistant and read by nothing the user sees. A real item it names is mirrored under its id.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_turn_completion_evidence (
+        thread_id TEXT NOT NULL, run_id TEXT NOT NULL, sequence INTEGER NOT NULL, evidence_json TEXT NOT NULL,
+        PRIMARY KEY(thread_id, run_id)
+      ) WITHOUT ROWID`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_items (
     item_id TEXT PRIMARY KEY, origin TEXT NOT NULL, state TEXT NOT NULL, thread_id TEXT NOT NULL,
     source_message_id TEXT, asks INTEGER NOT NULL DEFAULT 0, last_ask_at TEXT, lines_moved_at TEXT,
@@ -120,6 +124,12 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
           );
         }
       }
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_items_thread
+        ON agenda_assistant_shadow_items(thread_id) WHERE state='open'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_items_owner
+        ON agenda_assistant_shadow_items(owner_thread_id) WHERE state='open'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_calls_queue
+        ON agenda_assistant_calls(queue_id, upto_sequence) WHERE state='applied' AND pass='turn'`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_eta_history (
     item_id TEXT NOT NULL, at TEXT NOT NULL, eta_at TEXT, status TEXT NOT NULL, why TEXT NOT NULL,
     message_id TEXT, start_offset INTEGER, end_offset INTEGER
