@@ -1175,6 +1175,7 @@ export function matchInputFor(
   message: { readonly id: string; readonly text: string; readonly at: string },
 ): MatchInput | null {
   if (result === null || input.pass !== "ask") return null;
+  if (input.items.length === 0 && input.closed.length === 0 && pool.length === 0) return null;
   const mine = result.requests.filter((request) => request.messageId === message.id);
   if (mine.some((request) => request.match !== null)) return null;
   if ((message.text.match(/[\p{L}\p{N}]+/gu) ?? []).length < MATCH_MIN_WORDS) return null;
