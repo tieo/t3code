@@ -1,5 +1,7 @@
 import {
   modelPickerAccessNotices,
+  modelPickerSeats,
+  type SeatPick,
   pickerFavorites,
 } from "@t3tools/client-runtime/modelPickerSeats";
 import {
@@ -336,6 +338,8 @@ type ThreadSettingsSessionValue = {
   readonly currentModelLabel: string | undefined;
   readonly reportedModelSelection: ModelSelection | null;
   readonly providerExpansionOverrides: ReadonlySet<string>;
+  readonly seatChoices: ReturnType<ReturnType<typeof modelPickerSeats>["choices"]>;
+  readonly chooseSeat: (choice: SeatPick | undefined) => void;
   readonly rail: string;
   readonly selectRail: (key: string) => void;
   readonly searchQuery: string;
@@ -372,18 +376,30 @@ function ThreadSettingsSessionProvider(
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
+  const [seatPick, chooseSeat] = useState<SeatPick>();
   const providerGroups =
-    needsHiddenSelection && config
+    seatPick && config
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
             props.selectedModel,
             props.lockedProviderInstanceId,
             props.projectId,
-            true,
-          ).filter((model) => !model.isHidden || isApplied(model)),
+            false,
+            seatPick,
+          ),
         )
-      : props.providerGroups;
+      : needsHiddenSelection && config
+        ? groupByProvider(
+            buildModelOptions(
+              serverConfigForCwd(config, props.cwd),
+              props.selectedModel,
+              props.lockedProviderInstanceId,
+              props.projectId,
+              true,
+            ).filter((model) => !model.isHidden || isApplied(model)),
+          )
+        : props.providerGroups;
   const legacyFavorites = AsyncResult.isSuccess(preferences)
     ? (preferences.value.modelFavorites ?? EMPTY_MODEL_FAVORITES)
     : EMPTY_MODEL_FAVORITES;
@@ -561,7 +577,7 @@ function ThreadSettingsSessionProvider(
       pressedIsApplied: isApplied(option),
       restoreSelection: props.restoreSelection,
     });
-    if (selection && !canCommitPendingModel(selection, props.providerGroups)) {
+    if (selection && !canCommitPendingModel(selection, providerGroups)) {
       Dialog.alert(
         gt`Model unavailable`,
         gt`Set up this provider on web or desktop, or select another model.`,
@@ -613,7 +629,21 @@ function ThreadSettingsSessionProvider(
     isApplied,
     pressModel,
     rail,
-    selectRail: setRailChoice,
+    chooseSeat,
+    seatChoices: props.lockedProviderInstanceId
+      ? []
+      : modelPickerSeats(
+          settings,
+          config?.providers ?? [],
+          props.selectedModel,
+          Date.now(),
+          props.projectId,
+          seatPick,
+        ).choices(rail, gt`Smart routing`),
+    selectRail: (key: string) => {
+      chooseSeat(undefined);
+      setRailChoice(key);
+    },
     setSearchQuery,
     toggleProvider,
     toggleFavorite,
@@ -1277,6 +1307,28 @@ function ThreadSettingsMainContent(props: {
       <ModelRail />
       <View className="my-2 w-px bg-foreground/[0.08]" />
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
+        {!searching && session.seatChoices.length > 0 && (
+          <View className="flex-row flex-wrap gap-1 px-2">
+            {session.seatChoices.map((choice) => (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: choice.selected }}
+                key={choice.pick?.instanceId ?? "smart"}
+                onPress={() => session.chooseSeat(choice.pick)}
+                className={
+                  choice.selected
+                    ? "min-h-[48px] grow items-center justify-center rounded-xl bg-foreground/10 px-2 active:opacity-60"
+                    : "min-h-[48px] grow items-center justify-center rounded-xl px-2 active:opacity-60"
+                }
+              >
+                <Text className="text-sm text-foreground">{choice.label}</Text>
+                {choice.detail ? (
+                  <Text className="text-xs text-foreground-muted">{choice.detail}</Text>
+                ) : null}
+              </Pressable>
+            ))}
+          </View>
+        )}
         <View className="flex-1">
           {
             // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
