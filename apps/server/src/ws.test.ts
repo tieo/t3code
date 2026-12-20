@@ -4577,10 +4577,10 @@ it.effect(
         id: RpcMessage.RequestId("upsert-kb"),
         tag: WS_METHODS.serverUpsertKeybinding,
         payload: {
-          key: "mod+d",
-          command: "diff.toggle",
+          key: "mod+shift+j",
+          command: "preview.toggle",
           when: "false",
-          replace: { key: "mod+d", command: "diff.toggle", when: "!terminalFocus && isMac" },
+          replace: { key: "mod+shift+j", command: "preview.toggle" },
           overridesOnly: true,
           keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
         },
@@ -4610,9 +4610,9 @@ it.effect(
       );
       assert.deepEqual(
         mergeWithDefaultKeybindings(compactKbEvent.payload.keybindings).filter(
-          (rule) => rule.command === "diff.toggle",
+          (rule) => rule.command === "preview.toggle",
         ),
-        legacyKbEvent.payload.keybindings.filter((rule) => rule.command === "diff.toggle"),
+        legacyKbEvent.payload.keybindings.filter((rule) => rule.command === "preview.toggle"),
       );
 
       yield* Queue.take(providerSubscribed);

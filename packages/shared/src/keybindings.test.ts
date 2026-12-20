@@ -127,6 +127,16 @@ describe("extractKeybindingOverrides", () => {
     expect(extracted).toHaveLength(resolved.length);
     expect(mergeWithDefaultKeybindings(extracted)).toEqual(resolved);
 
+    // Editing the Mac binding leaves the non-Mac binding ahead of later shortcuts.
+    const edited = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter(
+        (rule) => rule.command !== "diff.toggle" || rule.key !== "mod+d",
+      ),
+      { key: "mod+d", command: "diff.toggle", when: "false" },
+    ]);
+    expect(extractKeybindingOverrides(edited)).toBe(edited);
+    expect(mergeWithDefaultKeybindings(edited)).toEqual(edited);
+
     const overflowScripts: KeybindingRule[] = Array.from(
       { length: MAX_KEYBINDINGS_COUNT },
       (_, index) => ({
