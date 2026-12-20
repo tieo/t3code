@@ -694,40 +694,49 @@ const refusesArgument = (error: ThreadToolFailedError, argument: string) =>
   /Unknown arguments?/.test(error.detail) &&
   error.detail.includes(`"${argument}"`);
 
-/**
- * A run's own items on a timeline view, oldest first: its newest page of them. Positions follow
- * item ordinals, which a long turn carries past the next run's, so only the server's run filter
- * can tell which items are the run's. A server that predates the filter is read whole.
- */
-const readRunItems = Effect.fn("cli.thread.readRunItems")(function* (
+/** A byte-limited page can hide a result even when a run has fewer than 100 items. */
+const findRunItem = Effect.fn("cli.thread.findRunItem")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   runId: RunId,
   view: "messages" | "activity",
+  match: (item: OrchestratorMcpThreadTimelineItem) => boolean,
 ) {
-  return yield* tools
-    .call(
-      "t3_thread_read",
-      {
-        threadId,
-        runId,
-        view,
-        limit: READ_PAGE_LIMIT,
-        maxCharsPerItem: READ_ITEM_MAX_CHARS,
-        runLimit: 1,
-      },
-      OrchestratorMcpThreadReadResult,
-    )
-    .pipe(
-      Effect.map((page) => page.items.filter((item) => item.runId === runId)),
-      Effect.catchIf(
-        (error) => error._tag === "ThreadToolFailedError" && refusesArgument(error, "runId"),
-        () =>
-          readTimeline(tools, threadId, view).pipe(
-            Effect.map((items) => items.filter((item) => item.runId === runId)),
-          ),
-      ),
-    );
+  const matches = (item: OrchestratorMcpThreadTimelineItem) => item.runId === runId && match(item);
+  let beforePosition: number | undefined;
+  while (true) {
+    const page: OrchestratorMcpThreadReadResult | null = yield* tools
+      .call(
+        "t3_thread_read",
+        {
+          threadId,
+          runId,
+          view,
+          limit: READ_PAGE_LIMIT,
+          maxCharsPerItem: READ_ITEM_MAX_CHARS,
+          runLimit: 1,
+          ...(beforePosition === undefined ? {} : { beforePosition }),
+        },
+        OrchestratorMcpThreadReadResult,
+      )
+      .pipe(
+        Effect.catchIf(
+          (error) =>
+            error._tag === "ThreadToolFailedError" &&
+            (refusesArgument(error, "runId") ||
+              (beforePosition !== undefined && refusesArgument(error, "beforePosition"))),
+          () => Effect.succeed(null),
+        ),
+      );
+    if (page === null) break;
+    const found = page.items.findLast(matches);
+    if (found !== undefined) return found;
+    if (page.earlierPosition == null || page.earlierPosition === 0) return undefined;
+    // Older servers accept the cursor but repeat the newest page for a run.
+    if (beforePosition !== undefined && page.earlierPosition >= beforePosition) break;
+    beforePosition = page.earlierPosition;
+  }
+  return (yield* readTimeline(tools, threadId, view)).findLast(matches);
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
@@ -849,13 +858,11 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const items = yield* readRunItems(
+  const item = yield* findRunItem(
     tools,
     threadId,
     runId,
     type === "assistant_message" ? "messages" : "activity",
-  );
-  const item = items.findLast(
     (candidate) => candidate.type === type && !isWithdrawnReply(candidate),
   );
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
@@ -917,12 +924,20 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
   if (later.length === 0) return { later, sent: false };
-  const sent = yield* Effect.forEach(later, (run) =>
-    readRunItems(tools, threadId, run.runId, "messages"),
-  ).pipe(
-    Effect.map((runs) => runs.some((items) => items.some((item) => item.type === "user_message"))),
-  );
-  return { later, sent };
+  for (const run of later) {
+    if (
+      yield* findRunItem(
+        tools,
+        threadId,
+        run.runId,
+        "messages",
+        (item) => item.type === "user_message",
+      )
+    ) {
+      return { later, sent: true };
+    }
+  }
+  return { later, sent: false };
 });
 
 /**

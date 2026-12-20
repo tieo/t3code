@@ -11771,6 +11771,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
 
+    const visibleTimeline = (local: LocalTimeline) => {
+      const threadId = local.records.thread.id;
+      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
+      const visible =
+        hiddenIds.length === 0
+          ? sql``
+          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+      const allItems = sql`FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} ${visible}`;
+      return { visible, allItems };
+    };
+
+    const timelineBoundary = Effect.fn("ProjectionStore.timelineBoundary")(function* (
+      allItems: Statement.Fragment,
+      edge: number,
+      totalItems: number,
+    ) {
+      const nearerEnd = edge >= totalItems / 2;
+      const order = sql.literal(nearerEnd ? "DESC" : "ASC");
+      return;
+      edge < 0 || edge >= totalItems
+        ? undefined
+        : (yield* sql<typeof TimelineKey.Type>`
+              SELECT ordinal, turn_item_id ${allItems}
+              ORDER BY ordinal ${order}, turn_item_id ${order}
+              LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}`)[0];
+    });
+
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
     const readLocalTimelinePage = Effect.fn("ProjectionStore.readLocalTimelinePage")(function* (
       local: LocalTimeline,
@@ -11801,13 +11829,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasEarlier: options.limit === 0 && position <= after,
         };
       }
-      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
-      const visible =
-        hiddenIds.length === 0
-          ? sql``
-          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
-      const allItems = sql`FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId} ${visible}`;
+      const { visible, allItems } = visibleTimeline(local);
       const activity = options.view === "activity";
       const matches = activity
         ? allItems
@@ -11823,16 +11845,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const edge = descending
         ? Math.min(options.beforePosition, totalItems)
         : Math.min(after, totalItems - 1);
-      const nearerEnd = edge >= totalItems / 2;
-      const order = sql.literal(nearerEnd ? "DESC" : "ASC");
-      const boundary =
-        edge < 0 || edge >= totalItems
-          ? undefined
-          : (yield* sql<typeof TimelineKey.Type>`
-              SELECT ordinal, turn_item_id ${allItems}
-              ORDER BY ordinal ${order}, turn_item_id ${order}
-              LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}`)[0];
-
+      const boundary = yield* timelineBoundary(allItems, edge, totalItems);
       const direction = sql.literal(descending ? "DESC" : "ASC");
       const past = sql.literal(descending ? "<" : ">");
       const through = sql.literal(descending ? ">=" : "<=");
@@ -11898,10 +11911,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${local.records.thread.id}`;
       const totalItems = (totals[0]?.count ?? 0) - local.hidden.length;
+      const boundary =
+        options.beforePosition === undefined || options.beforePosition >= totalItems
+          ? undefined
+          : yield* timelineBoundary(
+              visibleTimeline(local).allItems,
+              options.beforePosition,
+              totalItems,
+            );
+      const before = boundary
+        ? sql`AND (item.ordinal, item.turn_item_id) < (${boundary.ordinal}, ${boundary.turn_item_id})`
+        : sql``;
       const found = (yield* local.read(
         options.view === "activity"
-          ? sql`AND item.run_id = ${options.runId}`
-          : sql`AND item.run_id = ${options.runId}
+          ? sql`AND item.run_id = ${options.runId} ${before}`
+          : sql`AND item.run_id = ${options.runId} ${before}
               AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
         sql`LIMIT ${options.limit + 1 + local.hidden.length}`,
         "DESC",
@@ -11969,10 +11993,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 );
               const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
               const matching =
-                options.itemId === undefined && options.runId === undefined
+                options.itemId === undefined
                   ? inView.filter(
                       (row) =>
-                        row.position > (options.afterPosition ?? -1) && row.position < before,
+                        (options.runId !== undefined ||
+                          row.position > (options.afterPosition ?? -1)) &&
+                        row.position < before,
                     )
                   : inView;
               const page =
