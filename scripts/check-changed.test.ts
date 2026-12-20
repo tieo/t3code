@@ -560,6 +560,16 @@ it("sizes a run by its heaviest lone step or its largest side by side steps", ()
   expect(checkKinds([{ dir: "apps/web" }], ["vite.config.ts"])).toEqual(["check (.)"]);
 });
 
+it("bounds a cold many-package check by its full workspace estimate", () => {
+  const gib = 1024 ** 3;
+  const kind = `check (apps/web + ${Array.from({ length: 42 }, (_, index) => `packages/p${index}`).join(" + ")})`;
+  const steps = [{ memoryKinds: [kind] }];
+  expect(memoryNeed(steps, {}, 1) / gib).toBe(13);
+  expect(memoryNeed(steps, { "check (workspace)": [9 * gib] }, 1) / gib).toBe(9.5);
+  expect(memoryNeed(steps, { "check (apps/web)": [15 * gib] }, 1) / gib).toBe(15.5);
+  expect(memoryNeed(steps, { [kind]: [16 * gib] }, 1) / gib).toBe(16.5);
+});
+
 it("runs fewer steps side by side where less memory is given, within headroom", () => {
   // A web change: lint alone, then the rest side by side.
   const steps = (slots: number) => [

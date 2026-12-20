@@ -168,9 +168,13 @@ export const memoryNeed = (
     if (measured && measured.length > 0) return Math.max(...measured);
     const parts = /^check \((.+)\)$/.exec(kind)?.[1]?.split(" + ") ?? [];
     if (parts.length < 2) return defaultPeakGiB(kind) * GiB;
-    return (
-      Math.max(...parts.map((dir) => estimateKind(`check (${dir})`))) +
-      (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES
+    const largestPackage = Math.max(...parts.map((dir) => estimateKind(`check (${dir})`)));
+    const fullWorkspace = estimateKind("check (workspace)");
+    // The full check loads every program. A cold subset adds shared overhead up to that estimate,
+    // while a package with a higher measured peak still keeps its own requirement.
+    return Math.max(
+      largestPackage,
+      Math.min(fullWorkspace, largestPackage + (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES),
     );
   };
   // A step that spans several kinds, such as one check over two packages, needs the most.
