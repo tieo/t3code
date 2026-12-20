@@ -445,8 +445,22 @@ const make = Effect.gen(function* () {
             if (!created.length) return false;
             yield* sql`INSERT INTO agenda_request_threads(item_id, thread_id) VALUES (${requestId}, ${ownerThreadId})`;
           } else {
-            const match = yield* sql`SELECT 1 FROM open_items WHERE item_id = ${requestId}
-          AND source_message_id = ${approval.messageId} AND source_thread_id = ${approval.threadId}`;
+            const match = yield* sql`
+              SELECT 1 FROM open_items item
+              JOIN owner_continuation_revisions prior ON prior.request_id = item.item_id
+                AND prior.revision = ${revision - 1}
+              WHERE item.item_id = ${requestId}
+                AND item.source_message_id = ${approval.messageId}
+                AND item.source_thread_id = ${approval.threadId}
+                AND prior.approval_message_id = item.source_message_id
+                AND prior.approval_thread_id = item.source_thread_id
+                AND prior.owner_thread_id = ${ownerThreadId}
+                AND prior.milestone = ${receipt.milestone}
+                AND prior.artifact_ref = ${receipt.artifactRef}
+                AND prior.state != 'complete'
+                AND (prior.state != ${receipt.state.kind}
+                  OR prior.progress_message_id IS NOT ${receipt.progressMessageId}
+                  OR prior.dependency_thread_id IS NOT ${receipt.state.kind === "dependency" ? receipt.state.threadId : null})`;
             if (!match.length) return false;
           }
           const accepted = yield* OwnerContinuations.recordOwnerContinuation(sql, receipt);

@@ -486,6 +486,10 @@ it.effect.each(["running", "completed"] as const)(
         assert.isFalse(yield* record({ ...receipt, progressMessageId: approvalId }));
         assert.isTrue(yield* record(receipt));
         assert.isFalse(yield* record(receipt));
+        const next = { ...receipt, revision: 2, state: { kind: "paused" } } as const;
+        assert.isFalse(yield* record({ ...receipt, revision: 2 }));
+        assert.isFalse(yield* record({ ...next, milestone: "rollout" }));
+        assert.isFalse(yield* record({ ...next, artifactRef: "candidate:other" }));
         assert.equal(yield* requests.boundThread(requestId), threadId);
         if (status === "running") {
           yield* jobs.sweep;
@@ -507,6 +511,9 @@ it.effect.each(["running", "completed"] as const)(
           yield* sql`SELECT waiting_for FROM open_items WHERE item_id = ${waiting}`,
           [{ waiting_for: "another dependency" }],
         );
+        assert.isTrue(yield* record(next));
+        assert.isTrue(yield* record({ ...receipt, revision: 3, state: { kind: "complete" } }));
+        assert.isFalse(yield* record({ ...receipt, revision: 4 }));
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
