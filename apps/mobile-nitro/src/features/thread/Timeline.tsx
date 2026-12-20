@@ -163,6 +163,7 @@ function useActions(): TimelineActions {
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
+    readonly pending?: boolean;
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
     readonly pendingMediaLabel?: string;
     readonly pendingFileLabel?: string;
@@ -322,6 +323,7 @@ const AUTOMATION_BODY_LAYOUT = {
   paddingBottom: 12,
 } as const;
 const AUTOMATION_META_LAYOUT = {
+  flexWrap: "wrap",
   flexDirection: "row",
   alignItems: "center",
   gap: 8,
@@ -706,8 +708,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               {formatMessageTime(message.createdAt)}
             </Text>
             {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {!message.streaming ? (
+              <SessionMessageEditor {...threadRef} messageId={message.id} action={28} />
+            ) : null}
           </View>
         ) : null}
+        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -773,6 +779,7 @@ const UserMessage = memo(function UserMessage(props: {
       ? []
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const editable = !props.entry.pending && !message.streaming;
   const recordings = props.entry.pendingRecordings ?? [];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
@@ -882,11 +889,11 @@ const UserMessage = memo(function UserMessage(props: {
             {formatMessageTime(message.createdAt)}
           </Text>
           {text.length > 0 ? <CopyButton text={shown} /> : null}
-          {!message.streaming ? (
+          {editable ? (
             <SessionMessageEditor {...threadRef} messageId={message.id} action={28} />
           ) : null}
         </View>
-        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
+        {editable ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
