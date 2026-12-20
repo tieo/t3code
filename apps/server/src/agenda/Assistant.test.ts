@@ -341,14 +341,16 @@ it.effect("rejects a refinement quoting only existing lines before applying the 
         },
       ],
     });
-    const { layer } = yield* setup([answer], yield* packOn());
+    const { layer, prompts } = yield* setup([answer], yield* packOn());
     yield* Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar' WHERE item_id='shadow:open'`;
-      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=${JSON.stringify({ text: "fix the sidebar by tomorrow", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      yield* sql`UPDATE agenda_intake SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1', payload_json=${JSON.stringify({ text: "fix the sidebar by tomorrow", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
       yield* queueTurn;
       yield* drain;
+      assert.include((yield* Ref.get(prompts))[0], "fix the sidebar by tomorrow");
       assert.deepStrictEqual(yield* sql`SELECT state,error FROM agenda_assistant_calls`, [
         { state: "invalid", error: "refinement only quotes existing lines" },
       ]);
