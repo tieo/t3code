@@ -177,6 +177,52 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "holds ambiguous assent across passes and accepts a unique choice in the user's own words",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const decisionId = "editor";
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+        VALUES (${decisionId},'decide','thread-a','open','prompt','2026-12-17T10:00:00Z')`;
+        const answer = (messageId: string, text: string, option: string | null, other: string) =>
+          applyShadow(sql, {
+            threadId: "thread-a",
+            at: "2026-12-17T10:08:00Z",
+            by: "assistant:test",
+            input: {
+              ...input,
+              pass: "ask",
+              labels: { m1: messageId, d1: decisionId, d2: "layout" },
+              messages: [
+                { id: "m1", who: "user", at: "2026-12-17T10:07:00Z", context: false, text },
+              ],
+              thread: {
+                ...input.thread,
+                decisions: [
+                  { id: "d1", quote: "Editor?", options: [{ id: "outline", label: "Outline" }] },
+                  { id: "d2", quote: "Layout?", options: [{ id: "other", label: other }] },
+                ],
+              },
+            },
+            result: {
+              ...none,
+              answers: [
+                { messageId, decisionId, start: 0, end: text.length, verdict: "go", option },
+              ],
+            },
+          });
+        yield* answer("ambiguous", "y go", null, "Compact");
+        yield* answer("invented", "y go", "outline", "Compact");
+        yield* answer("duplicate", "Outline", "outline", "Outline");
+        yield* apply({ done: [{ decisionId, messageId: "ambiguous" }] });
+        const state = sql`SELECT decision_state AS state,answer_option_id AS choice FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`;
+        assert.deepStrictEqual(yield* state, [{ state: "open", choice: null }]);
+        yield* answer("explicit", "Outline", "outline", "Compact");
+        assert.deepStrictEqual(yield* state, [{ state: "answered", choice: "outline" }]);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("writes a new request as a shadow item of the user's words", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
