@@ -754,7 +754,7 @@ function ModelPickerContent() {
   const [quotaTime] = useState(Date.now);
   const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const [seatPick, chooseSeat] = useState<SeatPick>(() =>
+  const [seatPick, chooseSeat] = useState<SeatPick | undefined>(() =>
     selection?.seatMode === "exact"
       ? { tab: selection.instanceId, instanceId: selection.instanceId }
       : undefined,

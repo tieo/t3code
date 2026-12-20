@@ -377,7 +377,7 @@ function ThreadSettingsSessionProvider(
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
   const [quotaTime] = useState(Date.now);
-  const [seatPick, chooseSeat] = useState<SeatPick>(() =>
+  const [seatPick, chooseSeat] = useState<SeatPick | undefined>(() =>
     props.selectedModel?.seatMode === "exact"
       ? { tab: props.selectedModel.instanceId, instanceId: props.selectedModel.instanceId }
       : undefined,

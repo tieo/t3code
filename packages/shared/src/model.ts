@@ -608,7 +608,10 @@ export function normalizeQueuedCodexEffort(
   if (value === effort) return selection;
   const options = selection.options.filter(({ id }) => id !== "reasoningEffort");
   if (value) options.push({ id: "reasoningEffort", value });
-  return createModelSelection(selection.instanceId, selection.model, options);
+  return {
+    ...createModelSelection(selection.instanceId, selection.model, options),
+    ...(selection.seatMode ? { seatMode: selection.seatMode } : {}),
+  };
 }
 
 export function normalizeSelectionOptions(

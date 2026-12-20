@@ -356,7 +356,7 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
       opened?.draftId,
       { instanceId: "or-key", model: "free", seatMode: "exact" },
-      { replaceOptions: true },
+      { replaceOptions: true, explicit: true },
     );
     expect(testState.draftStore.setModelSelection).toHaveBeenCalledBefore(
       testState.router.navigate,
