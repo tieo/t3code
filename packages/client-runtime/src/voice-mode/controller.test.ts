@@ -36,8 +36,8 @@ function makeFakePlatform(options: { readonly denyMicrophone?: boolean } = {}) {
     addEventListener: (type: string, listener: (event: never) => void) =>
       void listeners.set(type, listener),
     close: () => void (peer.closed = true),
-    connect: () => {
-      peer.connectionState = "connected";
+    connect: (state = "connected") => {
+      peer.connectionState = state;
       listeners.get("connectionstatechange")?.({} as never);
     },
   };
@@ -73,6 +73,23 @@ async function startConversation() {
 }
 
 describe("VoiceModeController", () => {
+  it.each(["disconnected", "closed", "failed"])(
+    "releases capture when the peer is %s",
+    async (state) => {
+      const { controller, peer, session, track } = await startConversation();
+      session.handlers.onEvent({ type: "started" });
+      peer.connect();
+      expect(controller.getState().phase).toBe("active");
+      peer.connect(state);
+      peer.connect();
+      session.handlers.onEvent({ type: "transcript.delta", role: "assistant", delta: "late" });
+      expect(controller.getState().phase).toBe("idle");
+      expect(controller.getState().captions).toHaveLength(0);
+      expect(session.cancelled).toBe(true);
+      expect(track.stopped).toBe(true);
+    },
+  );
+
   it("keeps Agenda and native calls exclusive through connection and pause", async () => {
     const ownership = new CallOwnership();
     const fake = makeFakePlatform();

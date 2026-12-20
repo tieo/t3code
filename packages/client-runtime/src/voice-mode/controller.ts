@@ -300,7 +300,11 @@ export class VoiceModeController {
         if (peer.connectionState === "connected") {
           session.peerConnected = true;
           this.maybeActivate(session);
-        } else if (peer.connectionState === "failed") {
+        } else if (
+          peer.connectionState === "failed" ||
+          peer.connectionState === "disconnected" ||
+          peer.connectionState === "closed"
+        ) {
           this.fail(session, "Voice connection was lost.");
         }
       });
