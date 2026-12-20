@@ -162,32 +162,42 @@ describe("Spec: Run Execution", () => {
     },
   );
 
-  it.effect.each([true, false] as const)(
-    "records lost background work on idle session exit and wakes only when awaited (%s)",
-    (awaited) => {
+  it.effect.each([
+    { name: "awaited command", taskId: "b8sleep180", kind: "command", awaited: true, wake: true },
+    { name: "recent command", taskId: "b8sleep180", kind: "command", awaited: false, wake: true },
+    {
+      name: "pull request monitor",
+      taskId: "pull-request-watch:fixture",
+      kind: "monitor",
+      awaited: false,
+      wake: false,
+    },
+  ] as const)(
+    "records lost background work on idle session exit: $name",
+    ({ name, taskId, kind, awaited, wake }) => {
+      const fixtureName = `idle-exit-bg-${name.replaceAll(" ", "-")}`;
       const idleExitStory = Story.make({
-        name: `idle-exit-bg-${String(awaited)}`,
+        name: fixtureName,
         providers: {
           claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
         },
       });
-      const t1 = Thread.ref(`idle-exit-bg-${String(awaited)}`);
-      const taskId = "b8sleep180";
+      const t1 = Thread.ref(fixtureName);
       return idleExitStory(
-        Story.runningTurn(t1, "Sleep 180 seconds in the background and wait for it."),
+        Story.runningTurn(t1, `Start ${name} in the background.`),
         Story.emit(
           Provider.backgroundTasks(t1, [
             {
               taskId,
-              kind: "command",
-              description: "sleep 180",
+              kind,
+              description: name,
               ...(awaited ? { awaited: true } : {}),
             },
           ]),
         ),
         Story.emit(Provider.turnCompleted(t1)),
         Story.emit(Provider.streamEnded(t1)),
-        ...(awaited
+        ...(wake
           ? [
               Story.turnStarts(t1, new RegExp(taskId)),
               Story.emit(Provider.turnCompleted(t1)),
@@ -289,16 +299,17 @@ describe("Spec: Run Execution", () => {
 
     it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
       const t1 = Thread.ref("tiny-deltas");
-      const deltas = Array.from({ length: 400 }, (_, index) =>
+      const words = Array.from({ length: 400 }, (_, index) => `word${index} `);
+      const deltas = words.map((_, index) =>
         Story.emit(
           Provider.assistantSnapshot(t1, {
             id: "tiny-reply",
-            text: "word ".repeat(index + 1),
+            text: words.slice(0, index + 1).join(""),
             streaming: true,
           }),
         ),
       );
-      const final = `${"word ".repeat(400)}done.`;
+      const final = `${words.join("")}done.`;
       return paragraphs(
         Story.runningTurn(t1, "write a long sentence"),
         deltas,
