@@ -1,3 +1,4 @@
+import { resolveSeatLink } from "@t3tools/client-runtime/modelPickerSeats";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -116,6 +117,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      seatSearch?: string;
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
@@ -127,6 +129,13 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+    const targetConfig = environmentServerConfigs.get(projectRef.environmentId);
+    const link =
+      options?.seatSearch && targetConfig
+        ? resolveSeatLink(options.seatSearch, targetConfig, projectRef.projectId, Date.now())
+        : null;
+    if (options?.seatSearch && link?.kind !== "selected")
+      return Promise.reject(new Error("Seat unavailable"));
     const targetServerSettings =
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
@@ -188,6 +197,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) => {
+      if (link?.kind === "selected") return link.selection;
       const override = resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: configuredDefaultModelSelection,
         carrySelection: carryModelSelection,
@@ -293,7 +303,12 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread &&
+      !hasContent(reusableStoredDraftThread.draftId) &&
+      (!link ||
+        (reusableStoredDraftThread.environmentId === projectRef.environmentId &&
+          reusableStoredDraftThread.projectId === projectRef.projectId &&
+          !hasExplicitComposerModelSelection(getComposerDraft(reusableStoredDraftThread.draftId))))
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget

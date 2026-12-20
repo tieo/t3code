@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerConfigAtom } from "../state/server";
+import { resolveSeatLink } from "@t3tools/client-runtime/modelPickerSeats";
+import { useRawLocationSearch } from "../components/promptLinks/useRawLocationSearch";
 import { AgendaButton } from "../components/agenda/AgendaButton";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -46,6 +50,8 @@ function ChatIndexRouteView() {
 
 function IndexDraftLanding() {
   const projects = useProjects();
+  const search = useRawLocationSearch();
+  const seatLink = new URLSearchParams(search).has("seat");
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const primary = usePrimaryEnvironment();
@@ -82,8 +88,20 @@ function IndexDraftLanding() {
       connected.includes(project.environmentId) ||
       (starting && project.environmentId === primary?.environmentId),
   );
-  const mostRecentProject =
-    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+  const config = useAtomValue(primaryServerConfigAtom);
+  const linkedProject =
+    seatLink && primary && config && connected.includes(primary.environmentId)
+      ? recentProjects.find(
+          (project) =>
+            project.environmentId === primary.environmentId &&
+            resolveSeatLink(search, config, project.id, Date.now()).kind === "selected",
+        )
+      : null;
+  const mostRecentProject = seatLink
+    ? (linkedProject ?? null)
+    : waitingForPrimary && !timedOut
+      ? null
+      : (availableProject ?? recentProjects[0] ?? null);
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -97,7 +115,7 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void handleNewThread(projectRef, { replace: true, ...(seatLink ? { seatSearch: search } : {}) })
       .then((opened) => {
         if (opened === null) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
@@ -106,10 +124,10 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, seatLink, search]);
 
-  if (mostRecentProject !== null) {
-    return startState.failed ? (
+  if (mostRecentProject !== null || (seatLink && (bootstrapped || timedOut))) {
+    return startState.failed || mostRecentProject === null ? (
       <DraftStartError
         onRetry={() => {
           setStartState((state) => ({

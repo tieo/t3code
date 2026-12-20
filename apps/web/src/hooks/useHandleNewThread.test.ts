@@ -157,7 +157,27 @@ const testServerConfigs = () =>
         },
       },
     ],
-    ["environment-ssh", { settings: testState.targetSettings }],
+    [
+      "environment-ssh",
+      {
+        settings: {
+          ...testState.targetSettings,
+          providerInstances: { "or-key": { driver: "opencode", enabled: true } },
+          projectSettingsOverrides: {},
+        },
+        providers: [
+          {
+            instanceId: "or-key",
+            driver: "opencode",
+            models: [{ slug: "free" }],
+            installed: true,
+            enabled: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+          },
+        ],
+      },
+    ],
   ]);
 
 vi.mock("../rpc/atomRegistry", () => ({
@@ -325,6 +345,25 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("binds a linked seat before opening an unsent draft and refuses a missing seat", async () => {
+    testState.reset(null);
+    const ref = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    await expect(useNewThreadHandler()(ref, { seatSearch: "?seat=missing" })).rejects.toThrow(
+      "Seat unavailable",
+    );
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+    const opened = await useNewThreadHandler()(ref, { seatSearch: "?seat=or-key" });
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+      opened?.draftId,
+      { instanceId: "or-key", model: "free" },
+      { replaceOptions: true },
+    );
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledBefore(
+      testState.router.navigate,
+    );
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
