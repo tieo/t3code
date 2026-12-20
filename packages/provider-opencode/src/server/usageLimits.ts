@@ -315,38 +315,53 @@ const readOpenRouterUsage = Effect.fn("OpenCode.readOpenRouterUsage")(function* 
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.flatMap(HttpClientResponse.filterStatusOk),
       );
-    const [{ data: usage }, { data: credits }] = yield* Effect.all(
+    const [keyRead, creditRead] = yield* Effect.all(
       [
-        get("key").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterKey))),
-        get("credits").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterCredits))),
+        get("key").pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterKey)),
+          Effect.timeout("4 seconds"),
+          Effect.option,
+        ),
+        get("credits").pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterCredits)),
+          Effect.timeout("4 seconds"),
+          Effect.option,
+        ),
       ],
       { concurrency: 2 },
     );
+    const usage = Option.getOrUndefined(keyRead)?.data;
+    const credits = Option.getOrUndefined(creditRead)?.data;
     return yield* decodeLimits({
       checkedAt,
       windows: [],
       externalUsage: { label: "OpenRouter", url: "https://openrouter.ai/activity" },
       openRouter: {
-        totalCredits: credits.total_credits,
-        totalUsage: credits.total_usage,
-        keyUsage: usage.usage,
-        usageDaily: usage.usage_daily,
-        usageWeekly: usage.usage_weekly,
-        usageMonthly: usage.usage_monthly,
-        ...(usage.limit == null ? {} : { limit: usage.limit }),
-        ...(usage.limit_remaining == null ? {} : { limitRemaining: usage.limit_remaining }),
-        ...(usage.limit_reset ? { limitReset: usage.limit_reset } : {}),
-        ...(usage.free_model_daily_requests ? { freeDaily: usage.free_model_daily_requests } : {}),
+        totalCredits: credits?.total_credits ?? null,
+        totalUsage: credits?.total_usage ?? null,
+        keyUsage: usage?.usage ?? null,
+        usageDaily: usage?.usage_daily ?? null,
+        usageWeekly: usage?.usage_weekly ?? null,
+        usageMonthly: usage?.usage_monthly ?? null,
+        ...(usage?.limit == null ? {} : { limit: usage.limit }),
+        ...(usage?.limit_remaining == null ? {} : { limitRemaining: usage.limit_remaining }),
+        ...(usage?.limit_reset ? { limitReset: usage.limit_reset } : {}),
+        ...(usage?.free_model_daily_requests ? { freeDaily: usage.free_model_daily_requests } : {}),
       },
     });
   }).pipe(
     Effect.timeout("5 seconds"),
-    Effect.orElseSucceed(() =>
-      makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Could not read OpenRouter usage and credits.",
-      }),
-    ),
+    Effect.orElseSucceed(() => ({
+      checkedAt,
+      windows: [],
+      openRouter: {
+        totalCredits: null,
+        totalUsage: null,
+        keyUsage: null,
+        usageDaily: null,
+        usageWeekly: null,
+        usageMonthly: null,
+      },
+    })),
   );
 });

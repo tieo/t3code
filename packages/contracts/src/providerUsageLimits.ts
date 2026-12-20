@@ -47,12 +47,12 @@ const OpenRouterAmount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 // Purchased account credits and per-key spend have different scopes. Neither is a subscription window.
 const OpenRouterUsage = Schema.Struct({
-  totalCredits: OpenRouterAmount,
-  totalUsage: OpenRouterAmount,
-  keyUsage: OpenRouterAmount,
-  usageDaily: OpenRouterAmount,
-  usageWeekly: OpenRouterAmount,
-  usageMonthly: OpenRouterAmount,
+  totalCredits: Schema.NullOr(OpenRouterAmount),
+  totalUsage: Schema.NullOr(OpenRouterAmount),
+  keyUsage: Schema.NullOr(OpenRouterAmount),
+  usageDaily: Schema.NullOr(OpenRouterAmount),
+  usageWeekly: Schema.NullOr(OpenRouterAmount),
+  usageMonthly: Schema.NullOr(OpenRouterAmount),
   limit: Schema.optional(OpenRouterAmount),
   limitRemaining: Schema.optional(Schema.Finite),
   limitReset: Schema.optional(TrimmedNonEmptyString),
