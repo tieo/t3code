@@ -213,18 +213,24 @@ it.effect("falls back to the request text when no ask can be read", () =>
 
 it.effect("only recovers the open scope explicitly started by the user", () =>
   Effect.gen(function* () {
-    const { layer } = yield* setup;
+    const { layer, launches } = yield* setup;
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* prepare;
       yield* Owner.installOwnerContinuations(sql);
       yield* sql`CREATE TABLE t3_jobs(job_id TEXT PRIMARY KEY,state TEXT)`;
       const itemId = OpenItemId.make("shadow:ask-1:0");
-      yield* message("ask-1", "Fix the sidebar");
+      yield* message("ask-1", "Fix the sidebar and test it");
       yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web') WHERE message_id='ask-1'`;
       yield* request(itemId, "Fix the sidebar", [["ask-1", 0, 15]]);
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='test it', start_offset=20,end_offset=27 WHERE line_id=2`;
       const input = { itemId, provider, model: "gpt-test" };
       const { threadId } = yield* startRequestThread(input);
+      const launch = yield* firstLaunch(launches);
+      assert.include(
+        (launch.initialMessage as { text: string }).text,
+        "> Fix the sidebar\n\n> test it",
+      );
       assert.isFalse((yield* startRequestThread(input)).created);
       const run = RunId.make("run:started");
       yield* sql`INSERT INTO orchestration_v2_projection_threads
