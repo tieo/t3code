@@ -1476,7 +1476,8 @@ function updateComposerDrafts(
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
-  appAtomRegistry.set(stickyComposerModelSelectionAtom, modelSelection);
+  const { seatMode: _mode, ...remembered } = modelSelection;
+  appAtomRegistry.set(stickyComposerModelSelectionAtom, remembered);
   schedulePersistComposerState();
 }
 
