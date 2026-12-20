@@ -334,7 +334,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const settings = (yield* packOn()).agendaAssistant;
-      const ask = JSON.stringify({
+      const ask = {
         requests: [
           {
             message: "m2",
@@ -343,12 +343,15 @@ it.effect(
             match: { item: "i1", relation: "refines" },
           },
         ],
-      });
+      };
       const { layer, prompts } = yield* setup(
         [
-          ask,
+          JSON.stringify({
+            ...ask,
+            evidence: [{ item: "i1", line: 1, message: "m2", quote: "fix the sidebar" }],
+          }),
           JSON.stringify({ item: null, maybe: { item: "i2", confidence: 0.72 } }),
-          ask,
+          JSON.stringify(ask),
           JSON.stringify({ item: "i2", relation: "refines" }),
         ],
         { agendaAssistant: { ...settings, matchPackPath: settings.packPath } },
@@ -367,6 +370,7 @@ it.effect(
         yield* drain;
         assert.include((yield* Ref.get(prompts))[1], "COMPETING ITEMS");
         assert.deepInclude(yield* rowOf, { state: "waiting", attempts: 1 });
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_evidence`, []);
         assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM agenda_assistant_shadow_lines WHERE source_message_id='m1'`,
