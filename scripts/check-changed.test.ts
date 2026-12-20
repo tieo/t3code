@@ -747,7 +747,7 @@ describe("dependent package tests", () => {
             "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
           ])),
         ];
-        expect(selected).toContain("apps/web/src/components/ChatView.logic.test.ts");
+        expect(selected).toContain("apps/web/src/components/Sidebar.logic.test.ts");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
