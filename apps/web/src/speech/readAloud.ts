@@ -99,6 +99,7 @@ const environmentReadAloud = createEnvironmentReadAloud({
 
 export const CONVERSATION_PLAYBACK_PREFIX = "zen-conversation:";
 
+export const agendaVoiceSettings = environmentReadAloud.conversationSettings;
 export const warmReadAloud = environmentReadAloud.warm;
 
 export const readAloudController = createReadAloudController(

@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { getMessages, mSource, msg } from "gt-react-native";
+import { getLocale, getMessages, mSource, msg } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import type { MessageResolver } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
@@ -23,7 +23,7 @@ import { projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { readAloudController } from "../read-aloud/playback";
+import { agendaVoiceSettings, readAloudController } from "../read-aloud/playback";
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { agendaFailureWords } from "./agendaServerActionsLive";
 import type {
@@ -169,19 +169,27 @@ function readAloudSettings(): ReadAloudSettings {
   const settings = AsyncResult.isSuccess(preferences)
     ? (preferences.value.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS)
     : DEFAULT_READ_ALOUD_SETTINGS;
-  // A call speaks even where read-aloud is off; the device voice is the fallback.
-  return settings.provider === "off" ? { ...settings, provider: "system" } : settings;
+  return settings;
 }
 
-async function play(text: string, signal: AbortSignal) {
-  const m = await getMessages();
+async function play(environmentId: string | null, text: string, signal: AbortSignal) {
+  const settings = await agendaVoiceSettings(
+    readAloudSettings(),
+    environmentId === null ? null : EnvironmentId.make(environmentId),
+    getLocale(),
+    signal,
+  );
+  if (signal.aborted) return;
   const stop = () => readAloudController.interrupt(PLAYBACK_ID, "stop");
   signal.addEventListener("abort", stop, { once: true });
-  const settings = readAloudSettings();
-  await readAloudController.start(PLAYBACK_ID, spokenForm(text, settings.language), settings);
-  signal.removeEventListener("abort", stop);
+  try {
+    await readAloudController.start(PLAYBACK_ID, spokenForm(text, settings.language), settings);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
   const state = readAloudController.getSnapshot();
   if (state.id === PLAYBACK_ID && state.status === "error") {
+    const m = await getMessages();
     throw new CallPortError({
       kind: "voice_unavailable",
       message: state.error ?? m(msg("Playback unavailable")),
@@ -211,7 +219,7 @@ export function agendaCallPorts(
     readThread,
     watchThread,
     openCapture: () => openCapture(m(msg("Agenda call"))),
-    play,
+    play: (text, signal) => play(environmentId(), text, signal),
     now: () => performance.now(),
     every: (ms, tick) => {
       const handle = setInterval(tick, ms);

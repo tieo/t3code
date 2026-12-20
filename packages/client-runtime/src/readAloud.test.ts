@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
+  conversationVoice,
   createReadAloudController,
   createReadAloudWarmup,
   createTimedWords,
@@ -17,6 +18,36 @@ function deferred<A>() {
   });
   return { promise, resolve };
 }
+
+it("uses the installed Alba voice for a call without replacing a chosen provider", () => {
+  const host = EnvironmentId.make("host");
+  const english = {
+    id: "pocket-tts-english",
+    name: "English",
+    voices: ["Alba"],
+    install: { state: "installed" as const, size: 0 },
+  };
+  const german = { ...english, id: "pocket-tts-german", name: "German" };
+  const models = [english, german];
+  const off = DEFAULT_READ_ALOUD_SETTINGS;
+  expect(conversationVoice(off, host, "en-US", models)).toMatchObject({
+    provider: "local",
+    environmentId: host,
+    model: english.id,
+    voice: "Alba",
+    language: "en-US",
+  });
+  expect(conversationVoice({ ...off, language: "de-AT" }, host, "en", models)?.model).toBe(
+    german.id,
+  );
+  expect(conversationVoice(off, host, "fr", models)).toBeUndefined();
+  expect(
+    conversationVoice(off, host, "de", [{ ...german, install: { state: "downloading", size: 9 } }]),
+  ).toBeUndefined();
+  expect(conversationVoice(off, host, "en", [{ ...english, voices: ["Other"] }])).toBeUndefined();
+  const chosen = { ...off, provider: "system" as const };
+  expect(conversationVoice(chosen, host, "en", models)).toBe(chosen);
+});
 
 it("stops obsolete requests before they can play and owns only the newest message", async () => {
   const old = deferred<SpeechPlayback>();

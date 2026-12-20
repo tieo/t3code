@@ -16,7 +16,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 
-import { m } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -223,16 +223,21 @@ async function play(environmentId: string | null, text: string, signal: AbortSig
   }
   const player = createAudioPlayer();
   try {
+    const settings = await readAloud.conversationSettings(
+      DEFAULT_READ_ALOUD_SETTINGS,
+      EnvironmentId.make(environmentId),
+      currentFormattingLocale(),
+      signal,
+      "local",
+    );
+    if (signal.aborted) return;
     const speech = await readAloud.start(
-      spokenForm(text),
-      {
-        ...DEFAULT_READ_ALOUD_SETTINGS,
-        provider: "local",
-        environmentId: EnvironmentId.make(environmentId),
-      },
+      spokenForm(text, settings.language),
+      settings,
       signal,
       undefined,
     );
+    if (signal.aborted) return;
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => resolve();
       signal.addEventListener("abort", onAbort, { once: true });
