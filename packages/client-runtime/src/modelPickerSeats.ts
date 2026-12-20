@@ -4,6 +4,7 @@ import {
   isProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
   resolveProjectProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   type ModelPreferences,
   type ModelSelection,
   type ProjectId,
@@ -190,4 +191,45 @@ export function pickerFavorites(
       ];
     },
   };
+}
+
+/** A seat link names an instance on the serving environment. Driver aliases and
+ * the automatic seat chooser must never redirect it to another account. */
+export function resolveSeatLink(
+  search: string,
+  config: ServerConfig,
+  projectId: ProjectId,
+  now: number,
+): { kind: "ordinary" | "unavailable" } | { kind: "selected"; selection: ModelSelection } {
+  const values = new URLSearchParams(search).getAll("seat");
+  if (values.length === 0) return { kind: "ordinary" };
+  const [id] = values;
+  if (!id || values.length !== 1) return { kind: "unavailable" };
+  const seat = config.providers.find((entry) => entry.instanceId === id);
+  if (
+    !seat ||
+    !seat.enabled ||
+    !seat.installed ||
+    seat.auth.status === "unauthenticated" ||
+    seatCannotRun(seat) ||
+    (seat.status !== "ready" && seat.status !== "warning") ||
+    (isProviderDriverKind(seat.driver) &&
+      !isManagedDriverAllowed(config.managedPolicy, seat.driver)) ||
+    !resolveReportedProviderEnabled(config.settings, projectId, seat) ||
+    !modelPickerSeats(config.settings, config.providers, null, now, projectId).visible(
+      seat.instanceId,
+    )
+  ) {
+    return { kind: "unavailable" };
+  }
+  const offered = seat.models.filter(
+    (model) =>
+      !seat.subProviders?.some(
+        (sub) => sub.name === model.subProvider && sub.unavailableReason !== undefined,
+      ),
+  );
+  const model = offered.find((entry) => entry.isDefault) ?? offered[0];
+  return model
+    ? { kind: "selected", selection: { instanceId: seat.instanceId, model: model.slug } }
+    : { kind: "unavailable" };
 }

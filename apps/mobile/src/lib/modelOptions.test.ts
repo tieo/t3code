@@ -1,4 +1,4 @@
-import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import { pickerFavorites, resolveSeatLink } from "@t3tools/client-runtime/modelPickerSeats";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -55,6 +55,20 @@ describe("mobile model options", () => {
         defaultModelSelection: { instanceId: "claudeAgent", model: "opus" },
       },
     } as unknown as ServerConfig;
+    const catalog = {
+      ...config,
+      providers: config.providers.map((entry) => ({ ...entry, status: "ready" as const })),
+    };
+    const link = (search: string) => resolveSeatLink(search, catalog, ProjectId.make("sample"), 0);
+    expect(link("?seat=%6Fther")).toEqual({
+      kind: "selected",
+      selection: { instanceId: "other", model: "opus" },
+    });
+    expect(link("?seat=office").kind).toBe("unavailable");
+    expect(link("?seat=other&seat=claudeAgent").kind).toBe("unavailable");
+    expect(link("?seat=unknown").kind).toBe("unavailable");
+    expect(link("?seat=").kind).toBe("unavailable");
+    expect(link("").kind).toBe("ordinary");
     const options = buildModelOptions(config, null, undefined, null);
     expect(groupByProvider(options).map((group) => group.providerLabel)).toEqual([
       "Claude",
