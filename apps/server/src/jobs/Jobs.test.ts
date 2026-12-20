@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { InfoItemId, ThreadId } from "@t3tools/contracts";
+import { InfoItemId, MessageId, OpenItemId, RunId, ThreadId } from "@t3tools/contracts";
 import { AgentScope, type HandedOverScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +22,8 @@ import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
+import * as AgendaRequests from "../agenda/Requests.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -334,6 +336,222 @@ it.effect(
         assert.lengthOf(dispatched, 4);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const continuationApproval = (
+  sql: SqlClient.SqlClient,
+  approvalThreadId: ThreadId,
+  createdBy: "agent" | "user",
+) => {
+  const messageId = MessageId.make(`message:${createdBy}-approval`);
+  return sql`
+    INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES (
+      ${messageId}, ${approvalThreadId}, 'user', 0, '2026-12-20T10:00:00Z', '2026-12-20T10:00:00Z',
+      ${JSON.stringify({ createdBy, creationSource: "web" })}
+    )`.pipe(Effect.as(messageId));
+};
+
+const continuationRequest = Effect.fnUntraced(function* () {
+  const requests = yield* AgendaRequests.Requests;
+  const { itemId } = yield* requests.create({
+    kind: "request",
+    text: "Verify the candidate.",
+    askerThreadId: threadId,
+  });
+  yield* requests.bindThread({ itemId, threadId });
+  return itemId;
+});
+
+const continuationJobsLayer = (stateDir: string, dispatched: Dispatched[] = []) =>
+  Layer.merge(
+    jobsLayer({ stateDir, dispatched, launches: false }),
+    AgendaRequests.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  );
+
+it.effect("binds a job only to the current ready revision owned by its thread", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const layer = continuationJobsLayer(stateDir);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const jobs = yield* Jobs.Jobs;
+      const requestId = yield* continuationRequest();
+      const approvalId = yield* continuationApproval(sql, threadId, "user");
+      const entry = {
+        requestId,
+        revision: 1,
+        ownerThreadId: threadId,
+        milestone: "verify",
+        artifactRef: "candidate:verification",
+        approval: { threadId, messageId: approvalId },
+        progressMessageId: null,
+        state: { kind: "ready" },
+      } as const;
+
+      const record = (revision: OwnerContinuations.ContinuationRevision) =>
+        OwnerContinuations.recordOwnerContinuation(sql, revision);
+      const start = (revision: number, owner = threadId) =>
+        jobs.start({
+          threadId: owner,
+          command: "true",
+          cwd: stateDir,
+          continuation: { requestId, revision },
+        });
+
+      const agentApprovalId = yield* continuationApproval(sql, threadId, "agent");
+      assert.isFalse(
+        yield* record({ ...entry, approval: { threadId, messageId: agentApprovalId } }),
+      );
+      assert.isFalse(
+        yield* record({
+          ...entry,
+          approval: { threadId: ThreadId.make("thread:another-owner"), messageId: approvalId },
+        }),
+      );
+      assert.isFalse(yield* record({ ...entry, requestId: OpenItemId.make("open-item:unbound") }));
+      assert.isTrue(yield* record(entry));
+      assert.isFalse(yield* record(entry));
+      assert.isFalse(yield* record({ ...entry, revision: 3 }));
+      assert.isTrue(
+        yield* Effect.flip(start(1, ThreadId.make("thread:another-owner"))).pipe(
+          Effect.map((failure) => failure.reason === "invalid"),
+        ),
+      );
+      const job = yield* start(1);
+      const ordinaryJob = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      assert.isTrue(yield* record({ ...entry, revision: 2, state: { kind: "paused" } }));
+      assert.equal((yield* Effect.flip(start(1))).reason, "invalid");
+      assert.equal((yield* Effect.flip(start(2))).reason, "invalid");
+      const boundJobs =
+        yield* sql`SELECT job_id, request_id, revision FROM owner_continuation_jobs`;
+      assert.deepEqual(boundJobs, [{ job_id: job.jobId, request_id: requestId, revision: 1 }]);
+      const durableJobs = yield* sql<{ job_id: string }>`SELECT job_id FROM t3_jobs`;
+      assert.sameMembers(
+        durableJobs.map((row) => row.job_id),
+        [job.jobId, ordinaryJob.jobId],
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("admits a completed owner only once for a current authorized request", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Dispatched[] = [];
+    const layer = continuationJobsLayer(stateDir, dispatched);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const jobs = yield* Jobs.Jobs;
+      const ownerThreadId = threadId;
+      // Run 5597 had a completed turn and an empty task checkpoint. The authorization is synthetic.
+      const terminalRunId = RunId.make("run:completed-owner");
+      const now = "2026-12-20T10:00:00.000Z";
+      const requestId = yield* continuationRequest();
+      const input = { ownerThreadId, terminalRunId, now };
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${ownerThreadId}, 'project:test', 'Owner', 'codex', 'auto', 'default',
+        ${now}, ${now}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+      ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', 'completed', ${now}, ${now}, '{}')`;
+
+      const approvalId = yield* continuationApproval(sql, ownerThreadId, "user");
+      const record = (revision: number, state: OwnerContinuations.ContinuationState) =>
+        OwnerContinuations.recordOwnerContinuation(sql, {
+          requestId,
+          revision,
+          ownerThreadId,
+          milestone: "verify",
+          artifactRef: "candidate:verification",
+          approval: { threadId: ownerThreadId, messageId: approvalId },
+          progressMessageId: null,
+          state,
+        });
+      const queue = (revision: number) =>
+        OwnerContinuations.queueOwnerContinuation(sql, { requestId, revision }, input);
+      const admit = (revision: number) =>
+        OwnerContinuations.admitOwnerContinuation(sql, { requestId, revision }, input);
+
+      assert.isFalse(yield* queue(1));
+      assert.isTrue(yield* record(1, { kind: "approval-required" }));
+      assert.isFalse(yield* queue(1));
+      assert.isTrue(
+        yield* record(2, { kind: "dependency", threadId: ThreadId.make("thread:dependency") }),
+      );
+      assert.isFalse(yield* queue(2));
+      assert.isTrue(yield* record(3, { kind: "paused" }));
+      assert.isFalse(yield* queue(3));
+      assert.isTrue(yield* record(4, { kind: "ready" }));
+      const relevantJob = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        continuation: { requestId, revision: 4 },
+      });
+      assert.isFalse(yield* queue(4));
+      yield* sql`UPDATE t3_jobs SET state = 'exited', ended_at = ${now} WHERE job_id = ${relevantJob.jobId}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = ${terminalRunId}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = ${terminalRunId}`;
+      assert.deepEqual(
+        yield* sql`
+        SELECT source_kind, source_id FROM owner_continuation_events ORDER BY source_kind
+      `,
+        [
+          { source_kind: "job", source_id: relevantJob.jobId },
+          { source_kind: "run", source_id: terminalRunId },
+        ],
+      );
+      yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      assert.isTrue(yield* queue(4));
+      assert.isFalse(yield* queue(4));
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      const ownerWakeThreads = dispatched.flatMap((command) =>
+        command.type === "message.dispatch" && command.notification?.source.kind === "monitor"
+          ? [command.threadId]
+          : [],
+      );
+      assert.deepEqual(ownerWakeThreads, [ownerThreadId]);
+      const superseded = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        continuation: { requestId, revision: 4 },
+      });
+      assert.isTrue(yield* record(5, { kind: "ready" }));
+      assert.isFalse(yield* admit(4));
+      assert.isTrue(yield* queue(5));
+      yield* sql`UPDATE t3_jobs SET state = 'exited', ended_at = ${now} WHERE job_id = ${superseded.jobId}`;
+      assert.isEmpty(
+        yield* sql`SELECT revision FROM owner_continuation_events WHERE source_id = ${superseded.jobId}`,
+      );
+      assert.isTrue(yield* admit(5));
+      assert.isFalse(yield* admit(5));
+      assert.isTrue(yield* record(6, { kind: "ready" }));
+      assert.isTrue(yield* queue(6));
+      const requests = yield* AgendaRequests.Requests;
+      yield* requests.bindThread({
+        itemId: requestId,
+        threadId: ThreadId.make("thread:new-owner"),
+      });
+      assert.isFalse(yield* admit(6));
+      assert.equal(
+        (yield* Effect.flip(
+          jobs.start({
+            threadId,
+            command: "true",
+            cwd: stateDir,
+            continuation: { requestId, revision: 6 },
+          }),
+        )).reason,
+        "invalid",
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("defers a completed job's wake until server activation", () =>
