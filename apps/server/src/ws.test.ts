@@ -883,13 +883,16 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("shell subscribers that receive one event group share one read of its threads", () => {
-  const reads: Array<ReadonlyArray<string> | string> = [];
-  return Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const now = "2026-10-27T00:00:00.000Z";
-    const insert = (threadId: string, version: number) =>
-      sql<{ sequence: number }>`
+it.effect(
+  "shell subscribers that receive one live event group share one read of its threads",
+  () => {
+    const reads: Array<ReadonlyArray<string> | string> = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const now = "2026-10-27T00:00:00.000Z";
+      const insert = (threadId: string, version: number) =>
+        sql<{ sequence: number }>`
       INSERT INTO orchestration_events (
         event_id, aggregate_kind, stream_id, stream_version, event_type,
         occurred_at, actor_kind, payload_json, metadata_json, application_event_version
@@ -899,87 +902,106 @@ it.effect("shell subscribers that receive one event group share one read of its 
         ${JSON.stringify({ providerSessionId: "session:shell-shared", detachedAt: now })}, '{}', 2
       ) RETURNING sequence
     `.pipe(Effect.map(([row]) => row!.sequence));
-    const head = yield* insert("thread:shared", 0);
-    const shared = yield* insert("thread:shared", 1);
-    const other = yield* insert("thread:other", 0);
-    const subscribers = 4;
-    const collected = yield* Effect.forEach(
-      Array.from({ length: subscribers }),
-      () =>
-        subscribeOrchestrationV2Shell({ afterSequence: head, requestCompletionMarker: true }).pipe(
-          Effect.flatMap((stream) =>
-            stream.pipe(
-              Stream.takeUntil((item) => item.kind === "synchronized"),
-              Stream.runCollect,
+      const head = yield* insert("thread:shared", 0);
+      const shared = yield* insert("thread:shared", 1);
+      const other = yield* insert("thread:other", 0);
+      const liveEvents = yield* store
+        .readApplicationEvents({ afterSequence: head, throughSequence: other })
+        .pipe(Stream.runCollect);
+      const subscribers = 4;
+      const collected = yield* Effect.forEach(
+        Array.from({ length: subscribers }),
+        () =>
+          subscribeOrchestrationV2Shell({
+            afterSequence: head,
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.flatMap((stream) =>
+              stream.pipe(
+                Stream.takeUntil(
+                  (item) => item.kind === "thread.updated" && item.sequence === other,
+                ),
+                Stream.runCollect,
+              ),
             ),
           ),
-        ),
-      { concurrency: "unbounded" },
-    );
-
-    for (const items of collected) {
-      assert.deepEqual(
-        Array.from(items).flatMap((item) =>
-          item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
-        ),
-        [
-          [shared, "thread:shared"],
-          [other, "thread:other"],
-        ],
-      );
-    }
-    assert.deepEqual(reads, [["thread:shared", "thread:other"]]);
-  }).pipe(
-    Effect.provide(ShellThreadReads.layer),
-    Effect.provideService(ThreadManagement.ThreadManagementService, {
-      listActiveSubagentThreadIds: () => Effect.succeed([]),
-      getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-        Effect.sync(() => {
-          const threadIds = options?.threadIds ?? [];
-          reads.push(threadIds);
-          return {
-            schemaVersion: 1,
-            snapshotSequence: Number.MAX_SAFE_INTEGER,
-            threads: threadIds.map(
-              (id) =>
-                ({
-                  id: ThreadId.make(id),
-                  archivedAt: null,
-                }) as unknown as OrchestrationV2ThreadShell,
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+          ...store,
+          latestApplicationSequence: Effect.succeed(head),
+          streamProjectedApplicationEvents: ({ filter, project }) =>
+            Stream.fromIterable(liveEvents).pipe(
+              Stream.filter((event) => filter?.(event) ?? true),
+              Stream.map(project),
             ),
-            archivedThreads: [],
-          };
         }),
-      getThreadShell: (threadId: string) =>
-        Effect.sync(() => {
-          reads.push(threadId);
-          return {
-            id: ThreadId.make(threadId),
-            archivedAt: null,
-          } as unknown as OrchestrationV2ThreadShell;
-        }),
-    } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-    Effect.provideService(ProjectStore.ProjectStoreV2, {
-      listShells: () => Effect.succeed([]),
-    } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-    Effect.provideService(ProjectService.ProjectService, {
-      getShell: () => Effect.succeedNone,
-    } as unknown as ProjectService.ProjectService["Service"]),
-    Effect.provideServiceEffect(
-      ProjectEnrichment.ProjectEnrichmentService,
-      PubSub.unbounded().pipe(
-        Effect.map(
-          (changes) =>
-            ({
-              subscribeChanges: PubSub.subscribe(changes),
-            }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+      );
+
+      for (const items of collected) {
+        assert.deepEqual(
+          Array.from(items).flatMap((item) =>
+            item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
+          ),
+          [
+            [shared, "thread:shared"],
+            [other, "thread:other"],
+          ],
+        );
+      }
+      assert.deepEqual(reads, [["thread:shared", "thread:other"]]);
+    }).pipe(
+      Effect.provide(ShellThreadReads.layer),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
+        getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+          Effect.sync(() => {
+            const threadIds = options?.threadIds ?? [];
+            reads.push(threadIds);
+            return {
+              schemaVersion: 1,
+              snapshotSequence: Number.MAX_SAFE_INTEGER,
+              threads: threadIds.map(
+                (id) =>
+                  ({
+                    id: ThreadId.make(id),
+                    archivedAt: null,
+                  }) as unknown as OrchestrationV2ThreadShell,
+              ),
+              archivedThreads: [],
+            };
+          }),
+        getThreadShell: (threadId: string) =>
+          Effect.sync(() => {
+            reads.push(threadId);
+            return {
+              id: ThreadId.make(threadId),
+              archivedAt: null,
+            } as unknown as OrchestrationV2ThreadShell;
+          }),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        listShells: () => Effect.succeed([]),
+      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      Effect.provideService(ProjectService.ProjectService, {
+        getShell: () => Effect.succeedNone,
+      } as unknown as ProjectService.ProjectService["Service"]),
+      Effect.provideServiceEffect(
+        ProjectEnrichment.ProjectEnrichmentService,
+        PubSub.unbounded().pipe(
+          Effect.map(
+            (changes) =>
+              ({
+                subscribeChanges: PubSub.subscribe(changes),
+              }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+          ),
         ),
       ),
-    ),
-    Effect.scoped,
-    Effect.provide(ReplayTestLayer),
-  );
-});
+      Effect.scoped,
+      Effect.provide(ReplayTestLayer),
+    );
+  },
+);
 
 it.effect(
   "shell replay certifies highWater on synchronized so filtered gaps do not force a reload",
