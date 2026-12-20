@@ -2187,7 +2187,7 @@ export const makeClaudeQueryRunner = (
                     threadId: input.threadId,
                     status: startupExit.status,
                     stderr:
-                      startupFailure instanceof ClaudeSeatUnavailableError
+                      startupFailure?._tag === "ClaudeSeatUnavailableError"
                         ? startupFailure.message
                         : stderrTail,
                   });
