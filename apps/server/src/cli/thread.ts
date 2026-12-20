@@ -24,6 +24,7 @@ import {
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
+  MonitorFailedRun,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpQueueEntry,
@@ -1751,6 +1752,13 @@ const threadExistsCommand = Command.make("exists", {
 );
 
 const threadSendCommand = Command.make("send", {
+  monitorFailedRun: Flag.String("monitor-failed-run").pipe(
+    Flag.withSchema(Schema.fromJsonString(MonitorFailedRun)),
+    Flag.withDescription(
+      "Only wake for a monitor alert while the specified thread's latest run is this failure.",
+    ),
+    Flag.optional,
+  ),
   ...projectLocationFlags,
   environment: environmentFlag,
   federated: federatedFlag,
@@ -1805,6 +1813,10 @@ const threadSendCommand = Command.make("send", {
               ...(flags.fresh ? { freshContext: true } : {}),
               ...(clientRequestId === undefined ? {} : { clientRequestId }),
               ...output,
+              ...Option.match(flags.monitorFailedRun, {
+                onNone: () => ({}),
+                onSome: (monitorFailedRun) => ({ monitorFailedRun }),
+              }),
             },
             OrchestratorMcpThreadSendResult,
           );
@@ -1823,11 +1835,13 @@ const threadSendCommand = Command.make("send", {
             yield* printJson(sent);
           } else {
             yield* Console.log(
-              sent.delivery === "queued"
-                ? sent.queuePosition == null
-                  ? "Queued."
-                  : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
-                : "Sent.",
+              sent.status === "cancelled" && Option.isSome(flags.monitorFailedRun)
+                ? "Monitor alert recorded. Its turn was cancelled."
+                : sent.delivery === "queued"
+                  ? sent.queuePosition == null
+                    ? "Queued."
+                    : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                  : "Sent.",
             );
             if (sent.modelSwitch !== undefined) {
               yield* Console.log(modelSwitchLine(sent.modelSwitch));
