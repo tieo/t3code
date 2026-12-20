@@ -1018,7 +1018,11 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
  */
 const activityTools = (
   types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
-  options: { readonly runFilter: boolean } = { runFilter: true },
+  options: {
+    readonly runFilter: boolean;
+    readonly pageSize?: number;
+    readonly ignoreCursor?: boolean;
+  } = { runFilter: true },
 ) => {
   const items = types.map((item, position) => ({
     ...item,
@@ -1032,6 +1036,7 @@ const activityTools = (
     reads++;
     const args = input as {
       readonly afterPosition?: number;
+      readonly beforePosition?: number;
       readonly runId?: RunId;
       readonly limit: number;
     };
@@ -1044,11 +1049,19 @@ const activityTools = (
           }),
         );
       }
-      const own = items.filter((item) => item.runId === args.runId);
+      const own = items.filter(
+        (item) =>
+          item.runId === args.runId &&
+          (options.ignoreCursor ||
+            args.beforePosition === undefined ||
+            item.position < args.beforePosition),
+      );
+      const page = own.slice(-Math.min(args.limit, options.pageSize ?? args.limit));
       return Effect.succeed({
         thread: { itemCount: items.length },
         recentRuns: [],
-        items: own.slice(Math.max(0, own.length - args.limit)),
+        items: page,
+        earlierPosition: own.length > page.length ? page[0]!.position : null,
         nextPosition: null,
         hasMore: false,
       });
@@ -1083,6 +1096,12 @@ it.effect("a failed run's error is read from that run alone, not the thread's hi
     const filtered = activityTools(timeline);
     assert.strictEqual(yield* latestRunError(filtered.tools, thread), `error of ${runId}`);
     assert.strictEqual(filtered.reads(), 1);
+
+    const capped = activityTools(timeline, { runFilter: true, pageSize: 3 });
+    assert.strictEqual(yield* latestRunError(capped.tools, thread), `error of ${runId}`);
+    assert.strictEqual(capped.reads(), 2);
+    const stale = activityTools(timeline, { runFilter: true, pageSize: 3, ignoreCursor: true });
+    assert.strictEqual(yield* latestRunError(stale.tools, thread), `error of ${runId}`);
 
     const silent = activityTools([...history, { runId, type: "tool_call" }]);
     assert.isNull(yield* latestRunError(silent.tools, thread));

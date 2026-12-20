@@ -7685,6 +7685,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         newestOfFirst.items.map((row) => String(row.sourceItemId)),
         [`turn-item:${first}:218`, `turn-item:${first}:219`],
       );
+      const older = yield* projectionStore.getTimelinePage(threadId, {
+        runId: first,
+        view: "activity",
+        limit: 2,
+        beforePosition: newestOfFirst.items[0]!.position,
+      });
+      assert.deepStrictEqual(
+        older.items.map((row) => String(row.sourceItemId)),
+        [`turn-item:${first}:216`, `turn-item:${first}:217`],
+      );
+      const firstMessage = yield* projectionStore.getTimelinePage(threadId, {
+        runId: first,
+        view: "messages",
+        limit: 1,
+        beforePosition: 121,
+      });
+      assert.deepStrictEqual(
+        firstMessage.items.map((row) => row.position),
+        [0],
+      );
+      assert.isFalse(firstMessage.hasEarlier);
       assert.isTrue(newestOfFirst.hasEarlier);
       // Positions still count every item of the thread, so an item read here reads by itemId.
       assert.deepStrictEqual(
