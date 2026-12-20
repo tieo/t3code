@@ -153,7 +153,11 @@ export class AgendaAssistant extends Context.Service<
 >()("t3/agenda/Assistant/AgendaAssistant") {}
 
 /** The model's answer resolved against the labels of the input it read. */
-function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved {
+function resolveOrRefuse(
+  answer: string,
+  input: AgendaAssistantInput,
+  pool: ReadonlyArray<PoolItem>,
+): Resolved {
   let parsed: unknown;
   try {
     parsed = parseAnswer(answer);
@@ -171,6 +175,7 @@ function resolveOrRefuse(answer: string, input: AgendaAssistantInput): Resolved 
   const items = new Map([...byPrefix("i"), ...byPrefix("c")]);
   return resolveAnswer(parsed, {
     pass: input.pass,
+    pool,
     messages: new Map(
       input.messages.map((message) => [
         message.id,
@@ -597,7 +602,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
     }
-    const resolved = resolveOrRefuse(called.answer, built.input);
+    const resolved = resolveOrRefuse(called.answer, built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
     const matchInput =
       packs.match === null || own === undefined
