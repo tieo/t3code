@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -16,6 +17,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
@@ -65,6 +67,11 @@ import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { delegateLimitHold } from "./DelegatedLimitWait.ts";
 import { seatFailureCommands, seatMoveCommands } from "./UsageLimitRecoveryWorker.ts";
 
+const stubNoticeDeps = Layer.mergeAll(
+  Layer.mock(EventSink.EventSinkV2)({}),
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+);
+
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
     const startMs = Date.parse("2026-07-01T09:00:00.000Z");
@@ -104,6 +111,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       Scheduler.layer,
       ProviderRegistry.layerEmpty,
       ServerSettings.layerTest(settings),
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
     );
 
     const threadId = ThreadId.make("thread:limit-recovery-idle-sweep");
@@ -268,13 +276,16 @@ describe("limitRecoveryCommand arming", () => {
           OrchestratorMcpService.layer,
           UsageLimitRecoveryWorker.layer.pipe(
             Layer.provide(
-              Layer.succeed(Scheduler.Scheduler, {
-                register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
-                  Effect.gen(function* () {
-                    const context = yield* Effect.context<R>();
-                    sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
-                  }),
-              }),
+              Layer.mergeAll(
+                Layer.succeed(Scheduler.Scheduler, {
+                  register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                    Effect.gen(function* () {
+                      const context = yield* Effect.context<R>();
+                      sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                    }),
+                }),
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+              ),
             ),
           ),
         ).pipe(Layer.provideMerge(base));
@@ -1622,6 +1633,7 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
               return Effect.succeed(null);
             },
           }),
+          stubNoticeDeps,
           Layer.mock(ThreadManagement.ThreadManagementService)({}),
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.never,
@@ -1721,6 +1733,7 @@ it.effect("a thread already limited moves once the list or a seat's readings giv
                 limitedInstances: [],
               }),
           }),
+          stubNoticeDeps,
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: (command) =>
               (command.type === "provider.switch"
@@ -1818,6 +1831,7 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
                     limitedInstances: [],
                   }),
               }),
+              stubNoticeDeps,
               Layer.mock(ThreadManagement.ThreadManagementService)({
                 dispatch: (command) =>
                   Effect.sync(() => {
@@ -1932,6 +1946,7 @@ it.effect(
                   limitedInstances: [],
                 }),
             }),
+            stubNoticeDeps,
             Layer.mock(ThreadManagement.ThreadManagementService)({
               dispatch: (command) =>
                 Effect.sync(() => {
@@ -2024,6 +2039,7 @@ const delegateSweep = (input: {
                     }) as never,
               ),
           }),
+          stubNoticeDeps,
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: (command) =>
               Effect.sync(() => {
@@ -2361,6 +2377,7 @@ describe("a seat move the orchestrator refused", () => {
                   limitedInstances: [],
                 }),
             }),
+            stubNoticeDeps,
             Layer.mock(ThreadManagement.ThreadManagementService)({
               dispatch: (command) =>
                 Effect.suspend(() => {
@@ -2690,6 +2707,35 @@ describe("a thread whose seat cannot run it", () => {
     assert.deepStrictEqual(plan, { type: "exhausted" });
   });
 
+  it("continues once on another model the user picked on the failed seat", () => {
+    const sonnet = seat(seatA, claudeAgent, {
+      models: [
+        { slug: "claude-opus", name: "O", isCustom: false, capabilities: null },
+        { slug: "claude-sonnet", name: "S", isCustom: false, capabilities: null },
+      ],
+    });
+    const picked = context({
+      failedModel: "claude-opus",
+      currentModelSelection: { instanceId: seatA, model: "claude-sonnet" },
+    });
+    assert.deepStrictEqual(
+      targets(seatFailureCommands(failed, picked, [sonnet], nowMs, groups, noChain)),
+      ["seat-failure-resume:thread:limited:run:limited"],
+    );
+    // The server's own move down the chain is no pick of the user's.
+    assert.deepStrictEqual(
+      seatFailureCommands(
+        failed,
+        { ...picked, movedByServer: true },
+        [sonnet],
+        nowMs,
+        groups,
+        noChain,
+      ),
+      { type: "exhausted" },
+    );
+  });
+
   it("continues on the seat the user already moved it to, and never moves it again", () => {
     const plan = seatFailureCommands(
       failed,
@@ -2733,8 +2779,14 @@ describe("a thread whose seat cannot run it", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
       const sent: Array<string> = [];
-      const notices: Array<{ commandId: string; threadId: string; text: string }> = [];
+      const notices: Array<{ id: string; runId: string; text: string }> = [];
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const failedRun = {
+        id: failed.latestRunId,
+        rootNodeId: null,
+        providerThreadId: null,
+        providerInstanceId: seatA,
+      };
       const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
       let providers = input.providers;
       const layer = UsageLimitRecoveryWorker.layer.pipe(
@@ -2747,24 +2799,40 @@ describe("a thread whose seat cannot run it", () => {
                 Effect.sync(() => (sent.length > 0 ? [] : [failed])),
               getLimitRecoveryWakeAt: () => Effect.succeed(null),
               getSeatMoveContext: () => Effect.succeed(context()),
-              getThreadRecords: () => Effect.succeed({ thread: { title: "Dealer" } } as never),
+              getThreadRecords: () =>
+                Effect.sync(
+                  () =>
+                    ({
+                      thread: { title: "Dealer" },
+                      runs: [failedRun],
+                      turnItems: notices.map((notice) => ({ id: notice.id })),
+                    }) as never,
+                ),
             }),
             Layer.mock(ThreadManagement.ThreadManagementService)({
-              dispatch: (command) =>
+              dispatch: (command) => Effect.sync(() => void sent.push(command.commandId)) as never,
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              write: (input) =>
                 Effect.sync(() => {
-                  if (
-                    command.type === "message.dispatch" &&
-                    command.commandId.startsWith("seat-failure-notice:")
-                  ) {
-                    notices.push({
-                      commandId: command.commandId,
-                      threadId: command.threadId,
-                      text: command.text,
-                    });
-                    return;
-                  }
-                  sent.push(command.commandId);
+                  for (const event of input.events)
+                    if (
+                      event.type === "turn-item.updated" &&
+                      event.payload.type === "system_notice"
+                    )
+                      notices.push({
+                        id: event.payload.id,
+                        runId: event.payload.runId ?? "",
+                        text: event.payload.message,
+                      });
                 }) as never,
+            }),
+            Layer.mock(IdAllocator.IdAllocatorV2)({
+              derive: {
+                runSignalTurnItem: ({ runId, signal }: { runId: string; signal: string }) =>
+                  TurnItemId.make(`${runId}:${signal}`),
+              } as never,
+              allocate: { event: () => Effect.succeed("event:notice") } as never,
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamDomainEvents: Stream.fromQueue(events),
@@ -2824,10 +2892,11 @@ describe("a thread whose seat cannot run it", () => {
       const { sent, notices } = yield* sweepSeatFailure({
         providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
       });
+      // A notice, never a message: a message would start a turn on the dead seat.
       assert.deepStrictEqual(sent, []);
       assert.lengthOf(notices, 1);
-      assert.strictEqual(notices[0]?.commandId, "seat-failure-notice:thread:limited:run:limited");
-      assert.strictEqual(notices[0]?.threadId, "thread:limited");
+      assert.strictEqual(notices[0]?.id, "run:limited:seat-failure-stop");
+      assert.strictEqual(notices[0]?.runId, "run:limited");
       assert.include(notices[0]?.text ?? "", 'Thread "Dealer" stopped');
       assert.include(notices[0]?.text ?? "", "Fix or add a seat, then send it a message.");
     }),
@@ -2844,8 +2913,8 @@ describe("a thread whose seat cannot run it", () => {
         "seat-failure-resume:thread:limited:run:limited",
       ]);
       assert.deepStrictEqual(
-        notices.map((notice) => notice.commandId),
-        ["seat-failure-notice:thread:limited:run:limited"],
+        notices.map((notice) => notice.id),
+        ["run:limited:seat-failure-stop"],
       );
     }),
   );
