@@ -16,6 +16,7 @@ const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const GATE_PREFIX = "FORK_RELEASE_GATE ";
+const CHECK_MEMORY_PREFIX = "FORK_RELEASE_CHECK_MEMORY ";
 const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
 const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
 // android.ts prints one such line per signed APK.
@@ -59,6 +60,7 @@ const {
   askCeiling,
   latestAndroidReleaseBase,
   matchingReleaseImage,
+  plannedCheckMemory,
   publishedCliCheckBase,
   releaseProfile,
   reusableAndroid,
@@ -503,6 +505,21 @@ function suitePlan(
   }
 }
 
+function releaseCheckArgs(
+  checkBase: string,
+  profile: string,
+  suites: ReturnType<typeof releaseSuites>,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  const args = ["run", "check:changed", checkBase];
+  if (profile !== "fast") args.push("--skip-tests");
+  if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
+    args.push("--skip-react-compiler");
+    log("React Compiler coverage is included in the web and mobile suite results.");
+  }
+  return args;
+}
+
 async function steps(values: Map<string, string | true>): Promise<void> {
   const base = stringFlag(values, "base");
   const version = stringFlag(values, "version");
@@ -583,6 +600,28 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   }
   const webProject = values.has("browser-elsewhere") ? "unit" : undefined;
 
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  if (values.has("memory-plan")) {
+    const args = releaseCheckArgs(checkBase, profile, releaseSuites(cwd), env);
+    run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
+    const output = read("vp", [...args, "--print-memory"], cwd, env, 120_000);
+    const gib = Number(output.trim().split("\n").at(-1));
+    if (!Number.isSafeInteger(gib) || gib < 1) {
+      throw new Error("Missing check:changed memory estimate");
+    }
+    console.log(
+      CHECK_MEMORY_PREFIX +
+        JSON.stringify({
+          sha: receipts.meta.sha,
+          imageId,
+          checkBase,
+          profile,
+          gib,
+        }),
+    );
+    return;
+  }
+
   if (!values.has("archive-only")) {
     // Keep suite diagnostics together when changed checks report other failures.
     const failures: Array<string> = [];
@@ -605,14 +644,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     }
     const checkStart = Date.now();
     log("Check our changes against the base...");
-    const profile = releaseProfile(values.get("profile"), values.has("full"));
     run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
-    const checkArgs = ["run", "check:changed", checkBase];
-    if (profile !== "fast") checkArgs.push("--skip-tests");
-    if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
-      checkArgs.push("--skip-react-compiler");
-      log("React Compiler coverage is included in the web and mobile suite results.");
-    }
+    const checkArgs = releaseCheckArgs(checkBase, profile, suites, env);
     const check = await runLogged("vp", checkArgs, {
       cwd,
       env,
@@ -632,9 +665,11 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     }
     if (check !== 0) {
       const checkLog = NodePath.join(logDir, "check-changed.log");
-      const summary = NodeFS.readFileSync(checkLog, "utf8")
-        .replace(ANSI, "")
-        .split("check:changed summary");
+      const output = NodeFS.readFileSync(checkLog, "utf8").replace(ANSI, "");
+      if (/this run needs about .* and this host has .* available/.test(output)) {
+        throw new Error(`The check worker has less memory than its plan requires. See ${checkLog}`);
+      }
+      const summary = output.split("check:changed summary");
       const steps = (summary[1] ?? "")
         .split("\n")
         // Each summary line is "  OUTCOME  step  time", its columns split by two spaces.
@@ -842,6 +877,7 @@ function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
   const archiveOnly = values.has("archive-only");
+  const memoryPlan = values.has("memory-plan");
   const preflight = focusedTest(values);
   const browserOnly = values.has("browser-only");
   const android = values.has("android");
@@ -943,6 +979,9 @@ function build(values: Map<string, string | true>): void {
   if (!/^(?:sha256:)?[a-f0-9]{64}$/.test(imageId)) {
     throw new Error("Missing release image ID");
   }
+  if (values.has("planned-image") && imageId !== values.get("planned-image")) {
+    throw new Error("Release image changed after the check memory plan");
+  }
   if (requiredImage !== undefined && imageId !== requiredImage) {
     throw new Error("Archive worker image changed before the build");
   }
@@ -986,6 +1025,8 @@ function build(values: Map<string, string | true>): void {
       "--init",
       "--env",
       `HOME=${home}`,
+      "--env",
+      `T3_CHECK_PEAKS_FILE=${NodePath.join(cache, `check-peaks-${imageId.replace(/^sha256:/, "")}.json`)}`,
       ...(archiveOnly ? ["--env", "CARGO_TARGET_DIR=/opt/cargo/target"] : []),
       "--volume",
       `${root}:${root}`,
@@ -1042,6 +1083,7 @@ function build(values: Map<string, string | true>): void {
       "--profile",
       releaseProfile(values.get("profile"), values.has("full")),
       ...(archiveOnly ? ["--archive-only"] : []),
+      ...(memoryPlan ? ["--memory-plan"] : []),
       ...(browserOnly ? ["--browser-only", "--cpus", batchCpus] : []),
       ...(values.has("browser-elsewhere") ? ["--browser-elsewhere"] : []),
       ...(values.has("validate-only") ? ["--validate-only"] : []),
@@ -1057,7 +1099,7 @@ function build(values: Map<string, string | true>): void {
     console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
     return;
   }
-  if (preflight) return;
+  if (preflight || memoryPlan) return;
   if (values.has("validate-only")) {
     console.log(GATE_PREFIX + JSON.stringify({ sha, imageId }));
     if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
@@ -1149,7 +1191,7 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   log(
     `Memory asks in GiB: checks ${asks.checks}, archive ${asks.archive}, browser ${asks.browser}, Android ${asks.android}.`,
   );
-  return asks;
+  return { ...asks, ceiling };
 }
 
 function heavyHostNode(host: string): string {
@@ -1523,7 +1565,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
   const asks = hostMemoryAsks(host, profile);
-  const checkMem = values.has("check-mem")
+  let checkMem = values.has("check-mem")
     ? stringFlag(values, "check-mem")
     : values.has("mem") || values.has("connector") || values.has("validate-only")
       ? mem
@@ -1577,8 +1619,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       return await stopRunning(error, steps);
     }
   };
+  let plannedImage: string | undefined;
   const worker = async (
-    kind: "checks" | "archive" | "browser" | "android",
+    kind: "memory" | "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
@@ -1608,7 +1651,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                 ? asks.browser
                 : kind === "android"
                   ? asks.android
-                  : (validationKey && validationKeyMem(validationKey)) || checkMem,
+                  : kind === "memory"
+                    ? "4"
+                    : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
             String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
             // One label per step, never per commit: heavy-queue learns a label's peak from its
@@ -1637,6 +1682,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             profile,
             ...(checkBase ? ["--check-base", checkBase] : []),
             ...(archiveOnly ? ["--archive-only"] : []),
+            ...(kind === "memory" ? ["--memory-plan"] : []),
+            ...(kind === "checks" && plannedImage !== undefined
+              ? ["--planned-image", plannedImage]
+              : []),
             ...(kind === "browser" ? ["--browser-only"] : []),
             ...(kind === "android" ? ["--android"] : []),
             ...(preflight ? ["--preflight", preflight] : []),
@@ -1756,6 +1805,25 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     }
     return;
   }
+  const planOutput = await worker("memory");
+  const planLine = planOutput.split("\n").find((line) => line.startsWith(CHECK_MEMORY_PREFIX));
+  if (!planLine) throw new Error("The release memory planner returned no receipt");
+  const plan: { sha: string; imageId: string; checkBase: string; profile: string; gib: number } =
+    JSON.parse(planLine.slice(CHECK_MEMORY_PREFIX.length));
+  if (
+    plan.sha !== sha ||
+    plan.checkBase !== checkBase ||
+    plan.profile !== profile ||
+    !matchingReleaseImage(plan.imageId, plan.imageId)
+  ) {
+    throw new Error("Check memory receipt does not match the requested release");
+  }
+  checkMem = String(plannedCheckMemory(plan.gib, Number(checkMem), asks.ceiling, host));
+  plannedImage = plan.imageId;
+  log(
+    `Reserving ${checkMem} GiB on ${host} for the release checks (${plan.gib} GiB affected check minimum).`,
+  );
+
   const archiveCandidate = values.has("archive-host")
     ? stringFlag(values, "archive-host")
     : process.env.FORK_RELEASE_ARCHIVE_HOST;

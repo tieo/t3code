@@ -208,6 +208,24 @@ function askCeiling(memoryMax) {
     : Number.POSITIVE_INFINITY;
 }
 
+function plannedCheckMemory(minimum, requested, ceiling, host) {
+  if (
+    !Number.isSafeInteger(minimum) ||
+    minimum < 1 ||
+    !Number.isFinite(requested) ||
+    requested <= 0
+  ) {
+    throw new Error("The release check memory plan has an invalid reservation");
+  }
+  const reservation = Math.max(minimum, requested);
+  if (reservation > ceiling) {
+    throw new Error(
+      `Release checks need a ${reservation} GiB reservation; ${host} allows ${ceiling} GiB. Choose a release host with enough batch capacity.`,
+    );
+  }
+  return reservation;
+}
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
@@ -308,6 +326,7 @@ module.exports = {
   latestAndroidReleaseBase,
   matchingReleaseImage,
   publishedCliCheckBase,
+  plannedCheckMemory,
   releaseProfile,
   reusableAndroid,
   selectSuites,

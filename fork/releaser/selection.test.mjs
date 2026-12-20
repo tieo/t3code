@@ -26,6 +26,16 @@ test("normal releases gate on affected checks and full validation is explicit", 
   NodeAssert.throws(() => releaseProfile("fast", true), /--full/);
 });
 
+test("reserves the check plan minimum and refuses an undersized release host", () => {
+  NodeAssert.equal(selection.plannedCheckMemory(14, 10, 20, "build-host"), 14);
+  NodeAssert.equal(selection.plannedCheckMemory(9, 12, 14, "build-host"), 12);
+  NodeAssert.throws(
+    () => selection.plannedCheckMemory(14, 10, 13, "build-host"),
+    /14 GiB reservation; build-host allows 13 GiB/,
+  );
+  NodeAssert.throws(() => selection.plannedCheckMemory(NaN, 10, 13, "build-host"), /invalid/);
+});
+
 test("derives the check base from a matching published CLI tag and checksum", () => {
   const sha = "a".repeat(40);
   const target = "b".repeat(40);
