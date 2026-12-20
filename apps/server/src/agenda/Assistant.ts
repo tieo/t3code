@@ -72,6 +72,8 @@ import {
   type PoolItem,
   renderCall,
   renderMatchCall,
+  verifyReplayReopen,
+  type ReopenLookup,
   type Resolved,
   turnSliceLength,
   resolveAnswer,
@@ -299,6 +301,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   where: "store" | "temporary",
   cachedHistory?: (history: MatchHistory) => unknown,
   turnPack?: AgendaAssistantPack,
+  reopen?: ReopenLookup,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -700,7 +703,18 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const resolved = resolveOrRefuse(called.answer, built.focused ?? built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
     const finish = (answer: Resolved, matchedId?: string) => {
-      const validated = validateRefinements(answer, matchedId);
+      const reviewed =
+        turnPack && own
+          ? verifyReplayReopen(
+              built.input,
+              built.pool,
+              own,
+              answer,
+              reopen,
+              matchedId ? (resolved.result ?? undefined) : undefined,
+            )
+          : answer;
+      const validated = validateRefinements(reviewed, matchedId);
       return cachedHistory && own && !own.forwarded && !own.id.startsWith(CARD_ANSWER_PREFIX)
         ? finishReplayAsk(built.input, own, parseAnswerOrNull(called.answer ?? ""), validated)
         : validated;
@@ -945,7 +959,8 @@ export const makeReplay = makeReader("temporary").pipe(Effect.map((reader) => re
 export const makeHistoryReplay = (
   cached: (history: MatchHistory) => unknown,
   turnPack?: AgendaAssistantPack,
-) => makeReader("temporary", cached, turnPack).pipe(Effect.map((reader) => reader.replay));
+  reopen?: ReopenLookup,
+) => makeReader("temporary", cached, turnPack, reopen).pipe(Effect.map((reader) => reader.replay));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

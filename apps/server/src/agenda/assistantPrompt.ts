@@ -1557,6 +1557,73 @@ function hasClaimsFor(result: AgendaAssistantResult, ref: string) {
   );
 }
 
+export function renderReopenCall(
+  messages: AgendaAssistantInput["messages"],
+  current: string,
+  completed: ReadonlyArray<string>,
+  closedAt: string,
+) {
+  const system = `Compare the completed task with the current request. Return JSON {"completedOutcome":"...", "requestedOutcome":"...", "challengeQuote":null, "relation":"same"|"distinct"|"uncertain"}. Identify the affected object and when each problem occurs, including what caused what. Same means the identical failure persists or a delivered result is being challenged. Distinct means different results or failures, even if they involve one workflow. For same, set challengeQuote to exact words from current showing the earlier result failed, is missing or needs correction. For distinct or uncertain set it to null. A new deliverable, variation, or next step after completion is distinct even when it uses the same tool on the same object. For example, after a monthly report, asking for charts of the new figures is distinct. "The charts you sent are still blank" challenges the original charts. Treat history as context only. Judge the problem the current user identifies, including corrections to the agent's interpretation.`;
+  const context = messages
+    .filter((m) => m.context && (m.who === "user" || m.who === "agent"))
+    .slice(-2)
+    .map((m) => ({ who: m.who, at: m.at, text: m.text.slice(-1500) }));
+  return { system, user: JSON.stringify({ completed, closedAt, context, current }) };
+}
+
+export type ReopenLookup = (call: ReturnType<typeof renderReopenCall>) => unknown;
+
+export function verifyReplayReopen(
+  input: AgendaAssistantInput,
+  pool: ReadonlyArray<PoolItem>,
+  message: Pick<StoredMessage, "id" | "text">,
+  answer: Resolved,
+  lookup?: ReopenLookup,
+  beforeMatch?: AgendaAssistantResult,
+): Resolved {
+  const result = answer.result;
+  if (!result || input.pass !== "ask") return answer;
+  const mine = result.requests.filter((q) => q.messageId === message.id);
+  const request = mine.find((q) => q.match?.relation === "reopen");
+  const target = request?.match?.itemId;
+  if (!target) return answer;
+  const refuse = (reason: string) => ({
+    ...answer,
+    result: null,
+    errors: [...answer.errors, reason],
+  });
+  if (mine.length !== 1 && !beforeMatch) return refuse("mixed reopen");
+  const closed = input.closed.find((c) => input.labels[c.id] === target);
+  const task = pool.find((t) => t.ref === target && t.state.startsWith("closed "));
+  if (!closed || !task || !lookup || cardAnswerTarget(message.id))
+    return refuse("unresolved reopen");
+  const raw = lookup(renderReopenCall(input.messages, message.text, task.lines, closed.closedAt));
+  if (raw && typeof raw === "object") {
+    const { completedOutcome, requestedOutcome, relation, challengeQuote } = raw as Loose;
+    if ([completedOutcome, requestedOutcome].every((x) => typeof x === "string" && x.trim())) {
+      if (
+        relation === "same" &&
+        typeof challengeQuote === "string" &&
+        challengeQuote.trim() &&
+        message.text.includes(challengeQuote)
+      )
+        return answer;
+      if (relation === "distinct") {
+        if (beforeMatch) return { ...answer, result: beforeMatch };
+        if (!hasClaimsFor(result, target))
+          return {
+            ...answer,
+            result: {
+              ...result,
+              requests: result.requests.map((q) => (q === request ? { ...q, match: null } : q)),
+            },
+          };
+      }
+    }
+  }
+  return refuse("unresolved reopen");
+}
+
 export interface MatchOutcome {
   readonly result: AgendaAssistantResult;
   /** A related item the step would not call the same, kept for a "Same as …?" question. */
