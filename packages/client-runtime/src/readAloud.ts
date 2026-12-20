@@ -329,13 +329,15 @@ export function createEnvironmentReadAloud(options: {
           getSpeechSynthesisModels(prepared, "local").pipe(Effect.timeout("2 seconds")),
           signal,
         );
-        if (catalog.error || signal.aborted) return previous;
+        if (signal.aborted) return previous;
+        if (catalog.error) throw new Error(catalog.error);
         const selected =
           conversationVoice(settings, environmentId, locale, catalog.models) ?? previous;
         if (selected.provider === "local") selectedCatalogs.set(selected, catalog);
         return selected;
       } catch (error) {
-        if (!signal.aborted) console.warn("Conversation voice lookup failed", error);
+        if (!signal.aborted)
+          Effect.runSync(Effect.logWarning("Conversation voice lookup failed", error));
         return previous;
       }
     },
