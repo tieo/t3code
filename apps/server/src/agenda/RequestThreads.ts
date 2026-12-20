@@ -109,9 +109,9 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
 
   const storedAsks = yield* sql<StoreAsk>`
     SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
-      (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
+      COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
         WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
-          AND l.start_offset=a.start_offset LIMIT 1) AS "end"
+          AND l.start_offset=a.start_offset LIMIT 1)) AS "end"
     FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
     ORDER BY a.at, a.message_id`.pipe(Effect.mapError(fail));
   const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask))).filter(

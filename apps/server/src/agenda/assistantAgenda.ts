@@ -212,9 +212,9 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
           readonly at: string;
         }>`
           SELECT a.item_id AS "itemId", a.thread_id AS "threadId", a.message_id AS "messageId",
-            a.start_offset AS start, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
+            a.start_offset AS start, COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
               WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
-                AND l.start_offset=a.start_offset LIMIT 1) AS "end", a.at
+                AND l.start_offset=a.start_offset LIMIT 1)) AS "end", a.at
           FROM agenda_assistant_shadow_asks a WHERE a.item_id IN ${sql.in(itemIds)}
           ORDER BY a.at, a.message_id`;
 
