@@ -501,7 +501,7 @@ export function NewTaskFlowProvider(
     stickySelection: stickyModelSelection,
     modelOptions: initialOptions,
   });
-  const selectedModel = resolveNewThreadModelSelection({
+  const selectedModel: ModelSelection | null = resolveNewThreadModelSelection({
     running: runningSeatCounts(threads, selectedEnvironmentId),
     defaultSelection: selectedDefaultModel,
     explicitSelection: draftModelSelection,
