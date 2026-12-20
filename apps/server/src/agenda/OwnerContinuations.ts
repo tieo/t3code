@@ -14,6 +14,7 @@ export type ContinuationState =
 export interface ContinuationRevision extends ContinuationRef {
   readonly ownerThreadId: ThreadId;
   readonly milestone: "verify" | "integrate" | "rollout";
+  readonly artifactRef: string;
   readonly approval: { readonly threadId: ThreadId; readonly messageId: MessageId };
   readonly progressMessageId: MessageId | null;
   readonly state: ContinuationState;
@@ -24,7 +25,7 @@ export const installOwnerContinuations = Effect.fn("OwnerContinuations.install")
 ) {
   yield* sql`CREATE TABLE IF NOT EXISTS owner_continuation_revisions (
     request_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0),
-    owner_thread_id TEXT NOT NULL, milestone TEXT NOT NULL,
+    owner_thread_id TEXT NOT NULL, milestone TEXT NOT NULL, artifact_ref TEXT NOT NULL,
     approval_thread_id TEXT NOT NULL, approval_message_id TEXT NOT NULL,
     progress_message_id TEXT, state TEXT NOT NULL, dependency_thread_id TEXT,
     PRIMARY KEY (request_id, revision)
@@ -54,15 +55,24 @@ export const recordOwnerContinuation = Effect.fn("OwnerContinuations.record")(fu
 ) {
   const inserted = yield* sql`
     INSERT INTO owner_continuation_revisions (
-      request_id, revision, owner_thread_id, milestone, approval_thread_id, approval_message_id,
+      request_id, revision, owner_thread_id, milestone, artifact_ref, approval_thread_id, approval_message_id,
       progress_message_id, state, dependency_thread_id
     )
     SELECT ${entry.requestId}, ${entry.revision}, ${entry.ownerThreadId}, ${entry.milestone},
-      ${entry.approval.threadId}, ${entry.approval.messageId}, ${entry.progressMessageId},
+      ${entry.artifactRef}, ${entry.approval.threadId}, ${entry.approval.messageId}, ${entry.progressMessageId},
       ${entry.state.kind}, ${entry.state.kind === "dependency" ? entry.state.threadId : null}
     WHERE ${entry.revision} = COALESCE((
       SELECT revision FROM (${current(sql, entry.requestId)})
     ), 0) + 1
+      AND length(trim(${entry.artifactRef})) > 0
+      AND (${entry.state.kind} != 'ready' OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages AS approval
+        WHERE approval.message_id = ${entry.approval.messageId}
+          AND approval.thread_id = ${entry.approval.threadId}
+          AND approval.role = 'user' AND approval.streaming = 0
+          AND json_extract(approval.payload_json, '$.createdBy') = 'user'
+          AND json_extract(approval.payload_json, '$.creationSource') IN ('web', 'mobile')
+      ))
     RETURNING revision`;
   return inserted.length === 1;
 });
@@ -119,7 +129,7 @@ const eligible = (
     )
     AND NOT EXISTS (
       SELECT 1 FROM orchestration_v2_projection_runtime_requests
-      WHERE thread_id = revision.owner_thread_id AND resolved_at IS NULL
+      WHERE thread_id = revision.owner_thread_id AND status = 'pending'
     )
     AND NOT EXISTS (
       SELECT 1 FROM owner_continuation_jobs AS binding
