@@ -27,11 +27,19 @@ export function latestFocus(items: readonly FocusSource[]) {
 }
 
 /** What a voice says from a reply: the words, without markdown marks, links or thread references. */
-export function spokenForm(markdown: string): string {
+export function spokenForm(markdown: string, language = "auto"): string {
+  // Leave numerals to the selected voice when its language is determined during synthesis.
+  const locale = language.toLowerCase().split(/[-_]/)[0];
+  const three = locale === "de" ? "drei" : locale === "en" ? "three" : "3";
   return markdown
     .replace(/<t3-thread:\/\/[^>]*>/g, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "")
+    .replace(
+      /\b([tl])3[ \t]*code\b/gi,
+      (_, letter: string) => `${letter.toUpperCase()} ${three} Code`,
+    )
+    .replace(/\bPRs\b/g, "Pull Requests")
     .replace(/[*_`#>]+/g, "")
     .replace(/^\s*[-+]\s+/gm, "")
     .replace(/\s*\n+\s*/g, ". ")

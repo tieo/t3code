@@ -56,7 +56,7 @@ async function playAloud(
   const stop = () => readAloudController.interrupt(playbackId, "stop");
   signal.addEventListener("abort", stop, { once: true });
   try {
-    await readAloudController.start(playbackId, spokenForm(text), settings);
+    await readAloudController.start(playbackId, spokenForm(text, settings.language), settings);
     const state = readAloudController.getSnapshot();
     if (state.id === playbackId && state.status === "error") {
       const m = await getMessages();

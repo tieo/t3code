@@ -11,6 +11,14 @@ describe("spokenForm", () => {
     ).toBe("First, the notes: see the thread and. Internal. Public");
   });
 
+  it("pronounces project names in the voice language without changing unrelated words", () => {
+    expect(spokenForm("Check **t3code** and L3code PRs.", "en-US")).toBe(
+      "Check T three Code and L three Code Pull Requests.",
+    );
+    expect(spokenForm("T3 Code, L3code?", "de-DE")).toBe("T drei Code, L drei Code?");
+    expect(spokenForm("[T3code](https://example.org) or T3codec?")).toBe("T 3 Code or T3codec?");
+  });
+
   it("keeps plain sentences as they are", () => {
     expect(spokenForm("Done. I sent Public to the release notes thread.")).toBe(
       "Done. I sent Public to the release notes thread.",

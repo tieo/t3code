@@ -177,7 +177,8 @@ async function play(text: string, signal: AbortSignal) {
   const m = await getMessages();
   const stop = () => readAloudController.interrupt(PLAYBACK_ID, "stop");
   signal.addEventListener("abort", stop, { once: true });
-  await readAloudController.start(PLAYBACK_ID, spokenForm(text), readAloudSettings());
+  const settings = readAloudSettings();
+  await readAloudController.start(PLAYBACK_ID, spokenForm(text, settings.language), settings);
   signal.removeEventListener("abort", stop);
   const state = readAloudController.getSnapshot();
   if (state.id === PLAYBACK_ID && state.status === "error") {
