@@ -101,6 +101,67 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "keeps the work clause without granting a separate user action on repeated predictions",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const text = "3 yes you can. and do the refund flow for 2";
+        const start = text.indexOf("do the refund");
+        const messageId = "msg-user";
+        const decisionId = "info:sign-in";
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+        VALUES (${decisionId},'act','thread-a','open','card-prompt','2026-12-17T10:00:00Z')`;
+        const write = applyShadow(sql, {
+          threadId: "thread-a",
+          at: "2026-12-17T10:06:00Z",
+          by: "assistant:test",
+          input: {
+            ...input,
+            messages: [{ id: "m1", who: "user", at: "2026-12-17T10:00:00Z", context: false, text }],
+          },
+          result: {
+            ...none,
+            requests: [
+              {
+                kind: "work",
+                match: { itemId: "shadow:real", relation: "repeat" },
+                messageId,
+                lines: [{ start, end: text.length }],
+              },
+            ],
+            answers: [{ decisionId, messageId, start: 0, end: 14, verdict: "go" }],
+            done: [{ decisionId, messageId }],
+          },
+        });
+        yield* write;
+        yield* write;
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id AS id,start_offset AS start FROM agenda_assistant_shadow_asks WHERE message_id=${messageId}`,
+          [{ id: "shadow:real", start }],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT decision_state AS state,answer_message_id AS answer FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+          [{ state: "open", answer: null }],
+        );
+        yield* apply({
+          answers: [
+            {
+              decisionId,
+              messageId: "message:info-answer:" + decisionId,
+              start: 0,
+              end: 3,
+              verdict: "go",
+            },
+          ],
+        });
+        assert.deepStrictEqual(
+          yield* sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+          [{ state: "answered" }],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("writes a new request as a shadow item of the user's words", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
