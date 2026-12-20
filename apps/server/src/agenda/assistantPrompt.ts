@@ -224,7 +224,7 @@ export function renderInput(
   return `${out.join("\n").trimEnd()}\n`;
 }
 
-const wordsOf = (text: string) =>
+export const wordsOf = (text: string) =>
   new Set(
     (text.toLowerCase().match(/[a-zäöüß0-9]{4,}/g) ?? []).map((word) => word.replace(/s$/, "")),
   );
@@ -1285,6 +1285,7 @@ export function planThreadPasses(
 
 /** An item the match step may offer: open or recently closed, with every line. */
 export interface PoolItem {
+  readonly sourceMessageId?: string | null;
   readonly ref: string;
   readonly lines: ReadonlyArray<string>;
   readonly thread: string;
