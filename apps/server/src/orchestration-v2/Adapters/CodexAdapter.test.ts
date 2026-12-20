@@ -7863,7 +7863,7 @@ describe("CodexAdapter voice conversations", () => {
           transport: { type: "webrtc", sdp: OFFER_SDP },
           version: "v3",
           clientManagedHandoffs: true,
-          includeStartupContext: true,
+          includeStartupContext: false,
         });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

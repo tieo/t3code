@@ -328,7 +328,7 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
                   transport: { type: "webrtc", sdp: input.offerSdp },
                   version: "v3",
                   clientManagedHandoffs: true,
-                  includeStartupContext: true,
+                  includeStartupContext: false,
                   ...(input.voice ? { voice: input.voice } : {}),
                 }),
               );
