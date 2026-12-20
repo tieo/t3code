@@ -421,7 +421,7 @@ const make = Effect.gen(function* () {
         SELECT json_extract(m.payload_json, '$.text') AS text
         FROM orchestration_v2_projection_messages m
         JOIN orchestration_v2_projection_runs r ON r.thread_id = m.thread_id
-          AND r.run_id = ${terminalRunId} AND r.status = 'completed'
+          AND r.run_id = ${terminalRunId} AND r.status IN ('running','completed')
         WHERE m.thread_id = ${approval.threadId} AND m.thread_id = ${ownerThreadId}
           AND m.message_id = ${approval.messageId} AND m.role = 'user' AND m.streaming = 0
           AND json_extract(m.payload_json, '$.createdBy') = 'user'

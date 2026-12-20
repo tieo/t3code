@@ -436,9 +436,9 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect(
-  "recovers a late approved request once beside another request waiting on the same owner",
-  () =>
+it.effect.each(["running", "completed"] as const)(
+  "recovers an approved request once beside an unrelated wait when the source run is %s",
+  (status) =>
     Effect.gen(function* () {
       const stateDir = tempDir();
       const dispatched: Dispatched[] = [];
@@ -458,7 +458,7 @@ it.effect(
         ${now}, ${now}, '{}')`;
         yield* sql`INSERT INTO orchestration_v2_projection_runs (
         run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
-      ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', 'completed', ${now}, ${now}, '{}')`;
+      ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', ${status}, ${now}, ${status === "completed" ? now : null}, '{}')`;
 
         const approvalId = yield* continuationApproval(sql, ownerThreadId, "user");
         const requests = yield* AgendaRequests.Requests;
@@ -487,6 +487,12 @@ it.effect(
         assert.isTrue(yield* record(receipt));
         assert.isFalse(yield* record(receipt));
         assert.equal(yield* requests.boundThread(requestId), threadId);
+        if (status === "running") {
+          yield* jobs.sweep;
+          assert.isEmpty(dispatched);
+          yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = ${now}
+            WHERE run_id = ${terminalRunId}`;
+        }
         yield* jobs.sweep;
         yield* jobs.sweep;
         assert.deepEqual(
