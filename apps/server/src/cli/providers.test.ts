@@ -15,21 +15,21 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
-import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { providersCommand } from "./providers.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 
 interface Call {
   readonly session: number;
   readonly tool: string;
   readonly args: Readonly<Record<string, unknown>>;
   readonly at: number;
-  readonly reply: Deferred.Deferred<unknown, McpBridge.AcpMcpBridgeError>;
+  readonly reply: Deferred.Deferred<unknown, AcpMcpBridgeError>;
 }
 
 const readout = (revision: string) => ({
@@ -54,32 +54,28 @@ const watching = Effect.fn(function* (argv: ReadonlyArray<string>) {
   });
   const calls = yield* Queue.unbounded<Call>();
   let sessions = 0;
-  const spy = vi.spyOn(McpBridge, "mcpToolSession").mockImplementation(() =>
+  const connectSession: typeof ThreadToolSessionConnector.Service = () =>
     Effect.sync(() => {
       const session = ++sessions;
       return {
         call: (tool: string, args: Readonly<Record<string, unknown>>) =>
           Effect.gen(function* () {
-            const reply = yield* Deferred.make<unknown, McpBridge.AcpMcpBridgeError>();
+            const reply = yield* Deferred.make<unknown, AcpMcpBridgeError>();
             const at = yield* Clock.currentTimeMillis;
             yield* Queue.offer(calls, { session, tool, args, at, reply });
             return yield* Deferred.await(reply);
           }),
       };
-    }),
-  );
-  yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+    });
   const fiber = yield* Effect.forkChild(
-    Command.runWith(providersCommand, { version: "0.0.0" })([...argv, "--base-dir", baseDir]),
+    Command.runWith(providersCommand, { version: "0.0.0" })([...argv, "--base-dir", baseDir]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, connectSession),
+    ),
   );
   yield* Effect.addFinalizer(() => Fiber.interrupt(fiber));
-  // Moves the test clock while the command waits out a delay, until its next call arrives.
   const next = Effect.raceFirst(
     Queue.take(calls),
-    Effect.raceFirst(
-      Effect.forever(TestClock.adjust("1 second").pipe(Effect.andThen(Effect.yieldNow))),
-      Fiber.join(fiber).pipe(Effect.andThen(Effect.die("t3 providers ended while watching"))),
-    ),
+    Fiber.join(fiber).pipe(Effect.andThen(Effect.die("t3 providers ended while watching"))),
   );
   const lines = Effect.map(TestConsole.logLines, (logged) =>
     logged.map((line) => JSON.parse(String(line)) as Record<string, unknown>),
@@ -106,6 +102,7 @@ it.effect("--watch --environment streams a snapshot, then one line per change", 
     assert.deepStrictEqual(second.args, { environmentId: "env-1", after: "rev-a" });
     // The same revision answered again is no change.
     yield* Deferred.succeed(second.reply, readout("rev-a"));
+    yield* TestClock.adjust("20 seconds");
     const third = yield* next;
     yield* Deferred.succeed(third.reply, readout("rev-b"));
     yield* next;
@@ -121,7 +118,9 @@ it.effect("a dropped link prints one unreachable line, then a fresh snapshot", (
     const { next, lines } = yield* watching(["--watch", "--environment", "env-1"]);
     yield* Deferred.succeed((yield* next).reply, readout("rev-a"));
     yield* Deferred.succeed((yield* next).reply, linkDown);
+    yield* TestClock.adjust("5 seconds");
     yield* Deferred.succeed((yield* next).reply, linkDown);
+    yield* TestClock.adjust("10 seconds");
     const after = yield* next;
     assert.deepStrictEqual(after.args, { environmentId: "env-1" });
     yield* Deferred.succeed(after.reply, readout("rev-a"));
@@ -139,6 +138,7 @@ it.effect("an answer later than the read timeout reads as unreachable", () =>
     const { next, lines } = yield* watching(["--watch", "--environment", "env-1"]);
     yield* Deferred.succeed((yield* next).reply, readout("rev-a"));
     const held = yield* next;
+    yield* TestClock.adjust("50 seconds");
     const retried = yield* next;
     assert.isAtLeast(retried.at - held.at, 45_000);
     // The late answer to the abandoned read prints nothing.
@@ -167,6 +167,7 @@ it.effect("a server that answers an unchanged readout at once is read at most ev
       if (read > 0) assert.isAtLeast(call.at - previous.at, 20_000);
       yield* Deferred.succeed(call.reply, readout("rev-a"));
       previous = call;
+      if (read < 2) yield* TestClock.adjust("20 seconds");
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
@@ -178,8 +179,9 @@ it.effect("a restart of this server ends no watch: it signs in again and starts 
     yield* Deferred.succeed(first.reply, readout("rev-a"));
     yield* Deferred.fail(
       (yield* next).reply,
-      new McpBridge.AcpMcpBridgeError({ message: "gone", status: 404 }),
+      new AcpMcpBridgeError({ message: "gone", status: 404 }),
     );
+    yield* TestClock.adjust("5 seconds");
     const resumed = yield* next;
     assert.notStrictEqual(resumed.session, first.session);
     assert.deepStrictEqual(resumed.args, { environmentId: "env-1" });
