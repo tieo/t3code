@@ -481,10 +481,11 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         newText,
       ),
     );
-    const closed = (turnPack ? replayClosedMatches : closedMatches)(
-      withLines.filter((item) => item.closedAt !== null && item.closedAt <= at),
-      newText,
-    ).map((item) => ({ ...item, closedAt: item.closedAt ?? at }));
+    const completed = withLines.filter((item) => item.closedAt !== null && item.closedAt <= at);
+    const matches = turnPack
+      ? replayClosedMatches(completed, newText)
+      : closedMatches(completed, newText);
+    const closed = matches.map((item) => ({ ...item, closedAt: item.closedAt ?? at }));
     const thread = yield* sql<{ readonly title: string }>`
       SELECT title FROM orchestration_v2_projection_threads WHERE thread_id=${threadId}`;
     const shadowEntries = hasStore
