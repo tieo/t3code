@@ -3572,6 +3572,96 @@ const jobReceiptCommand = (threadId: ThreadId, index: number) => {
   } as const;
 };
 
+it.effect("acknowledges only the exact automatic job receipt while it is queued", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:acknowledge-job");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:acknowledge-job"));
+    const receipt = jobReceiptCommand(threadId, 2);
+    yield* orchestrator.dispatch(receipt);
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (candidate) => candidate.userMessageId === receipt.messageId,
+    )!;
+    const checkpoint = {
+      jobId: "t3job-000000000002",
+      activeRunId: run.id,
+      note: "The lint replay finished. Continue with the quota check.",
+    };
+    const ack = {
+      type: "queued-run.cancel",
+      threadId,
+      runId: queued.id,
+      receiptCheckpoint: checkpoint,
+      commandId: CommandId.make("acknowledge-job:exact"),
+    } as const;
+    yield* orchestrator
+      .dispatch({
+        ...ack,
+        receiptCheckpoint: { ...checkpoint, jobId: "t3job-000000000003" },
+        commandId: CommandId.make("acknowledge-job:wrong"),
+      })
+      .pipe(Effect.flip);
+    yield* orchestrator
+      .dispatch({
+        ...ack,
+        receiptCheckpoint: { ...checkpoint, activeRunId: queued.id },
+        commandId: CommandId.make("acknowledge-job:inactive-run"),
+      })
+      .pipe(Effect.flip);
+    const before = yield* projections.getThreadProjection(threadId);
+    assert.equal(before.runs.find((candidate) => candidate.id === queued.id)?.status, "queued");
+    for (const [state, patch] of [
+      ["held", { queueHeld: true, queueHeldAt: run.requestedAt }],
+      ["starting", { status: "starting" as const }],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`${queued.id}:${state}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: run.requestedAt,
+        payload: { ...queued, ...patch },
+      });
+      const refused = yield* orchestrator
+        .dispatch({ ...ack, commandId: CommandId.make(`acknowledge-job:${state}`) })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+      const unchanged = (yield* projections.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.id === queued.id,
+      );
+      assert.deepInclude(unchanged, patch);
+    }
+    yield* projections.apply({
+      id: EventId.make(`${queued.id}:released`),
+      type: "run.updated",
+      threadId,
+      occurredAt: run.requestedAt,
+      payload: queued,
+    });
+    yield* orchestrator.dispatch(ack);
+    yield* orchestrator.dispatch(ack);
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.equal(after.runs.find((candidate) => candidate.id === queued.id)?.status, "cancelled");
+    assert.equal(after.runs.find((candidate) => candidate.id === run.id)?.status, "running");
+    assert.isTrue(after.messages.some((message) => message.id === receipt.messageId));
+    assert.deepInclude(
+      after.runs.find((candidate) => candidate.id === queued.id),
+      {
+        receiptCheckpoint: checkpoint,
+      },
+    );
+    const recorded = yield* events
+      .readByCommandId({ commandId: ack.commandId })
+      .pipe(Stream.runCollect);
+    const disposition = Array.from(recorded).flatMap(({ event }) =>
+      event.type === "run.updated" && event.payload.id === queued.id ? [event.payload] : [],
+    );
+    assert.lengthOf(disposition, 1);
+    assert.deepInclude(disposition[0], { status: "cancelled", receiptCheckpoint: checkpoint });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("recovers queued job receipts without crossing holds or changed settings", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

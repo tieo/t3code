@@ -96,7 +96,7 @@ function prioritizeCardAnswers(
   // A failure or explicit queue move separates batches. Never cross an earlier user message.
   for (const run of queue) {
     const entry = byId.get(run.userMessageId);
-    if (jobReceipt(run, entry)?.outcome === "completed") {
+    if (queuedJobReceipt(run, entry)?.outcome === "completed") {
       receipts.push(run);
       continue;
     }
@@ -154,12 +154,13 @@ export function isJobResultMessage(
   );
 }
 
-function jobReceipt(
+export function queuedJobReceipt(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage | undefined,
 ) {
   if (
     !message ||
+    message.role !== "user" ||
     message.runId !== run.id ||
     message.threadId !== run.threadId ||
     !isJobResultMessage(message) ||
@@ -187,7 +188,7 @@ export function queuedJobBatch(
   head: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage,
 ) {
-  const first = jobReceipt(head, message);
+  const first = queuedJobReceipt(head, message);
   if (!first) return undefined;
   const queue = queuedRunsInDeliveryOrder(projection);
   const start = queue.findIndex((run) => run.id === head.id);
@@ -199,7 +200,7 @@ export function queuedJobBatch(
   let bytes = Buffer.byteLength(message.text);
   for (const run of queue.slice(start + 1)) {
     const next = messages.get(run.userMessageId);
-    const receipt = jobReceipt(run, next);
+    const receipt = queuedJobReceipt(run, next);
     if (
       !next ||
       !receipt ||
@@ -301,7 +302,7 @@ export function jobResultQueue(
       return {
         runId: run.id,
         kind:
-          jobReceipt(run, message) !== undefined
+          queuedJobReceipt(run, message) !== undefined
             ? ("job_result" as const)
             : isPlainUserMessage(run, message)
               ? ("user_message" as const)

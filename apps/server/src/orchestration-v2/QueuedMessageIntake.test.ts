@@ -22,12 +22,13 @@ function queued(
   held = false,
 ) {
   const id = RunId.make(name);
-  const userMessageId = MessageId.make(`message:${name}`);
+  const userMessageId = overrides.id ?? MessageId.make(`message:${name}`);
   const run = {
     id,
     threadId,
     userMessageId,
     status: "queued",
+    startedAt: null,
     ...(held ? { queueHeld: true, queueHoldReason: "restart" } : {}),
   } as OrchestrationV2Run;
   const message = {
@@ -91,4 +92,34 @@ it("limits checkpoint intake and drops a queued message when it is held", () => 
     },
   ]);
   assert.deepEqual(intake.take(threadId), [entries[1]!.id, entries[3]!.id]);
+});
+
+it("offers an owned T3 job receipt once without crowding out user corrections", () => {
+  const intake = makeQueuedMessageIntake();
+  const receipt = (id: string, overrides: Partial<OrchestrationV2ConversationMessage> = {}) =>
+    queued(id, {
+      id: MessageId.make(`message:t3-job:${id}`),
+      creationSource: "server",
+      senderThreadId: undefined,
+      text: "Job ended",
+      attachments: [],
+      notification: {
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Job ended",
+        detail: "Job ended",
+      },
+      ...overrides,
+    });
+  const corrections = ["one", "two", "three"].map((id) => queued(id));
+  const older = receipt("t3job-111111111111");
+  const latest = receipt("t3job-222222222222");
+  const invalid = [
+    receipt("t3job-333333333333", { createdBy: "user" }),
+    receipt("t3job-444444444444", { senderThreadId }),
+    receipt("t3job-555555555555", { text: "Unrelated notification text" }),
+  ];
+  for (const entry of [...corrections, older, latest, ...invalid]) intake.observe(entry.events);
+  assert.deepEqual(intake.take(threadId), [...corrections.map(({ id }) => id), latest.id]);
+  assert.deepEqual(intake.take(threadId), []);
 });

@@ -330,6 +330,88 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect("acknowledges a job receipt only from its own active thread", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* usersOwnThread;
+      const otherThreadId = yield* launch(claudeCode, "An unrelated thread");
+      const start = (id: ThreadId, name: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start:${name}`),
+          messageId: MessageId.make(`message:${name}`),
+          threadId: id,
+          text: "Check the build.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* start(threadId, "receipt-owner");
+      yield* start(otherThreadId, "other-receipt-caller");
+      const jobId = "t3job-000000000033";
+      const receiptMessageId = MessageId.make(`message:t3-job:${jobId}`);
+      const detail = "The build finished.";
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:t3-job:${jobId}`),
+        messageId: receiptMessageId,
+        threadId,
+        text: detail,
+        attachments: [],
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: detail,
+          detail,
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      const before = yield* projections.getThreadProjection(threadId);
+      const activeRun = before.runs.find((run) => run.userMessageId === "message:receipt-owner");
+      const receipt = before.runs.find((run) => run.userMessageId === receiptMessageId);
+      assert.isDefined(activeRun);
+      assert.isDefined(receipt);
+      const args = {
+        action: "acknowledge_job",
+        threadId,
+        queuedRunId: receipt.id,
+        receiptCheckpoint: {
+          jobId,
+          activeRunId: activeRun.id,
+          note: "The build passed. Verify the archive next.",
+        },
+      };
+      const owner: McpInvocationContext.McpInvocationScope = {
+        environmentId: claudeCode.environmentId,
+        requestNamespace: "receipt-owner",
+        thread: { threadId, providerSessionId: "receipt-owner", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      const other = { ...owner, thread: { ...owner.thread!, threadId: otherThreadId } };
+      assert.equal(
+        failureCode(yield* call(trusted, "t3_queue", args)),
+        "thread_credential_required",
+      );
+      assert.equal(failureCode(yield* call(other, "t3_queue", args)), "invalid_request");
+      assert.equal((yield* projections.getRun(threadId, receipt.id))?.status, "queued");
+      const accepted = yield* call(owner, "t3_queue", args);
+      assert.equal(accepted.isError, false, JSON.stringify(accepted.content));
+      const retry = yield* call(owner, "t3_queue", args);
+      assert.equal(retry.isError, false, JSON.stringify(retry.content));
+      assert.deepEqual(retry.structuredContent, accepted.structuredContent);
+      const acknowledged = yield* projections.getRun(threadId, receipt.id);
+      assert.equal(acknowledged?.status, "cancelled");
+      assert.deepInclude(acknowledged, { receiptCheckpoint: args.receiptCheckpoint });
+      assert.equal((yield* projections.getRun(threadId, activeRun.id))?.status, activeRun.status);
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

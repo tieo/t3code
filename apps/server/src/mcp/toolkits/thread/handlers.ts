@@ -1,7 +1,7 @@
 import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
-  type CommandId,
+  CommandId,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
@@ -552,6 +552,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
+          case "acknowledge_job": {
+            const scope = yield* McpInvocationContext.McpInvocationContext;
+            const own = yield* McpInvocationContext.requireThreadScope(scope, "acknowledge_job");
+            const threadId = own.thread.threadId;
+            if (input.threadId !== undefined && input.threadId !== threadId) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "Acknowledge job receipts in your own thread.",
+              });
+            }
+            const receiptCheckpoint = yield* required(input.receiptCheckpoint, "receiptCheckpoint");
+            const { threads } = yield* readCaller();
+            const commandId = CommandId.make(
+              `job-receipt:ack:${encodeURIComponent(threadId)}:${encodeURIComponent(runId)}:${receiptCheckpoint.jobId}`,
+            );
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId,
+                threadId,
+                runId,
+                receiptCheckpoint,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            return { sequence: result.sequence };
+          }
           case "edit": {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);

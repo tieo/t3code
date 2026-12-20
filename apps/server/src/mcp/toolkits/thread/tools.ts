@@ -15,6 +15,7 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  JobReceiptCheckpoint,
   OrchestratorMcpQueueEntry,
   OrchestratorMcpQueueList,
   OrchestrationV2DispatchCommandResult,
@@ -103,7 +104,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. acknowledge_job: after handling an owned T3 job receipt, record your resume note and consume the queued receipt in one operation. Pass queuedRunId and receiptCheckpoint with jobId, activeRunId and note. Writes fail after the message leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -112,10 +113,12 @@ const QueueTool = Tool.make("t3_queue", {
       "reorder",
       "promote_to_steer",
       "stop_retrying",
+      "acknowledge_job",
     ]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     queuedRunId: Schema.optional(RunId),
+    receiptCheckpoint: Schema.optional(JobReceiptCheckpoint),
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),

@@ -6,6 +6,8 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
+import { queuedJobReceipt } from "./QueuedRunOrder.ts";
+
 const MAX_INTAKE_THREADS = 512;
 const MAX_INTAKE_IDS = 3;
 
@@ -25,9 +27,11 @@ const isIntakeMessage = (message: OrchestrationV2ConversationMessage): boolean =
     (message.createdBy === "agent" &&
       (message.senderThreadId !== undefined || message.linkedSender !== undefined)));
 
+type PendingHint = { readonly id: RunId; readonly jobReceipt: boolean };
+
 export function makeQueuedMessageIntake() {
   // The pending hints are disposable. The committed runs remain the source of truth.
-  const pending = new Map<ThreadId, ReadonlyArray<RunId>>();
+  const pending = new Map<ThreadId, ReadonlyArray<PendingHint>>();
   return {
     observe(events: ReadonlyArray<OrchestrationV2DomainEvent>) {
       let queued: Map<RunId, OrchestrationV2Run> | undefined;
@@ -38,8 +42,9 @@ export function makeQueuedMessageIntake() {
           queued?.delete(event.payload.id);
           const threadId = event.payload.threadId;
           const previous = pending.get(threadId);
-          if (previous === undefined || !previous.includes(event.payload.id)) continue;
-          const remaining = previous.filter((id) => id !== event.payload.id);
+          if (previous === undefined || !previous.some(({ id }) => id === event.payload.id))
+            continue;
+          const remaining = previous.filter(({ id }) => id !== event.payload.id);
           if (remaining.length === 0) pending.delete(threadId);
           else pending.set(threadId, remaining);
         }
@@ -48,14 +53,20 @@ export function makeQueuedMessageIntake() {
       for (const event of events) {
         if (event.type !== "message.updated") continue;
         const message = event.payload;
-        if (message.runId === null || !isIntakeMessage(message)) continue;
+        if (message.runId === null) continue;
         const run = queued.get(message.runId);
         if (run?.userMessageId !== message.id || run.threadId !== message.threadId) continue;
+        const jobReceipt = queuedJobReceipt(run, message) !== undefined;
+        if (!jobReceipt && !isIntakeMessage(message)) continue;
         const threadId = message.threadId;
         const previous = pending.get(threadId) ?? [];
-        if (previous.includes(run.id)) continue;
+        if (previous.some(({ id }) => id === run.id)) continue;
+        const hints = [...previous, { id: run.id, jobReceipt }];
         pending.delete(threadId);
-        pending.set(threadId, [...previous, run.id].slice(-MAX_INTAKE_IDS));
+        pending.set(threadId, [
+          ...hints.filter((hint) => !hint.jobReceipt).slice(-MAX_INTAKE_IDS),
+          ...hints.filter((hint) => hint.jobReceipt).slice(-1),
+        ]);
         if (pending.size > MAX_INTAKE_THREADS) {
           const oldest = pending.keys().next().value;
           if (oldest !== undefined) pending.delete(oldest);
@@ -65,7 +76,7 @@ export function makeQueuedMessageIntake() {
     take(threadId: ThreadId): ReadonlyArray<RunId> {
       const ids = pending.get(threadId) ?? [];
       pending.delete(threadId);
-      return ids;
+      return ids.map(({ id }) => id);
     },
   };
 }
