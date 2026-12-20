@@ -667,7 +667,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const matched = yield* callModel(matchCall, modelSelection);
     // An unparsable match answer is no suggestion; the call's record keeps the answer itself.
     const parsed = matched.answer === null ? null : parseAnswerOrNull(matched.answer);
-    const unresolved = !confirmsCandidate(matchInput, parsed);
+    const unresolved = !confirmsCandidate(matchInput, parsed, resolved.result, built.input.labels);
     const applied =
       !unresolved && matched.failure === null && parsed !== null
         ? applyMatch(built.input, resolved.result, own, parsed)

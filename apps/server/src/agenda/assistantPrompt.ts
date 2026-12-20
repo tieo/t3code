@@ -1344,15 +1344,38 @@ export function matchInputFor(
   };
 }
 
-export function confirmsCandidate(input: MatchInput, answer: unknown): boolean {
+export function confirmsCandidate(
+  input: MatchInput,
+  answer: unknown,
+  result: AgendaAssistantResult,
+  labels: AgendaAssistantInput["labels"],
+): boolean {
   if (!input.review) return true;
   if (input.candidates.length !== 2 || !answer || typeof answer !== "object") return false;
   const { item, relation, maybe } = answer as Loose;
+  if (
+    typeof item !== "string" ||
+    maybe != null ||
+    (relation !== "repeat" && relation !== "refines")
+  )
+    return false;
+  const token = /^(i[0-9]+)(?:[.]([1-9][0-9]*))?$/.exec(item);
+  const selected = input.candidates.find((candidate) => candidate.id === token?.[1]);
+  if (!selected || (token?.[2] && Number(token[2]) > selected.lines.length)) return false;
+  // A corrected link cannot transfer evidence or side effects from the rejected item.
+  const rejected = input.candidates.find((candidate) => candidate !== selected)!;
+  const ref = labels[rejected.id];
   return (
-    typeof item === "string" &&
-    input.candidates.some((candidate) => candidate.id === item.replace(/\.\d+$/, "")) &&
-    (relation === "repeat" || relation === "refines") &&
-    maybe == null
+    !!ref &&
+    ![
+      ...result.drops,
+      ...result.waives,
+      ...result.evidence,
+      ...result.waits,
+      ...result.states,
+      ...result.etas,
+    ].some((entry) => entry.itemId === ref) &&
+    !result.pending.some((entry) => entry.about === ref)
   );
 }
 
