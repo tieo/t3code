@@ -1,4 +1,5 @@
 import {
+  ProviderInstanceId,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -185,6 +186,22 @@ const threadConfigureWriteResult = Schema.Struct({
   pendingModelSelection: Schema.NullOr(ModelSelection),
   message: Schema.String,
 });
+// A distinct operation makes an older server refuse a guarded move instead of ignoring its guard.
+const ThreadMoveSeatTool = Tool.make("t3_thread_move_seat", {
+  ...commandTool,
+  description:
+    "Move an idle, automatically routed thread from its observed seat under external recovery.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: ThreadId,
+    fromInstanceId: ProviderInstanceId,
+    modelSelection: OrchestratorMcpModelSelection,
+  }),
+  dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
@@ -298,6 +315,7 @@ export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadConfigureTool,
+  ThreadMoveSeatTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,

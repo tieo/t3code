@@ -844,6 +844,11 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     let compactWindowTokens: number | null = null;
     let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
     const withSession = provideToolSession((tool, args) => {
+      if (tool === "t3_thread_move_seat") {
+        calls.push({ tool, args });
+        modelSelection = (args as { modelSelection: unknown }).modelSelection;
+        return Effect.succeed({ structuredContent: { sequence: 5 } });
+      }
       if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
       calls.push(args);
       const input = args as {
@@ -922,6 +927,30 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     ]).pipe(withSession);
     assert.deepStrictEqual(calls.slice(4), [{ threadId, compactWindowTokens: null }, { threadId }]);
     assert.isNull(JSON.parse(String((yield* TestConsole.logLines).at(-1))).compactWindowTokens);
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--if-smart-from",
+      "codex",
+      "--instance",
+      "codex-other",
+      "--model",
+      "gpt-5.5",
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]).pipe(withSession);
+    assert.deepStrictEqual(calls.slice(6), [
+      {
+        tool: "t3_thread_move_seat",
+        args: {
+          threadId,
+          fromInstanceId: "codex",
+          modelSelection: { instanceId: "codex-other", model: "gpt-5.5" },
+        },
+      },
+      { threadId },
+    ]);
   }).pipe(
     Effect.scoped,
     Effect.provide(

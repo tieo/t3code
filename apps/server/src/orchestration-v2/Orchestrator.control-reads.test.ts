@@ -287,21 +287,21 @@ it.effect.each(
   ),
 );
 
-it.effect(
-  "a provider.switch with an expected selection lands only on the idle thread it was planned for",
-  () =>
+it.effect.each(["t3", "external"] as const)(
+  "a provider.switch with an expected selection lands only on the idle thread it was planned for under %s",
+  (owner) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
-      const create = (threadId: ThreadId) =>
+      const create = (threadId: ThreadId, exact = false) =>
         orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`create:${threadId}`),
           threadId,
           projectId: ProjectId.make("project:expected-switch"),
           title: "Expected switch",
-          modelSelection,
+          modelSelection: exact ? { ...modelSelection, seatMode: "exact" } : modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
@@ -310,7 +310,12 @@ it.effect(
           creationSource: "web",
         });
       const target = { instanceId: ProviderInstanceId.make("codex-other"), model: "gpt-6" };
-      const switchTo = (threadId: ThreadId, id: string, expected: typeof modelSelection) =>
+      const switchTo = (
+        threadId: ThreadId,
+        id: string,
+        expected: typeof modelSelection,
+        external = owner === "external",
+      ) =>
         orchestrator
           .dispatch({
             type: "provider.switch",
@@ -318,8 +323,18 @@ it.effect(
             threadId,
             modelSelection: target,
             expectedModelSelection: expected,
+            ...(external ? { externalRecovery: true as const } : {}),
           })
           .pipe(Effect.result);
+
+      const pinned = ThreadId.make("thread:expected-switch:pinned");
+      yield* create(pinned, true);
+      const refused = yield* switchTo(pinned, "expected-switch:pinned", modelSelection);
+      assert.ok(Result.isFailure(refused));
+      assert.equal(
+        (yield* projections.getThreadProjection(pinned)).thread.modelSelection.seatMode,
+        "exact",
+      );
 
       // The user picked another model after the switch was planned.
       const picked = ThreadId.make("thread:expected-switch:picked");
@@ -333,6 +348,13 @@ it.effect(
         (yield* projections.getThreadProjection(picked)).thread.modelSelection,
         modelSelection,
       );
+      const wrongOwner = yield* switchTo(
+        picked,
+        "expected-switch:wrong-owner",
+        modelSelection,
+        owner !== "external",
+      );
+      assert.ok(Result.isFailure(wrongOwner));
       const current = yield* switchTo(picked, "expected-switch:current", modelSelection);
       assert.ok(Result.isSuccess(current));
       assert.deepEqual(
@@ -386,7 +408,11 @@ it.effect(
               adapter,
               { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
             ]),
-            { databaseLayer: layerDatabase, runEffectWorker: false },
+            {
+              databaseLayer: layerDatabase,
+              runEffectWorker: false,
+              settings: { providerRecoveryOwner: owner },
+            },
           ),
         ),
       ),

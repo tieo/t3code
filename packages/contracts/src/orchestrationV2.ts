@@ -4389,6 +4389,7 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: ModelSelection,
     /** Refused unless the idle thread still holds this selection, so a pick made since stands. */
     expectedModelSelection: Schema.optional(ModelSelection),
+    externalRecovery: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;

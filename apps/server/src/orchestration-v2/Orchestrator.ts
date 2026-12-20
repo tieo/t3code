@@ -6549,6 +6549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "provider.switch" &&
       command.expectedModelSelection !== undefined &&
       (thread.pendingModelSelection != null ||
+        thread.modelSelection.seatMode === "exact" ||
         !modelSelectionsEqual(thread.modelSelection, command.expectedModelSelection))
     ) {
       return yield* new OrchestratorDispatchError({
@@ -6987,13 +6988,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.model-selection.set" || command.type === "provider.switch";
     if (
       command.type === "provider.switch" &&
-      command.expectedModelSelection !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).providerRecoveryOwner === "external"
+      (command.expectedModelSelection !== undefined || command.externalRecovery) &&
+      (command.expectedModelSelection === undefined ||
+        (yield* serverSettings.getSettings.pipe(Effect.orDie)).providerRecoveryOwner !==
+          (command.externalRecovery ? "external" : "t3"))
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "Automatic provider recovery is managed externally.",
+        cause: command.externalRecovery
+          ? "External recovery requires ownership and a current selection."
+          : "Automatic provider recovery is managed externally.",
       });
     }
     let deferModelSelection = false;
