@@ -14,7 +14,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { resolveNewThreadModelSelection, runningSeatCounts } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -344,6 +344,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
@@ -1056,6 +1057,7 @@ export default function ChatView(props: ChatViewProps) {
   const draftModelNowMs = useNowAfterDeadlines(draftFallbackResetDeadlines);
   const draftModelResolution = draftThread
     ? resolveNewThreadModelSelection({
+        running: runningSeatCounts(readThreadShells(), draftThread.environmentId),
         defaultSelection: draftResolvedDefaultSelection ?? rememberedSelection,
         modelChain: settings.modelChain,
         providers: draftProviders,

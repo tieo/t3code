@@ -16,7 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { resolveNewThreadModelSelection, runningSeatCounts } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -291,6 +291,10 @@ export function defaultNewThreadModel(
     options[0]?.selection ??
     null;
   return resolveNewThreadModelSelection({
+    running: runningSeatCounts(
+      appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+      project?.environmentId,
+    ),
     defaultSelection,
     modelChain: config?.settings.modelChain ?? [],
     providers: config?.providers ?? [],

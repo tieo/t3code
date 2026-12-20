@@ -1,10 +1,10 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { resolveNewThreadModelSelection, runningSeatCounts } from "@t3tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
-import { readProject } from "../state/entities";
+import { readProject, readThreadShells } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { hasExplicitComposerModelSelection, rememberedModelSelection } from "./chatThreadActions";
 
@@ -21,6 +21,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
         .defaultModelSelection
     : (project?.defaultModelSelection ?? null);
   const resolution = resolveNewThreadModelSelection({
+    running: runningSeatCounts(readThreadShells(), projectRef.environmentId),
     defaultSelection:
       defaultSelection ??
       rememberedModelSelection(store) ??
