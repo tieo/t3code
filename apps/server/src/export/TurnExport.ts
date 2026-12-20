@@ -4,6 +4,7 @@
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -68,6 +69,7 @@ type BackgroundFinish = {
   readonly wakeId: string | undefined;
 };
 
+const encodeCommandTexts = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const BACKGROUND_ACK = /^Command running in background with ID: (\S+?)\.?(?:\s|$)/;
 
 /** The id of the background task a shell command started: its output is the launch's receipt. */
@@ -447,7 +449,7 @@ export const exportTurns = (input: {
             AND (type = 'notification' OR instr(payload_json,'Command running in background with ID: ') > 0)
             AND CASE type WHEN 'command_execution' THEN json_extract(payload_json,'$.input')
                           ELSE json_extract(payload_json,'$.detail') END
-                IN (SELECT value FROM json_each(${JSON.stringify([...texts])}))
+                IN (SELECT value FROM json_each(${encodeCommandTexts([...texts])}))
             AND key IS NOT NULL
           ORDER BY key, type, turn_item_id`;
         const { finishes, launchedBy } = matchBackgroundFinishes(
