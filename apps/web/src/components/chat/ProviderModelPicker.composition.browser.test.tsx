@@ -1,5 +1,6 @@
 import "~/index.css";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   type ResolvedKeybindingsConfig,
@@ -17,6 +18,84 @@ import { AccessAppealLink } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
+
+vi.mock("~/hooks/useSettings", async (importOriginal) => {
+  const hooks = await importOriginal<typeof import("~/hooks/useSettings")>();
+  return {
+    ...hooks,
+    useEnvironmentModelPreferences: (
+      id: Parameters<typeof hooks.useEnvironmentModelPreferences>[0],
+    ) => {
+      const preferences = hooks.useEnvironmentModelPreferences(id);
+      return {
+        ...preferences,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            codex: {
+              driver: "codex",
+              seatGroup: "personal",
+              enabled: true,
+              displayName: "Pro 200 · 1",
+            },
+            other: {
+              driver: "codex",
+              seatGroup: "personal",
+              enabled: true,
+              displayName: "Pro 200 · 2",
+            },
+          },
+        },
+      };
+    },
+  };
+});
+
+it("selects an exact seat for a shared model and can return to Smart routing", async () => {
+  const other = ProviderInstanceId.make("other");
+  const entries = deriveProviderInstanceEntries(
+    [instanceId, other].map((id) => ({
+      instanceId: id,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [{ slug: "target", name: "Shared model", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const select = vi.fn();
+  await using screen = await render(
+    <ProviderModelPicker
+      groupSeats
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="target"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={
+        new Map(entries.map((entry) => [entry.instanceId, entry.snapshot.models]))
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={select}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const smart = page.getByRole("button", { name: "Smart routing" });
+  await expect.element(smart).toBeVisible();
+  const second = page.getByRole("button", { name: "Pro 200 · 2" });
+  await second.click();
+  await expect.element(second).toHaveAttribute("aria-pressed", "true");
+  await smart.click();
+  await expect.element(smart).toHaveAttribute("aria-pressed", "true");
+  await second.click();
+  await page.getByRole("option", { name: /Shared model/ }).click();
+  expect(select).toHaveBeenCalledWith(other, "target", true);
+});
 
 function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
   const [model, setModel] = useState("original");
