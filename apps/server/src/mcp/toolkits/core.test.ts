@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -363,6 +364,16 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
           Effect.provideService(McpSchema.McpServerClient, client),
           Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
         );
+    const warnings: string[] = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(String(message));
+    });
+    const preview = (html: string) =>
+      withLocalImage("html_preview", scope, html).pipe(Effect.provide(Logger.layer([logger])));
+    expect(yield* preview('<div style="height:100dvh"></div>')).toContain("viewport height");
+    expect(warnings).toEqual([]);
+    expect(yield* preview('<img src="/private.png">')).toContain("Only full-access threads");
+    expect(warnings.join(" ")).toContain("html_preview failed");
     const localImagePages = [
       '<img src="/t3-missing-dir/private.png">',
       '<p title="<head>">"/t3-missing-dir/private.png"</p>',
