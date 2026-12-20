@@ -1214,6 +1214,7 @@ export interface PoolItem {
 }
 
 export interface MatchInput {
+  readonly review?: boolean;
   readonly items: AgendaAssistantInput["items"];
   readonly thread: string;
   readonly at: string;
@@ -1246,14 +1247,19 @@ function renderMatchInput(
   );
   if (input.lines.length === 0) out.push("(none)");
   input.lines.forEach((line, index) => out.push(`${index + 1}. ${JSON.stringify(line)}`));
-  out.push("", "ITEMS THAT SHARE HIS WORDS, every line");
+  out.push(
+    "",
+    input.review
+      ? "COMPETING ITEMS. Compare the whole message with each line independently. Later lines can describe a different part of the same request. Return null if neither or both fit."
+      : "ITEMS THAT SHARE HIS WORDS, every line",
+  );
   if (input.candidates.length === 0) out.push("(none)");
   for (const candidate of input.candidates) {
     out.push(
       `${candidate.id} · thread ${candidate.thread} · first asked ${day(candidate.firstAt).slice(0, 10)} · ${candidate.state}`,
     );
     candidate.lines.forEach((line, index) =>
-      out.push(`  ${index + 1}. ${quote(line, LINE_LIMIT)}`),
+      out.push(`  ${index + 1}. ${quote(line, input.review ? MESSAGE_LIMIT : LINE_LIMIT)}`),
     );
   }
   out.push("", "RECENTLY CLOSED");
@@ -1275,9 +1281,8 @@ export function renderMatchCall(pack: AgendaAssistantPack, input: MatchInput) {
 }
 
 /**
- * The match step after an ask pass: the user's message of four words or more that the pass left
- * unlinked gets one more call, "is this one of the tracked items?", with the three items sharing
- * most of his rare words. Null when no call is due.
+ * Compare an unlinked ask against likely items. A single link to a summary in another
+ * thread also needs review when retrieval favors a different item shown in full.
  */
 export function matchInputFor(
   input: AgendaAssistantInput,
@@ -1288,7 +1293,14 @@ export function matchInputFor(
   if (result === null || input.pass !== "ask") return null;
   if (input.items.length === 0 && input.closed.length === 0 && pool.length === 0) return null;
   const mine = result.requests.filter((request) => request.messageId === message.id);
-  if (mine.some((request) => request.match !== null)) return null;
+  let review: string | undefined;
+  if (mine.some((request) => request.match !== null)) {
+    const [request] = mine;
+    if (mine.length !== 1 || request?.kind !== "work") return null;
+    const chosen = input.items.find((item) => input.labels[item.id] === request.match?.itemId);
+    if (!chosen || chosen.here || chosen.likely) return null;
+    review = chosen.id;
+  }
   if ((message.text.match(/[\p{L}\p{N}]+/gu) ?? []).length < MATCH_MIN_WORDS) return null;
   const lines = mine.flatMap((request) =>
     request.lines.map((line) => message.text.slice(line.start, line.end)),
@@ -1304,7 +1316,24 @@ export function matchInputFor(
       ? []
       : [{ id, thread: item.thread, firstAt: item.firstAt, state: item.state, lines: item.lines }];
   });
+  if (review) {
+    const first = candidates[0];
+    if (!first || !input.items.some((item) => item.id === first.id && item.likely)) return null;
+    const original = pool.find(
+      (item) => item.ref === input.labels[review] && item.state === "open",
+    );
+    candidates.length = 1;
+    if (original)
+      candidates.push({
+        id: review,
+        thread: original.thread,
+        firstAt: original.firstAt,
+        state: original.state,
+        lines: original.lines,
+      });
+  }
   return {
+    ...(review ? { review: true } : {}),
     items: input.items,
     thread: input.thread.title,
     at: message.at,
@@ -1313,6 +1342,18 @@ export function matchInputFor(
     candidates,
     closed: input.closed,
   };
+}
+
+export function confirmsCandidate(input: MatchInput, answer: unknown): boolean {
+  if (!input.review) return true;
+  if (input.candidates.length !== 2 || !answer || typeof answer !== "object") return false;
+  const { item, relation, maybe } = answer as Loose;
+  return (
+    typeof item === "string" &&
+    input.candidates.some((candidate) => candidate.id === item.replace(/\.\d+$/, "")) &&
+    (relation === "repeat" || relation === "refines") &&
+    maybe == null
+  );
 }
 
 export interface MatchOutcome {
