@@ -23,6 +23,7 @@ import { afterAll } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
 import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
+import * as AgendaRequests from "../agenda/Requests.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -352,14 +353,31 @@ const continuationApproval = (
     )`.pipe(Effect.as(messageId));
 };
 
+const continuationRequest = Effect.fnUntraced(function* () {
+  const requests = yield* AgendaRequests.Requests;
+  const { itemId } = yield* requests.create({
+    kind: "request",
+    text: "Verify the candidate.",
+    askerThreadId: threadId,
+  });
+  yield* requests.bindThread({ itemId, threadId });
+  return itemId;
+});
+
+const continuationJobsLayer = (stateDir: string, dispatched: Dispatched[] = []) =>
+  Layer.merge(
+    jobsLayer({ stateDir, dispatched, launches: false }),
+    AgendaRequests.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  );
+
 it.effect("binds a job only to the current ready revision owned by its thread", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
-    const layer = jobsLayer({ stateDir, dispatched: [], launches: false });
+    const layer = continuationJobsLayer(stateDir);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* Jobs.Jobs;
-      const requestId = OpenItemId.make("open-item:job-binding");
+      const requestId = yield* continuationRequest();
       const approvalId = yield* continuationApproval(sql, threadId, "user");
       const entry = {
         requestId,
@@ -392,6 +410,7 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
           approval: { threadId: ThreadId.make("thread:another-owner"), messageId: approvalId },
         }),
       );
+      assert.isFalse(yield* record({ ...entry, requestId: OpenItemId.make("open-item:unbound") }));
       assert.isTrue(yield* record(entry));
       assert.isFalse(yield* record(entry));
       assert.isFalse(yield* record({ ...entry, revision: 3 }));
@@ -420,7 +439,8 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
 it.effect("admits a completed owner only once for a current authorized request", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
-    const layer = jobsLayer({ stateDir, dispatched: [], launches: false });
+    const dispatched: Dispatched[] = [];
+    const layer = continuationJobsLayer(stateDir, dispatched);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* Jobs.Jobs;
@@ -428,7 +448,7 @@ it.effect("admits a completed owner only once for a current authorized request",
       // Run 5597 had a completed turn and an empty task checkpoint. The authorization is synthetic.
       const terminalRunId = RunId.make("run:completed-owner");
       const now = "2026-12-20T10:00:00.000Z";
-      const requestId = OpenItemId.make("open-item:pending-verification");
+      const requestId = yield* continuationRequest();
       const input = { ownerThreadId, terminalRunId, now };
       yield* sql`INSERT INTO orchestration_v2_projection_threads (
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -473,15 +493,53 @@ it.effect("admits a completed owner only once for a current authorized request",
         continuation: { requestId, revision: 4 },
       });
       assert.isFalse(yield* queue(4));
-      yield* sql`UPDATE t3_jobs SET state = 'exited' WHERE job_id = ${relevantJob.jobId}`;
+      yield* sql`UPDATE t3_jobs SET state = 'exited', ended_at = ${now} WHERE job_id = ${relevantJob.jobId}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'running' WHERE run_id = ${terminalRunId}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = ${terminalRunId}`;
+      assert.deepEqual(
+        yield* sql`
+        SELECT source_kind, source_id FROM owner_continuation_events ORDER BY source_kind
+      `,
+        [
+          { source_kind: "job", source_id: relevantJob.jobId },
+          { source_kind: "run", source_id: terminalRunId },
+        ],
+      );
       yield* jobs.start({ threadId, command: "true", cwd: stateDir });
       assert.isTrue(yield* queue(4));
       assert.isFalse(yield* queue(4));
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      const ownerWakeThreads = dispatched.flatMap((command) =>
+        command.type === "message.dispatch" && command.notification?.source.kind === "monitor"
+          ? [command.threadId]
+          : [],
+      );
+      assert.deepEqual(ownerWakeThreads, [ownerThreadId]);
       assert.isTrue(yield* record(5, { kind: "ready" }));
       assert.isFalse(yield* admit(4));
       assert.isTrue(yield* queue(5));
       assert.isTrue(yield* admit(5));
       assert.isFalse(yield* admit(5));
+      assert.isTrue(yield* record(6, { kind: "ready" }));
+      assert.isTrue(yield* queue(6));
+      const requests = yield* AgendaRequests.Requests;
+      yield* requests.bindThread({
+        itemId: requestId,
+        threadId: ThreadId.make("thread:new-owner"),
+      });
+      assert.isFalse(yield* admit(6));
+      assert.equal(
+        (yield* Effect.flip(
+          jobs.start({
+            threadId,
+            command: "true",
+            cwd: stateDir,
+            continuation: { requestId, revision: 6 },
+          }),
+        )).reason,
+        "invalid",
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
