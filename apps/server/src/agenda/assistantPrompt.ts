@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { MatchHistory } from "./assistantHistory.ts";
 import { cardAnswerTarget } from "./cardAnswer.ts";
 
 const MESSAGE_LIMIT = 4_000;
@@ -1557,7 +1558,71 @@ function hasClaimsFor(result: AgendaAssistantResult, ref: string) {
   );
 }
 
-export function renderReopenCall(
+export function renderHistoryCall(history: MatchHistory) {
+  return {
+    system: `Determine whether this follow-up develops the earlier request. Read the original for motivation and the retained lines for scope. A new component or presentation of the requested analysis is a refinement if it implements that analysis. A reminder proposing the same delegation of work with a new destination refines it. Separate independent tasks, mere topic overlap, factual replies and decisions. Return JSON {"item":null} if unrelated or uncertain. Otherwise cite verbatim evidence {"item":"the supplied id","relation":"refines","prior":"distinctive exact phrase from one retained line","current":"distinctive exact phrase from the follow-up"}. Use repeat instead of refines only if unchanged.`,
+    user: JSON.stringify({
+      id: history.id,
+      original: history.original.slice(0, 4000),
+      retained: history.retained,
+      ...(history.earlierQuestionsForContextOnly?.length
+        ? {
+            earlierQuestionsForContextOnly: history.earlierQuestionsForContextOnly.map((q) =>
+              q.slice(0, 800),
+            ),
+          }
+        : {}),
+      followUp: history.followUp,
+    }),
+  };
+}
+
+interface CloseInput {
+  readonly thread: string;
+  readonly lines: ReadonlyArray<{ readonly line: number; readonly quote: string }>;
+  readonly latestAsk: string;
+  readonly evidence: ReadonlyArray<{
+    readonly line: number;
+    readonly named: string;
+    readonly resolved: string;
+  }>;
+}
+
+// A cached close check can evaluate a claim, but only the owner can verify a receipt.
+export function replayCloseCheck(
+  pack: AgendaAssistantPack,
+  input: CloseInput,
+  lookup: (call: { system: string; user: string }) => unknown,
+) {
+  const out = [`REQUEST (thread ${input.thread})`];
+  for (const l of input.lines) out.push(`${l.line}. ${JSON.stringify(l.quote)}`);
+  out.push("latest ask:", input.latestAsk, "", "EVIDENCE");
+  if (!input.evidence.length) out.push("(none)");
+  for (const e of input.evidence)
+    out.push(`line ${e.line} · named: ${e.named}`, `  read back: ${e.resolved}`);
+  const raw = lookup({ system: renderSystem(pack), user: out.join("\n") + "\n" });
+  const lines = Schema.decodeUnknownOption(
+    Schema.Struct({
+      lines: Schema.Array(
+        Schema.Struct({ line: Schema.Int, done: Schema.Boolean, reason: Schema.String }),
+      ),
+    }),
+  )(raw);
+  if (Option.isNone(lines)) return null;
+  const remaining = new Set(input.lines.map((l) => l.line));
+  if (!remaining.size || remaining.size !== input.lines.length) return null;
+  for (const verdict of lines.value.lines) {
+    if (!remaining.delete(verdict.line) || !verdict.reason.trim()) return null;
+    if (
+      verdict.done &&
+      !input.evidence.some((e) => e.line === verdict.line && e.resolved.trim() && e.named.trim())
+    )
+      return null;
+  }
+  return remaining.size ? null : lines.value;
+}
+
+function renderReopenCall(
   messages: AgendaAssistantInput["messages"],
   current: string,
   completed: ReadonlyArray<string>,

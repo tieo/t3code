@@ -9,6 +9,7 @@ import {
   matchInputFor,
   renderCall,
   renderMatchCall,
+  replayCloseCheck,
   verifyReplayReopen,
   parseAnswer,
   planThreadPasses,
@@ -1006,6 +1007,25 @@ describe("Agenda assistant match step", () => {
     etas: [],
     outcome: null,
   };
+
+  it("keeps an unverified deliverable open even if the cached check says done", () => {
+    const pack = { version: "v", instructions: "Check.", outputFormat: "{}", examples: [] };
+    const check = {
+      thread: "Coverage",
+      latestAsk: "Add coverage and audit",
+      lines: [
+        { line: 1, quote: "Add coverage" },
+        { line: 2, quote: "audit" },
+      ],
+      evidence: [{ line: 2, named: "archive", resolved: "verified" }],
+    };
+    const audit = { line: 2, done: true, reason: "archive verified" };
+    const missing = { line: 1, done: false, reason: "no coverage receipt" };
+    const run = (lines: unknown[]) => replayCloseCheck(pack, check, () => ({ lines }));
+    assert.deepStrictEqual(run([missing, audit])?.lines, [missing, audit]);
+    for (const invalid of [[audit], [audit, audit], [{ ...missing, done: true }, audit]])
+      assert.isNull(run(invalid));
+  });
 
   it("requires a quoted challenge before reopening and restores independent work after matching", () => {
     const closed = [

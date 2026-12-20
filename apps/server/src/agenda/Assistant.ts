@@ -72,6 +72,7 @@ import {
   type PoolItem,
   renderCall,
   renderMatchCall,
+  renderHistoryCall,
   verifyReplayReopen,
   type ReopenLookup,
   type Resolved,
@@ -299,7 +300,7 @@ function focusAsk(input: AgendaAssistantInput): AgendaAssistantInput {
 /** What replay and the live queue share: reading stored messages into passes and calling the model. */
 const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   where: "store" | "temporary",
-  cachedHistory?: (history: MatchHistory) => unknown,
+  cachedHistory?: (history: MatchHistory, call: ReturnType<typeof renderHistoryCall>) => unknown,
   turnPack?: AgendaAssistantPack,
   reopen?: ReopenLookup,
 ) {
@@ -792,7 +793,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       ) {
         const source = yield* readMatchSource(sql, sourceId, planned.at);
         if (source) {
-          const decision = cachedHistory({
+          const history = {
             id: candidate.id,
             original: source.original,
             retained: candidate.lines,
@@ -800,7 +801,8 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
               ? { earlierQuestionsForContextOnly: source.earlierQuestionsForContextOnly }
               : {}),
             followUp: own.text,
-          });
+          };
+          const decision = cachedHistory(history, renderHistoryCall(history));
           const review = Schema.decodeUnknownOption(historyDecision)(decision);
           if (Option.isSome(review)) {
             const { item, prior, current } = review.value;
@@ -957,7 +959,7 @@ export const makeReplay = makeReader("temporary").pipe(Effect.map((reader) => re
 
 /** Offline qualification supplies recorded decisions without another generation or a live writer. */
 export const makeHistoryReplay = (
-  cached: (history: MatchHistory) => unknown,
+  cached: (history: MatchHistory, call: ReturnType<typeof renderHistoryCall>) => unknown,
   turnPack?: AgendaAssistantPack,
   reopen?: ReopenLookup,
 ) => makeReader("temporary", cached, turnPack, reopen).pipe(Effect.map((reader) => reader.replay));
