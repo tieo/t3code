@@ -522,6 +522,19 @@ describe("seatMoveCommands", () => {
     return command?.type === "provider.switch" ? command.modelSelection : undefined;
   };
 
+  it("keeps an explicit seat through exhaustion and resumes routing when released", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    const held = context({
+      currentModelSelection: { ...context().currentModelSelection, seatMode: "exact" },
+    });
+    assert.isNull(seatMoveCommands(thread, held, providers, nowMs, groups, moveOn));
+    assert.strictEqual(
+      switchTarget(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn))
+        ?.instanceId,
+      "claude-b",
+    );
+  });
+
   it("never moves to a seat that cannot run, and waits when none of the others can", () => {
     const refused = {
       status: "error" as const,

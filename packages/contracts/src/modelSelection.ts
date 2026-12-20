@@ -7,12 +7,14 @@ import { ProviderOptionSelections } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 const ModelSelectionWire = Schema.Struct({
+  seatMode: Schema.optionalKey(Schema.Literal("exact")),
   instanceId: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
 });
 
 const ModelSelectionSource = Schema.Struct({
+  seatMode: Schema.optionalKey(Schema.Literal("exact")),
   provider: Schema.optional(Schema.Unknown),
   instanceId: Schema.optional(Schema.Unknown),
   model: Schema.Unknown,
@@ -35,6 +37,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           instanceId: instanceIdSource,
           model: raw.model,
         };
+        if (raw.seatMode) base.seatMode = raw.seatMode;
         if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
         return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
       },
@@ -43,6 +46,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           instanceId: value.instanceId,
           model: value.model,
         };
+        if (value.seatMode) base.seatMode = value.seatMode;
         if (value.options !== undefined) base.options = value.options;
         return Effect.succeed(base as typeof ModelSelectionSource.Type);
       },

@@ -26,9 +26,11 @@ it.effect("ModelSelection prefers explicit instanceId over legacy provider", () 
     const parsed = yield* decodeModelSelection({
       provider: "codex",
       instanceId: "codex_personal",
+      seatMode: "exact",
       model: "gpt-5-codex",
     });
     assert.strictEqual(parsed.instanceId, ProviderInstanceId.make("codex_personal"));
+    assert.strictEqual((yield* encodeModelSelection(parsed)).seatMode, "exact");
   }),
 );
 

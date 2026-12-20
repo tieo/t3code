@@ -135,7 +135,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; exact?: boolean },
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -195,7 +195,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       !resolvedModel ||
       (instanceId === shownInstanceId &&
         shownSelection.instanceId === instanceId &&
-        shownSelection.model === resolvedModel)
+        shownSelection.model === resolvedModel &&
+        (shownSelection.seatMode === "exact") === (options?.exact === true))
     ) {
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
@@ -219,7 +220,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
           ? threadSelection.options
           : undefined;
     const nextModelSelection = normalizeSelectionOptions(
-      createModelSelection(instanceId, resolvedModel, pickOptions),
+      {
+        ...createModelSelection(instanceId, resolvedModel, pickOptions),
+        ...(options?.exact ? { seatMode: "exact" as const } : {}),
+      },
       entry?.driver,
       entry?.models.find((candidate) => candidate.slug === resolvedModel)?.capabilities,
     );

@@ -751,9 +751,14 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
-  const [seatPick, chooseSeat] = useState<SeatPick>();
+  const [quotaTime] = useState(Date.now);
   const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
+  const [seatPick, chooseSeat] = useState<SeatPick>(() =>
+    selection?.seatMode === "exact"
+      ? { tab: selection.instanceId, instanceId: selection.instanceId }
+      : undefined,
+  );
   const options = seatPick
     ? buildModelOptions(config, selection, projectId, seatPick)
     : draftTarget
@@ -860,7 +865,9 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
-        if (key !== current?.key) applySelection(option.selection);
+        const exact = seatPick?.instanceId === option.selection.instanceId;
+        if (key !== current?.key || exact !== (selection?.seatMode === "exact"))
+          applySelection(exact ? { ...option.selection, seatMode: "exact" } : option.selection);
         uikit().dismissSheet();
       },
       toggleLegacy: (providerKey) => {
@@ -1136,7 +1143,7 @@ function ModelPickerContent() {
                 config?.settings,
                 providers,
                 selection,
-                Date.now(),
+                quotaTime,
                 projectId,
                 seatPick,
               )

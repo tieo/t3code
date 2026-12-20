@@ -99,7 +99,11 @@ function canonicalModelSelectionOptions(
 }
 
 export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection): boolean {
-  if (left.instanceId !== right.instanceId || left.model !== right.model) {
+  if (
+    left.seatMode !== right.seatMode ||
+    left.instanceId !== right.instanceId ||
+    left.model !== right.model
+  ) {
     return false;
   }
   const leftOptions = canonicalModelSelectionOptions(left);
@@ -124,7 +128,10 @@ export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelS
       ...(fastMode !== undefined && fastMode.value !== false ? [fastMode] : []),
     ]);
   };
-  return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
+  return (
+    pick.seatMode === thread.seatMode &&
+    modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread))
+  );
 }
 
 /** The thread's model at the time a composer pick was made. */
@@ -636,7 +643,11 @@ export function normalizeSelectionOptions(
   );
   return options
     ? { ...selection, options }
-    : { instanceId: selection.instanceId, model: selection.model };
+    : {
+        instanceId: selection.instanceId,
+        model: selection.model,
+        ...(selection.seatMode ? { seatMode: selection.seatMode } : {}),
+      };
 }
 
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */

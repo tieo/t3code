@@ -89,12 +89,13 @@ function IndexDraftLanding() {
       (starting && project.environmentId === primary?.environmentId),
   );
   const config = useAtomValue(primaryServerConfigAtom);
+  const [openedAt] = useState(Date.now);
   const linkedProject =
     seatLink && primary && config && connected.includes(primary.environmentId)
       ? recentProjects.find(
           (project) =>
             project.environmentId === primary.environmentId &&
-            resolveSeatLink(search, config, project.id, Date.now()).kind === "selected",
+            resolveSeatLink(search, config, project.id, openedAt).kind === "selected",
         )
       : null;
   const mostRecentProject = seatLink

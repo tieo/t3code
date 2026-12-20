@@ -227,6 +227,7 @@ export function queuedTurnModelPick(
 
 export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelectionType): boolean {
   return (
+    left.seatMode === right.seatMode &&
     left.instanceId === right.instanceId &&
     left.model === right.model &&
     JSON.stringify(left.options ?? null) === JSON.stringify(right.options ?? null)

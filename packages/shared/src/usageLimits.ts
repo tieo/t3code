@@ -538,7 +538,7 @@ export function resolveNewThreadModelSelection(input: {
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null, moved: false };
-  if (input.explicitSelection || !selection) return unchanged;
+  if (input.explicitSelection || !selection || selection.seatMode === "exact") return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const settings = input.settings;
   if (!provider || settings === undefined) return unchanged;
@@ -630,6 +630,8 @@ export function limitedSendSelection(input: {
   readonly runtimeMode?: RuntimeMode;
 }): ModelSelection | null {
   if (
+    input.current.seatMode === "exact" ||
+    input.requested?.seatMode === "exact" ||
     input.settings.providerRecoveryOwner === "external" ||
     !input.settings.continueLimitedThreadsDownModelChain ||
     input.modelChain.length < 2

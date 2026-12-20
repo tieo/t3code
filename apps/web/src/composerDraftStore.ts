@@ -1276,9 +1276,13 @@ function normalizeModelSelection(
   if (!model) {
     return null;
   }
+  const seat = candidate?.seatMode === "exact" ? { seatMode: "exact" as const } : {};
   if (Array.isArray(candidate?.options)) {
     const selections = coerceProviderOptionSelections(candidate.options);
-    return createModelSelection(instanceId, model, selections) as NormalizedModelSelection;
+    return {
+      ...createModelSelection(instanceId, model, selections),
+      ...seat,
+    } as NormalizedModelSelection;
   }
   const kindForLegacyOptions = normalizeProviderDriverKind(instanceId);
   const modelOptions = kindForLegacyOptions
@@ -1289,7 +1293,10 @@ function normalizeModelSelection(
       )
     : null;
   const options = kindForLegacyOptions ? modelOptions?.[kindForLegacyOptions] : undefined;
-  return createModelSelection(instanceId, model, options) as NormalizedModelSelection;
+  return {
+    ...createModelSelection(instanceId, model, options),
+    ...seat,
+  } as NormalizedModelSelection;
 }
 
 type NormalizedModelSelection = Omit<ModelSelection, "instanceId"> & {
@@ -3645,7 +3652,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextMap = { ...base.modelSelectionByProvider };
             if (normalized) {
               const current = nextMap[normalized.instanceId];
-              if (normalized.options !== undefined || opts?.replaceOptions) {
+              if (normalized.seatMode || normalized.options !== undefined || opts?.replaceOptions) {
                 nextMap[normalized.instanceId] = normalized as ModelSelection;
               } else {
                 nextMap[normalized.instanceId] = createModelSelection(
@@ -3722,13 +3729,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextMap = { ...base.modelSelectionByProvider };
             // Traits apply to the model the composer shows, which on a started
             // thread is the thread's model rather than a stored seed.
-            nextMap[instanceKey] = createModelSelection(
-              instanceKey,
-              normalizeCustomModelSlug(options?.model) ??
-                nextMap[instanceKey]?.model ??
-                fallbackModel,
-              providerOpts,
-            );
+            const seatMode = nextMap[instanceKey]?.seatMode;
+            nextMap[instanceKey] = {
+              ...createModelSelection(
+                instanceKey,
+                normalizeCustomModelSlug(options?.model) ??
+                  nextMap[instanceKey]?.model ??
+                  fallbackModel,
+                providerOpts,
+              ),
+              ...(seatMode ? { seatMode } : {}),
+            };
 
             let nextStickyMap = state.stickyModelSelectionByProvider;
             let nextOptionsByModel = state.stickyOptionsByModelByProvider;

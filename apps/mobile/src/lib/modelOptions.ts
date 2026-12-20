@@ -343,7 +343,7 @@ export function withStoredThreadModelOptions(
     !selection.options?.length &&
     selection.instanceId === stored.instanceId &&
     selection.model === stored.model
-      ? stored
+      ? { ...selection, ...(stored.options ? { options: stored.options } : {}) }
       : selection;
   return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
 }
