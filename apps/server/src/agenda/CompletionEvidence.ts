@@ -43,7 +43,14 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
       (
         SELECT evidence.ref FROM agenda_assistant_shadow_evidence AS evidence
         WHERE evidence.item_id = line.item_id AND evidence.line_id = line.line_id
-          AND evidence.kind IN ('check', 'receipt') AND evidence.at >= line.status_at
+          AND evidence.at >= line.status_at
+          AND (evidence.kind = 'receipt' OR (
+            evidence.kind = 'check' AND evidence.ref LIKE 'job:%' AND EXISTS (
+              SELECT 1 FROM t3_jobs AS job
+              WHERE job.job_id = substr(evidence.ref, 5) AND job.thread_id = ${threadId}
+                AND job.state = 'exited' AND job.exit_code = 0 AND job.ended_at <= evidence.at
+            )
+          ))
         ORDER BY evidence.evidence_id DESC LIMIT 1
       ) AS "evidenceRef"
     FROM agenda_assistant_shadow_items AS item

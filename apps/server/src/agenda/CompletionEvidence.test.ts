@@ -14,6 +14,8 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* installAgendaSchema(sql);
+    yield* sql`CREATE TABLE t3_jobs (job_id TEXT PRIMARY KEY, thread_id TEXT, state TEXT,
+      exit_code INTEGER, ended_at TEXT)`;
     const threadId = ThreadId.make("thread:completion");
     let runId = RunId.make("run:completion");
     let ordinal = 0;
@@ -86,7 +88,17 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     assert.equal((yield* read()).state, "outstanding");
     yield* sql`INSERT INTO agenda_assistant_shadow_evidence (
       item_id, line_id, kind, ref, by, at
-    ) VALUES ('request', 1, 'check', 'coverage-test', 'fixture', ${now})`;
+    ) VALUES ('request', 1, 'check', 'job:coverage-test', 'fixture', ${now})`;
+    yield* sql`INSERT INTO t3_jobs VALUES ('coverage-test', ${threadId}, 'failed', 1, ${now})`;
+    yield* apply();
+    assert.equal((yield* read()).state, "outstanding");
+    yield* sql`UPDATE t3_jobs SET state='stopped', exit_code=0`;
+    yield* apply();
+    assert.equal((yield* read()).state, "outstanding");
+    yield* sql`UPDATE t3_jobs SET state='exited', thread_id='another-thread'`;
+    yield* apply();
+    assert.equal((yield* read()).state, "outstanding");
+    yield* sql`UPDATE t3_jobs SET thread_id=${threadId}`;
     yield* sql`INSERT INTO agenda_assistant_shadow_items (
       item_id, origin, state, thread_id, created_at, closed_at, resolution
     ) VALUES ('declined', 'assistant', 'closed', ${threadId}, ${now}, ${now}, 'dropped')`;
