@@ -237,6 +237,9 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     missing TEXT, reason TEXT, PRIMARY KEY(entry_id,option_id)
   ) WITHOUT ROWID`;
 
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_human_position ON agenda_intake(thread_id,sequence DESC) WHERE role='user'`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_shadow_source ON agenda_assistant_shadow_items(thread_id,source_message_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_shadow_question ON agenda_assistant_shadow_entries(thread_id,question_message_id)`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_thread_position ON agenda_intake(thread_id,sequence DESC)`;
       // Each position identifies a single committed event in this environment.
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_reviews (
