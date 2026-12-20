@@ -31,6 +31,12 @@ const encodeLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const replayCommand = Command.make("replay", {
   ...authLocationFlags,
   pack: Flag.String("pack").pipe(Flag.withDescription("The assistant pack JSON file.")),
+  turnPack: Flag.String("turn-pack").pipe(
+    Flag.withDescription(
+      "With --build-only, use this progress pack for turns and --pack for requests.",
+    ),
+    Flag.optional,
+  ),
   matchPack: Flag.String("match-pack").pipe(
     Flag.withDescription("The match step's pack JSON file; without it the step is skipped."),
     Flag.optional,
@@ -47,6 +53,10 @@ const replayCommand = Command.make("replay", {
   fromSequence: Flag.Int("from-sequence").pipe(
     Flag.withDescription("The first committed position; 0 includes messages older than positions."),
     Flag.withDefault(0),
+  ),
+  uptoSequence: Flag.Int("upto-sequence").pipe(
+    Flag.withDescription("The last committed position to include, inclusive."),
+    Flag.optional,
   ),
   maxPasses: Flag.Int("max-passes").pipe(Flag.withDefault(20)),
   endpoint: Flag.String("endpoint").pipe(
@@ -74,6 +84,14 @@ const replayCommand = Command.make("replay", {
   Command.withHandler(
     Effect.fn("cli.agenda.replay")(
       function* (flags) {
+        if (Option.isSome(flags.turnPack) && !flags.buildOnly) {
+          return yield* new AgendaReplayError({ detail: "--turn-pack requires --build-only." });
+        }
+        if (Option.isSome(flags.uptoSequence) && flags.uptoSequence.value < flags.fromSequence) {
+          return yield* new AgendaReplayError({
+            detail: "--upto-sequence must be at least --from-sequence.",
+          });
+        }
         const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
           quietLogs: true,
           prepareDirectories: false,
@@ -90,6 +108,9 @@ const replayCommand = Command.make("replay", {
             return yield* new AgendaReplayError({ detail: `No database at ${dbPath}.` });
           }
           const pack = yield* fs.readFileString(flags.pack).pipe(Effect.flatMap(decodePack));
+          const turnPack = Option.isSome(flags.turnPack)
+            ? yield* fs.readFileString(flags.turnPack.value).pipe(Effect.flatMap(decodePack))
+            : undefined;
           const matchPack = Option.isSome(flags.matchPack)
             ? yield* fs.readFileString(flags.matchPack.value).pipe(Effect.flatMap(decodePack))
             : undefined;
@@ -111,6 +132,10 @@ const replayCommand = Command.make("replay", {
             yield* ServerConfig.ServerConfig,
             {
               fromSequence: flags.fromSequence,
+              ...Option.match(flags.uptoSequence, {
+                onNone: () => ({}),
+                onSome: (uptoSequence) => ({ uptoSequence }),
+              }),
               pack,
               ...(matchPack === undefined ? {} : { matchPack }),
               ...Option.match(flags.since, { onNone: () => ({}), onSome: (since) => ({ since }) }),
@@ -123,6 +148,7 @@ const replayCommand = Command.make("replay", {
               buildOnly: flags.buildOnly,
             },
             endpoint,
+            turnPack,
           );
           for (const pass of result.passes) yield* Console.log(yield* encodeLine(pass));
           yield* Console.log(

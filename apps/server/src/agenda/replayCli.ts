@@ -5,6 +5,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  type AgendaAssistantPack,
   type AgendaAssistantReplayInput,
   ProviderInstanceId,
   TextGenerationError,
@@ -19,7 +20,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerationLive from "../textGeneration/TextGenerationLive.ts";
-import { makeReplay } from "./Assistant.ts";
+import { makeHistoryReplay, makeReplay } from "./Assistant.ts";
 
 export interface ReplayEndpoint {
   readonly protocol: "anthropic" | "openai";
@@ -123,19 +124,22 @@ export const runReplay = (
   config: ServerConfig.ServerConfig["Service"],
   request: AgendaAssistantReplayInput,
   endpoint: ReplayEndpoint | null,
+  turnPack?: AgendaAssistantPack,
 ) =>
-  Effect.flatMap(makeReplay, (replay) =>
-    replay(
-      endpoint === null
-        ? request
-        : {
-            ...request,
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("replay-endpoint"),
-              model: endpoint.model,
+  Effect.flatMap(
+    request.buildOnly && turnPack ? makeHistoryReplay(() => null, turnPack) : makeReplay,
+    (replay) =>
+      replay(
+        endpoint === null
+          ? request
+          : {
+              ...request,
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("replay-endpoint"),
+                model: endpoint.model,
+              },
             },
-          },
-    ),
+      ),
   ).pipe(
     Effect.provide(
       (endpoint === null && !request.buildOnly
