@@ -3934,6 +3934,7 @@
   "2d1a5f9429b12bf0": "Ocultar borradores",
   "2d1dde7291f55d13": "Fotogramas por segundo de grabación del navegador",
   "2d1f6668f713dca9": "Añadir acción",
+  "2d23e1223d894966": "Presupuesto semanal de la clave",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -6068,6 +6069,7 @@
   "408c4ecef68c639d": "Todos los commits",
   "408f4d6163ed4752": "Seguimiento",
   "4097734a0f6ae3b6": "Cambiando a WebRTC.",
+  "409a1e0f783cefd3": ["Sesiones secundarias (", ["count"], ")"],
   "409b7b3fddc75973": "No se puede detener la grabación",
   "409d4e3b30b7277b": "Local",
   "409d88c5c6a1eabc": "Pregunta lo que quieras...",
@@ -7492,6 +7494,7 @@
   ],
   "4f4ef19ac038646d": "Este navegador no puede copiar imágenes.",
   "4f55be1fe16f685e": "Está en otra máquina, así que el agente de esta máquina no puede leerlo. Quítalo o vuelve a cambiar para enviar.",
+  "4f5e402f30926874": ["Quedan ", ["remaining"], " de ", ["limit"]],
   "4f612bf1873cfdc6": "Reintentando…",
   "4f62bdd48ed8f5bd": ["No tienes ", ["repository"]],
   "4f66e4567e415898": ["Acciones de ", ["command"]],
@@ -8461,6 +8464,7 @@
     ]
   ],
   "5966626a3cd05f14": "Detalles del uso sin precio",
+  "59696301d7c48c71": "Gasto de la cuenta",
   "5970e844f127f37f": "Quitar runtime descargado",
   "59761d631db4f3bb": "La API del portapapeles no está disponible al copiar la ruta del espacio de trabajo.",
   "597e777d938cc3f1": "Requerir aprobación para dispositivos nuevos",
@@ -9709,6 +9713,7 @@
       "c": "comentó"
     }
   ],
+  "67a3ce4fde4e03a4": "Esta semana",
   "67a503b54c93e830": "Cargando mensajes",
   "67a9703a0adc15f2": ["Dijiste ", ["choice"]],
   "67aa733858141cde": "Preparando la configuración gestionada.",
@@ -11360,6 +11365,7 @@
   "76d8d9d96e5597ac": "Abrir",
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "76dc133052545af2": "No se pudo fusionar la pila",
+  "76eec8347bea639f": "Créditos de OpenRouter",
   "76f2993bccd14fef": "Responder preguntas pendientes",
   "76f973099c6a6d74": ["Escenario de replay desconocido \"", ["model"], "\"."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de varias líneas"],
@@ -12908,6 +12914,7 @@
     ["platform"],
     " porque la detección de dispositivos informó de un problema."
   ],
+  "8767e60ecd08a56b": "Sin presupuesto para la clave",
   "87735bb456317f47": "Cuerpo (truncado)",
   "8775bd380b7c0af6": ["Dar a ", ["appName"], " acceso a ", ["owner"]],
   "8779da9f65deb1b4": "filtrar",
@@ -14552,6 +14559,7 @@
   "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "Se requiere la ruta del checkout",
+  "99828d7a57ada7df": "Presupuesto de la clave",
   "99858026f977832b": "Validando el enlace de emparejamiento y preparando tu sesión.",
   "99910f405516c793": [
     [
@@ -14620,6 +14628,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Esta sesión",
   "9a2efe20414f4b20": "Salida de la terminal, independiente de los bloques de código y los diffs.",
   "9a31dcf7a4717ebd": ["No se pudo añadir \"", ["name"], "\""],
   "9a31e29d56f5ffe8": "Iniciar sesión",
@@ -14859,6 +14868,7 @@
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
   "9d4f6d521e23b390": "No se pudo rechazar el equipo:",
   "9d5919ee08628e3e": "En ejecución",
+  "9d5a3616501545db": "Total del hilo",
   "9d6000103f37b142": "Actualizar asistente",
   "9d6809340878123a": "Archivos que adjuntar",
   "9d724d24906767b7": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada.",
@@ -16335,6 +16345,7 @@
       }
     ]
   ],
+  "aba88e0003ed9516": "Créditos totales",
   "abac141768d80661": "Seguir editando",
   "abad34cbe8236a3d": "Nuevo ID de modelo",
   "abb2b1c0ab8a69cf": [
@@ -16779,6 +16790,7 @@
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "afeb64b247fd2852": "Crear y clonar",
   "aff5dac41c1f2c66": "Esperar a un hilo de T3",
+  "aff7c30b3b3abb19": "Gasto de la clave de API",
   "aff8be65739d9246": "Detener grabación",
   "affaa9baf4210546": "Predeterminada",
   "b00774799d154e24": [
@@ -17089,6 +17101,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": ["Quedan ", ["amount"]],
   "b2e781a16a10fab0": "Memoria residente",
   "b2ee4206eda4da66": "Mostrar u ocultar el panel derecho",
   "b2ef3cadd5361b90": "Ese modelo de Antigravity ya no está disponible. Elige otro modelo.",
@@ -19754,6 +19767,7 @@
   "ce81a3fa832af18f": "Escribir instrucciones personalizadas para todos",
   "ce84e0c74d921247": "Usando tu Codex instalado.",
   "ce96b983f10b7034": "Confirmación al cerrar terminales",
+  "ce9fc6f6047d41ab": "Este mes",
   "cea6169a06d7fac8": "Ruta al binario de fx. Todas las instancias de fx de esta máquina comparten su inicio de sesión de fx.",
   "ceadee7225c4cd7f": ["No se pudieron borrar las refs de VCS: ", ["cause"]],
   "ceaff808ba0d18b9": ["Revisión de la PR #", ["number"]],
@@ -20911,6 +20925,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "La vista previa de texto enriquecido está limitada a 500 páginas.",
+  "d9950daba2da9a22": "Presupuesto mensual de la clave",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -21667,6 +21682,7 @@
   "e24d919461c4febd": "Simuladores de iOS",
   "e24e37b097fc521a": ["Abrir en ", ["editor"]],
   "e250dd3ecc9f364a": ["Abrir el hilo principal: ", ["title"]],
+  "e25bb95394b4fa62": "Presupuesto diario de la clave",
   "e26efca047ed0020": "Vista previa de la fuente",
   "e274c08be3f8a92b": "No se puede cargar el audio.",
   "e27927a14d0cbb8a": "Añade un título, un prompt, un proyecto y un modelo.",
@@ -22170,6 +22186,7 @@
   "e830dd7964291ac8": "Actualiza el servidor para activarla.",
   "e83195b8efce45d6": "El chat lateral ya no está disponible.",
   "e8390228d598643b": "Leer en voz alta",
+  "e83ec432a1d9024a": "Solicitudes gratuitas de hoy",
   "e84e6c201ab89df1": "Restablecer al valor heredado",
   "e855a298a345f695": "Esperando a que el servidor informe de los detalles de instalación y autenticación.",
   "e860119a20aefc33": "Precios de modelos personalizados",

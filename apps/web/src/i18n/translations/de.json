@@ -3932,6 +3932,7 @@
   "2d1a5f9429b12bf0": "Entwürfe ausblenden",
   "2d1dde7291f55d13": "Bildrate für Browser-Aufnahmen",
   "2d1f6668f713dca9": "Aktion hinzufügen",
+  "2d23e1223d894966": "Wochenbudget des Schlüssels",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -6080,6 +6081,7 @@
   "408c4ecef68c639d": "Alle Commits",
   "408f4d6163ed4752": "Nachfassen",
   "4097734a0f6ae3b6": "Wechsel zu WebRTC.",
+  "409a1e0f783cefd3": ["Untergeordnete Sessions (", ["count"], ")"],
   "409b7b3fddc75973": "Aufnahme kann nicht gestoppt werden",
   "409d4e3b30b7277b": "Lokal",
   "409d88c5c6a1eabc": "Frag einfach...",
@@ -7514,6 +7516,7 @@
   ],
   "4f4ef19ac038646d": "Bilder können in diesem Browser nicht kopiert werden.",
   "4f55be1fe16f685e": "Auf einem anderen Rechner, daher kann der Agent dieses Rechners es nicht lesen. Entferne es oder wechsle zum Senden zurück.",
+  "4f5e402f30926874": ["Noch ", ["remaining"], " von ", ["limit"]],
   "4f612bf1873cfdc6": "Neuer Versuch…",
   "4f62bdd48ed8f5bd": ["Du hast ", ["repository"], " nicht"],
   "4f66e4567e415898": ["Aktionen für ", ["command"]],
@@ -8470,6 +8473,7 @@
     ]
   ],
   "5966626a3cd05f14": "Details zur Nutzung ohne Preis",
+  "59696301d7c48c71": "Kontoausgaben",
   "5970e844f127f37f": "Heruntergeladene Laufzeit entfernen",
   "59761d631db4f3bb": "Die Zwischenablage-API ist beim Kopieren des Arbeitsbereichspfads nicht verfügbar.",
   "597e777d938cc3f1": "Genehmigung für neue Geräte verlangen",
@@ -9709,6 +9713,7 @@
       "c": "hat kommentiert"
     }
   ],
+  "67a3ce4fde4e03a4": "Diese Woche",
   "67a503b54c93e830": "Nachrichten werden geladen",
   "67a9703a0adc15f2": ["Du hast ", ["choice"], " gesagt"],
   "67aa733858141cde": "Verwaltete Einrichtung wird vorbereitet.",
@@ -11374,6 +11379,7 @@
   "76d8d9d96e5597ac": "Öffnen",
   "76db937530aeb1a3": ["Videodecoder: ", ["message"]],
   "76dc133052545af2": "Der Stack konnte nicht gemergt werden",
+  "76eec8347bea639f": "OpenRouter-Guthaben",
   "76f2993bccd14fef": "Offene Fragen beantworten",
   "76f973099c6a6d74": ["Unbekanntes Replay-Szenario „", ["model"], "“."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter für mehrzeilige Prompts"],
@@ -12911,6 +12917,7 @@
     ["platform"],
     "-Geräte aufgelistet, weil die Geräteerkennung ein Problem gemeldet hat."
   ],
+  "8767e60ecd08a56b": "Kein Schlüsselbudget",
   "87735bb456317f47": "Body (gekürzt)",
   "8775bd380b7c0af6": [["appName"], " Zugriff auf ", ["owner"], " geben"],
   "8779da9f65deb1b4": "filtern",
@@ -14567,6 +14574,7 @@
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "Checkout-Pfad ist erforderlich",
+  "99828d7a57ada7df": "Schlüsselbudget",
   "99858026f977832b": "Der Kopplungslink wird geprüft und deine Sitzung vorbereitet.",
   "99910f405516c793": [
     [
@@ -14635,6 +14643,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Diese Session",
   "9a2efe20414f4b20": "Terminal-Ausgabe, unabhängig von Codeblöcken und Diffs.",
   "9a31dcf7a4717ebd": ["„", ["name"], "“ konnte nicht hinzugefügt werden"],
   "9a31e29d56f5ffe8": "Anmelden",
@@ -14873,6 +14882,7 @@
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
   "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
   "9d5919ee08628e3e": "Läuft",
+  "9d5a3616501545db": "Thread insgesamt",
   "9d6000103f37b142": "Hilfsprogramm aktualisieren",
   "9d6809340878123a": "Anzuhängende Dateien",
   "9d724d24906767b7": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt.",
@@ -16349,6 +16359,7 @@
       }
     ]
   ],
+  "aba88e0003ed9516": "Gesamtguthaben",
   "abac141768d80661": "Weiter bearbeiten",
   "abad34cbe8236a3d": "Neue Modell-ID",
   "abb2b1c0ab8a69cf": [
@@ -16812,6 +16823,7 @@
   "afe99176d9110617": "Ab dieser Antwort forken",
   "afeb64b247fd2852": "Erstellen & klonen",
   "aff5dac41c1f2c66": "Auf einen T3-Thread warten",
+  "aff7c30b3b3abb19": "Ausgaben des API-Schlüssels",
   "aff8be65739d9246": "Aufnahme stoppen",
   "affaa9baf4210546": "Standard",
   "b00774799d154e24": [
@@ -17117,6 +17129,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": ["Noch ", ["amount"]],
   "b2e781a16a10fab0": "Residenter Speicher",
   "b2ee4206eda4da66": "Rechtes Panel umschalten",
   "b2ef3cadd5361b90": "Dieses Antigravity-Modell ist nicht mehr verfügbar. Wähle ein anderes Modell.",
@@ -19809,6 +19822,7 @@
   "ce81a3fa832af18f": "Eigene Anweisungen für alle schreiben",
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
   "ce96b983f10b7034": "Bestätigung beim Schließen von Terminals",
+  "ce9fc6f6047d41ab": "Diesen Monat",
   "cea6169a06d7fac8": "Pfad zur fx-Binärdatei. Alle fx-Instanzen auf diesem Rechner teilen sich die fx-Anmeldung.",
   "ceadee7225c4cd7f": ["VCS-Refs konnten nicht geleert werden: ", ["cause"]],
   "ceaff808ba0d18b9": ["Review von PR #", ["number"]],
@@ -20973,6 +20987,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "Die Rich-Text-Vorschau ist auf 500 Seiten beschränkt.",
+  "d9950daba2da9a22": "Monatsbudget des Schlüssels",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -21748,6 +21763,7 @@
   "e24d919461c4febd": "iOS-Simulatoren",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
   "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
+  "e25bb95394b4fa62": "Tagesbudget des Schlüssels",
   "e26efca047ed0020": "Schriftvorschau",
   "e274c08be3f8a92b": "Audio kann nicht geladen werden.",
   "e27927a14d0cbb8a": "Füge einen Titel, einen Prompt, ein Projekt und ein Modell hinzu.",
@@ -22245,6 +22261,7 @@
   "e830dd7964291ac8": "Aktualisiere den Server, um sie zu aktivieren.",
   "e83195b8efce45d6": "Der Nebenchat ist nicht mehr verfügbar.",
   "e8390228d598643b": "Vorlesen",
+  "e83ec432a1d9024a": "Kostenlose Anfragen heute",
   "e84e6c201ab89df1": "Auf übernommenen Wert zurücksetzen",
   "e855a298a345f695": "Warte darauf, dass der Server Installations- und Authentifizierungsdetails meldet.",
   "e860119a20aefc33": "Eigene Modellpreise",

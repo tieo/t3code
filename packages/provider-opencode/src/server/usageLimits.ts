@@ -1,6 +1,6 @@
 import * as NodeSqlite from "node:sqlite";
 
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import { ServerProviderUsageLimits, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -18,6 +19,7 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
   makeUsageLimits,
+  withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -211,6 +213,140 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
                 }).`,
         ),
       ),
+    ),
+  );
+});
+
+export const decodeOpenRouterConfig = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      enabled_providers: Schema.Tuple([Schema.Literal("openrouter")]),
+      provider: Schema.optionalKey(
+        Schema.Struct({
+          openrouter: Schema.optionalKey(
+            Schema.Struct({
+              options: Schema.optionalKey(
+                Schema.Struct({
+                  apiKey: Schema.optionalKey(Schema.Unknown),
+                  baseURL: Schema.optionalKey(Schema.Unknown),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+const decodeLimits = Schema.decodeUnknownEffect(ServerProviderUsageLimits);
+const OptionalAmount = Schema.optionalKey(Schema.NullOr(Schema.Finite));
+const OpenRouterKey = Schema.Struct({
+  data: Schema.Struct({
+    usage: Schema.Finite,
+    usage_daily: Schema.Finite,
+    usage_weekly: Schema.Finite,
+    usage_monthly: Schema.Finite,
+    limit: OptionalAmount,
+    limit_remaining: OptionalAmount,
+    limit_reset: Schema.optionalKey(Schema.NullOr(Schema.Literals(["daily", "weekly", "monthly"]))),
+    free_model_daily_requests: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({ used: Schema.Finite, limit: Schema.Finite, remaining: Schema.Finite }),
+      ),
+    ),
+  }),
+});
+const OpenRouterCredits = Schema.Struct({
+  data: Schema.Struct({ total_credits: Schema.Finite, total_usage: Schema.Finite }),
+});
+
+// An OpenRouter-only instance must never fall back to an unrelated local Go account.
+export function openRouterUsageLimits(input: {
+  readonly enabled: boolean;
+  readonly serverUrl: string;
+  readonly config: string | undefined;
+  readonly usageAccess: Effect.Effect<boolean>;
+}) {
+  if (!input.enabled || input.serverUrl.trim() || !input.config) return undefined;
+  const config = decodeOpenRouterConfig(input.config);
+  if (Option.isNone(config)) return undefined;
+  const options = config.value.provider?.openrouter?.options;
+  return withUsageAccess(input.usageAccess, readOpenRouterUsage(options?.apiKey, options?.baseURL));
+}
+
+const openRouterKeyPattern = /^sk-or-v1-[a-zA-Z0-9_-]+$/;
+
+export function openRouterCredential(apiKey: unknown, baseURL: unknown, keyPath: string) {
+  if (
+    typeof apiKey !== "string" ||
+    (baseURL !== undefined && baseURL !== "https://openrouter.ai/api/v1")
+  )
+    return undefined;
+  if (apiKey === `{file:${keyPath}}` || apiKey === "{file:~/.config/openrouter/key}")
+    return { file: keyPath };
+  return openRouterKeyPattern.test(apiKey.trim()) ? { value: apiKey.trim() } : undefined;
+}
+
+const readOpenRouterUsage = Effect.fn("OpenCode.readOpenRouterUsage")(function* (
+  apiKey: unknown,
+  baseURL: unknown,
+) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const unsupported = makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+  const path = yield* Path.Path;
+  const credential = openRouterCredential(
+    apiKey,
+    baseURL,
+    path.join(yield* HostProcess.HomeDirectory, ".config", "openrouter", "key"),
+  );
+  if (!credential) return unsupported;
+  return yield* Effect.gen(function* () {
+    const key =
+      credential.file === undefined
+        ? credential.value
+        : (yield* (yield* FileSystem.FileSystem).readFileString(credential.file)).trim();
+    if (!openRouterKeyPattern.test(key)) return unsupported;
+    const get = (endpoint: "key" | "credits") =>
+      HttpClient.execute(
+        HttpClientRequest.get(`https://openrouter.ai/api/v1/${endpoint}`).pipe(
+          HttpClientRequest.bearerToken(key),
+        ),
+      ).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+      );
+    const [{ data: usage }, { data: credits }] = yield* Effect.all(
+      [
+        get("key").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterKey))),
+        get("credits").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenRouterCredits))),
+      ],
+      { concurrency: 2 },
+    );
+    return yield* decodeLimits({
+      checkedAt,
+      windows: [],
+      externalUsage: { label: "OpenRouter", url: "https://openrouter.ai/activity" },
+      openRouter: {
+        totalCredits: credits.total_credits,
+        totalUsage: credits.total_usage,
+        keyUsage: usage.usage,
+        usageDaily: usage.usage_daily,
+        usageWeekly: usage.usage_weekly,
+        usageMonthly: usage.usage_monthly,
+        ...(usage.limit == null ? {} : { limit: usage.limit }),
+        ...(usage.limit_remaining == null ? {} : { limitRemaining: usage.limit_remaining }),
+        ...(usage.limit_reset ? { limitReset: usage.limit_reset } : {}),
+        ...(usage.free_model_daily_requests ? { freeDaily: usage.free_model_daily_requests } : {}),
+      },
+    });
+  }).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() =>
+      makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: "Could not read OpenRouter usage and credits.",
+      }),
     ),
   );
 });

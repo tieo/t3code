@@ -3897,6 +3897,7 @@
   "2d1a5f9429b12bf0": "Hide drafts",
   "2d1dde7291f55d13": "Browser recording frame rate",
   "2d1f6668f713dca9": "Add Action",
+  "2d23e1223d894966": "Недельный бюджет ключа",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -5994,6 +5995,7 @@
   "408c4ecef68c639d": "All commits",
   "408f4d6163ed4752": "Follow up",
   "4097734a0f6ae3b6": "Switching to WebRTC.",
+  "409a1e0f783cefd3": ["Дочерние сеансы (", ["count"], ")"],
   "409b7b3fddc75973": "Unable to stop recording",
   "409d4e3b30b7277b": "Local",
   "409d88c5c6a1eabc": "Ask anything...",
@@ -7416,6 +7418,7 @@
   ],
   "4f4ef19ac038646d": "Image copying is unavailable in this browser.",
   "4f55be1fe16f685e": "On another machine, so this machine's agent can't read it. Remove it or switch back to send.",
+  "4f5e402f30926874": ["Осталось ", ["remaining"], " из ", ["limit"]],
   "4f612bf1873cfdc6": "Retrying…",
   "4f62bdd48ed8f5bd": ["You don't have ", ["repository"]],
   "4f66e4567e415898": ["Actions for ", ["command"]],
@@ -8357,6 +8360,7 @@
     ]
   ],
   "5966626a3cd05f14": "Unpriced usage details",
+  "59696301d7c48c71": "Расходы аккаунта",
   "5970e844f127f37f": "Remove downloaded runtime",
   "59761d631db4f3bb": "Clipboard API is unavailable while copying workspace path.",
   "597e777d938cc3f1": "Require approval for new devices",
@@ -9595,6 +9599,7 @@
       "c": "commented"
     }
   ],
+  "67a3ce4fde4e03a4": "На этой неделе",
   "67a503b54c93e830": "Messages loading",
   "67a9703a0adc15f2": ["You said ", ["choice"]],
   "67aa733858141cde": "Preparing managed setup.",
@@ -11215,6 +11220,7 @@
   "76d8d9d96e5597ac": "Open",
   "76db937530aeb1a3": ["Video decoder: ", ["message"]],
   "76dc133052545af2": "Could not merge the stack",
+  "76eec8347bea639f": "Кредиты OpenRouter",
   "76f2993bccd14fef": "Answer pending questions",
   "76f973099c6a6d74": ["Unknown replay scenario \"", ["model"], "\"."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter for multiline prompts"],
@@ -12743,6 +12749,7 @@
     ["platform"],
     " devices were listed because device discovery reported a problem."
   ],
+  "8767e60ecd08a56b": "Бюджет ключа не задан",
   "87735bb456317f47": "Body (truncated)",
   "8775bd380b7c0af6": ["Give ", ["appName"], " access to ", ["owner"]],
   "8779da9f65deb1b4": "filter",
@@ -14378,6 +14385,7 @@
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "Checkout path is required",
+  "99828d7a57ada7df": "Бюджет ключа",
   "99858026f977832b": "Validating the pairing link and preparing your session.",
   "99910f405516c793": [
     [
@@ -14446,6 +14454,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Этот сеанс",
   "9a2efe20414f4b20": "Terminal output, independent from code blocks and diffs.",
   "9a31dcf7a4717ebd": ["Could not add \"", ["name"], "\""],
   "9a31e29d56f5ffe8": "Sign in",
@@ -14684,6 +14693,7 @@
   "9d4dd7d1d3c2c1bf": "Issues unavailable",
   "9d4f6d521e23b390": "Could not reject the machine:",
   "9d5919ee08628e3e": "Running",
+  "9d5a3616501545db": "Итого по ветке",
   "9d6000103f37b142": "Update helper",
   "9d6809340878123a": "Files to attach",
   "9d724d24906767b7": "Its saved settings, including any custom binary path, will be removed.",
@@ -16139,6 +16149,7 @@
       }
     ]
   ],
+  "aba88e0003ed9516": "Всего кредитов",
   "abac141768d80661": "Keep editing",
   "abad34cbe8236a3d": "New model ID",
   "abb2b1c0ab8a69cf": [
@@ -16572,6 +16583,7 @@
   "afe99176d9110617": "Fork from this response",
   "afeb64b247fd2852": "Create & Clone",
   "aff5dac41c1f2c66": "Wait for a T3 thread",
+  "aff7c30b3b3abb19": "Расходы по ключу API",
   "aff8be65739d9246": "Stop recording",
   "affaa9baf4210546": "Default",
   "b00774799d154e24": [
@@ -16872,6 +16884,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": ["Осталось ", ["amount"]],
   "b2e781a16a10fab0": "Resident memory",
   "b2ee4206eda4da66": "Toggle right panel",
   "b2ef3cadd5361b90": "That Antigravity model is no longer available. Choose another model.",
@@ -19499,6 +19512,7 @@
   "ce81a3fa832af18f": "Write custom instructions for all",
   "ce84e0c74d921247": "Using your installed Codex.",
   "ce96b983f10b7034": "Terminal close confirmation",
+  "ce9fc6f6047d41ab": "В этом месяце",
   "cea6169a06d7fac8": "Path to the fx binary. All fx instances on this machine share its fx login.",
   "ceadee7225c4cd7f": ["Could not clear vcs refs: ", ["cause"]],
   "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
@@ -20654,6 +20668,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "Rich text preview limited to 500 pages.",
+  "d9950daba2da9a22": "Месячный бюджет ключа",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -21401,6 +21416,7 @@
   "e24d919461c4febd": "iOS Simulators",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "e250dd3ecc9f364a": ["Open parent thread: ", ["title"]],
+  "e25bb95394b4fa62": "Дневной бюджет ключа",
   "e26efca047ed0020": "Font preview",
   "e274c08be3f8a92b": "Unable to load audio.",
   "e27927a14d0cbb8a": "Add a title, prompt, project, and model.",
@@ -21897,6 +21913,7 @@
   "e830dd7964291ac8": "Update the server to enable it.",
   "e83195b8efce45d6": "The side chat is no longer available.",
   "e8390228d598643b": "Read aloud",
+  "e83ec432a1d9024a": "Бесплатные запросы сегодня",
   "e84e6c201ab89df1": "Reset to inherited value",
   "e855a298a345f695": "Waiting for the server to report installation and authentication details.",
   "e860119a20aefc33": "Custom model prices",

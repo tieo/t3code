@@ -119,6 +119,82 @@ function parseOpenCodeMessage(
   };
 }
 
+export const readOpenRouterThreadSpend = Effect.fn("OpenCode.readOpenRouterThreadSpend")(
+  function* (input: { readonly dataHome: string; readonly nativeSessionIds: readonly string[] }) {
+    const path = yield* Path.Path;
+    const direct = new Set(input.nativeSessionIds);
+    if (!path.isAbsolute(input.dataHome) || direct.size === 0 || direct.has("")) return undefined;
+    const filename = path.join(input.dataHome, "opencode", "opencode.db");
+    return yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe("PRAGMA busy_timeout = 100");
+      // UNION visits overlapping subtrees once. A fork inherits history, never its parent's bill.
+      const rows = yield* sql.unsafe<{
+        readonly id: string;
+        readonly usd: number | null;
+        readonly unknown_cost: number;
+      }>(
+        `WITH RECURSIVE tree(id) AS (
+         SELECT id FROM session_v2 WHERE id IN (SELECT value FROM json_each(?))
+         UNION
+         SELECT child.id FROM session_v2 child JOIN tree ON child.parent_id = tree.id
+       ), sessions AS (
+         SELECT s.id, s.time_created, s.fork_session_id,
+                CASE json_extract(s.fork_boundary, '$.type')
+                  WHEN 'through' THEN boundary.seq
+                  WHEN 'before' THEN boundary.seq - 1
+                END AS copied_through
+         FROM tree JOIN session_v2 s ON s.id = tree.id
+         LEFT JOIN session_message boundary
+           ON boundary.session_id = s.fork_session_id
+          AND boundary.id = json_extract(s.fork_boundary, '$.messageID')
+       ), replies AS (
+         SELECT s.id, s.fork_session_id, s.copied_through, m.id AS message_id,
+                COALESCE(json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.providerID')) AS provider,
+                json_extract(m.data, '$.cost') AS cost, json_type(m.data, '$.cost') AS cost_type,
+                json_extract(m.data, '$.time.created') IS NOT NULL AND json_extract(m.data, '$.time.completed') IS NULL
+                  AND json_extract(m.data, '$.finish') IS NULL AND json_extract(m.data, '$.tokens') IS NULL AS unfinished
+         FROM sessions s LEFT JOIN session_message m
+           ON m.session_id = s.id AND m.type = 'assistant'
+          AND (s.fork_session_id IS NULL OR m.seq > s.copied_through OR m.time_created >= s.time_created)
+       )
+       SELECT id, SUM(CASE WHEN provider = 'openrouter' THEN cost END) AS usd,
+              MAX(CASE WHEN fork_session_id IS NOT NULL AND copied_through IS NULL THEN 1
+                       WHEN message_id IS NULL THEN 0
+                       WHEN provider IS NULL OR provider = '' THEN 1
+                       WHEN provider <> 'openrouter' OR (cost IS NULL AND unfinished) THEN 0
+                       WHEN cost IS NULL OR cost_type NOT IN ('integer','real') OR cost < 0 THEN 1
+                       ELSE 0 END) AS unknown_cost
+       FROM replies GROUP BY id`,
+        [JSON.stringify([...direct])],
+      );
+      let directUsd = 0;
+      let childrenUsd = 0;
+      let childCount = 0;
+      let hasCost = false;
+      for (const row of rows) {
+        if (row.unknown_cost) return undefined;
+        if (row.usd !== null) hasCost = true;
+        if (direct.delete(row.id)) directUsd += row.usd ?? 0;
+        else {
+          childCount++;
+          childrenUsd += row.usd ?? 0;
+        }
+      }
+      if (!hasCost || direct.size || !Number.isFinite(directUsd + childrenUsd)) return undefined;
+      return { directUsd, childrenUsd, childCount };
+    }).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.provide(
+        NodeSqliteClient.layer({ filename, readonly: true, writerWorker: true }).pipe(
+          Layer.catch(() => NodeSqliteClient.layer({ filename, readonly: true })),
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+  },
+);
+
 export interface OpenCodeUsageReadResult {
   readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
   readonly missing: boolean;

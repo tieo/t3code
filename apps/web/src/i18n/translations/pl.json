@@ -4152,6 +4152,7 @@
   "2d1a5f9429b12bf0": "Ukryj wersje robocze",
   "2d1dde7291f55d13": "Częstotliwość klatek nagrywania w przeglądarce",
   "2d1f6668f713dca9": "Dodaj działanie",
+  "2d23e1223d894966": "Tygodniowy budżet klucza",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -6413,6 +6414,7 @@
   "408c4ecef68c639d": "Wszystkie commity",
   "408f4d6163ed4752": "Do sprawdzenia",
   "4097734a0f6ae3b6": "Przełączanie na WebRTC.",
+  "409a1e0f783cefd3": ["Sesje podrzędne (", ["count"], ")"],
   "409b7b3fddc75973": "Nie udało się zatrzymać nagrywania",
   "409d4e3b30b7277b": "Lokalnie",
   "409d88c5c6a1eabc": "Zapytaj o cokolwiek...",
@@ -7966,6 +7968,7 @@
   ],
   "4f4ef19ac038646d": "Kopiowanie obrazów jest niedostępne w tej przeglądarce.",
   "4f55be1fe16f685e": "Na innym komputerze, więc agent tego komputera nie może tego odczytać. Usuń to albo przełącz z powrotem na wysyłanie.",
+  "4f5e402f30926874": ["Pozostało ", ["remaining"], " z ", ["limit"]],
   "4f612bf1873cfdc6": "Ponawianie…",
   "4f62bdd48ed8f5bd": ["Nie masz repozytorium ", ["repository"]],
   "4f66e4567e415898": ["Akcje dla ", ["command"]],
@@ -8979,6 +8982,7 @@
     ]
   ],
   "5966626a3cd05f14": "Szczegóły użycia bez ceny",
+  "59696301d7c48c71": "Wydatki konta",
   "5970e844f127f37f": "Usuń pobrane środowisko uruchomieniowe",
   "59761d631db4f3bb": "Clipboard API jest niedostępne podczas kopiowania ścieżki workspace.",
   "597e777d938cc3f1": "Wymagaj zatwierdzenia nowych urządzeń",
@@ -10312,6 +10316,7 @@
       "c": "skomentował"
     }
   ],
+  "67a3ce4fde4e03a4": "W tym tygodniu",
   "67a503b54c93e830": "Wczytywanie wiadomości",
   "67a9703a0adc15f2": ["Odpowiedziałeś: ", ["choice"]],
   "67aa733858141cde": "Przygotowywanie konfiguracji zarządzanej.",
@@ -12086,6 +12091,7 @@
   "76d8d9d96e5597ac": "Otwórz",
   "76db937530aeb1a3": ["Dekoder wideo: ", ["message"]],
   "76dc133052545af2": "Nie udało się scalić stacku",
+  "76eec8347bea639f": "Środki OpenRouter",
   "76f2993bccd14fef": "Odpowiedz na oczekujące pytania",
   "76f973099c6a6d74": ["Nieznany scenariusz replay \"", ["model"], "\"."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter dla promptów wielowierszowych"],
@@ -13731,6 +13737,7 @@
     ["platform"],
     ", ponieważ wykrywanie urządzeń zgłosiło problem."
   ],
+  "8767e60ecd08a56b": "Brak budżetu klucza",
   "87735bb456317f47": "Treść (ucięta)",
   "8775bd380b7c0af6": ["Przyznaj aplikacji ", ["appName"], " dostęp do ", ["owner"]],
   "8779da9f65deb1b4": "filtruj",
@@ -15471,6 +15478,7 @@
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "Ścieżka checkoutu jest wymagana",
+  "99828d7a57ada7df": "Budżet klucza",
   "99858026f977832b": "Sprawdzanie linku parowania i przygotowywanie Twojej sesji.",
   "99910f405516c793": [
     [
@@ -15543,6 +15551,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Ta sesja",
   "9a2efe20414f4b20": "Wyjście terminala, niezależne od bloków kodu i diffów.",
   "9a31dcf7a4717ebd": ["Nie udało się dodać „", ["name"], "”"],
   "9a31e29d56f5ffe8": "Zaloguj się",
@@ -15787,6 +15796,7 @@
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
   "9d5919ee08628e3e": "W toku",
+  "9d5a3616501545db": "Łącznie w wątku",
   "9d6000103f37b142": "Zaktualizuj pomocnika",
   "9d6809340878123a": "Pliki do załączenia",
   "9d724d24906767b7": "Jego zapisane ustawienia, w tym niestandardowa ścieżka pliku binarnego, zostaną usunięte.",
@@ -17389,6 +17399,7 @@
   ],
   "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
   "aba7794d3615402e": ["Tokeny: ", ["tokens"], " bez znanej ceny"],
+  "aba88e0003ed9516": "Łączne środki",
   "abac141768d80661": "Edytuj dalej",
   "abad34cbe8236a3d": "Nowy identyfikator modelu",
   "abb2b1c0ab8a69cf": [
@@ -17888,6 +17899,7 @@
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "afeb64b247fd2852": "Utwórz i sklonuj",
   "aff5dac41c1f2c66": "Zaczekaj na wątek T3",
+  "aff7c30b3b3abb19": "Wydatki klucza API",
   "aff8be65739d9246": "Zatrzymaj nagrywanie",
   "affaa9baf4210546": "Domyślne",
   "b00774799d154e24": [
@@ -18239,6 +18251,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": ["Pozostało ", ["amount"]],
   "b2e781a16a10fab0": "Pamięć rezydentna",
   "b2ee4206eda4da66": "Przełącz prawy panel",
   "b2ef3cadd5361b90": "Ten model Antigravity nie jest już dostępny. Wybierz inny model.",
@@ -21120,6 +21133,7 @@
   "ce81a3fa832af18f": "Napisz niestandardowe instrukcje dla wszystkich",
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
   "ce96b983f10b7034": "Potwierdzenie zamknięcia terminala",
+  "ce9fc6f6047d41ab": "W tym miesiącu",
   "cea6169a06d7fac8": "Ścieżka do pliku binarnego fx. Wszystkie instancje fx na tym komputerze współdzielą jego logowanie fx.",
   "ceadee7225c4cd7f": ["Nie udało się wyczyścić refów vcs: ", ["cause"]],
   "ceaff808ba0d18b9": ["Przegląd PR #", ["number"]],
@@ -22384,6 +22398,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "Podgląd tekstu sformatowanego jest ograniczony do 500 stron.",
+  "d9950daba2da9a22": "Miesięczny budżet klucza",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -23203,6 +23218,7 @@
   "e24d919461c4febd": "Symulatory iOS",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
   "e250dd3ecc9f364a": ["Otwórz nadrzędny wątek: ", ["title"]],
+  "e25bb95394b4fa62": "Dzienny budżet klucza",
   "e26efca047ed0020": "Podgląd czcionki",
   "e274c08be3f8a92b": "Nie udało się wczytać pliku audio.",
   "e27927a14d0cbb8a": "Dodaj tytuł, prompt, projekt i model.",
@@ -23723,6 +23739,7 @@
   "e830dd7964291ac8": "Zaktualizuj serwer, aby je włączyć.",
   "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "e8390228d598643b": "Czytaj na głos",
+  "e83ec432a1d9024a": "Bezpłatne żądania dzisiaj",
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
   "e860119a20aefc33": "Własne ceny modeli",

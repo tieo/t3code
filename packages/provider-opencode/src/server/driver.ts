@@ -2,6 +2,7 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import {
   ProviderDriverKind,
   settingsSecretLiteral,
+  type ProviderInstanceConfig,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -41,9 +42,18 @@ import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./c
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
+import {
+  readOpenRouterThreadSpend,
+  openCodeUsageReader,
+  type OpenCodeUsageReaderEnv,
+} from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
-import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+import {
+  decodeOpenRouterConfig,
+  openRouterCredential,
+  openRouterUsageLimits,
+  readOpenCodeGoUsageLimits,
+} from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -97,6 +107,33 @@ import {
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");
+
+export const readOpenCodeThreadSpend = Effect.fn("OpenCode.readThreadSpend")(function* (
+  entry: ProviderInstanceConfig,
+  nativeSessionIds: readonly string[],
+) {
+  if (entry.driver !== DRIVER_KIND || entry.enabled === false || entry.usageAccess !== "allowed")
+    return undefined;
+  const settings = yield* Schema.decodeUnknownEffect(OpenCodeSettings)(entry.config ?? {}).pipe(
+    Effect.option,
+  );
+  if (Option.isNone(settings) || settings.value.serverUrl) return undefined;
+  const variable = (name: string) =>
+    entry.environment?.findLast((item) => item.name === name)?.value;
+  const dataHome = variable("XDG_DATA_HOME");
+  const config = variable("OPENCODE_CONFIG_CONTENT");
+  if (typeof dataHome !== "string" || typeof config !== "string") return undefined;
+  const host = yield* HostProcess.Environment;
+  if (variable("OPENCODE_DATA_DIR") ?? host.OPENCODE_DATA_DIR) return undefined;
+  if (variable("OPENCODE_DB") ?? host.OPENCODE_DB) return undefined;
+  const router = decodeOpenRouterConfig(config);
+  if (Option.isNone(router)) return undefined;
+  const options = router.value.provider?.openrouter?.options;
+  const path = yield* Path.Path;
+  const keyPath = path.join(yield* HostProcess.HomeDirectory, ".config", "openrouter", "key");
+  if (!openRouterCredential(options?.apiKey, options?.baseURL, keyPath)) return undefined;
+  return yield* readOpenRouterThreadSpend({ dataHome, nativeSessionIds });
+});
 
 // A loopback server runs on this environment, but can outlive its CLI installation.
 // Its reported version may therefore differ from the installed executable after an update.
@@ -621,8 +658,21 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(Digest.Digest, digest),
     );
+    const openRouter = openRouterUsageLimits({
+      enabled: effectiveConfig.enabled,
+      serverUrl: effectiveConfig.serverUrl,
+      config: environment?.some((entry) => entry.name === "OPENCODE_CONFIG_CONTENT")
+        ? processEnv.OPENCODE_CONFIG_CONTENT
+        : undefined,
+      usageAccess,
+    })?.pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
     let unsupportedUsageVersion: string | undefined;
     const checkUsageLimits = Effect.gen(function* () {
+      if (openRouter) return yield* openRouter;
       if (!effectiveConfig.enabled) return yield* legacyUsageLimits;
       const runtime = yield* runtimeProbe.get;
       if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
@@ -826,7 +876,7 @@ export const OpenCodeDriver: ProviderDriver<
           Option.isSome(runtime) &&
           runtime.value.generation === "v2" &&
           runtime.value.version !== unsupportedUsageVersion;
-        if (server && !(yield* openCode2Server.isRunning)) return undefined;
+        if (!openRouter && server && !(yield* openCode2Server.isRunning)) return undefined;
         return yield* checkUsageLimits;
       }),
       awaitEnrichmentOnRefresh: true,

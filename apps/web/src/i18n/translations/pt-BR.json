@@ -3937,6 +3937,7 @@
   "2d1a5f9429b12bf0": "Ocultar rascunhos",
   "2d1dde7291f55d13": "Taxa de quadros da gravação do navegador",
   "2d1f6668f713dca9": "Adicionar ação",
+  "2d23e1223d894966": "Orçamento semanal da chave",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -6049,6 +6050,7 @@
   "408c4ecef68c639d": "Todos os commits",
   "408f4d6163ed4752": "Acompanhar",
   "4097734a0f6ae3b6": "Mudando para WebRTC.",
+  "409a1e0f783cefd3": ["Sessões filhas (", ["count"], ")"],
   "409b7b3fddc75973": "Não foi possível parar a gravação",
   "409d4e3b30b7277b": "Local",
   "409d88c5c6a1eabc": "Pergunte qualquer coisa...",
@@ -7472,6 +7474,7 @@
   ],
   "4f4ef19ac038646d": "Não é possível copiar imagens neste navegador.",
   "4f55be1fe16f685e": "Está em outra máquina, então o agente desta máquina não consegue lê-lo. Remova-o ou volte para enviar.",
+  "4f5e402f30926874": ["Restam ", ["remaining"], " de ", ["limit"]],
   "4f612bf1873cfdc6": "Tentando novamente…",
   "4f62bdd48ed8f5bd": ["Você não tem ", ["repository"]],
   "4f66e4567e415898": ["Ações de ", ["command"]],
@@ -8433,6 +8436,7 @@
     ]
   ],
   "5966626a3cd05f14": "Detalhes do uso sem preço",
+  "59696301d7c48c71": "Gastos da conta",
   "5970e844f127f37f": "Remover runtime baixado",
   "59761d631db4f3bb": "A API da área de transferência não está disponível ao copiar o caminho do workspace.",
   "597e777d938cc3f1": "Exigir aprovação para novos dispositivos",
@@ -9688,6 +9692,7 @@
       "c": "comentou"
     }
   ],
+  "67a3ce4fde4e03a4": "Esta semana",
   "67a503b54c93e830": "Carregando mensagens",
   "67a9703a0adc15f2": ["Você disse ", ["choice"]],
   "67aa733858141cde": "Preparando a configuração gerenciada.",
@@ -11343,6 +11348,7 @@
   "76d8d9d96e5597ac": "Abrir",
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "76dc133052545af2": "Não foi possível mesclar a pilha",
+  "76eec8347bea639f": "Créditos do OpenRouter",
   "76f2993bccd14fef": "Responder perguntas pendentes",
   "76f973099c6a6d74": ["Cenário de replay desconhecido \"", ["model"], "\"."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de várias linhas"],
@@ -12894,6 +12900,7 @@
     ["platform"],
     " foi listado porque a descoberta de dispositivos relatou um problema."
   ],
+  "8767e60ecd08a56b": "Sem orçamento para a chave",
   "87735bb456317f47": "Corpo (truncado)",
   "8775bd380b7c0af6": ["Dar ao ", ["appName"], " acesso a ", ["owner"]],
   "8779da9f65deb1b4": "filtrar",
@@ -14549,6 +14556,7 @@
   "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "O caminho do checkout é obrigatório",
+  "99828d7a57ada7df": "Orçamento da chave",
   "99858026f977832b": "Validando o link de pareamento e preparando sua sessão.",
   "99910f405516c793": [
     [
@@ -14617,6 +14625,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Esta sessão",
   "9a2efe20414f4b20": "Saída do terminal, independente dos blocos de código e diffs.",
   "9a31dcf7a4717ebd": ["Não foi possível adicionar \"", ["name"], "\""],
   "9a31e29d56f5ffe8": "Login",
@@ -14856,6 +14865,7 @@
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
   "9d4f6d521e23b390": "Não foi possível rejeitar a máquina:",
   "9d5919ee08628e3e": "Executando",
+  "9d5a3616501545db": "Total da thread",
   "9d6000103f37b142": "Atualizar assistente",
   "9d6809340878123a": "Arquivos para anexar",
   "9d724d24906767b7": "As configurações salvas dele, incluindo qualquer caminho de binário personalizado, serão removidas.",
@@ -16341,6 +16351,7 @@
       }
     ]
   ],
+  "aba88e0003ed9516": "Total de créditos",
   "abac141768d80661": "Continuar editando",
   "abad34cbe8236a3d": "ID do novo modelo",
   "abb2b1c0ab8a69cf": [
@@ -16773,6 +16784,7 @@
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "afeb64b247fd2852": "Criar e clonar",
   "aff5dac41c1f2c66": "Aguardar uma thread do T3",
+  "aff7c30b3b3abb19": "Gastos da chave de API",
   "aff8be65739d9246": "Parar gravação",
   "affaa9baf4210546": "Padrão",
   "b00774799d154e24": [
@@ -17083,6 +17095,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": ["Restam ", ["amount"]],
   "b2e781a16a10fab0": "Memória residente",
   "b2ee4206eda4da66": "Alternar painel direito",
   "b2ef3cadd5361b90": "Esse modelo do Antigravity não está mais disponível. Escolha outro modelo.",
@@ -19744,6 +19757,7 @@
   "ce81a3fa832af18f": "Escrever instruções personalizadas para todos",
   "ce84e0c74d921247": "Usando o Codex instalado.",
   "ce96b983f10b7034": "Confirmação ao fechar terminais",
+  "ce9fc6f6047d41ab": "Este mês",
   "cea6169a06d7fac8": "Caminho do binário fx. Todas as instâncias do fx nesta máquina compartilham o login do fx.",
   "ceadee7225c4cd7f": ["Não foi possível limpar as refs do VCS: ", ["cause"]],
   "ceaff808ba0d18b9": ["Revisão do PR #", ["number"]],
@@ -20914,6 +20928,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "Pré-visualização de rich text limitada a 500 páginas.",
+  "d9950daba2da9a22": "Orçamento mensal da chave",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -21671,6 +21686,7 @@
   "e24d919461c4febd": "Simuladores iOS",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
   "e250dd3ecc9f364a": ["Abrir a thread principal: ", ["title"]],
+  "e25bb95394b4fa62": "Orçamento diário da chave",
   "e26efca047ed0020": "Pré-visualização da fonte",
   "e274c08be3f8a92b": "Não foi possível carregar o áudio.",
   "e27927a14d0cbb8a": "Adicione um título, um prompt, um projeto e um modelo.",
@@ -22174,6 +22190,7 @@
   "e830dd7964291ac8": "Atualize o servidor para ativá-la.",
   "e83195b8efce45d6": "O chat paralelo não está mais disponível.",
   "e8390228d598643b": "Ler em voz alta",
+  "e83ec432a1d9024a": "Solicitações gratuitas de hoje",
   "e84e6c201ab89df1": "Redefinir para o valor herdado",
   "e855a298a345f695": "Aguardando o servidor informar os detalhes de instalação e autenticação.",
   "e860119a20aefc33": "Preços personalizados de modelos",

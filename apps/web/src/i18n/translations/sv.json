@@ -3922,6 +3922,7 @@
   "2d1a5f9429b12bf0": "Dölj utkast",
   "2d1dde7291f55d13": "Bildfrekvens för webbläsarinspelning",
   "2d1f6668f713dca9": "Lägg till åtgärd",
+  "2d23e1223d894966": "Nyckelns veckobudget",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -6016,6 +6017,7 @@
   "408c4ecef68c639d": "Alla commits",
   "408f4d6163ed4752": "Följ upp",
   "4097734a0f6ae3b6": "Växlar till WebRTC.",
+  "409a1e0f783cefd3": ["Underordnade sessioner (", ["count"], ")"],
   "409b7b3fddc75973": "Det gick inte att stoppa inspelningen",
   "409d4e3b30b7277b": "Lokalt",
   "409d88c5c6a1eabc": "Fråga vad som helst...",
@@ -7440,6 +7442,7 @@
   ],
   "4f4ef19ac038646d": "Det går inte att kopiera bilder i den här webbläsaren.",
   "4f55be1fe16f685e": "Finns på en annan dator, så den här datorns agent kan inte läsa den. Ta bort den eller byt tillbaka för att skicka.",
+  "4f5e402f30926874": [["remaining"], " av ", ["limit"], " kvar"],
   "4f612bf1873cfdc6": "Försöker igen…",
   "4f62bdd48ed8f5bd": ["Du har inte ", ["repository"]],
   "4f66e4567e415898": ["Åtgärder för ", ["command"]],
@@ -8398,6 +8401,7 @@
     ]
   ],
   "5966626a3cd05f14": "Detaljer om användning utan pris",
+  "59696301d7c48c71": "Kontots utgifter",
   "5970e844f127f37f": "Ta bort nedladdad körmiljö",
   "59761d631db4f3bb": "Urklipps-API:t är inte tillgängligt vid kopiering av arbetsytans sökväg.",
   "597e777d938cc3f1": "Kräv godkännande för nya enheter",
@@ -9640,6 +9644,7 @@
       "c": "kommenterade"
     }
   ],
+  "67a3ce4fde4e03a4": "Den här veckan",
   "67a503b54c93e830": "Meddelanden läses in",
   "67a9703a0adc15f2": ["Du svarade ", ["choice"]],
   "67aa733858141cde": "Förbereder hanterad konfiguration.",
@@ -11271,6 +11276,7 @@
   "76d8d9d96e5597ac": "Öppna",
   "76db937530aeb1a3": ["Videoavkodare: ", ["message"]],
   "76dc133052545af2": "Kunde inte merga stacken",
+  "76eec8347bea639f": "OpenRouter-krediter",
   "76f2993bccd14fef": "Besvara väntande frågor",
   "76f973099c6a6d74": ["Okänt replay-scenario ”", ["model"], "”."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter för promptar på flera rader"],
@@ -12812,6 +12818,7 @@
     ["platform"],
     "-enheter listades eftersom enhetsidentifieringen rapporterade ett problem."
   ],
+  "8767e60ecd08a56b": "Ingen nyckelbudget",
   "87735bb456317f47": "Brödtext (avkortad)",
   "8775bd380b7c0af6": ["Ge ", ["appName"], " åtkomst till ", ["owner"]],
   "8779da9f65deb1b4": "filtrera",
@@ -14445,6 +14452,7 @@
   "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
   "99787fcc8906b220": "Emoji",
   "99799e968e7056d2": "Sökväg till utcheckningen krävs",
+  "99828d7a57ada7df": "Nyckelbudget",
   "99858026f977832b": "Validerar parkopplingslänken och förbereder din session.",
   "99910f405516c793": [
     [
@@ -14513,6 +14521,7 @@
       }
     ]
   ],
+  "9a2c6bf67d37aecf": "Den här sessionen",
   "9a2efe20414f4b20": "Terminalutdata, oberoende av kodblock och diffar.",
   "9a31dcf7a4717ebd": ["Kunde inte lägga till ”", ["name"], "”"],
   "9a31e29d56f5ffe8": "Logga in",
@@ -14752,6 +14761,7 @@
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
   "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
   "9d5919ee08628e3e": "Körs",
+  "9d5a3616501545db": "Totalt för tråden",
   "9d6000103f37b142": "Uppdatera hjälpen",
   "9d6809340878123a": "Filer att bifoga",
   "9d724d24906767b7": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort.",
@@ -16202,6 +16212,7 @@
   ],
   "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "aba7794d3615402e": [["tokens"], " token har inget känt pris"],
+  "aba88e0003ed9516": "Totalt antal krediter",
   "abac141768d80661": "Fortsätt redigera",
   "abad34cbe8236a3d": "Nytt modell-id",
   "abb2b1c0ab8a69cf": [
@@ -16657,6 +16668,7 @@
   "afe99176d9110617": "Forka från det här svaret",
   "afeb64b247fd2852": "Skapa och klona",
   "aff5dac41c1f2c66": "Vänta på en T3-tråd",
+  "aff7c30b3b3abb19": "API-nyckelns utgifter",
   "aff8be65739d9246": "Stoppa inspelning",
   "affaa9baf4210546": "Standard",
   "b00774799d154e24": [
@@ -16957,6 +16969,7 @@
       }
     ]
   ],
+  "b2e726ef35875612": [["amount"], " kvar"],
   "b2e781a16a10fab0": "Residentminne",
   "b2ee4206eda4da66": "Växla högerpanelen",
   "b2ef3cadd5361b90": "Den Antigravity-modellen är inte längre tillgänglig. Välj en annan modell.",
@@ -19610,6 +19623,7 @@
   "ce81a3fa832af18f": "Skriv anpassade instruktioner för alla",
   "ce84e0c74d921247": "Använder ditt installerade Codex.",
   "ce96b983f10b7034": "Bekräftelse när terminaler stängs",
+  "ce9fc6f6047d41ab": "Den här månaden",
   "cea6169a06d7fac8": "Sökväg till fx-binären. Alla fx-instanser på den här datorn delar dess fx-inloggning.",
   "ceadee7225c4cd7f": ["Kunde inte rensa VCS-refs: ", ["cause"]],
   "ceaff808ba0d18b9": ["Granskning av PR #", ["number"]],
@@ -20769,6 +20783,7 @@
     ["summary"]
   ],
   "d99058ae41ef9e3f": "Förhandsvisning av RTF är begränsad till 500 sidor.",
+  "d9950daba2da9a22": "Nyckelns månadsbudget",
   "d998de7c5cbaf5b8": [
     [
       "status",
@@ -21529,6 +21544,7 @@
   "e24d919461c4febd": "iOS-simulatorer",
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
   "e250dd3ecc9f364a": ["Öppna överordnad tråd: ", ["title"]],
+  "e25bb95394b4fa62": "Nyckelns dagsbudget",
   "e26efca047ed0020": "Förhandsvisning av teckensnitt",
   "e274c08be3f8a92b": "Det gick inte att läsa in ljudet.",
   "e27927a14d0cbb8a": "Lägg till en titel, prompt, ett projekt och en modell.",
@@ -22025,6 +22041,7 @@
   "e830dd7964291ac8": "Uppdatera servern för att aktivera den.",
   "e83195b8efce45d6": "Sidochatten är inte längre tillgänglig.",
   "e8390228d598643b": "Läs upp",
+  "e83ec432a1d9024a": "Kostnadsfria anrop i dag",
   "e84e6c201ab89df1": "Återställ till ärvt värde",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",
   "e860119a20aefc33": "Anpassade modellpriser",

@@ -1,9 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthDiagnosticsReadScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
   type AuthSessionState,
   type ScopedThreadRef,
@@ -145,6 +149,10 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   );
   return {
     ...actual,
+    useEnvironmentScope: (id, scope) => {
+      const granted = actual.useEnvironmentScope(id, scope);
+      return granted || scope === AuthDiagnosticsReadScope;
+    },
     environmentSession: {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
@@ -195,6 +203,8 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
+import { serverEnvironment } from "../../state/server";
+import { ThreadDetailsUsage } from "./ThreadDetailsUsage";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
 
 const threadRef: ScopedThreadRef = {
@@ -469,4 +479,67 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("keeps OpenRouter account credit separate from key usage and missing thread spend", async () => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const checkedAt = "2026-12-20T23:32:00.000Z";
+  const provider: ServerProvider = {
+    instanceId,
+    driver: ProviderDriverKind.make("opencode"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [],
+      openRouter: {
+        totalCredits: 20,
+        totalUsage: 17.7746,
+        keyUsage: 10,
+        usageDaily: 0.9524,
+        usageWeekly: 7.6948,
+        usageMonthly: 9,
+        freeDaily: { used: 1, remaining: 999, limit: 1000 },
+      },
+    },
+  };
+  using _providers = vi
+    .spyOn(serverEnvironment, "providersValueAtom")
+    .mockReturnValue(Atom.make([provider]));
+  const props = {
+    environmentId: threadRef.environmentId,
+    providerInstanceId: instanceId,
+    model: "openrouter/ember",
+    sources: [],
+    cwd: null,
+  };
+  await using screen = await render(<ThreadDetailsUsage {...props} />);
+  await expect
+    .element(screen.getByRole("button", { name: /Thread Unavailable.*\$2.23 left/ }))
+    .toBeVisible();
+  using spend = vi
+    .spyOn(serverEnvironment, "threadSpend")
+    .mockReturnValue(
+      Atom.make(AsyncResult.success({ directUsd: 0.8324, childrenUsd: 0.0717, childCount: 3 })),
+    );
+  await screen.rerender(<ThreadDetailsUsage {...props} threadId={threadRef.threadId} />);
+  expect(spend).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId, instanceId, checkedAt },
+  });
+  const summary = screen.getByRole("button", { name: /Thread \$0.90.*\$2.23 left/ });
+  await summary.click();
+  await expect.element(screen.getByText("$0.9041")).toBeVisible();
+  await expect.element(screen.getByText("$0.0717")).toBeVisible();
+  await expect.element(screen.getByText("$7.6948")).toBeVisible();
+  await expect.element(screen.getByText("999 of 1,000 left")).toBeVisible();
+  await summary.click();
+  await expect.element(summary).toHaveAttribute("aria-expanded", "false");
 });

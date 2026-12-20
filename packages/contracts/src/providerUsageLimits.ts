@@ -43,12 +43,31 @@ export const ServerProviderResetCredits = Schema.Struct({
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
+const OpenRouterAmount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+// Purchased account credits and per-key spend have different scopes. Neither is a subscription window.
+const OpenRouterUsage = Schema.Struct({
+  totalCredits: OpenRouterAmount,
+  totalUsage: OpenRouterAmount,
+  keyUsage: OpenRouterAmount,
+  usageDaily: OpenRouterAmount,
+  usageWeekly: OpenRouterAmount,
+  usageMonthly: OpenRouterAmount,
+  limit: Schema.optional(OpenRouterAmount),
+  limitRemaining: Schema.optional(Schema.Finite),
+  limitReset: Schema.optional(TrimmedNonEmptyString),
+  freeDaily: Schema.optional(
+    Schema.Struct({ used: NonNegativeInt, limit: NonNegativeInt, remaining: NonNegativeInt }),
+  ),
+});
+
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
+  openRouter: Schema.optional(OpenRouterUsage),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(

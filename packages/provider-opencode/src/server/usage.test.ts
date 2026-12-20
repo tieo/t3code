@@ -24,6 +24,7 @@ import {
   awaitOpenCodeUsageCachePersisted,
   openCodeUsageReader,
   readOpenCodeUsage,
+  readOpenRouterThreadSpend,
 } from "./usage.ts";
 
 const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false, mainReadOnlyOpens: 0 }));
@@ -78,7 +79,9 @@ const recordedForkDatabase = Effect.fn(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-fork-test-" });
+  const dataHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-fork-test-" });
+  const dir = path.join(dataHome, "opencode");
+  yield* fileSystem.makeDirectory(dir);
   const db = yield* openDatabase(path.join(dir, "opencode.db"));
   for (const statement of openCodeForkSchema) yield* db.unsafe(statement);
   for (const session of sessions) {
@@ -111,8 +114,52 @@ const recordedForkDatabase = Effect.fn(function* (
       ],
     );
   }
-  return { dir, db };
+  return { dataHome, dir, db };
 });
+
+it.effect(
+  "attributes only original OpenRouter spend to the thread and its distinct descendants",
+  () =>
+    Effect.gen(function* () {
+      const { dataHome, db } = yield* recordedForkDatabase(openCodeForkSessions);
+      const [root, child, grandchild] = openCodeForkSessions;
+      yield* db.unsafe("UPDATE session_v2 SET parent_id = fork_session_id");
+      yield* db.unsafe(
+        "UPDATE session_message SET data = json_set(data, '$.model.providerID', 'openrouter') WHERE type = 'assistant'",
+      );
+      const add = (id: string, session: string, data: object) =>
+        db.unsafe(
+          "INSERT INTO session_message VALUES (?, ?, 'assistant', 3, 1792620090000, 1792620090001, ?)",
+          [id, session, JSON.stringify(data)],
+        );
+      yield* add("continuation", grandchild.id, {
+        model: { providerID: "openrouter" },
+        cost: 0.02,
+      });
+      yield* add("other", child.id, { model: { providerID: "other" }, cost: 10 });
+      yield* add("pending", root.id, {
+        model: { providerID: "openrouter" },
+        time: { created: 1792620090000 },
+      });
+      const read = (...nativeSessionIds: string[]) =>
+        readOpenRouterThreadSpend({ dataHome, nativeSessionIds });
+      assert.deepStrictEqual(yield* read(root.id, root.id), {
+        directUsd: 0.01,
+        childrenUsd: 0.02,
+        childCount: 2,
+      });
+      assert.deepStrictEqual(yield* read(root.id, grandchild.id), {
+        directUsd: 0.03,
+        childrenUsd: 0,
+        childCount: 1,
+      });
+      assert.isUndefined(yield* read(root.id, "absent"));
+      yield* db.unsafe(
+        "UPDATE session_message SET data = json_remove(data, '$.cost') WHERE id = 'continuation'",
+      );
+      assert.isUndefined(yield* read(root.id));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 describe("readOpenCodeUsage", () => {
   it.effect("counts migrated OpenCode messages once and sees subsequent WAL writes", () =>

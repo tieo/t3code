@@ -265,6 +265,7 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import { readOpenCodeThreadSpend } from "@t3tools/provider-opencode/server/driver";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
@@ -4615,6 +4616,37 @@ const layerWsRpc = (
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
+          [WS_METHODS.serverGetThreadSpend]: (input) =>
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              const entry = settings.providerInstances[input.instanceId];
+              if (entry?.driver !== "opencode" || entry.usageAccess !== "allowed") return null;
+              const instance = yield* providerInstances.getInstance(input.instanceId);
+              if (!instance?.enabled) return null;
+              const projection = yield* threadManagement.getThreadRecords(input.threadId, [
+                "providerThreads",
+              ]);
+              if (projection.thread.deletedAt !== null) return null;
+              const nativeSessionIds: string[] = [];
+              for (const thread of projection.providerThreads) {
+                if (
+                  thread.providerInstanceId !== input.instanceId ||
+                  thread.appThreadId !== input.threadId
+                )
+                  continue;
+                const ref = thread.nativeThreadRef;
+                if (!ref && thread.firstRunOrdinal === null) continue;
+                if (
+                  thread.driver !== "opencode" ||
+                  ref?.driver !== "opencode" ||
+                  ref.strength !== "strong" ||
+                  !ref.nativeId
+                )
+                  return null;
+                nativeSessionIds.push(ref.nativeId);
+              }
+              return (yield* readOpenCodeThreadSpend(entry, nativeSessionIds)) ?? null;
+            }).pipe(Effect.orElseSucceed(() => null)),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverGetRequestTiming]: (_input) =>
             readRequestTiming().pipe(Effect.provideService(SqlClient.SqlClient, sql)),

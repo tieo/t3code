@@ -813,6 +813,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverGetThreadSpend: "server.getThreadSpend",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetRequestTiming: "server.getRequestTiming",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1566,6 +1567,18 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetThreadSpendRpc = Rpc.make(WS_METHODS.serverGetThreadSpend, {
+  payload: Schema.Struct({ threadId: ThreadId, instanceId: ProviderInstanceId }),
+  success: Schema.NullOr(
+    Schema.Struct({
+      directUsd: Schema.Finite,
+      childrenUsd: Schema.Finite,
+      childCount: NonNegativeInt,
+    }),
+  ),
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -3291,6 +3304,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWebPushListRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
+  WsServerGetThreadSpendRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetRequestTimingRpc,
   WsServerRefreshUsageRatesRpc,
