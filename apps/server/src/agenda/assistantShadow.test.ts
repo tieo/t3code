@@ -66,6 +66,41 @@ const apply = (result: Partial<AgendaAssistantResult>, at = "2026-12-17T10:06:00
   );
 
 describe("Agenda assistant shadow", () => {
+  it.effect("refuses a stale or redirected card reply before applying any sibling change", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      for (const field of ["answers", "done"] as const) {
+        const decisionId = "info:" + field;
+        yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,created_at)
+          VALUES (${decisionId},'decide','thread-a','open','2026-12-17T10:00:00Z')`;
+        const reply = (source: string, target: string) => {
+          const messageId = "message:info-answer:" + source;
+          const row = { decisionId: target, messageId };
+          return field === "answers"
+            ? { answers: [{ ...row, start: 0, end: 3, verdict: "go" as const }] }
+            : { done: [row] };
+        };
+        for (const bad of [reply("missing", decisionId), reply("missing", "missing")]) {
+          const failure = yield* Effect.flip(
+            apply({ ...bad, pending: [{ kind: "act", messageId: "msg-agent", start: 0, end: 5 }] }),
+          );
+          assert.equal(failure._tag, "InvalidCardAnswer");
+        }
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM agenda_assistant_shadow_entries WHERE kind='act'`,
+          0,
+        );
+        const valid = reply(decisionId, decisionId);
+        yield* apply(valid);
+        assert.deepStrictEqual(
+          yield* sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id=${decisionId}`,
+          [{ state: field === "answers" ? "answered" : "acted" }],
+        );
+        assert.equal((yield* Effect.flip(apply(valid)))._tag, "InvalidCardAnswer");
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("writes a new request as a shadow item of the user's words", () =>
     Effect.gen(function* () {
       const sql = yield* setup;

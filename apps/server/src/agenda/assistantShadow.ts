@@ -9,6 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { cardAnswerTarget } from "./cardAnswer.ts";
+
+class InvalidCardAnswer extends Schema.TaggedError<InvalidCardAnswer>()("InvalidCardAnswer", {
+  reason: Schema.String,
+}) {}
+
 export interface ShadowContext {
   readonly threadId: string;
   readonly at: string;
@@ -28,6 +34,19 @@ export const applyShadow = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { threadId, at, by, input, result }: ShadowContext,
 ) {
+  // The card can close while inference runs. Refuse the whole pass before writing any rows.
+  for (const reply of [...result.answers, ...result.done]) {
+    const target = cardAnswerTarget(reply.messageId);
+    if (target === null) continue;
+    if (!target || target !== reply.decisionId) {
+      return yield* new InvalidCardAnswer({ reason: "structured reply belongs to another card" });
+    }
+    const open = yield* sql`SELECT 1 FROM agenda_assistant_shadow_entries
+      WHERE entry_id=${target} AND kind IN ('decide','act') AND decision_state='open'`;
+    if (!open.length) {
+      return yield* new InvalidCardAnswer({ reason: "source card is closed or unavailable" });
+    }
+  }
   const textOf = new Map(
     input.messages.map((message) => [input.labels[message.id] ?? message.id, message.text]),
   );

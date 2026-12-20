@@ -11,6 +11,8 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { cardAnswerTarget } from "./cardAnswer.ts";
+
 const MESSAGE_LIMIT = 4_000;
 const ASK_CONTEXT_LIMIT = 600;
 const ASK_CONTEXT_MESSAGES = 2;
@@ -845,6 +847,14 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       ...cut(from, waive.quote, where),
     });
   });
+  const decisionFor = (messageId: string | undefined, label: unknown, where: string) => {
+    const decision = id(ctx.decisions, label, where, "decision");
+    const target = cardAnswerTarget(messageId ?? "");
+    if (target !== null && (!target || target !== decision)) {
+      errors.push(where + ": structured reply belongs to another card");
+    }
+    return decision;
+  };
   entries(body.answers).forEach((entry, index) => {
     const where = `answers[${index}]`;
     const from = message(entry.message, where);
@@ -876,7 +886,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       );
     }
     out.answers.push({
-      decisionId: id(ctx.decisions, entry.decision, where, "decision"),
+      decisionId: decisionFor(from?.id, entry.decision, where),
       messageId: from?.id ?? "",
       ...cut(from, entry.quote, where),
       verdict: verdict === "go" || verdict === "no" || verdict === "partial" ? verdict : "other",
@@ -959,9 +969,10 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
   });
   entries(body.done).forEach((entry, index) => {
     const where = `done[${index}]`;
+    const from = message(entry.message, where);
     out.done.push({
-      decisionId: id(ctx.decisions, entry.decision, where, "decision"),
-      messageId: message(entry.message, where)?.id ?? "",
+      decisionId: decisionFor(from?.id, entry.decision, where),
+      messageId: from?.id ?? "",
     });
   });
   entries(body.evidence).forEach((entry, index) => {
