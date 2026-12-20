@@ -22,6 +22,7 @@ const CompletionEvidenceJson = Schema.fromJsonString(
     blocked: Schema.Int,
     declined: Schema.Int,
     lines: Schema.Array(CompletionLine),
+    unlinkedUserMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
     unlinkedRequestMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 );
@@ -106,25 +107,26 @@ export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletion
     const evidence = yield* collectAgendaCompletionEvidence(sql, input.threadId, input.at);
     // Bound the lookback by human messages. Automated turns must not displace a source,
     // and an extraction hint alone never counts as an outstanding or authorized goal.
-    const unlinked = yield* sql<{ readonly id: string }>`
+    const unlinked = yield* sql<{ readonly id: string; readonly hinted: number }>`
       WITH recent AS (
         SELECT message_id,extraction_json FROM agenda_intake
         WHERE thread_id=${input.threadId} AND role='user' AND sequence<=${input.sequence}
           AND sequence>=(SELECT first_sequence FROM agenda_checkpoint WHERE source='assistant')
         ORDER BY sequence DESC LIMIT ${MAX_LINES}
       )
-      SELECT recent.message_id AS id FROM recent
-      WHERE EXISTS (SELECT 1 FROM json_each(recent.extraction_json,'$.spans') span
-        WHERE json_extract(span.value,'$.kind')='request')
-        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_asks a
+      SELECT recent.message_id AS id, EXISTS (SELECT 1 FROM json_each(recent.extraction_json,'$.spans') span
+        WHERE json_extract(span.value,'$.kind')='request') AS hinted FROM recent
+      WHERE NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_asks a
           WHERE a.message_id=recent.message_id AND a.thread_id=${input.threadId})
         AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_items i
           WHERE i.thread_id=${input.threadId} AND i.source_message_id=recent.message_id)
         AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_entries e
           WHERE e.thread_id=${input.threadId} AND e.question_message_id=recent.message_id)`;
+    const hinted = unlinked.filter((row) => row.hinted === 1);
     const encoded = yield* encodeEvidence({
       ...evidence,
-      ...(unlinked.length ? { unlinkedRequestMessageIds: unlinked.map((row) => row.id) } : {}),
+      ...(unlinked.length ? { unlinkedUserMessageIds: unlinked.map((row) => row.id) } : {}),
+      ...(hinted.length ? { unlinkedRequestMessageIds: hinted.map((row) => row.id) } : {}),
     });
     yield* sql`
       INSERT INTO agenda_turn_completion_evidence(thread_id, run_id, sequence, evidence_json)
