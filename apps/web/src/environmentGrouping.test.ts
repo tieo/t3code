@@ -112,7 +112,18 @@ describe("environment grouping", () => {
       excludedEnvironmentIds: remoteOnly,
     });
     const scope = resolveSidebarProjectScope({
-      groups: buildSidebarProjectSnapshots({ ...input, excludedEnvironmentIds: remoteOnly }),
+      groups: buildSidebarProjectSnapshots({
+        ...input,
+        projects: [
+          ...input.projects,
+          makeProject({
+            id: ProjectId.make("unrelated-project"),
+            environmentId: remoteEnvironmentId,
+            workspaceRoot: "/tmp/unrelated-project",
+          }),
+        ],
+        excludedEnvironmentIds: remoteOnly,
+      }),
       hidden: [],
       toMigrate: restored,
     });
