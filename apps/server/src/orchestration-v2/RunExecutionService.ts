@@ -65,6 +65,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
   isProviderStartFailure,
+  providerStartReportCause,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -2984,7 +2985,7 @@ export const layer: Layer.Layer<
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
-              cause,
+              cause: providerStartReportCause(cause),
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
