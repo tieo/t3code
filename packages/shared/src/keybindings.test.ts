@@ -368,7 +368,7 @@ describe("Agenda defaults on macOS", () => {
   it.each([
     ["<", "Comma", "zen.overview"],
     [">", "Period", "zen.toggle"],
-  ])("mod+shift with %s (%s) runs only %s", (key, code, command) => {
+  ])("macOS Command+Shift with %s (%s) matches only %s", (key, code, command) => {
     const event = { key, code, metaKey: true, ctrlKey: false, shiftKey: true, altKey: false };
     expect(
       DEFAULT_RESOLVED_KEYBINDINGS.filter((rule) =>

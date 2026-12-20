@@ -203,7 +203,7 @@ describe("uiStateStore persistence", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarHiddenProjectKeys: ["env:/work/dotfiles"],
       sidebarProjectScopeKeys: [],
-      sidebarExcludedEnvironmentIds: [],
+      sidebarExcludedEnvironmentIds: ["studio"],
       sidebarHiddenHostIds: ["laptop"],
       sidebarHostScopeIds: [],
       pullRequestMergeMethod: "merge",

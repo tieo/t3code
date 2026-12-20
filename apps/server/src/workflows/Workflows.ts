@@ -271,28 +271,29 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
 export const OFF =
   'Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or without a desktop, set "workflowsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).';
 
-const refuseOff = Effect.fn("Workflows.off")(function* () {
-  return yield* new WorkflowInputError({ problem: OFF });
-});
+/** The service that refuses every request with `problem`, and answers a hook as one not there. */
+export const refusing = (problem: string) => {
+  const refuseWith = Effect.fn("Workflows.refusing")(function* () {
+    return yield* new WorkflowInputError({ problem });
+  });
+  return Workflows.of({
+    ...disabled,
+    start: refuseWith,
+    signal: refuseWith,
+    answer: refuseWith,
+    resume: refuseWith,
+    cancel: refuseWith,
+    withdraw: refuseWith,
+    get: refuseWith,
+    list: refuseWith,
+    about: refuseWith,
+    questions: refuseWith(),
+    hooks: refuseWith(),
+    stored: refuseWith,
+    storeSet: refuseWith,
+    storeDelete: refuseWith,
+  });
+};
 
-/**
- * The service while workflows are off: every request is refused, and a hook answers as one that
- * is not there.
- */
-export const off = Workflows.of({
-  ...disabled,
-  start: refuseOff,
-  signal: refuseOff,
-  answer: refuseOff,
-  resume: refuseOff,
-  cancel: refuseOff,
-  withdraw: refuseOff,
-  get: refuseOff,
-  list: refuseOff,
-  about: refuseOff,
-  questions: refuseOff(),
-  hooks: refuseOff(),
-  stored: refuseOff,
-  storeSet: refuseOff,
-  storeDelete: refuseOff,
-});
+/** The service while workflows are off. */
+export const off = refusing(OFF);

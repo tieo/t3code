@@ -304,6 +304,7 @@ export interface ProjectionSeatMoveContext {
     readonly instanceId: ProviderInstanceId;
     readonly resetAt: string;
     readonly model?: string;
+    readonly failedAt?: string;
   }>;
   /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
   readonly movedByServer?: boolean;
@@ -1033,6 +1034,7 @@ export interface ProjectionStoreV2Shape {
     readonly snooze: boolean;
     /** Also every failure whose reset is still ahead, armed or not, so a seat move or the fallback model can take it. */
     readonly move?: boolean;
+    readonly includeSeatFailures?: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
   readonly getSeatMoveContext: (input: {
     readonly threadId: ThreadId;
@@ -7222,6 +7224,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const limited = yield* getUsageLimitCandidates(options);
+        if (options.includeSeatFailures === false) return limited;
         const seatFailed = yield* getSeatFailureCandidates();
         return [...limited, ...seatFailed];
       },
@@ -7342,6 +7345,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   instanceId: ProviderInstanceId.make(limited.instance_id),
                   resetAt,
                   ...(limited.model === null ? {} : { model: limited.model }),
+                  ...(limited.reset_at === null || limited.completed_at === null
+                    ? {}
+                    : { failedAt: limited.completed_at }),
                 },
               ];
         });

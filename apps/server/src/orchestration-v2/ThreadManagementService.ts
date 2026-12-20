@@ -1008,7 +1008,11 @@ const make = Effect.gen(function* () {
                   };
             }
           }
-          if (!settings.continueLimitedThreadsDownModelChain) return sent;
+          if (
+            settings.providerRecoveryOwner === "external" ||
+            !settings.continueLimitedThreadsDownModelChain
+          )
+            return sent;
           const limited = Option.isNone(projections)
             ? []
             : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });

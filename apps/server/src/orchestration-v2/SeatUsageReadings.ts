@@ -1,5 +1,10 @@
 import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
-import { SEAT_READINGS_FRESH_MS, seatWindowMeters } from "@t3tools/shared/usageLimits";
+import {
+  quotaEpochSupersedesLimit,
+  SEAT_READINGS_FRESH_MS,
+  seatWindowMeters,
+  type ThreadUsageLimit,
+} from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -7,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 
 const REFRESH_TIMEOUT = "20 seconds";
 const REFRESH_BACKOFF_MS = 5 * 60_000;
@@ -57,6 +63,9 @@ export function seatLimitReading(
 /** Reads a seat's usage readings for the orchestrator; without readings nothing reads as spent. */
 export class SeatUsageReadings extends Context.Reference<{
   readonly spent: (instanceId: ProviderInstanceId, model: string) => Effect.Effect<boolean>;
+  readonly supersedes: (
+    limit: ThreadUsageLimit & { readonly instanceId: ProviderInstanceId },
+  ) => Effect.Effect<boolean>;
   /**
    * When fresh readings prove the seat's model spent, until when. Old readings are read again
    * first; anything that cannot prove it is undefined.
@@ -68,6 +77,7 @@ export class SeatUsageReadings extends Context.Reference<{
 }>("t3/orchestration-v2/SeatUsageReadings", {
   defaultValue: () => ({
     spent: () => Effect.succeed(false),
+    supersedes: () => Effect.succeed(false),
     spentUntil: () => Effect.undefined,
   }),
 }) {}
@@ -76,6 +86,7 @@ export const layer = Layer.effect(
   SeatUsageReadings,
   Effect.gen(function* () {
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const hubPools = yield* HubPoolReadings;
     const provider = Effect.fn("SeatUsageReadings.provider")(function* (
       instanceId: ProviderInstanceId,
     ) {
@@ -126,6 +137,13 @@ export const layer = Layer.effect(
           seat !== undefined &&
           seatSpentFor(seat, model, DateTime.toEpochMillis(yield* DateTime.now))
         );
+      }),
+      supersedes: Effect.fn("SeatUsageReadings.supersedes")(function* (limit) {
+        const seat = yield* provider(limit.instanceId);
+        if (seat === undefined) return false;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const [withPools] = yield* hubPools.apply([seat], now);
+        return withPools !== undefined && quotaEpochSupersedesLimit(withPools, limit, now);
       }),
       spentUntil: Effect.fn("SeatUsageReadings.spentUntil")(function* (instanceId, model) {
         let reading = yield* read(instanceId, model);

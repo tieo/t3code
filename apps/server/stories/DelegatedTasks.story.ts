@@ -470,9 +470,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             resetInMs: 60 * 60_000,
           }),
         ),
-        Story.runs(child, ["failed", "queued"]),
+        Story.runs(child, ["failed", "queued:held"]),
+        Story.runs(parent, ["completed"]),
 
-        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        // Stop settles the task while the queued agent follow-up stays held.
         Story.when(Thread.stop(child)),
         Story.runs(child, ["failed", "queued:held"]),
         Story.turnStarts(parent),
@@ -531,8 +532,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
       Story.advance("30 seconds"),
 
-      Story.turnStarts(parent),
+      Story.turnStarts(parent, /Delegated task .*\[failed\]/),
       Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
       Story.projection(parent, (p) => {
         assert.isFalse(failNextRead, "the injected read failed once");
         const task = p.subagents[0];

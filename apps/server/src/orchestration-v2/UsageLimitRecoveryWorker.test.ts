@@ -231,7 +231,7 @@ describe("limitRecoveryCommand arming", () => {
   });
 
   it.effect.each([
-    { cancel: "after its limit", cancelStatus: "failed", resumed: false },
+    { cancel: "after its limit", cancelStatus: "cancel_requested", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
@@ -1784,10 +1784,18 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
       { driver: antigravity, model: "gemini-neon" },
       { driver: antigravity, model: "claude-opus" },
     ];
-    const run = (modelChain: typeof chain, continueLimitedThreadsDownModelChain = true) =>
+    const run = (
+      modelChain: typeof chain,
+      continueLimitedThreadsDownModelChain = true,
+      providerRecoveryOwner: "t3" | "external" = "t3",
+    ) =>
       Effect.gen(function* () {
         const dispatched: Array<unknown> = [];
         const moveFlags: Array<boolean | undefined> = [];
+        const seatFailureFlags: Array<boolean | undefined> = [];
+        const armed: Array<RunId> = [];
+        const recoveryThread =
+          providerRecoveryOwner === "external" ? { ...thread, limitRecovery: null } : thread;
         const layer = UsageLimitRecoveryWorker.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -1798,7 +1806,8 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getLimitRecoveryCandidates: (options) => {
                   moveFlags.push(options.move);
-                  return Effect.succeed([thread]);
+                  seatFailureFlags.push(options.includeSeatFailures);
+                  return Effect.succeed([recoveryThread]);
                 },
                 getLimitRecoveryWakeAt: () => Effect.succeed(null),
                 getSeatMoveContext: () =>
@@ -1819,7 +1828,10 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               }),
               Layer.mock(Orchestrator.OrchestratorV2)({
                 streamDomainEvents: Stream.never,
-                autoArmLimitRecovery: () => Effect.void as never,
+                autoArmLimitRecovery: ({ limitRecovery }) =>
+                  Effect.sync(() => {
+                    armed.push(limitRecovery.runId);
+                  }) as never,
               }),
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed([
@@ -1857,9 +1869,10 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
               }),
               Layer.mock(ServerSettings.ServerSettingsService)({
                 getSettings: Effect.succeed({
-                  autoResumeLimitedThreads: false,
+                  autoResumeLimitedThreads: providerRecoveryOwner === "external",
                   snoozeLimitedThreads: false,
-                  moveLimitedThreads: false,
+                  moveLimitedThreads: providerRecoveryOwner === "external",
+                  providerRecoveryOwner,
                   limitWaitForResetMinutes: 60,
                   modelChain,
                   continueLimitedThreadsDownModelChain,
@@ -1871,7 +1884,7 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
           ),
         );
         yield* Layer.build(layer).pipe(Effect.scoped);
-        return { dispatched, moveFlags };
+        return { dispatched, moveFlags, seatFailureFlags, armed };
       });
     // A chain alone, as migration builds from a default and a fallback model, moves nothing.
     const settingOff = yield* run(chain, false);
@@ -1885,6 +1898,11 @@ it.effect("a sweep uses other compatible models only when automatic fallback is 
         "message.dispatch",
       ]);
     }
+    const external = yield* run(chain, true, "external");
+    assert.deepStrictEqual(external.moveFlags, [false]);
+    assert.deepStrictEqual(external.seatFailureFlags, [false]);
+    assert.deepStrictEqual(external.dispatched, []);
+    assert.deepStrictEqual(external.armed, [thread.latestRunId]);
   }),
 );
 
@@ -2956,6 +2974,87 @@ describe("a thread whose every seat is full", () => {
     assert.deepStrictEqual(
       resumed?.map((command) => command.type),
       ["message.dispatch"],
+    );
+  });
+
+  it("reuses a seat after a fresh quota epoch supersedes its earlier thread failure", () => {
+    const now = Date.parse("2026-12-19T23:25:00.000Z");
+    const { thread, context } = limitedOn(
+      "claudeAgent",
+      "claude-opus-5-5",
+      "2026-12-24T16:00:00.000Z",
+      Date.parse("2026-12-19T22:30:00.000Z"),
+    );
+    const previousCodexLimit = {
+      instanceId: ProviderInstanceId.make("codex-work-1"),
+      model: "gpt-6.2-sol",
+      resetAt: "2026-12-21T22:50:40.000Z",
+      failedAt: "2026-12-19T08:15:18.915Z",
+    };
+    const limits = {
+      ...context,
+      limitedInstances: [...context.limitedInstances, previousCodexLimit],
+    };
+    const checkedAt = "2026-12-19T23:24:56.095Z";
+    const full = seats(checkedAt);
+    const fresh = full.map((provider) =>
+      provider.instanceId === previousCodexLimit.instanceId
+        ? {
+            ...provider,
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "primary",
+                  kind: "weekly" as const,
+                  label: "Weekly",
+                  usedPercent: 1,
+                  resetsAt: "2026-12-26T22:07:19.000Z",
+                  windowDurationMins: 10_080,
+                },
+              ],
+            },
+          }
+        : provider,
+    );
+
+    const commands = seatMoveCommands(thread, limits, fresh, now, groups, rule);
+    assert.deepStrictEqual(
+      commands?.map((command) => command.type),
+      ["provider.switch", "message.dispatch"],
+    );
+    assert.deepStrictEqual(
+      commands?.[0]?.type === "provider.switch" && commands[0].modelSelection,
+      {
+        instanceId: previousCodexLimit.instanceId,
+        model: previousCodexLimit.model,
+      },
+    );
+    assert.isNull(seatMoveCommands(thread, limits, full, now, groups, rule));
+    const stale = fresh.map((provider) =>
+      provider.instanceId === previousCodexLimit.instanceId
+        ? {
+            ...provider,
+            usageLimits: { ...provider.usageLimits!, checkedAt: "2026-12-19T23:08:00.000Z" },
+          }
+        : provider,
+    );
+    assert.isNull(seatMoveCommands(thread, limits, stale, now, groups, rule));
+    assert.isNull(
+      seatMoveCommands(
+        thread,
+        {
+          ...limits,
+          limitedInstances: [
+            ...limits.limitedInstances,
+            { ...previousCodexLimit, failedAt: "2026-12-19T23:20:00.000Z" },
+          ],
+        },
+        fresh,
+        now,
+        groups,
+        rule,
+      ),
     );
   });
 
