@@ -413,19 +413,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           });
         }
         const opened: Array<string> = [];
-        const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
-          Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
-          Effect.provideService(
-            FileSystem.FileSystem,
-            FileSystem.FileSystem.of({
-              ...fileSystem,
-              open: (target, options) => {
-                if (target.endsWith(".jsonl")) opened.push(path.basename(target));
-                return fileSystem.open(target, options);
-              },
-            }),
+        const observedFileSystem = FileSystem.FileSystem.of({
+          ...fileSystem,
+          open: (target, options) => {
+            if (target.endsWith(".jsonl")) opened.push(path.basename(target));
+            return fileSystem.open(target, options);
+          },
+        });
+        const built = yield* Layer.build(
+          layerScannerTest({ claudeHomePath, codexHomePath }).pipe(
+            Layer.provide(Layer.succeed(FileSystem.FileSystem, observedFileSystem)),
           ),
         );
+        const scanner = Context.get(built, AgentSessionScanner.AgentSessionScanner);
 
         yield* scanner.scan;
         expect(opened.toSorted()).toEqual(["a.jsonl", "b.jsonl", "c.jsonl"]);

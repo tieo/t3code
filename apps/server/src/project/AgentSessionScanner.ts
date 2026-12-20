@@ -1263,10 +1263,10 @@ export const make = Effect.gen(function* () {
   const windowsProfileHomes = Effect.fnUntraced(function* (agentFolder: ".claude" | ".codex") {
     if (!isWsl) return [];
     const homes: Array<string> = [];
-    for (const drive of yield* listDirectory(wslDrivesRoot)) {
+    for (const drive of yield* listDirectory(wslDrivesRoot, "folders")) {
       if (!/^[a-z]$/i.test(drive)) continue;
       const usersDir = path.join(wslDrivesRoot, drive, "Users");
-      for (const user of yield* listDirectory(usersDir)) {
+      for (const user of yield* listDirectory(usersDir, "folders")) {
         const home = path.join(usersDir, user, agentFolder);
         const info = yield* fileSystem.stat(home).pipe(Effect.option);
         if (Option.isSome(info) && info.value.type === "Directory") homes.push(home);
