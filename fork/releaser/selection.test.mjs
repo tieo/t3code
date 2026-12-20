@@ -1,4 +1,10 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { test } from "vite-plus/test";
 import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
@@ -314,4 +320,124 @@ test("picks the newest published ancestor release carrying apks.json and both AP
     ]),
     undefined,
   );
+});
+
+test("the release CLI fetches full revisions before submitting workers", () => {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-revision-test-"));
+  try {
+    const source = NodePath.join(scratch, "source");
+    const remote = NodePath.join(scratch, "remote");
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+    git("init", "--quiet", "--initial-branch=main", source);
+    git("init", "--quiet", "--bare", remote);
+    const commit = (message) => {
+      git(
+        "-C",
+        source,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        message,
+      );
+      return git("-C", source, "rev-parse", "HEAD");
+    };
+    const main = commit("main");
+    git("-C", source, "push", remote, "HEAD:refs/heads/main");
+    const topic = commit("pushed topic");
+    git("-C", source, "push", remote, "HEAD:refs/heads/topic");
+    const localOnly = commit("local only");
+    const calls = NodePath.join(scratch, "capacity-calls");
+    const archive = "t3-1.0.0-linux-x64.tar.gz";
+    const archiveContents = "archive fixture";
+    const digest = NodeCrypto.createHash("sha256").update(archiveContents).digest("hex");
+    NodeFS.writeFileSync(NodePath.join(scratch, archive), archiveContents);
+    NodeFS.writeFileSync(NodePath.join(scratch, "SHA256SUMS"), `${digest}  ${archive}\n`);
+    NodeFS.writeFileSync(calls, "");
+    const shim = (name, program) =>
+      NodeFS.writeFileSync(NodePath.join(scratch, name), `#!${process.execPath}\n${program}\n`, {
+        mode: 0o755,
+      });
+    shim("ssh", 'console.log("/nix/store/test-nodejs-26.14.0/bin/node")');
+    shim(
+      "remote-run",
+      `
+      const fs = require("node:fs");
+      const args = process.argv.slice(2);
+      const label = args[args.indexOf("--label") + 1];
+      const sha = args[args.indexOf("--sha") + 1];
+      fs.appendFileSync(${JSON.stringify(calls)}, label + String.fromCharCode(10));
+      const gate = { sha, imageId: "a".repeat(64) };
+      if (label === "fork-checks") console.log("FORK_RELEASE_GATE " + JSON.stringify(gate));
+      else if (label === "fork-archive") {
+        console.log("FORK_RELEASE_RESULT " + JSON.stringify({
+          ...gate, version: "1.0.0", tag: "fork-v1.0.0-" + sha.slice(0, 7),
+          outDir: ${JSON.stringify(scratch)}, files: ["SHA256SUMS", ${JSON.stringify(archive)}],
+        }));
+      } else process.exitCode = 1;
+    `,
+    );
+    shim(
+      "scp",
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const inputs = process.argv.slice(3, -1);
+      const dest = process.argv.at(-1);
+      for (const input of inputs) {
+        const file = input.slice(input.indexOf(":") + 1);
+        fs.copyFileSync(file, path.join(dest, path.basename(file)));
+      }
+    `,
+    );
+    const run = (revision) =>
+      NodeChildProcess.spawnSync(
+        process.execPath,
+        [
+          NodePath.join(import.meta.dirname, "release.ts"),
+          "--foreground",
+          "--dry-run",
+          "--skip-android",
+          "--keep-archive-on-host",
+          "--host",
+          "test",
+          "--check-base",
+          main,
+          "--rev",
+          revision,
+        ],
+        {
+          cwd: source,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${scratch}${NodePath.delimiter}${process.env.PATH}`,
+            T3CODE_THREAD_ID: "release-test",
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: `url.${NodeURL.pathToFileURL(remote).href}.insteadOf`,
+            GIT_CONFIG_VALUE_0: "https://github.com/tieo/t3code.git",
+          },
+          timeout: 15_000,
+        },
+      );
+    const rejected = run(localOnly);
+    NodeAssert.equal(rejected.status, 1, rejected.stderr);
+    NodeAssert.match(rejected.stderr, /Could not fetch release revision/);
+    NodeAssert.equal(NodeFS.readFileSync(calls, "utf8"), "");
+
+    const accepted = run(topic);
+    NodeAssert.equal(accepted.status, 0, accepted.stderr);
+    NodeAssert.match(accepted.stdout, /CLI archive built .*not published/);
+    NodeAssert.deepEqual(NodeFS.readFileSync(calls, "utf8").trim().split("\n").sort(), [
+      "fork-archive",
+      "fork-checks",
+    ]);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
 });

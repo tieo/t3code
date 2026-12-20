@@ -1149,6 +1149,32 @@ function resolveSha(rev: string): string {
   return sha;
 }
 
+function requireReleaseRevision(values: Map<string, string | true>): string {
+  const sha = resolveSha(stringFlag(values, "rev", "main"));
+  // An empty repository makes Git ask the same remote the workers fetch from, even for a local SHA.
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-revision-"));
+  try {
+    read("git", ["init", "--bare", "--quiet", "--template="], scratch);
+    read(
+      "git",
+      ["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=tree:0", REPO_URL, sha],
+      scratch,
+      { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      30_000,
+    );
+    return sha;
+  } catch (cause) {
+    throw new Error(
+      `Could not fetch release revision ${sha} from ${REPO}. Check remote access or push the revision to a branch on that fork before releasing.`,
+      {
+        cause,
+      },
+    );
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function previousCliCheckBase(target: string): string {
   const readRelease = (command: string, args: ReadonlyArray<string>) =>
     read(command, args, undefined, { ...process.env, GIT_TERMINAL_PROMPT: "0" }, 30_000);
@@ -1469,7 +1495,11 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   }
 }
 
-async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
+async function release(
+  values: Map<string, string | true>,
+  sha: string,
+  validationKey?: string,
+): Promise<void> {
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const mem = stringFlag(
@@ -1491,7 +1521,6 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     throw new Error("Post-publication validation requires the safe profile");
   }
   const start = Date.now();
-  const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   const checkBase = values.has("validate-only")
@@ -1699,7 +1728,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     ]);
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
-      await release(values);
+      await release(values, sha);
     } else if (!output.includes(`Full validation passed for ${sha} in `)) {
       throw new Error(`Missing validation result for ${sha}`);
     }
@@ -1893,6 +1922,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ["profile", "safe"],
             ["validate-only", true],
           ]),
+          sha,
           values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
         ),
       );
@@ -1934,8 +1964,11 @@ try {
     ) {
       throw new Error("Invalid connector flags. Use --connector with optional --dry-run.");
     }
-    if (exitFile || values.get("foreground") === true) await release(values);
-    else exitCode = await releaseInUnit(values);
+    if (exitFile || values.get("foreground") === true) {
+      await release(values, requireReleaseRevision(values));
+    } else {
+      exitCode = await releaseInUnit(values);
+    }
   }
 } catch (error) {
   console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
