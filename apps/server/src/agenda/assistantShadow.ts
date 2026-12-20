@@ -208,10 +208,15 @@ export const applyShadow = Effect.fnUntraced(function* (
       WHERE entry_id=${answer.decisionId} AND kind='act' AND decision_state='open'
       ON CONFLICT(entry_id,message_id) DO NOTHING`;
   }
+  // A terminally failed ask no longer blocks the turn, but has yet to evaluate its source.
   const eligible = (reply: { readonly decisionId: string; readonly messageId: string }) =>
     sql`entry_id=${reply.decisionId} AND decision_state='open'
       AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_withheld_grants
-        WHERE entry_id=${reply.decisionId} AND message_id=${reply.messageId})`;
+        WHERE entry_id=${reply.decisionId} AND message_id=${reply.messageId})
+      AND (kind <> 'act' OR ${input.pass === "ask" ? 1 : 0} OR NOT EXISTS (
+        SELECT 1 FROM agenda_assistant_queue
+        WHERE thread_id=${threadId} AND pass='ask' AND key=${reply.messageId} AND state<>'done'
+      ))`;
   for (const answer of result.answers) {
     // A partial answer is kept on the decision, which stays open for the rest.
     const partial = answer.verdict === "partial";

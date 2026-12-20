@@ -448,6 +448,51 @@ it.effect("includes a delayed ask in the turn that answered it", () =>
   }),
 );
 
+it.effect("a failed ask cannot complete a user action through the turn before its retry", () =>
+  Effect.gen(function* () {
+    const turn = JSON.stringify({ done: [{ decision: "d1", message: "m1" }] });
+    const retry = JSON.stringify({
+      requests: [{ message: "m2", kind: "work", lines: ["fix the sidebar"], match: null }],
+      answers: [{ message: "m2", decision: "d1", quote: "please", verdict: "go" }],
+    });
+    const { layer, prompts } = yield* setup(["invalid", "invalid", turn, retry], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-17T00:00:00Z"));
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,thread_id,kind,quote,decision_state,message_id,created_at)
+        VALUES ('sign-in',${thread},'act','Approve the sign-in','open','prompt','2026-12-16T00:00:00.000Z')`;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+      yield* queueTurn;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      yield* drain;
+      assert.include((yield* Ref.get(prompts))[2]!, "please fix the sidebar");
+      assert.deepStrictEqual(
+        yield* sql`SELECT pass,state FROM agenda_assistant_queue ORDER BY queue_id`,
+        [
+          { pass: "ask", state: "failed" },
+          { pass: "turn", state: "done" },
+        ],
+      );
+      const action = sql`SELECT decision_state AS state FROM agenda_assistant_shadow_entries WHERE entry_id='sign-in'`;
+      assert.deepStrictEqual(yield* action, [{ state: "open" }]);
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_withheld_grants`, 0);
+      yield* Stream.runHead((yield* AgendaAssistant.AgendaAssistant).scan());
+      yield* drain;
+      assert.deepStrictEqual(yield* action, [{ state: "open" }]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT start_offset AS start FROM agenda_assistant_shadow_asks WHERE message_id='m1'`,
+        [{ start: 7 }],
+      );
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_withheld_grants`, 1);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("reads a run larger than one pass in consecutive passes, its start included", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup(["{}", "{}"], yield* packOn());
