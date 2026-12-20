@@ -59,6 +59,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   itemStateText,
+  finishReplayAsk,
   likelyItems,
   parseAnswer,
   type PlannedPass,
@@ -292,12 +293,14 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const rows = yield* sql<{
       readonly messageId: string;
       readonly who: "user" | "agent" | "other";
+      readonly sender: string | null;
       readonly sequence: number | null;
       readonly runId: string | null;
       readonly createdAt: string;
       readonly text: string | null;
     }>`SELECT m.message_id AS "messageId", i.sequence, m.run_id AS "runId",
         m.created_at AS "createdAt", json_extract(m.payload_json,'$.text') AS text,
+        json_extract(m.payload_json,'$.senderThreadId') AS sender,
         CASE
           WHEN m.role='assistant' THEN 'agent'
           WHEN json_extract(m.payload_json,'$.createdBy')='user'
@@ -318,6 +321,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const messages: StoredMessage[] = rows.map((row, index) => ({
       id: row.messageId,
       who: row.who,
+      forwarded: row.sender !== null,
       sequence:
         row.sequence ??
         (firstPositioned === -1 || index < firstPositioned
@@ -649,10 +653,16 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     };
     const resolved = resolveOrRefuse(called.answer, built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
+    const finish = (answer: Resolved, matchedId?: string) => {
+      const validated = validateRefinements(answer, matchedId);
+      return cachedHistory && own && !own.forwarded && !own.id.startsWith(CARD_ANSWER_PREFIX)
+        ? finishReplayAsk(built.input, own, parseAnswerOrNull(called.answer ?? ""), validated)
+        : validated;
+    };
     const matchInput =
       packs.match === null || own === undefined
         ? null
-        : matchInputFor(built.input, built.pool, resolved.result, own);
+        : matchInputFor(built.input, built.pool, resolved.result, own, cachedHistory !== undefined);
     if (
       packs.match === null ||
       matchInput === null ||
@@ -662,7 +672,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       return {
         ...called,
         system: call.system,
-        resolved: validateRefinements(resolved),
+        resolved: finish(resolved),
         match: null,
       };
     }
@@ -681,7 +691,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     const unresolved = !confirmsCandidate(matchInput, parsed, resolved.result, built.input.labels);
     let applied =
       !unresolved && matched.failure === null && parsed !== null
-        ? applyMatch(built.input, resolved.result, own, parsed)
+        ? applyMatch(built.input, resolved.result, own, parsed, matchInput.groupedTarget)
         : null;
     const suggested = applied?.suggested;
     if (
@@ -753,7 +763,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
             result: null,
             errors: [...resolved.errors, "unresolved cross-thread match"],
           }
-        : validateRefinements(
+        : (applied?.suggested || matched.failure || parsed === null ? validateRefinements : finish)(
             applied === null ? resolved : { ...resolved, result: applied.result },
             own.id,
           ),

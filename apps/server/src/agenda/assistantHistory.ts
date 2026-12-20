@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { wordsOf } from "./assistantPrompt.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 
 export interface MatchHistory {
@@ -10,8 +11,6 @@ export interface MatchHistory {
   readonly earlierQuestionsForContextOnly?: ReadonlyArray<string>;
   readonly followUp: string;
 }
-
-import { wordsOf } from "./assistantPrompt.ts";
 
 // Legacy cards lack a request binding. Only a unique question following the initiating
 // message can supply context. Its answer never grants permission to the current request.

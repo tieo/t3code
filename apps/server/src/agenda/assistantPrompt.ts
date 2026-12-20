@@ -1204,6 +1204,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
 }
 
 export interface StoredMessage {
+  readonly forwarded?: boolean;
   readonly id: string;
   readonly who: "user" | "agent" | "other";
   readonly sequence: number;
@@ -1294,6 +1295,7 @@ export interface PoolItem {
 }
 
 export interface MatchInput {
+  readonly groupedTarget?: string;
   readonly review?: boolean;
   readonly items: AgendaAssistantInput["items"];
   readonly thread: string;
@@ -1369,19 +1371,32 @@ export function matchInputFor(
   pool: ReadonlyArray<PoolItem>,
   result: AgendaAssistantResult | null,
   message: { readonly id: string; readonly text: string; readonly at: string },
+  verifyGrouped = false,
 ): MatchInput | null {
   if (result === null || input.pass !== "ask") return null;
   if (input.items.length === 0 && input.closed.length === 0 && pool.length === 0) return null;
   const mine = result.requests.filter((request) => request.messageId === message.id);
   let review: string | undefined;
+  let groupedTarget: string | undefined;
   if (mine.some((request) => request.match !== null)) {
     const [request] = mine;
     if (mine.length !== 1 || request?.kind !== "work") return null;
     const chosen = input.items.find((item) => input.labels[item.id] === request.match?.itemId);
-    if (!chosen || chosen.here || chosen.likely) return null;
-    review = chosen.id;
+    if (!chosen || chosen.here) return null;
+    if (chosen.likely) {
+      if (
+        !verifyGrouped ||
+        chosen.asks !== 1 ||
+        request.lines.length < 2 ||
+        !request.match ||
+        request.match.relation === "reopen"
+      )
+        return null;
+      groupedTarget = request.match.itemId;
+    } else review = chosen.id;
   }
-  if ((message.text.match(/[\p{L}\p{N}]+/gu) ?? []).length < MATCH_MIN_WORDS) return null;
+  if (!groupedTarget && (message.text.match(/[\p{L}\p{N}]+/gu) ?? []).length < MATCH_MIN_WORDS)
+    return null;
   const lines = mine.flatMap((request) =>
     request.lines.map((line) => message.text.slice(line.start, line.end)),
   );
@@ -1414,6 +1429,7 @@ export function matchInputFor(
   }
   return {
     ...(review ? { review: true } : {}),
+    ...(groupedTarget ? { groupedTarget } : {}),
     items: input.items,
     thread: input.thread.title,
     at: message.at,
@@ -1430,6 +1446,28 @@ export function confirmsCandidate(
   result: AgendaAssistantResult,
   labels: AgendaAssistantInput["labels"],
 ): boolean {
+  if (input.groupedTarget) {
+    if (!answer || typeof answer !== "object") return false;
+    const { item, relation, maybe, reason } = answer as Loose;
+    if (maybe != null || (relation != null && relation !== "repeat" && relation !== "refines"))
+      return false;
+    if (item === null) {
+      if (
+        maybe !== null ||
+        typeof reason !== "string" ||
+        !reason.trim() ||
+        result.answers.length ||
+        result.done.length ||
+        result.ends.length
+      )
+        return false;
+    } else {
+      if (typeof item !== "string" || !relation || !input.items.some((entry) => entry.id === item))
+        return false;
+      if (labels[item] === input.groupedTarget) return true;
+    }
+    return !hasClaimsFor(result, input.groupedTarget);
+  }
   if (!input.review) return true;
   if (input.candidates.length !== 2 || !answer || typeof answer !== "object") return false;
   const { item, relation, maybe } = answer as Loose;
@@ -1445,17 +1483,19 @@ export function confirmsCandidate(
   // A corrected link cannot transfer evidence or side effects from the rejected item.
   const rejected = input.candidates.find((candidate) => candidate !== selected)!;
   const ref = labels[rejected.id];
+  return !!ref && !hasClaimsFor(result, ref);
+}
+
+function hasClaimsFor(result: AgendaAssistantResult, ref: string) {
   return (
-    !!ref &&
-    ![
+    [
       ...result.drops,
       ...result.waives,
       ...result.evidence,
       ...result.waits,
       ...result.states,
       ...result.etas,
-    ].some((entry) => entry.itemId === ref) &&
-    !result.pending.some((entry) => entry.about === ref)
+    ].some((entry) => entry.itemId === ref) || result.pending.some((entry) => entry.about === ref)
   );
 }
 
@@ -1475,8 +1515,22 @@ export function applyMatch(
   result: AgendaAssistantResult,
   message: { readonly id: string; readonly text: string },
   answer: unknown,
+  groupedTarget?: string,
 ): MatchOutcome {
   const body = typeof answer === "object" && answer !== null ? (answer as Loose) : {};
+  if (groupedTarget && body.item === null) {
+    return {
+      result: {
+        ...result,
+        requests: result.requests.map((request) =>
+          request.messageId === message.id && request.match?.itemId === groupedTarget
+            ? { ...request, match: null }
+            : request,
+        ),
+      },
+      suggested: null,
+    };
+  }
   const labelOf = (value: unknown) =>
     typeof value === "string" ? value.replace(/\.\d+$/, "") : null;
   const known = (key: string | null) =>
@@ -1522,5 +1576,79 @@ export function applyMatch(
           ],
     },
     suggested: null,
+  };
+}
+
+// An acknowledgement can precede a concrete deliverable. Only recover a genuinely
+// empty extraction, never a partial, malformed or ambiguous model answer.
+export function finishReplayAsk(
+  input: AgendaAssistantInput,
+  message: Pick<StoredMessage, "id" | "text">,
+  raw: unknown,
+  resolved: Resolved,
+): Resolved {
+  const { result } = resolved;
+  if (!result || input.pass !== "ask") return resolved;
+  const text = message.text.trim();
+  if (
+    !result.requests.length &&
+    raw !== null &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    !Object.keys(raw).length &&
+    /^(?:(?:ok(?:ay)?|please|now|then)[, ]+)*(?:show|give) me [\p{L}\p{N}][^\n?!;]{1,199}$/iu.test(
+      message.text,
+    ) &&
+    /\b(?:links?|renders?|drafts?|examples?|lists?|decisions?|images?|mock|context|gcode|qr code|visually)\b/i.test(
+      text,
+    ) &&
+    !/\b(?:unless|if|instead|except|never|cancel|stop|don't|do not|not yet|later)\b/i.test(text)
+  ) {
+    return {
+      ...resolved,
+      result: {
+        ...result,
+        requests: [
+          {
+            kind: "work",
+            match: null,
+            messageId: message.id,
+            lines: [{ start: 0, end: message.text.length }],
+          },
+        ],
+      },
+    };
+  }
+  const [q] = result.requests;
+  if (
+    result.requests.length !== 1 ||
+    q?.kind !== "question" ||
+    q.messageId !== message.id ||
+    q.match?.relation !== "repeat"
+  )
+    return resolved;
+  const item = input.items.find((entry) => input.labels[entry.id] === q.match?.itemId);
+  if (!item) return resolved;
+  const single = /^[\p{L}\p{N}]+$/u;
+  const fragments = text
+    .split("?")
+    .slice(0, -1)
+    .map((part) => part.split(/[.!]/).at(-1)?.trim() ?? "");
+  const words = new Set(
+    item.lines
+      .join(" ")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu),
+  );
+  const partial =
+    fragments.length > 1 &&
+    fragments.every((part) => single.test(part)) &&
+    fragments.some((part) => !words.has(part.toLowerCase()));
+  if (!text.endsWith("?") || !(partial || (!item.here && single.test(text.slice(0, -1)))))
+    return resolved;
+  return {
+    ...resolved,
+    result: { ...result, requests: [] },
+    deferred: Math.max(resolved.deferred, 1),
   };
 }

@@ -3,6 +3,8 @@ import type { AgendaAssistantInput } from "@t3tools/contracts";
 
 import {
   applyMatch,
+  confirmsCandidate,
+  finishReplayAsk,
   locate,
   matchInputFor,
   renderCall,
@@ -1002,6 +1004,70 @@ describe("Agenda assistant match step", () => {
     etas: [],
     outcome: null,
   };
+
+  it("defers weak question links but retains explicit output requests in replay", () => {
+    const resolve = (text: string, raw: unknown, repeat = false) => {
+      const own = { ...message, text };
+      const result = repeat
+        ? applyMatch(input, empty, own, { item: "i1", relation: "repeat" }).result
+        : empty;
+      return finishReplayAsk(input, own, raw, {
+        result,
+        deferred: 0,
+        warnings: [],
+        errors: [],
+        normalized: 0,
+      });
+    };
+    for (const text of ["memory?", "im back. decisions? mocks?"]) {
+      const deferred = resolve(text, {}, true);
+      assert.equal(deferred.deferred, 1);
+      assert.deepStrictEqual(deferred.result?.requests, []);
+    }
+    assert.equal(resolve("haiku? sessions?", {}, true).result?.requests.length, 1);
+    const text = "ok give me the decisions visually";
+    assert.deepStrictEqual(resolve(text, {}).result?.requests, [
+      { kind: "work", match: null, messageId: message.id, lines: [{ start: 0, end: text.length }] },
+    ]);
+    assert.deepStrictEqual(resolve(text, { answers: [] }).result?.requests, []);
+    assert.deepStrictEqual(resolve("give me a link if it works", {}).result?.requests, []);
+  });
+
+  it("retains both quotes when a grouped match is rejected without dependent claims", () => {
+    const built = { ...input, items: input.items.map((item) => ({ ...item, likely: true })) };
+    const request = {
+      kind: "work" as const,
+      messageId: message.id,
+      match: { itemId: "open-item:sweep", relation: "refines" as const },
+      lines: [
+        { start: 0, end: 30 },
+        { start: 31, end: message.text.length },
+      ],
+    };
+    const result = { ...empty, requests: [request] };
+    const check = matchInputFor(built, pool, result, message, true)!;
+    assert.equal(check.groupedTarget, request.match.itemId);
+    const independent = { item: null, maybe: null, reason: "Separate verification" };
+    assert.isTrue(confirmsCandidate(check, independent, result, built.labels));
+    for (const bad of [null, { item: null }, { ...independent, maybe: { item: "i2" } }]) {
+      assert.isFalse(confirmsCandidate(check, bad, result, built.labels));
+    }
+    assert.isFalse(
+      confirmsCandidate(
+        check,
+        independent,
+        {
+          ...result,
+          evidence: [{ itemId: request.match.itemId, lineId: 1, factRef: "job:archive" }],
+        },
+        built.labels,
+      ),
+    );
+    assert.deepStrictEqual(
+      applyMatch(built, result, message, independent, check.groupedTarget).result.requests,
+      [{ ...request, match: null }],
+    );
+  });
 
   it("turns an unlinked new request into an ask on the item the step names, offering every open item", () => {
     const result = {
