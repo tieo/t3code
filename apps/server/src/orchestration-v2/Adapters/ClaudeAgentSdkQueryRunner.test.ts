@@ -784,6 +784,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ["trap '' TERM", 'PATH="${PATH#*:}" exec sleep 600 > alive'].join("\n"),
       );
       const dir = NodePath.dirname(cli);
+      const environment = yield* HostProcess.Environment;
       const shadowSleep = NodePath.join(dir, "bin", "sleep");
       NodeFS.mkdirSync(NodePath.dirname(shadowSleep));
       NodeFS.writeFileSync(shadowSleep, `#!/bin/sh\n: > '${dir}/shadow-slept'\n`, { mode: 0o755 });
@@ -792,7 +793,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         command: cli,
         args: [],
         cwd: dir,
-        env: { ...process.env, PATH: `${NodePath.dirname(shadowSleep)}:${process.env.PATH}` },
+        env: { ...environment, PATH: `${NodePath.dirname(shadowSleep)}:${environment.PATH}` },
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
         signal: new AbortController().signal,
       }) as NodeChildProcess.ChildProcess;

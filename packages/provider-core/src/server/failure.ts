@@ -33,6 +33,8 @@ export class ClaudeSeatUnavailableError extends Schema.TaggedError<ClaudeSeatUna
   }
 }
 
+const isClaudeSeatUnavailableError = Schema.is(ClaudeSeatUnavailableError);
+
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
   {},
@@ -167,7 +169,7 @@ function curatedCauseMessages(cause: unknown): {
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
         case "ClaudeSeatUnavailableError":
-          if (Schema.is(ClaudeSeatUnavailableError)(cause)) {
+          if (isClaudeSeatUnavailableError(cause)) {
             return { known: cause.message, category: categoryMessage(), seatRefusal: cause };
           }
           break;
