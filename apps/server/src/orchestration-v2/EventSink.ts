@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
 import { installAgendaSchema } from "../agenda/Schema.ts";
+import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import { captureAgendaSource, queueAssistantPass } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -103,6 +104,15 @@ type EffectCancellation = Omit<
 >;
 
 export interface EventSinkV2Shape {
+  readonly ownerContinuationAdmissible: (
+    ref: OwnerContinuations.ContinuationRef,
+    input: OwnerContinuations.ContinuationAdmission,
+  ) => Effect.Effect<boolean>;
+  readonly claimOwnerContinuation: (
+    ref: OwnerContinuations.ContinuationRef,
+    input: OwnerContinuations.ContinuationAdmission,
+  ) => Effect.Effect<boolean>;
+
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
@@ -1601,6 +1611,24 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      ownerContinuationAdmissible: (ref, input) =>
+        OwnerContinuations.isOwnerContinuationAdmissible(sql, ref, input).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not check the owner continuation receipt", {
+              ref,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        ),
+      claimOwnerContinuation: (ref, input) =>
+        OwnerContinuations.admitOwnerContinuation(sql, ref, input).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not claim the owner continuation receipt", {
+              ref,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        ),
       takeQueuedMessageIntake,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,

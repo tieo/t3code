@@ -1778,6 +1778,13 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({
       kind: Schema.Literal("monitor"),
       failedRun: Schema.optional(MonitorFailedRun),
+      ownerContinuation: Schema.optional(
+        Schema.Struct({
+          requestId: TrimmedNonEmptyString,
+          revision: PositiveInt,
+          terminalRunId: RunId,
+        }),
+      ),
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),

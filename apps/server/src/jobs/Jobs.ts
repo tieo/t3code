@@ -32,7 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
-import { installOwnerContinuationEvents } from "../agenda/OwnerContinuationEvents.ts";
+import * as OwnerContinuationEvents from "../agenda/OwnerContinuationEvents.ts";
 import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -325,7 +325,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("install continuation bindings for")),
   );
 
-  yield* installOwnerContinuationEvents(sql).pipe(
+  yield* OwnerContinuationEvents.installOwnerContinuationEvents(sql).pipe(
     Effect.mapError(storageError("install continuation events for")),
   );
 
@@ -758,6 +758,101 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const wakeOwnerContinuations = Effect.fn("Jobs.wakeOwnerContinuations")(function* () {
+    const checkedAt = yield* now;
+    const inputFor = (wake: OwnerContinuationEvents.WakingContinuation) => ({
+      ownerThreadId: wake.ownerThreadId,
+      terminalRunId: wake.terminalRunId,
+      now: checkedAt,
+    });
+    const signals = yield* OwnerContinuationEvents.pendingOwnerContinuationSignals(sql);
+    for (const signal of signals) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (signal.terminalRunId !== null) {
+            const candidate = { ...signal, terminalRunId: signal.terminalRunId };
+            yield* OwnerContinuations.queueOwnerContinuation(sql, candidate, inputFor(candidate));
+          }
+          yield* OwnerContinuationEvents.markOwnerContinuationSignalHandled(sql, signal);
+        }),
+      );
+    }
+    const deliveries = yield* OwnerContinuationEvents.pendingOwnerContinuationDeliveries(
+      sql,
+      checkedAt,
+    );
+    for (const wake of deliveries) {
+      const attempts = wake.attempts + 1;
+      if (!(yield* OwnerContinuations.isOwnerContinuationAdmissible(sql, wake, inputFor(wake)))) {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "stale",
+          attempts,
+        );
+        continue;
+      }
+      const digest = NodeCrypto.createHash("sha256")
+        .update(`${wake.revision}:${wake.requestId}`)
+        .digest("hex");
+      const summary = `Continue Agenda request ${wake.requestId} at revision ${wake.revision}.`;
+      const text = `${summary} Authorized milestone: ${wake.milestone} ${wake.artifactRef}. Approval evidence: message ${wake.approvalMessageId} in thread ${wake.approvalThreadId}.`;
+      const sent = yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:owner-continuation:${digest}`),
+          messageId: MessageId.make(`message:owner-continuation:${digest}`),
+          threadId: wake.ownerThreadId,
+          text,
+          attachments: [],
+          notification: {
+            source: {
+              kind: "monitor",
+              ownerContinuation: {
+                requestId: wake.requestId,
+                revision: wake.revision,
+                terminalRunId: wake.terminalRunId,
+              },
+            },
+            outcome: "completed",
+            summary,
+          },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(Effect.result);
+      if (sent._tag === "Success") {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(sql, wake, "sent", attempts);
+      } else if (attempts >= MAX_WAKE_ATTEMPTS) {
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "exhausted",
+          attempts,
+        );
+        yield* Effect.logError("Could not deliver the authorized request continuation", {
+          requestId: wake.requestId,
+          revision: wake.revision,
+          ownerThreadId: wake.ownerThreadId,
+          cause: sent.failure,
+        });
+      } else {
+        const delay = Math.min(WAKE_RETRY_MAX_MS, WAKE_RETRY_BASE_MS * 2 ** (attempts - 1));
+        const retryAt = DateTime.formatIso(
+          DateTime.add(yield* DateTime.now, { milliseconds: delay }),
+        );
+        yield* OwnerContinuationEvents.recordOwnerContinuationDelivery(
+          sql,
+          wake,
+          "retry",
+          attempts,
+          retryAt,
+        );
+      }
+    }
+  });
+
   // One sweep at a time: a timed sweep beside another would send one job's wake twice.
   const sweepLock = Semaphore.makeUnsafe(1);
   const sweep: JobsShape["sweep"] = Effect.gen(function* () {
@@ -798,6 +893,11 @@ const make = Effect.gen(function* () {
             error: error.message,
           }),
         ),
+      ),
+    );
+    yield* wakeOwnerContinuations().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not process owner continuations", { cause }),
       ),
     );
     yield* prune();

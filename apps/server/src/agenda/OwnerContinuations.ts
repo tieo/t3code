@@ -48,6 +48,18 @@ const current = (sql: SqlClient.SqlClient, requestId: OpenItemId) => sql`
   ORDER BY revision DESC LIMIT 1
 `;
 
+const ownedRequest = (
+  sql: SqlClient.SqlClient,
+  requestId: OpenItemId,
+  ownerThreadId: ThreadId,
+) => sql`
+  SELECT request.asker_thread_id, request.wait_until, request.waiting_for
+  FROM open_items AS request
+  JOIN agenda_request_threads AS owner ON owner.item_id = request.item_id
+  WHERE request.item_id = ${requestId} AND request.kind = 'request'
+    AND request.closed_at IS NULL AND owner.thread_id = ${ownerThreadId}
+`;
+
 // Only the trusted request writer may record approval and progress evidence.
 export const recordOwnerContinuation = Effect.fn("OwnerContinuations.record")(function* (
   sql: SqlClient.SqlClient,
@@ -65,10 +77,14 @@ export const recordOwnerContinuation = Effect.fn("OwnerContinuations.record")(fu
       SELECT revision FROM (${current(sql, entry.requestId)})
     ), 0) + 1
       AND length(trim(${entry.artifactRef})) > 0
+      AND EXISTS (${ownedRequest(sql, entry.requestId, entry.ownerThreadId)})
       AND (${entry.state.kind} != 'ready' OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_messages AS approval
         WHERE approval.message_id = ${entry.approval.messageId}
           AND approval.thread_id = ${entry.approval.threadId}
+          AND approval.thread_id = (
+            SELECT asker_thread_id FROM (${ownedRequest(sql, entry.requestId, entry.ownerThreadId)})
+          )
           AND approval.role = 'user' AND approval.streaming = 0
           AND json_extract(approval.payload_json, '$.createdBy') = 'user'
           AND json_extract(approval.payload_json, '$.creationSource') IN ('web', 'mobile')
@@ -87,11 +103,12 @@ export const bindOwnerContinuationJob = Effect.fn("OwnerContinuations.bindJob")(
     INSERT INTO owner_continuation_jobs (job_id, request_id, revision)
     SELECT ${jobId}, request_id, revision FROM (${current(sql, ref.requestId)})
     WHERE revision = ${ref.revision} AND owner_thread_id = ${ownerThreadId} AND state = 'ready'
+      AND EXISTS (${ownedRequest(sql, ref.requestId, ownerThreadId)})
     RETURNING job_id`;
   return inserted.length === 1;
 });
 
-interface ContinuationAdmission {
+export interface ContinuationAdmission {
   readonly ownerThreadId: ThreadId;
   readonly terminalRunId: RunId;
   readonly now: string;
@@ -108,6 +125,11 @@ const eligible = (
   JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = revision.owner_thread_id
   WHERE revision.revision = ${ref.revision} AND revision.owner_thread_id = ${input.ownerThreadId}
     AND revision.state = 'ready'
+    AND EXISTS (
+      SELECT 1 FROM (${ownedRequest(sql, ref.requestId, input.ownerThreadId)}) AS request
+      WHERE request.waiting_for IS NULL
+        AND (request.wait_until IS NULL OR julianday(request.wait_until) <= julianday(${input.now}))
+    )
     AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
     AND (
       json_extract(thread.payload_json, '$.snoozedUntil') IS NULL OR
@@ -151,6 +173,17 @@ export const queueOwnerContinuation = Effect.fn("OwnerContinuations.queue")(func
     RETURNING request_id`;
   return inserted.length === 1;
 });
+
+export const isOwnerContinuationAdmissible = Effect.fn("OwnerContinuations.isAdmissible")(
+  function* (sql: SqlClient.SqlClient, ref: ContinuationRef, input: ContinuationAdmission) {
+    const rows = yield* sql`
+      SELECT 1 FROM owner_continuation_wakes
+      WHERE request_id = ${ref.requestId} AND revision = ${ref.revision} AND admitted_at IS NULL
+        AND owner_thread_id = ${input.ownerThreadId} AND terminal_run_id = ${input.terminalRunId}
+        AND EXISTS (${eligible(sql, ref, input)})`;
+    return rows.length === 1;
+  },
+);
 
 // Call from the transaction that admits the T3 wake so its receipt commits with delivery.
 export const admitOwnerContinuation = Effect.fn("OwnerContinuations.admit")(function* (

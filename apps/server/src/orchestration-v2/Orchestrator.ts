@@ -19,6 +19,7 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { OpenItemId } from "@t3tools/contracts";
 import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -2791,6 +2792,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const failedMonitorRun = (notification: OrchestrationV2Notification | undefined) =>
     notification?.source.kind === "monitor" ? notification.source.failedRun : undefined;
 
+  const ownerContinuation = (notification: OrchestrationV2Notification | undefined) =>
+    notification?.source.kind === "monitor" ? notification.source.ownerContinuation : undefined;
+
+  const validateOwnerContinuation = (
+    check: typeof eventSink.ownerContinuationAdmissible,
+    continuation: NonNullable<ReturnType<typeof ownerContinuation>>,
+    ownerThreadId: ThreadId,
+    wakeRunId: RunId,
+  ) =>
+    DateTime.now.pipe(
+      Effect.flatMap((now) =>
+        check(
+          { requestId: OpenItemId.make(continuation.requestId), revision: continuation.revision },
+          {
+            ownerThreadId,
+            terminalRunId: continuation.terminalRunId,
+            wakeRunId,
+            now: DateTime.formatIso(now),
+          },
+        ),
+      ),
+    );
+
   const failedMonitorRunIsCurrent = Effect.fnUntraced(
     function* (subject: NonNullable<ReturnType<typeof failedMonitorRun>>, wakeRunId: RunId) {
       const { runs } = yield* projectionStore.getThreadRecords(subject.threadId, ["runs"], {
@@ -3440,14 +3464,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // An overdue reminder queued before agents stopped being nudged tells them to call tools that are gone.
         const staleReminder = storedQueuedRun.userMessageId?.startsWith("message:info-overdue:");
         const wakeRunId = storedQueuedRun.id;
-        const subject = failedMonitorRun(
-          projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId)
-            ?.notification,
-        );
-        const staleMonitor =
-          subject === undefined
-            ? undefined
-            : failedMonitorRunIsCurrent(subject, wakeRunId).pipe(Effect.map((current) => !current));
+        const notification = projection.messages.find(
+          (message) => message.id === storedQueuedRun?.userMessageId,
+        )?.notification;
+        const subject = failedMonitorRun(notification);
+        const continuation = ownerContinuation(notification);
+        const isCurrent =
+          continuation !== undefined
+            ? validateOwnerContinuation(
+                eventSink.ownerContinuationAdmissible,
+                continuation,
+                threadId,
+                wakeRunId,
+              )
+            : subject === undefined
+              ? undefined
+              : failedMonitorRunIsCurrent(subject, wakeRunId);
+        const staleMonitor = isCurrent?.pipe(Effect.map((current) => !current));
         const obsolete = staleReminder || isStalePullRequestWatchWake(projection, storedQueuedRun);
         if (!obsolete && (staleMonitor === undefined || !(yield* staleMonitor))) break;
         const cancelled = yield* writeSystemEventsChecked(
@@ -4434,6 +4467,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         false,
       ).filter((run) => run.id !== queuedRun.id);
       const monitorSubject = failedMonitorRun(queuedMessage.notification);
+      const continuation = ownerContinuation(queuedMessage.notification);
+      const onlyIf =
+        continuation !== undefined
+          ? validateOwnerContinuation(
+              eventSink.claimOwnerContinuation,
+              continuation,
+              threadId,
+              queuedRun.id,
+            )
+          : monitorSubject === undefined
+            ? undefined
+            : failedMonitorRunIsCurrent(monitorSubject, queuedRun.id);
+
       const started = yield* writeSystemEventsChecked(
         [
           ...projection.runs.flatMap((run) => {
@@ -4684,9 +4730,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             request: { type: "provider-turn.start", runId: queuedRun.id },
           },
         ],
-        monitorSubject === undefined
-          ? {}
-          : { onlyIf: failedMonitorRunIsCurrent(monitorSubject, queuedRun.id) },
+        onlyIf === undefined ? {} : { onlyIf },
       );
       return started.length === 0 ? ("stale-monitor" as const) : ("started" as const);
     },
@@ -10970,7 +11014,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const conditionalMonitor = failedMonitorRun(notification) !== undefined;
+    const conditionalMonitor =
+      failedMonitorRun(notification) !== undefined || ownerContinuation(notification) !== undefined;
     const shouldQueue = (queueBehindRun !== undefined || conditionalMonitor) && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
@@ -21473,7 +21518,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       committed.committed &&
       command.type === "message.dispatch" &&
       (isBufferedProviderNotification(command) ||
-        failedMonitorRun(command.notification) !== undefined) &&
+        failedMonitorRun(command.notification) !== undefined ||
+        ownerContinuation(command.notification) !== undefined) &&
       committed.storedEvents.some(
         ({ event }) =>
           event.type === "run.created" &&
