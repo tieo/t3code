@@ -281,6 +281,10 @@ describe("Agenda assistant shadow", () => {
         ],
       );
       assert.deepStrictEqual(
+        yield* sql`SELECT start_offset AS start, end_offset AS end FROM agenda_assistant_shadow_asks WHERE relation='repeat'`,
+        [{ start: 7, end: 22 }],
+      );
+      assert.deepStrictEqual(
         yield* sql`SELECT item_id AS id, reopened_by_message_id AS message FROM agenda_assistant_shadow_close_misses`,
         [{ id: "shadow:done", message: "msg-user" }],
       );
