@@ -63,6 +63,7 @@ import {
   planThreadPasses,
   RECENTLY_CLOSED_LIMIT,
   applyMatch,
+  confirmsCandidate,
   groupedScope,
   matchInputFor,
   type PoolItem,
@@ -654,21 +655,36 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         match: null,
       };
     }
+    if (matchInput.review && matchInput.candidates.length !== 2) {
+      return {
+        ...called,
+        system: call.system,
+        resolved: { ...resolved, result: null, errors: ["missing cross-thread item"] },
+        match: null,
+      };
+    }
     const matchCall = renderMatchCall(packs.match, matchInput);
     const matched = yield* callModel(matchCall, modelSelection);
     // An unparsable match answer is no suggestion; the call's record keeps the answer itself.
     const parsed = matched.answer === null ? null : parseAnswerOrNull(matched.answer);
+    const unresolved = !confirmsCandidate(matchInput, parsed);
     const applied =
-      matched.failure === null && parsed !== null
+      !unresolved && matched.failure === null && parsed !== null
         ? applyMatch(built.input, resolved.result, own, parsed)
         : null;
     return {
       ...called,
       system: call.system,
-      resolved: validateRefinements(
-        applied === null ? resolved : { ...resolved, result: applied.result },
-        own.id,
-      ),
+      resolved: unresolved
+        ? {
+            ...resolved,
+            result: null,
+            errors: [...resolved.errors, "unresolved cross-thread match"],
+          }
+        : validateRefinements(
+            applied === null ? resolved : { ...resolved, result: applied.result },
+            own.id,
+          ),
       match: {
         system: matchCall.system,
         prompt: matchCall.user,

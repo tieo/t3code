@@ -329,6 +329,68 @@ it.effect("applies a turn pass and moves the thread's offset with it", () =>
   }),
 );
 
+it.effect(
+  "holds an ambiguous cross-thread link without crediting progress before a correction",
+  () =>
+    Effect.gen(function* () {
+      const settings = (yield* packOn()).agendaAssistant;
+      const ask = JSON.stringify({
+        requests: [
+          {
+            message: "m2",
+            kind: "work",
+            lines: ["fix the sidebar"],
+            match: { item: "i1", relation: "refines" },
+          },
+        ],
+      });
+      const { layer, prompts } = yield* setup(
+        [
+          ask,
+          JSON.stringify({ item: null, maybe: { item: "i2", confidence: 0.72 } }),
+          ask,
+          JSON.stringify({ item: "i2", relation: "refines" }),
+        ],
+        { agendaAssistant: { ...settings, matchPackPath: settings.packPath } },
+      );
+      yield* Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=${JSON.stringify({ text: "please fix the sidebar layout spacing", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+        yield* sql`UPDATE agenda_assistant_shadow_items SET thread_id='other' WHERE item_id='shadow:open'`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,created_at)
+        VALUES ('sidebar','assistant','open','sidebar-thread','2026-12-15T12:00:00.000Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('sidebar',1,'please fix the sidebar layout spacing','open','2026-12-15T12:00:00.000Z','test')`;
+        yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+        yield* drain;
+        assert.include((yield* Ref.get(prompts))[1], "COMPETING ITEMS");
+        assert.deepInclude(yield* rowOf, { state: "waiting", attempts: 1 });
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM agenda_assistant_shadow_lines WHERE source_message_id='m1'`,
+          [],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, []);
+        assert.isNull((yield* offsetOf)?.sequence ?? null);
+        yield* TestClock.adjust("1 minute");
+        yield* drain;
+        assert.deepStrictEqual(
+          (yield* callsOf).map((call) => call.state),
+          ["invalid", "applied"],
+        );
+        assert.deepStrictEqual(yield* sql`SELECT item_id FROM agenda_assistant_shadow_asks`, [
+          { item_id: "sidebar" },
+        ]);
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id FROM agenda_assistant_shadow_lines WHERE source_message_id='m1'`,
+          [{ item_id: "sidebar" }],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
   Effect.gen(function* () {
     const answer = JSON.stringify({
