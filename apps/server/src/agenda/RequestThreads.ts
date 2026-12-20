@@ -111,12 +111,25 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   }
 
   const storedAsks = yield* sql<StoreAsk>`
-    SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
-      COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
-        WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
-          AND l.start_offset=a.start_offset LIMIT 1)) AS "end"
-    FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
-    ORDER BY a.at, a.message_id`.pipe(Effect.mapError(fail));
+    WITH spans AS (
+      SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
+        COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
+          WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
+            AND l.start_offset=a.start_offset LIMIT 1)) AS "end", a.at
+      FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
+      UNION ALL
+      SELECT l.source_thread_id,l.source_message_id,l.start_offset,l.end_offset,min(a.at)
+      FROM agenda_assistant_shadow_lines l
+      JOIN agenda_assistant_shadow_asks a ON a.item_id=l.item_id
+        AND a.thread_id=l.source_thread_id AND a.message_id=l.source_message_id
+      WHERE l.item_id=${input.itemId} AND l.start_offset IS NOT NULL AND l.end_offset IS NOT NULL
+        AND l.status='open'
+      GROUP BY l.line_id HAVING min(a.start_offset)<l.start_offset
+        AND max(a.start_offset=l.start_offset)=0
+    )
+    SELECT "threadId","messageId",start,"end" FROM spans ORDER BY at,"messageId",start`.pipe(
+    Effect.mapError(fail),
+  );
   const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask))).filter(
     (text) => text !== "",
   );
