@@ -9,6 +9,7 @@ import {
   matchInputFor,
   renderCall,
   renderMatchCall,
+  verifyReplayReopen,
   parseAnswer,
   planThreadPasses,
   renderInput,
@@ -1005,6 +1006,49 @@ describe("Agenda assistant match step", () => {
     etas: [],
     outcome: null,
   };
+
+  it("requires a quoted challenge before reopening and restores independent work after matching", () => {
+    const closed = [
+      {
+        ref: "open-item:closed",
+        state: "closed done",
+        thread: "Charts",
+        firstAt: message.at,
+        lines: ["Make charts"],
+      },
+    ];
+    const own = { ...message, text: "Those charts are still blank" };
+    const result = applyMatch(input, empty, own, { item: "c1" }).result;
+    const answer = { result, errors: [], warnings: [], normalized: 0, deferred: 0 };
+    const decision = {
+      completedOutcome: "Charts",
+      requestedOutcome: "Correct charts",
+      relation: "same",
+      challengeQuote: "still blank",
+    };
+    assert.equal(verifyReplayReopen(input, closed, own, answer, () => decision).result, result);
+    for (const bad of [
+      null,
+      {},
+      { ...decision, challengeQuote: "not in the message" },
+      { ...decision, relation: "uncertain" },
+    ]) {
+      assert.isNull(verifyReplayReopen(input, closed, own, answer, () => bad).result);
+    }
+    const distinct = () => ({ ...decision, relation: "distinct", challengeQuote: null });
+    assert.isNull(
+      verifyReplayReopen(input, closed, own, answer, distinct).result?.requests[0]?.match,
+    );
+    assert.equal(verifyReplayReopen(input, closed, own, answer, distinct, empty).result, empty);
+    const claimed = {
+      ...answer,
+      result: {
+        ...result,
+        evidence: [{ itemId: "open-item:closed", lineId: 1, factRef: "job:charts" }],
+      },
+    };
+    assert.isNull(verifyReplayReopen(input, closed, own, claimed, distinct).result);
+  });
 
   it("defers weak question links but retains explicit output requests in replay", () => {
     const resolve = (text: string, raw: unknown, repeat = false) => {
