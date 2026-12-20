@@ -1,4 +1,3 @@
-import { Platform } from "react-native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -41,7 +40,7 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useAgendaActionCount();
+  const agendaCount = useAgendaActionCount();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -253,11 +252,9 @@ export function WorkspaceToolbar(props: {
           {selectedTab === "threads" ? (
             <Toolbar.Button
               accessibilityLabel={
-                Platform.OS === "android"
-                  ? gt`Agenda`
-                  : gt`Zen overview, ${{ count: zenCount }} waiting`
+                agendaCount > 0 ? gt`Agenda, ${{ count: agendaCount }} waiting` : gt`Agenda`
               }
-              icon={Platform.OS === "android" ? "checklist" : "water.waves"}
+              icon="checklist"
               onPress={openAgenda}
             />
           ) : null}

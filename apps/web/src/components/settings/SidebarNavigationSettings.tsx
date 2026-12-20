@@ -18,7 +18,7 @@ const NAVIGATION_ENTRY_ICONS = {
   usage: ChartNoAxesColumnIcon,
 } as const;
 
-const sidebarEntries = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => entry !== "zen");
+const sidebarEntries = OPTIONAL_NAVIGATION_ENTRIES;
 export function SidebarNavigationSettings() {
   const gt = useGT();
   const m = useMessages();

@@ -49,6 +49,8 @@ type ShortcutInput = {
   targetRef?: RefObject<HTMLElement | null>;
   /** An editor outside this document reports whether it holds the keyboard. */
   ownsFocus?: () => boolean;
+  /** When set, pressing the dictation shortcut again while recording sends immediately. */
+  onSubmit?: () => void;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
 };
@@ -166,6 +168,17 @@ function endHold() {
 
 // Outside the hook on purpose: the React Compiler inlines a local copy of `held` in the
 // hook's handlers, so the copy would read null once endHold() ran.
+function stopHold() {
+  const press = held;
+  endHold();
+  const generation = ++holdGeneration;
+  if (press) {
+    void press.starting.then(() => {
+      if (holdGeneration === generation) return press.recording.stop();
+    });
+  }
+}
+
 function cancelHold() {
   const press = held;
   endHold();
@@ -220,8 +233,16 @@ export function useDictationShortcut(input: ShortcutInput) {
         if (!recording) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        recording.cancel();
-        cancelHold();
+        if (recording.state.phase === "recording") {
+          endHold();
+          holdGeneration += 1;
+          void recording.stop();
+        } else if (held !== null) {
+          stopHold();
+        } else {
+          recording.cancel();
+          cancelHold();
+        }
         return;
       }
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
@@ -247,7 +268,11 @@ export function useDictationShortcut(input: ShortcutInput) {
       endHold();
       holdGeneration += 1;
       if (speech.state.phase === "recording") {
-        void speech.stop();
+        if (current.current.onSubmit) {
+          current.current.onSubmit();
+        } else {
+          void speech.stop();
+        }
         return;
       }
       beginHold({

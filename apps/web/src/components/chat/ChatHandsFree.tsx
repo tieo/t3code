@@ -1,5 +1,5 @@
 import type { MessageId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useGT } from "gt-react";
 import { RotateCcwIcon, XIcon } from "lucide-react";
@@ -16,7 +16,6 @@ import { Button } from "../ui/button";
 import { ComposerSpeechUnavailableButton } from "./ComposerSpeechButton";
 import { useChatCanvas } from "./ChatCanvasContext";
 import { conversationGutter } from "./chatConversationGutter";
-import { ConversationPresentationContext } from "./ConversationPresentationContext";
 
 type Phase =
   | "starting"
@@ -49,10 +48,6 @@ export function ChatHandsFree({
 }) {
   const gt = useGT();
   const gutter = conversationGutter(useChatCanvas());
-  const presentation = use(ConversationPresentationContext);
-  const holdSession = presentation?.holdSession;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain this thread across Zen navigation until its microphone owner unmounts
-  useEffect(() => holdSession?.(threadKey), [holdSession, threadKey]);
   const [canvas, setCanvas] = useState<HTMLElement | null>(null);
   const attach = useStableCallback((element: HTMLSpanElement | null) => {
     setCanvas(element?.closest<HTMLElement>("[data-chat-canvas]") ?? null);
@@ -279,9 +274,8 @@ export function ChatHandsFree({
         <RotateCcwIcon />
       </Button>
     ) : null;
-  const zenHost = presentation?.zenHost ?? null;
   const position = canvas && gutter;
-  const orbHost = zenHost ?? (position ? canvas : null);
+  const orbHost = position ? canvas : null;
   return (
     <>
       <span ref={attach} aria-hidden />
@@ -290,23 +284,12 @@ export function ChatHandsFree({
           <div
             role="toolbar"
             aria-label={gt`Conversation mode`}
-            data-conversation-gutter={zenHost ? undefined : true}
-            data-conversation-zen={zenHost ? true : undefined}
-            className={
-              zenHost
-                ? "flex min-w-0 max-w-full flex-col items-center gap-4 px-5 text-center"
-                : "absolute z-10 flex min-w-0 flex-col items-center gap-2 text-center"
-            }
-            style={zenHost ? undefined : (position ?? undefined)}
+            data-conversation-gutter={true}
+            className="absolute z-10 flex min-w-0 flex-col items-center gap-2 text-center"
+            style={position ?? undefined}
             onKeyDown={closeOnEscape}
           >
-            <span
-              className={
-                zenHost ? "conversation-orb size-32 sm:size-48" : "conversation-orb size-24"
-              }
-              data-phase={phase}
-              aria-hidden
-            />
+            <span className="conversation-orb size-24" data-phase={phase} aria-hidden />
             <span role="status" className="w-full text-sm wrap-break-word">
               {status}
             </span>

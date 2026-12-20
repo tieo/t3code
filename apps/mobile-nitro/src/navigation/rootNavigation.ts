@@ -420,7 +420,7 @@ export function openAppLink(link: AppLink): void {
         );
       }
       return;
-    case "zen":
+    case "agenda":
       showDetailInTab(
         hasTab("Chats") ? "Chats" : "SettingsTab",
         { name: "Agenda" },

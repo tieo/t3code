@@ -1596,9 +1596,6 @@ importers:
       compression:
         specifier: ^1.8.2
         version: 1.8.2(supports-color@8.1.1)
-      fast-check:
-        specifier: 4.11.0
-        version: 4.11.0
       gt:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3)

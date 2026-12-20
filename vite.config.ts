@@ -581,7 +581,7 @@ export default defineConfig({
       },
       {
         // The fork's sync, release and maintenance scripts are plain Node programs outside Effect.
-        files: ["fork/**", "apps/web/scripts/zen-mutations.ts"],
+        files: ["fork/**"],
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
