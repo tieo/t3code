@@ -6,6 +6,7 @@ import {
   OpenItemId,
   OpenItemKind,
   OpenItemResolution,
+  type RunId,
   type OpenItemsListResult,
   type OpenItemState,
   type OrchestratorMcpOpenItem,
@@ -20,6 +21,8 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as OwnerContinuations from "./OwnerContinuations.ts";
 
 /** How many notes before the last one an item keeps, so one wrong note cannot lose the state. */
 const EARLIER_NOTES = 3;
@@ -109,6 +112,10 @@ const toItem = ({
 export class Requests extends Context.Service<
   Requests,
   {
+    /** Server-only approval receipt. Assistant classifications cannot issue one. */
+    readonly recordApprovedRequest: (
+      receipt: OwnerContinuations.ContinuationRevision & { readonly terminalRunId: RunId },
+    ) => Effect.Effect<boolean, OpenItemsStorageError>;
     readonly create: (input: {
       readonly text: string;
       readonly kind: OpenItemKind;
@@ -402,6 +409,68 @@ const make = Effect.gen(function* () {
     return created;
   });
 
+  const recordApprovedRequest = Effect.fn("Requests.recordApprovedRequest")(function* (
+    receipt: Parameters<Requests["Service"]["recordApprovedRequest"]>[0],
+  ) {
+    const { approval, ownerThreadId, requestId, revision, terminalRunId } = receipt;
+    const at = yield* now;
+    const recorded = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [source] = yield* sql<{ readonly text: string }>`
+        SELECT json_extract(m.payload_json, '$.text') AS text
+        FROM orchestration_v2_projection_messages m
+        JOIN orchestration_v2_projection_runs r ON r.thread_id = m.thread_id
+          AND r.run_id = ${terminalRunId} AND r.status = 'completed'
+        WHERE m.thread_id = ${approval.threadId} AND m.thread_id = ${ownerThreadId}
+          AND m.message_id = ${approval.messageId} AND m.role = 'user' AND m.streaming = 0
+          AND json_extract(m.payload_json, '$.createdBy') = 'user'
+          AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+          AND json_extract(m.payload_json, '$.runId') = r.run_id
+          AND json_type(m.payload_json, '$.text') = 'text'
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs newer
+            WHERE newer.thread_id = r.thread_id AND newer.ordinal > r.ordinal)
+          AND (${receipt.progressMessageId} IS NULL OR EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages progress
+            WHERE progress.thread_id = r.thread_id AND progress.message_id = ${receipt.progressMessageId}
+              AND progress.role = 'assistant' AND progress.streaming = 0
+              AND json_extract(progress.payload_json, '$.runId') = r.run_id
+          ))`;
+          if (!source?.text.trim() || !receipt.artifactRef.trim()) return false;
+          if (revision === 1) {
+            const created = yield* sql`
+          INSERT INTO open_items(item_id, text, kind, asker_thread_id, source_thread_id, source_message_id, created_at)
+          VALUES (${requestId}, ${source.text}, 'request', ${approval.threadId}, ${approval.threadId}, ${approval.messageId}, ${at})
+          ON CONFLICT(item_id) DO NOTHING RETURNING item_id`;
+            if (!created.length) return false;
+            yield* sql`INSERT INTO agenda_request_threads(item_id, thread_id) VALUES (${requestId}, ${ownerThreadId})`;
+          } else {
+            const match = yield* sql`SELECT 1 FROM open_items WHERE item_id = ${requestId}
+          AND source_message_id = ${approval.messageId} AND source_thread_id = ${approval.threadId}`;
+            if (!match.length) return false;
+          }
+          const accepted = yield* OwnerContinuations.recordOwnerContinuation(sql, receipt);
+          if (!accepted && revision === 1)
+            return yield* new OpenItemsStorageError({
+              operation: "register",
+              cause: "Initial revision rejected",
+            });
+          // The assistant can finish after the run trigger. Recheck that exact run under the same lock.
+          if (accepted && receipt.state.kind === "ready") {
+            yield* OwnerContinuations.queueOwnerContinuation(sql, receipt, {
+              ownerThreadId,
+              terminalRunId,
+              now: at,
+            });
+          }
+          return accepted;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("record approval for")));
+    if (recorded) yield* changed;
+    return recorded;
+  });
+
   const close = Effect.fn("Requests.close")(function* ({
     itemId,
     resolution,
@@ -551,6 +620,7 @@ const make = Effect.gen(function* () {
     );
 
   return Requests.of({
+    recordApprovedRequest,
     create,
     close,
     reopen,

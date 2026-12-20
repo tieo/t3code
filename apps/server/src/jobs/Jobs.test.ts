@@ -436,6 +436,75 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect(
+  "recovers a late approved request once beside another request waiting on the same owner",
+  () =>
+    Effect.gen(function* () {
+      const stateDir = tempDir();
+      const dispatched: Dispatched[] = [];
+      const layer = continuationJobsLayer(stateDir, dispatched);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const jobs = yield* Jobs.Jobs;
+        const ownerThreadId = threadId;
+        const terminalRunId = RunId.make("run:completed-owner");
+        const now = "2026-12-20T10:00:00.000Z";
+        const waiting = yield* continuationRequest();
+        yield* sql`UPDATE open_items SET waiting_for = 'another dependency' WHERE item_id = ${waiting}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${ownerThreadId}, 'project:test', 'Owner', 'codex', 'auto', 'default',
+        ${now}, ${now}, '{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+      ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', 'completed', ${now}, ${now}, '{}')`;
+
+        const approvalId = yield* continuationApproval(sql, ownerThreadId, "user");
+        const requests = yield* AgendaRequests.Requests;
+        const requestId = OpenItemId.make("open-item:approved-verification");
+        const receipt = {
+          requestId,
+          revision: 1,
+          ownerThreadId,
+          terminalRunId,
+          milestone: "verify",
+          artifactRef: "candidate:verification",
+          approval: { threadId, messageId: approvalId },
+          progressMessageId: null,
+          state: { kind: "ready" },
+        } as const;
+        const record = requests.recordApprovedRequest;
+        assert.isFalse(yield* record(receipt));
+        assert.isNull(yield* requests.boundThread(requestId));
+        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = ${JSON.stringify({
+          createdBy: "user",
+          creationSource: "web",
+          runId: terminalRunId,
+          text: "Verify the candidate.",
+        })} WHERE message_id = ${approvalId}`;
+        assert.isFalse(yield* record({ ...receipt, progressMessageId: approvalId }));
+        assert.isTrue(yield* record(receipt));
+        assert.isFalse(yield* record(receipt));
+        assert.equal(yield* requests.boundThread(requestId), threadId);
+        yield* jobs.sweep;
+        yield* jobs.sweep;
+        assert.deepEqual(
+          dispatched.flatMap((cmd) =>
+            cmd.type === "message.dispatch" && cmd.notification?.source.kind === "monitor"
+              ? [cmd.notification.source.ownerContinuation]
+              : [],
+          ),
+          [{ requestId, revision: 1, terminalRunId }],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT waiting_for FROM open_items WHERE item_id = ${waiting}`,
+          [{ waiting_for: "another dependency" }],
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("admits a completed owner only once for a current authorized request", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
