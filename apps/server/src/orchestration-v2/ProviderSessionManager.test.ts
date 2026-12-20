@@ -3361,9 +3361,8 @@ it.effect(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("voice-idle-test");
-        const providerSessionId = yield* allocator.allocate.providerSession({
+        const providerSessionId = allocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
-          threadId,
         });
         const providerThread = makeProviderThread({
           idAllocator: allocator,
@@ -3403,6 +3402,28 @@ it.effect(
         yield* Queue.take(started);
         assert.equal((yield* Ref.get(state)).resumeCount, 2);
         yield* Fiber.interrupt(resumed);
+        yield* TestClock.adjust("2 seconds");
+        assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+        const detachedAt = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: yield* allocator.allocate.event({ threadId, providerSessionId }),
+              type: "provider-session.detached",
+              threadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: detachedAt,
+              payload: { providerSessionId, detachedAt },
+            },
+          ],
+        });
+        const reattached = yield* manager
+          .startVoiceSession({ threadId, offerSdp: "detached offer" })
+          .pipe(Stream.runDrain, Effect.forkChild);
+        yield* Queue.take(started);
+        assert.equal((yield* Ref.get(state)).resumeCount, 3);
+        yield* Fiber.interrupt(reattached);
       }).pipe(
         Effect.provide(
           layerTest({

@@ -4036,32 +4036,40 @@ export const layerWithOptions = (
                 return yield* unavailable();
               const key = sessionKey(providerThread.providerSessionId);
               let entry = (yield* Ref.get(sessions)).get(key);
-              if (!entry) {
+              if (!entry?.attachedThreadIds.has(input.threadId)) {
                 const session = projection.providerSessions.find(
                   (candidate) => candidate.id === providerThread.providerSessionId,
                 );
                 const ref = providerThread.nativeThreadRef;
                 const { thread } = projection;
+                // Idle unload removes the shared session binding while preserving the native thread.
+                const detached =
+                  !session &&
+                  providerThread.providerSessionId ===
+                    idAllocator.derive.providerSession({
+                      providerInstanceId: thread.modelSelection.instanceId,
+                    });
                 if (
-                  !session ||
-                  session.status !== "stopped" ||
+                  (!detached &&
+                    (!session ||
+                      session.status !== "stopped" ||
+                      providerThread.driver !== session.driver ||
+                      providerThread.providerInstanceId !== session.providerInstanceId)) ||
                   !ref?.nativeId ||
-                  ref.driver !== session.driver ||
-                  providerThread.driver !== session.driver ||
-                  providerThread.providerInstanceId !== session.providerInstanceId ||
-                  thread.modelSelection.instanceId !== session.providerInstanceId
+                  ref.driver !== providerThread.driver ||
+                  thread.modelSelection.instanceId !== providerThread.providerInstanceId
                 )
                   return yield* unavailable();
                 const opened = yield* manager.open({
                   threadId: input.threadId,
-                  providerSessionId: session.id,
+                  providerSessionId: providerThread.providerSessionId,
                   modelSelection: thread.modelSelection,
                   runtimePolicy: yield* runtimePolicy.resolve({
                     thread,
                     modelSelection: thread.modelSelection,
                   }),
-                  expectedDriver: session.driver,
-                  resumeFromSession: session,
+                  expectedDriver: providerThread.driver,
+                  ...(session ? { resumeFromSession: session } : {}),
                   initialNativeThreadId: ref.nativeId,
                   ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
                     ? {}
