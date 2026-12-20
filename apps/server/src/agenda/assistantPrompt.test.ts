@@ -8,6 +8,7 @@ import {
   locate,
   matchInputFor,
   renderCall,
+  renderMatchCall,
   parseAnswer,
   planThreadPasses,
   renderInput,
@@ -1047,6 +1048,23 @@ describe("Agenda assistant match step", () => {
     const result = { ...empty, requests: [request] };
     const check = matchInputFor(built, pool, result, message, true)!;
     assert.equal(check.groupedTarget, request.match.itemId);
+    const grouped = {
+      ...check,
+      lines: ["One"],
+      candidates: [
+        { id: "i1", thread: "Other", firstAt: message.at, state: "open", lines: ["One", "Two"] },
+      ],
+    };
+    const pack = { version: "v", instructions: "Read.", outputFormat: "{}", examples: [] };
+    assert.include(renderMatchCall(pack, grouped, true).user, "REQUEST CLAUSES");
+    assert.include(renderMatchCall(pack, { ...grouped, lines: [] }, true).user, "i1.2");
+    for (const bad of [
+      { item: "i1.3", relation: "repeat" },
+      { item: "i2", relation: "repeat" },
+      { maybe: { item: "i1.3" } },
+    ]) {
+      assert.isFalse(confirmsCandidate(grouped, bad, result, built.labels, true));
+    }
     const independent = { item: null, maybe: null, reason: "Separate verification" };
     assert.isTrue(confirmsCandidate(check, independent, result, built.labels));
     for (const bad of [null, { item: null }, { ...independent, maybe: { item: "i2" } }]) {
