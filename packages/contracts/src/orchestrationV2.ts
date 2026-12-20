@@ -1742,6 +1742,11 @@ const MonitorPullRequestStamp = Schema.Struct({
 });
 
 /** Encode legacy background_command/background_task shapes first so older clients accept command/subagent sources. */
+export const MonitorFailedRun = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+});
+
 export const OrchestrationV2NotificationSource = kindUnionWithFallback(
   [
     Schema.Struct({
@@ -1772,6 +1777,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     CommandNotificationSource,
     Schema.Struct({
       kind: Schema.Literal("monitor"),
+      failedRun: Schema.optional(MonitorFailedRun),
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),

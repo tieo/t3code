@@ -4659,7 +4659,12 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
-      const mode = input.mode ?? "auto";
+      const subject = input.monitorFailedRun;
+      if (subject !== undefined && subject.threadId !== input.threadId) {
+        const observed = yield* loadTargetThread(scope, subject.threadId);
+        yield* assertTargetWithinLimits(limits, observed.thread, scope.client);
+      }
+      const mode = subject === undefined ? (input.mode ?? "auto") : "queue";
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -4683,11 +4688,20 @@ const make = Effect.gen(function* () {
           messageId,
           text: input.message,
           attachments: [],
+          ...(subject === undefined
+            ? {}
+            : {
+                notification: {
+                  source: { kind: "monitor" as const, failedRun: subject },
+                  outcome: "failed" as const,
+                  summary: input.message,
+                },
+              }),
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
-          creationSource: "mcp",
+          creationSource: subject === undefined ? "mcp" : "server",
         })
         .pipe(
           Effect.mapError((error) =>

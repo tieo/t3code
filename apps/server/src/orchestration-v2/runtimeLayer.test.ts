@@ -4172,6 +4172,112 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { threadId, activeRun, wakeRun };
     });
 
+  it.effect.each(["recovered", "still failed", "failed again"] as const)(
+    "revalidates a queued monitor alert when its subject is %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const key = (part: string) => `monitor-${scenario.replaceAll(" ", "-")}-${part}`;
+        const subject = yield* queuedWatchWake(key("subject"));
+        const recipient = yield* queuedWatchWake(key("recipient"));
+        const failedRun = subject.wakeRun;
+        const now = yield* DateTime.now;
+        const update = (run: typeof failedRun, status: "completed" | "failed", suffix: string) => ({
+          id: EventId.make(key(suffix)),
+          type: "run.updated" as const,
+          threadId: run.threadId,
+          occurredAt: now,
+          payload: { ...run, status, queuePosition: null, completedAt: now },
+        });
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${key("subject-initial")}`),
+          events: [
+            update(failedRun, "failed", "initial-failure"),
+            update(subject.activeRun, "completed", "initial-older-run"),
+          ],
+        });
+        const send = (id: string, runId?: typeof failedRun.id) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(key(id)),
+            threadId: recipient.threadId,
+            messageId: MessageId.make(key(id)),
+            text: id,
+            attachments: [],
+            createdBy: runId === undefined ? "user" : "agent",
+            creationSource: runId === undefined ? "mcp" : "server",
+            dispatchMode: { type: "queue_after_active" },
+            ...(runId === undefined
+              ? {}
+              : {
+                  explicitQueue: true as const,
+                  notification: {
+                    source: {
+                      kind: "monitor" as const,
+                      failedRun: { threadId: subject.threadId, runId },
+                    },
+                    outcome: "failed" as const,
+                    summary: id,
+                  },
+                }),
+          });
+        yield* send("monitor-first-alert", failedRun.id);
+        if (scenario !== "still failed") {
+          const messageId = MessageId.make(key("subject-next"));
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(key("subject-next")),
+            threadId: subject.threadId,
+            messageId,
+            text: "Try the operation again",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          const newerRun = (yield* orchestrator.getThreadProjection(subject.threadId)).runs.find(
+            (run) => run.userMessageId === messageId,
+          );
+          assert.isDefined(newerRun);
+          yield* eventSink.write({
+            commandId: CommandId.make(`command:runtime-reconcile:${key("subject-newer")}`),
+            events: [
+              update(newerRun, scenario === "recovered" ? "completed" : "failed", "newer-run"),
+            ],
+          });
+          if (scenario === "failed again") yield* send("monitor-new-alert", newerRun.id);
+        }
+        yield* send("ordinary-user-message");
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${key("recipient-completed")}`),
+          events: [
+            update(recipient.activeRun, "completed", "recipient-done"),
+            update(recipient.wakeRun, "completed", "recipient-fixture-wake-cleared"),
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(key("start-recipient-queue")),
+          threadId: recipient.threadId,
+        });
+        const after = yield* orchestrator.getThreadProjection(recipient.threadId);
+        const runFor = (id: string) => after.runs.find((run) => run.userMessageId === key(id));
+        assert.equal(
+          runFor("monitor-first-alert")?.status,
+          scenario === "still failed" ? "starting" : "cancelled",
+        );
+        assert.isTrue(after.messages.some((message) => message.id === key("monitor-first-alert")));
+        assert.equal(
+          runFor("ordinary-user-message")?.status,
+          scenario === "recovered" ? "starting" : "queued",
+        );
+        if (scenario === "failed again") {
+          assert.equal(runFor("monitor-new-alert")?.status, "starting");
+        }
+      }),
+  );
+
   // regression: #29898 settle on merge cancelled a watch wake queued behind the finished run
   it.effect("automatic settlement defers a held wake only within the queued-turn grace", () =>
     Effect.gen(function* () {

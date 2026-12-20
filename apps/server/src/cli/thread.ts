@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
+  MonitorFailedRun,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   OrchestrationV2DispatchCommandResult,
@@ -1415,6 +1416,13 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
 });
 
 const threadSendCommand = Command.make("send", {
+  monitorFailedRun: Flag.String("monitor-failed-run").pipe(
+    Flag.withSchema(Schema.fromJsonString(MonitorFailedRun)),
+    Flag.withDescription(
+      "Only wake for a monitor alert while the specified thread's latest run is this failure.",
+    ),
+    Flag.optional,
+  ),
   ...projectLocationFlags,
   environment: environmentFlag,
   thread: threadArgument,
@@ -1438,7 +1446,16 @@ const threadSendCommand = Command.make("send", {
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: "queue",
+              ...output,
+              ...Option.match(flags.monitorFailedRun, {
+                onNone: () => ({}),
+                onSome: (monitorFailedRun) => ({ monitorFailedRun }),
+              }),
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
@@ -1452,11 +1469,13 @@ const threadSendCommand = Command.make("send", {
           yield* flags.json
             ? printJson(sent)
             : Console.log(
-                sent.delivery === "queued"
-                  ? sent.queuePosition == null
-                    ? "Queued."
-                    : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
-                  : "Sent.",
+                sent.status === "cancelled" && Option.isSome(flags.monitorFailedRun)
+                  ? "Monitor alert recorded. Its turn was cancelled."
+                  : sent.delivery === "queued"
+                    ? sent.queuePosition == null
+                      ? "Queued."
+                      : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                    : "Sent.",
               );
         }),
       );
