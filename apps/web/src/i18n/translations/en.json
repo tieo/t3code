@@ -2399,16 +2399,6 @@
   "0e8b39933f68ff59": "Remove key",
   "0e8dde6012141c76": "Theme ids may only contain lowercase letters, numbers, and hyphens.",
   "0e8e6c1fcc13f183": "This slide could not be drawn.",
-  "0e9238442ff279f0": [
-    "Change filter: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Unable to open System Settings.",
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "0eb6b4d6d8d550e8": [
@@ -3244,7 +3234,6 @@
   "1584ac6104a32261": "Create it as a plugin, then install it.",
   "158a785cabe10dda": "Workspace panel",
   "1591611d81463719": "This connection cannot test device hosts.",
-  "1595800797b062fa": "only",
   "159a22a3fe191ef2": "Could not copy version",
   "159ddd0d146a0f22": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
   "15a10219aff982fb": "Passed",
@@ -7576,7 +7565,6 @@
   "33a5b339776a29de": "Publish agent activity",
   "33b60e0f1fb5dd0a": "Update relay preferences or unlink T3 Connect.",
   "33c02c55555d380f": "This installation is missing files it needs to start. Reinstall it to fix it.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Context menu",
   "33d18dda74f6d7b3": "Cancel stack auto-merge",
   "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
@@ -7958,7 +7946,6 @@
   ],
   "35d8256c1b3e02ba": "Add",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
-  "35de6c93d32746da": "Filter hosts and projects",
   "35e215c75ee4d42c": "Follow-ups",
   "35e3215e8ad8e268": [
     "Issue ",
@@ -9620,7 +9607,6 @@
   "3eb589386105b027": "Live Processes",
   "3ec2048efef51b7b": "Unit",
   "3ec25100b0f3be83": "Recent Threads",
-  "3ec5fb24a1d31358": "Clear",
   "3ec8b826fe5d5456": "Expanded image preview",
   "3ec95125ff90f5aa": [
     "Waiting · ",
@@ -15048,15 +15034,6 @@
     " capture"
   ],
   "60669bf712200346": "webhook automations offline queue mailbox t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Follow-up behavior",
   "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
   "6078e9c80c32167c": "Sync ref",
@@ -17011,12 +16988,6 @@
   ],
   "6b841ed86e53896b": "Driver",
   "6b881c141776e1a9": "Dictation shortcut",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Reconnect ",
     [
@@ -20153,7 +20124,6 @@
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
   "7d8ffe2859155d11": "Custom",
   "7d90f8c7db46c3e9": "Choose a project first",
-  "7d9a44ad34b0fa86": "Filter hosts and projects...",
   "7d9ac56125829eb1": "Check versions",
   "7d9ccc7743329c4f": "The browser could not decode this image for copying. Try saving it instead.",
   "7dab178ea6843399": "Automatic",
@@ -20728,12 +20698,6 @@
   "81cddad25a0e45f4": "An archive path is too long to preview.",
   "81d62ef87a847a55": "Split",
   "81db114dcfa23e26": "Agent feedback",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Could not reach the environment: ",
     [
@@ -22501,7 +22465,6 @@
     ]
   ],
   "8d4a851d370639e4": "Blue & orange",
-  "8d4d8703385830cb": "Hosts",
   "8d4e9fe160369a13": "Studio Mac",
   "8d511b3d5342825f": "Insert reply",
   "8d52a0a93893dd39": "Preview limited: this Word document has too much section markup.",
@@ -22999,7 +22962,6 @@
   "9064800223f7e641": "Text generators",
   "90678cefd1e1704a": "Continue to sign-in",
   "906ff163a619191c": "Use a pairing code instead",
-  "9072c4dd23c30d70": "No matching hosts or projects.",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
     {
@@ -23100,7 +23062,6 @@
   "90fc5f40ed8b2f39": "Off",
   "91024f68f8908901": "No MCP servers",
   "91036859cbc457cc": "Terminal paste interrupted. Paste again when the terminal is ready.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Ready for review",
   "9119efe941b9fc8c": "Locked",
   "911b93b1f5237e0a": [
@@ -24814,7 +24775,6 @@
   "9ca6dc8dd0127c29": "The update track did not change.",
   "9cab5bd6475291cf": "Check this address",
   "9cabf6351248fa9d": "Open in editor",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "Revoke ",
     [
@@ -25815,12 +25775,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
   "a2351e890e06560d": "The file is binary and cannot be displayed as text.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "Editor opening is unavailable.",
   "a23adc330fb9a3a3": "Show less",
   "a243612ac78996e2": "That browser is no longer available to import from.",
@@ -27885,12 +27839,6 @@
   "ae5217891f33d8de": "Agent access for 24h",
   "ae5369a4ed8ad286": "Loading file",
   "ae6274867c074936": "Rocket",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "No computer connected",
   "ae6be3b731a97a6c": "CPU Time",
   "ae6f351d081f2eb1": "Gear",
@@ -28722,7 +28670,6 @@
   "b2b0196ed100a298": "Unsaved changes",
   "b2ba395d5f642f3f": "Review required",
   "b2c0f3e7631946a4": "Loading image…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "Could not update environment cloud preferences.",
   "b2c855fe7aff25cf": "Run on",
   "b2ca78e944d7f42b": "Could not update automation",
@@ -28812,10 +28759,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Only",
   "b342eb56e62beedd": "Follow settings",
   "b345a9b725d6628f": "Stash again once its chip resolves.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Totals",
   "b35256ca61016104": "Add source",
   "b354ab9a5479dd58": [
@@ -33389,12 +33334,6 @@
   "ce81a3fa832af18f": "Write custom instructions for all",
   "ce84e0c74d921247": "Using your installed Codex.",
   "ce96b983f10b7034": "Terminal close confirmation",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Path to the fx binary. All fx instances on this machine share its fx login.",
   "ceadee7225c4cd7f": [
     "Could not clear vcs refs: ",
@@ -38511,15 +38450,6 @@
     " in your Niri config, then save. Change the keys if needed."
   ],
   "ee6c5844f9bfa854": "Share with guest",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Open comment on host",
   "ee817488b5716bc0": "Enter the 1Password account.",
   "ee856ecaee625d1e": [
@@ -39317,7 +39247,6 @@
   "f38cfff76578bff1": "Find my projects",
   "f3941fb9826ff5bc": "Status and messages",
   "f398801cdffd7c63": "You approved",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "Could not check this shortcut.",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Theme added, but it could not be selected. Try again.",
@@ -40043,7 +39972,6 @@
   ],
   "f9048e2ce643daba": "Try:",
   "f906d0b2fa139ae0": "Signature verified",
-  "f90f0350d232b28f": "Filter threads",
   "f9106424bd118ead": "Retry",
   "f91296e641fed934": "Open sign-in page",
   "f91a794e86e68a9f": [

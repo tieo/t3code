@@ -2394,16 +2394,6 @@
   "0e8b39933f68ff59": "Ta bort nyckel",
   "0e8dde6012141c76": "Tema-id:n får bara innehålla gemener, siffror och bindestreck.",
   "0e8e6c1fcc13f183": "Bilden kunde inte ritas.",
-  "0e9238442ff279f0": [
-    "Ändra filter: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Det gick inte att öppna Systeminställningar.",
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "0eb6b4d6d8d550e8": [
@@ -3238,7 +3228,6 @@
   "1584ac6104a32261": "Skapa den som ett plugin och installera det sedan.",
   "158a785cabe10dda": "Arbetsytepanel",
   "1591611d81463719": "Den här anslutningen kan inte testa enhetsvärdar.",
-  "1595800797b062fa": "bara denna",
   "159a22a3fe191ef2": "Kunde inte kopiera versionen",
   "159ddd0d146a0f22": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter. Klicka för att sluta.",
   "15a10219aff982fb": "Godkänd",
@@ -7564,7 +7553,6 @@
   "33a5b339776a29de": "Publicera agentaktivitet",
   "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från T3 Connect.",
   "33c02c55555d380f": "Den här installationen saknar filer som behövs för att starta. Installera om den för att åtgärda problemet.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Snabbmeny",
   "33d18dda74f6d7b3": "Avbryt automatisk merge för stacken",
   "33d42c9d59f5feb3": "Dina inställningar kunde inte sparas. Försök igen.",
@@ -7945,7 +7933,6 @@
   ],
   "35d8256c1b3e02ba": "Lägg till",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
-  "35de6c93d32746da": "Filtrera värdar och projekt",
   "35e215c75ee4d42c": "Uppföljningar",
   "35e3215e8ad8e268": [
     "Ärende ",
@@ -9597,7 +9584,6 @@
   "3eb589386105b027": "Aktiva processer",
   "3ec2048efef51b7b": "Enhet",
   "3ec25100b0f3be83": "Senaste trådar",
-  "3ec5fb24a1d31358": "Rensa",
   "3ec8b826fe5d5456": "Expanderad bildförhandsvisning",
   "3ec95125ff90f5aa": [
     "Väntar · ",
@@ -15014,15 +15000,6 @@
     ]
   ],
   "60669bf712200346": "webhook automatiseringar offline kö brevlåda t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Beteende för uppföljningar",
   "6073fdce618424d0": "Kunde inte kopiera commit-SHA till urklipp.",
   "6078e9c80c32167c": "Synka ref",
@@ -16978,12 +16955,6 @@
   ],
   "6b841ed86e53896b": "Drivrutin",
   "6b881c141776e1a9": "Kortkommando för diktering",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Återanslut ",
     [
@@ -20108,7 +20079,6 @@
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
   "7d8ffe2859155d11": "Anpassat",
   "7d90f8c7db46c3e9": "Välj ett projekt först",
-  "7d9a44ad34b0fa86": "Filtrera värdar och projekt…",
   "7d9ac56125829eb1": "Kontrollera versioner",
   "7d9ccc7743329c4f": "Webbläsaren kunde inte avkoda bilden för kopiering. Försök spara den i stället.",
   "7dab178ea6843399": "Automatisk",
@@ -20687,12 +20657,6 @@
   "81cddad25a0e45f4": "En sökväg i arkivet är för lång för att förhandsvisas.",
   "81d62ef87a847a55": "Delad",
   "81db114dcfa23e26": "Återkoppling från agenter",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Kunde inte nå miljön: ",
     [
@@ -22461,7 +22425,6 @@
     ]
   ],
   "8d4a851d370639e4": "Blått och orange",
-  "8d4d8703385830cb": "Värdar",
   "8d4e9fe160369a13": "Studio-Mac",
   "8d511b3d5342825f": "Infoga svar",
   "8d52a0a93893dd39": "Begränsad förhandsvisning: det här Word-dokumentet har för mycket avsnittsmarkering.",
@@ -22959,7 +22922,6 @@
   "9064800223f7e641": "Textgeneratorer",
   "90678cefd1e1704a": "Fortsätt till inloggning",
   "906ff163a619191c": "Använd en parkopplingskod i stället",
-  "9072c4dd23c30d70": "Inga matchande värdar eller projekt.",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
     {
@@ -23060,7 +23022,6 @@
   "90fc5f40ed8b2f39": "Av",
   "91024f68f8908901": "Inga MCP-servrar",
   "91036859cbc457cc": "Inklistringen i terminalen avbröts. Klistra in igen när terminalen är redo.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Redo för granskning",
   "9119efe941b9fc8c": "Låst",
   "911b93b1f5237e0a": [
@@ -24781,7 +24742,6 @@
   "9ca6dc8dd0127c29": "Uppdateringsspåret ändrades inte.",
   "9cab5bd6475291cf": "Kontrollera den här adressen",
   "9cabf6351248fa9d": "Öppna i redigerare",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "Återkalla ",
     [
@@ -25789,12 +25749,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
   "a2351e890e06560d": "Filen är binär och kan inte visas som text.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "Det går inte att öppna redigeraren.",
   "a23adc330fb9a3a3": "Visa mindre",
   "a243612ac78996e2": "Den webbläsaren går inte längre att importera från.",
@@ -27819,12 +27773,6 @@
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "ae5369a4ed8ad286": "Läser in fil",
   "ae6274867c074936": "Raket",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "Ingen dator ansluten",
   "ae6be3b731a97a6c": "CPU-tid",
   "ae6f351d081f2eb1": "Kugghjul",
@@ -28656,7 +28604,6 @@
   "b2b0196ed100a298": "Osparade ändringar",
   "b2ba395d5f642f3f": "Granskning krävs",
   "b2c0f3e7631946a4": "Läser in bild…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "Kunde inte uppdatera miljöns molninställningar.",
   "b2c855fe7aff25cf": "Kör den",
   "b2ca78e944d7f42b": "Kunde inte uppdatera automatiseringen",
@@ -28746,10 +28693,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Bara",
   "b342eb56e62beedd": "Följ inställningarna",
   "b345a9b725d6628f": "Lägg undan igen när dess etikett har lästs in.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Totalt",
   "b35256ca61016104": "Lägg till källa",
   "b354ab9a5479dd58": [
@@ -33317,12 +33262,6 @@
   "ce81a3fa832af18f": "Skriv anpassade instruktioner för alla",
   "ce84e0c74d921247": "Använder ditt installerade Codex.",
   "ce96b983f10b7034": "Bekräftelse när terminaler stängs",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Sökväg till fx-binären. Alla fx-instanser på den här datorn delar dess fx-inloggning.",
   "ceadee7225c4cd7f": [
     "Kunde inte rensa VCS-refs: ",
@@ -38428,15 +38367,6 @@
     " i din Niri-konfiguration och spara. Ändra tangenterna vid behov."
   ],
   "ee6c5844f9bfa854": "Dela med gäst",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Öppna kommentaren på värden",
   "ee817488b5716bc0": "Ange 1Password-kontot.",
   "ee856ecaee625d1e": [
@@ -39237,7 +39167,6 @@
   "f38cfff76578bff1": "Hitta mina projekt",
   "f3941fb9826ff5bc": "Status och meddelanden",
   "f398801cdffd7c63": "Du godkände",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "Kunde inte kontrollera kortkommandot.",
   "f3a2a928169c154f": "Diffar",
   "f3a5f4bcd1a42c23": "Temat lades till, men det kunde inte väljas. Försök igen.",
@@ -39962,7 +39891,6 @@
   ],
   "f9048e2ce643daba": "Prova:",
   "f906d0b2fa139ae0": "Signaturen verifierad",
-  "f90f0350d232b28f": "Filtrera trådar",
   "f9106424bd118ead": "Försök igen",
   "f91296e641fed934": "Öppna inloggningssidan",
   "f91a794e86e68a9f": [

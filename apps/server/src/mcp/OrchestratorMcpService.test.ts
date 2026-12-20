@@ -3175,7 +3175,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     "lists each model's usage and refuses a task or a prompted thread on a full model",
     () =>
       Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
+        const now = yield* DateTime.now;
+        const checkedAt = DateTime.formatIso(now);
+        const resetsAt = DateTime.formatIso(DateTime.add(now, { days: 4 }));
         const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const task = {
           id: taskId,
@@ -3199,14 +3201,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           updatedAt: EPOCH,
         };
         const reading = (usedPercent: number) => ({
-          checkedAt: "2026-12-10T11:59:00.000Z",
+          checkedAt,
           windows: [
             {
               id: "weekly",
               kind: "weekly" as const,
               label: "Weekly",
               usedPercent,
-              resetsAt: "2026-12-14T00:34:56.000Z",
+              resetsAt,
             },
           ],
         });
@@ -3279,7 +3281,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
           assert.deepEqual(usage, {
             [codexInstanceId]: { state: "room" },
-            [antigravityInstanceId]: { state: "full", resetsAt: "2026-12-14T00:34:56.000Z" },
+            [antigravityInstanceId]: { state: "full", resetsAt },
             opencode: { state: "unknown" },
           });
 
@@ -3292,7 +3294,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             })
             .pipe(Effect.flip);
           assert.equal(error.code, "provider_unavailable");
-          assert.include(error.message, "out of usage until 2026-12-14T00:34:56.000Z");
+          assert.include(error.message, `out of usage until ${resetsAt}`);
           assert.deepEqual(yield* Ref.get(dispatched), []);
           const target = { providerInstanceId: antigravityInstanceId, model: "gemini-neon" };
           const threadError = yield* service
@@ -3302,7 +3304,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             })
             .pipe(Effect.flip);
           assert.equal(threadError.code, "provider_unavailable");
-          assert.include(threadError.message, "out of usage until 2026-12-14T00:34:56.000Z");
+          assert.include(threadError.message, `out of usage until ${resetsAt}`);
           assert.deepEqual(yield* Ref.get(dispatched), []);
 
           const result = yield* service.delegateTask(scope, {
@@ -3324,7 +3326,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     "offers a quota-verified reader when Haiku is full and Luna is disabled for this project: $lunaDisabled",
     ({ lunaDisabled, expected }) =>
       Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
+        const now = yield* DateTime.now;
+        const checkedAt = DateTime.formatIso(now);
+        const resetsAt = DateTime.formatIso(DateTime.add(now, { days: 4 }));
         const claude = ProviderInstanceId.make("claude-readers");
         const options = [
           {
@@ -3352,14 +3356,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ? {}
             : {
                 usageLimits: {
-                  checkedAt: "2026-12-10T11:59:00.000Z",
+                  checkedAt,
                   windows: [
                     {
                       id: "weekly",
                       kind: "weekly" as const,
                       label: "Weekly",
                       usedPercent,
-                      resetsAt: "2026-12-14T00:34:56.000Z",
+                      resetsAt,
                     },
                   ],
                 },
@@ -5084,6 +5088,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     wrapThreads: (real) =>
       ThreadManagementService.ThreadManagementService.of({
         ...real,
+        listActiveShellIndex: () =>
+          Effect.succeed(
+            shells.map((thread) => ({
+              ...thread,
+              mayBeLive: isLiveSubagentShell(thread),
+              hasRemoteTasks: false,
+            })),
+          ),
         listProjectThreads: (input) =>
           Effect.succeed(
             shells.filter(

@@ -2401,16 +2401,6 @@
   "0e8b39933f68ff59": "Remover chave",
   "0e8dde6012141c76": "IDs de tema só podem conter letras minúsculas, números e hífens.",
   "0e8e6c1fcc13f183": "Não foi possível desenhar este slide.",
-  "0e9238442ff279f0": [
-    "Alterar filtro: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Não foi possível abrir as Configurações do Sistema.",
   "0eb20c05c6f7254f": "O limite de anexos foi atingido.",
   "0eb6b4d6d8d550e8": [
@@ -3243,7 +3233,6 @@
   "1584ac6104a32261": "Crie-o como plugin e depois instale-o.",
   "158a785cabe10dda": "Painel do workspace",
   "1591611d81463719": "Esta conexão não pode testar hosts de dispositivos.",
-  "1595800797b062fa": "só este",
   "159a22a3fe191ef2": "Não foi possível copiar a versão",
   "159ddd0d146a0f22": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito. Clique para parar.",
   "15a10219aff982fb": "Passou",
@@ -7572,7 +7561,6 @@
   "33a5b339776a29de": "Publicar atividade dos agentes",
   "33b60e0f1fb5dd0a": "Atualize as preferências do relay ou desvincule o T3 Connect.",
   "33c02c55555d380f": "Faltam arquivos necessários para iniciar esta instalação. Reinstale-a para corrigir o problema.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Menu de contexto",
   "33d18dda74f6d7b3": "Cancelar merge automático da pilha",
   "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
@@ -7953,7 +7941,6 @@
   ],
   "35d8256c1b3e02ba": "Adicionar",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
-  "35de6c93d32746da": "Filtrar hosts e projetos",
   "35e215c75ee4d42c": "Mensagens de acompanhamento",
   "35e3215e8ad8e268": [
     "Issue ",
@@ -9608,7 +9595,6 @@
   "3eb589386105b027": "Processos ativos",
   "3ec2048efef51b7b": "Unidade",
   "3ec25100b0f3be83": "Threads recentes",
-  "3ec5fb24a1d31358": "Limpar",
   "3ec8b826fe5d5456": "Pré-visualização de imagem expandida",
   "3ec95125ff90f5aa": [
     "Aguardando · ",
@@ -15033,15 +15019,6 @@
     ]
   ],
   "60669bf712200346": "webhook automações offline fila caixa de correio t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Comportamento de mensagens de acompanhamento",
   "6073fdce618424d0": "Falha ao copiar o SHA do commit para a área de transferência.",
   "6078e9c80c32167c": "Sincronizar ref",
@@ -17003,12 +16980,6 @@
   ],
   "6b841ed86e53896b": "Driver",
   "6b881c141776e1a9": "Atalho de ditado",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Reconecte ",
     [
@@ -20128,7 +20099,6 @@
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google entrar sair instalar assinatura instâncias autenticação chave de api modelos configuração caminho do binário diretório de configuração codex_home shadow home endpoint argumentos variáveis de ambiente nome de exibição cor de destaque personalizado favorito oculto compactação automática sessões nativas importar retomar",
   "7d8ffe2859155d11": "Personalizado",
   "7d90f8c7db46c3e9": "Escolha um projeto primeiro",
-  "7d9a44ad34b0fa86": "Filtrar hosts e projetos…",
   "7d9ac56125829eb1": "Verificar versões",
   "7d9ccc7743329c4f": "O navegador não conseguiu decodificar esta imagem para copiar. Tente salvá-la.",
   "7dab178ea6843399": "Automático",
@@ -20706,12 +20676,6 @@
   "81cddad25a0e45f4": "Um caminho do arquivo compactado é longo demais para pré-visualizar.",
   "81d62ef87a847a55": "Lado a lado",
   "81db114dcfa23e26": "Feedback dos agentes",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Não foi possível acessar o ambiente: ",
     [
@@ -22489,7 +22453,6 @@
     ]
   ],
   "8d4a851d370639e4": "Azul e laranja",
-  "8d4d8703385830cb": "Hosts",
   "8d4e9fe160369a13": "Mac do estúdio",
   "8d511b3d5342825f": "Inserir resposta",
   "8d52a0a93893dd39": "Pré-visualização limitada: este documento do Word tem marcação de seção demais.",
@@ -22984,7 +22947,6 @@
   "9064800223f7e641": "Geradores de texto",
   "90678cefd1e1704a": "Continuar para o login",
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
-  "9072c4dd23c30d70": "Nenhum host ou projeto correspondente.",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
     {
@@ -23085,7 +23047,6 @@
   "90fc5f40ed8b2f39": "Desativado",
   "91024f68f8908901": "Nenhum servidor MCP",
   "91036859cbc457cc": "Colagem no terminal interrompida. Cole novamente quando o terminal estiver pronto.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Pronto para revisão",
   "9119efe941b9fc8c": "Bloqueado",
   "911b93b1f5237e0a": [
@@ -24801,7 +24762,6 @@
   "9ca6dc8dd0127c29": "O canal de atualização não mudou.",
   "9cab5bd6475291cf": "Verifique este endereço",
   "9cabf6351248fa9d": "Abrir no editor",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "Revogar ",
     [
@@ -25809,12 +25769,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
   "a2351e890e06560d": "O arquivo é binário e não pode ser exibido como texto.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "Não é possível abrir o editor.",
   "a23adc330fb9a3a3": "Mostrar menos",
   "a243612ac78996e2": "Esse navegador não está mais disponível para importação.",
@@ -27862,12 +27816,6 @@
   "ae5217891f33d8de": "Acesso do agente 24 h",
   "ae5369a4ed8ad286": "Carregando o arquivo",
   "ae6274867c074936": "Foguete",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "Nenhum computador conectado",
   "ae6be3b731a97a6c": "Tempo de CPU",
   "ae6f351d081f2eb1": "Engrenagem",
@@ -28700,7 +28648,6 @@
   "b2b0196ed100a298": "Alterações não salvas",
   "b2ba395d5f642f3f": "Revisão necessária",
   "b2c0f3e7631946a4": "Carregando a imagem…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "Não foi possível atualizar as preferências de nuvem do ambiente.",
   "b2c855fe7aff25cf": "Executar em",
   "b2ca78e944d7f42b": "Não foi possível atualizar a automação",
@@ -28790,10 +28737,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Só",
   "b342eb56e62beedd": "Seguir as configurações",
   "b345a9b725d6628f": "Guarde novamente quando o chip carregar.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Totais",
   "b35256ca61016104": "Adicionar fonte",
   "b354ab9a5479dd58": [
@@ -33360,12 +33305,6 @@
   "ce81a3fa832af18f": "Escrever instruções personalizadas para todos",
   "ce84e0c74d921247": "Usando o Codex instalado.",
   "ce96b983f10b7034": "Confirmação ao fechar terminais",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Caminho do binário fx. Todas as instâncias do fx nesta máquina compartilham o login do fx.",
   "ceadee7225c4cd7f": [
     "Não foi possível limpar as refs do VCS: ",
@@ -38470,15 +38409,6 @@
     " na sua configuração do Niri e salve. Mude as teclas se precisar."
   ],
   "ee6c5844f9bfa854": "Compartilhar com convidado",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Abrir o comentário no host",
   "ee817488b5716bc0": "Informe a conta do 1Password.",
   "ee856ecaee625d1e": [
@@ -39277,7 +39207,6 @@
   "f38cfff76578bff1": "Encontrar meus projetos",
   "f3941fb9826ff5bc": "Status e mensagens",
   "f398801cdffd7c63": "Você aprovou",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "Não foi possível verificar este atalho.",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Tema adicionado, mas não foi possível selecioná-lo. Tente novamente.",
@@ -40001,7 +39930,6 @@
   ],
   "f9048e2ce643daba": "Tente:",
   "f906d0b2fa139ae0": "Assinatura verificada",
-  "f90f0350d232b28f": "Filtrar threads",
   "f9106424bd118ead": "Tentar novamente",
   "f91296e641fed934": "Abrir a página de login",
   "f91a794e86e68a9f": [

@@ -2398,16 +2398,6 @@
   "0e8b39933f68ff59": "Supprimer la clé",
   "0e8dde6012141c76": "Les ID de thème ne peuvent contenir que des lettres minuscules, des chiffres et des tirets.",
   "0e8e6c1fcc13f183": "Cette diapositive n’a pas pu être affichée.",
-  "0e9238442ff279f0": [
-    "Modifier le filtre : ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Impossible d’ouvrir les Réglages Système.",
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "0eb6b4d6d8d550e8": [
@@ -3240,7 +3230,6 @@
   "1584ac6104a32261": "Créez-le en tant que plugin, puis installez-le.",
   "158a785cabe10dda": "Panneau de l’espace de travail",
   "1591611d81463719": "Cette connexion ne peut pas tester les hôtes d’appareils.",
-  "1595800797b062fa": "seulement celui-ci",
   "159a22a3fe191ef2": "Impossible de copier la version",
   "159ddd0d146a0f22": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit. Cliquez pour arrêter.",
   "15a10219aff982fb": "Réussie",
@@ -7545,7 +7534,6 @@
   "33a5b339776a29de": "Publier l’activité des agents",
   "33b60e0f1fb5dd0a": "Modifier les préférences du relais ou dissocier T3 Connect.",
   "33c02c55555d380f": "Il manque à cette installation des fichiers nécessaires à son démarrage. Réinstallez-la pour résoudre le problème.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Menu contextuel",
   "33d18dda74f6d7b3": "Annuler la fusion automatique de la pile",
   "33d42c9d59f5feb3": "Impossible d’enregistrer vos paramètres. Réessayez.",
@@ -7926,7 +7914,6 @@
   ],
   "35d8256c1b3e02ba": "Ajouter",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
-  "35de6c93d32746da": "Filtrer les hôtes et les projets",
   "35e215c75ee4d42c": "Relances",
   "35e3215e8ad8e268": [
     "Ticket ",
@@ -9579,7 +9566,6 @@
   "3eb589386105b027": "Processus actifs",
   "3ec2048efef51b7b": "Unité",
   "3ec25100b0f3be83": "Fils récents",
-  "3ec5fb24a1d31358": "Effacer",
   "3ec8b826fe5d5456": "Aperçu d’image agrandi",
   "3ec95125ff90f5aa": [
     "En attente · ",
@@ -14976,15 +14962,6 @@
     ]
   ],
   "60669bf712200346": "webhook automatisations file d’attente hors ligne boîte aux lettres t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Comportement des relances",
   "6073fdce618424d0": "Impossible de copier le SHA du commit dans le presse-papiers.",
   "6078e9c80c32167c": "Synchroniser la ref",
@@ -16929,12 +16906,6 @@
   ],
   "6b841ed86e53896b": "Pilote",
   "6b881c141776e1a9": "Raccourci de dictée",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Reconnectez ",
     [
@@ -20038,7 +20009,6 @@
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google se connecter se déconnecter installer abonnement instances authentification clé d’api modèles configuration chemin du binaire répertoire de configuration codex_home home fantôme point de terminaison arguments variables d’environnement nom d’affichage couleur d’accent personnalisé favori masqué compactage auto sessions natives importer reprendre",
   "7d8ffe2859155d11": "Personnalisé",
   "7d90f8c7db46c3e9": "Choisissez d’abord un projet",
-  "7d9a44ad34b0fa86": "Filtrer les hôtes et les projets…",
   "7d9ac56125829eb1": "Vérifier les versions",
   "7d9ccc7743329c4f": "Le navigateur n’a pas pu décoder cette image pour la copier. Essayez plutôt de l’enregistrer.",
   "7dab178ea6843399": "Automatique",
@@ -20616,12 +20586,6 @@
   "81cddad25a0e45f4": "Un chemin de l’archive est trop long pour l’aperçu.",
   "81d62ef87a847a55": "Côte à côte",
   "81db114dcfa23e26": "Retours des agents",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Impossible de joindre l’environnement : ",
     [
@@ -22385,7 +22349,6 @@
     ]
   ],
   "8d4a851d370639e4": "Bleu et orange",
-  "8d4d8703385830cb": "Hôtes",
   "8d4e9fe160369a13": "Mac du studio",
   "8d511b3d5342825f": "Insérer une réponse",
   "8d52a0a93893dd39": "Aperçu limité : ce document Word contient trop de balisage de section.",
@@ -22880,7 +22843,6 @@
   "9064800223f7e641": "Générateurs de texte",
   "90678cefd1e1704a": "Continuer vers la connexion",
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
-  "9072c4dd23c30d70": "Aucun hôte ni projet correspondant.",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
     {
@@ -22981,7 +22943,6 @@
   "90fc5f40ed8b2f39": "Désactivé",
   "91024f68f8908901": "Aucun serveur MCP",
   "91036859cbc457cc": "Collage dans le terminal interrompu. Collez à nouveau quand le terminal sera prêt.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Prête pour la revue",
   "9119efe941b9fc8c": "Verrouillée",
   "911b93b1f5237e0a": [
@@ -24698,7 +24659,6 @@
   "9ca6dc8dd0127c29": "Le canal de mise à jour n’a pas changé.",
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "9cabf6351248fa9d": "Ouvrir dans l’éditeur",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "Révoquer ",
     [
@@ -25706,12 +25666,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
   "a2351e890e06560d": "Le fichier est binaire et ne peut pas être affiché comme du texte.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "L’ouverture dans l’éditeur n’est pas disponible.",
   "a23adc330fb9a3a3": "Afficher moins",
   "a243612ac78996e2": "Ce navigateur n’est plus disponible pour l’import.",
@@ -27742,12 +27696,6 @@
   "ae5217891f33d8de": "Accès agent 24 h",
   "ae5369a4ed8ad286": "Chargement du fichier",
   "ae6274867c074936": "Fusée",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "Aucun ordinateur connecté",
   "ae6be3b731a97a6c": "Temps CPU",
   "ae6f351d081f2eb1": "Engrenage",
@@ -28580,7 +28528,6 @@
   "b2b0196ed100a298": "Modifications non enregistrées",
   "b2ba395d5f642f3f": "Revue requise",
   "b2c0f3e7631946a4": "Chargement de l’image…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "Impossible de mettre à jour les préférences cloud de l’environnement.",
   "b2c855fe7aff25cf": "Exécuter le",
   "b2ca78e944d7f42b": "Impossible de mettre à jour l’automatisation",
@@ -28670,10 +28617,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Seulement",
   "b342eb56e62beedd": "Suivre les paramètres",
   "b345a9b725d6628f": "Mettez de côté à nouveau quand sa puce est résolue.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Totaux",
   "b35256ca61016104": "Ajouter une source",
   "b354ab9a5479dd58": [
@@ -33217,12 +33162,6 @@
   "ce81a3fa832af18f": "Rédiger des instructions personnalisées pour tous",
   "ce84e0c74d921247": "Utilise votre Codex installé.",
   "ce96b983f10b7034": "Confirmation de fermeture des terminaux",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Chemin du binaire fx. Toutes les instances fx de cette machine partagent sa connexion fx.",
   "ceadee7225c4cd7f": [
     "Impossible d’effacer les refs VCS : ",
@@ -38311,15 +38250,6 @@
     " de votre configuration Niri, puis enregistrez. Changez les touches si nécessaire."
   ],
   "ee6c5844f9bfa854": "Partager avec un invité",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Ouvrir le commentaire sur l’hôte",
   "ee817488b5716bc0": "Saisissez le compte 1Password.",
   "ee856ecaee625d1e": [
@@ -39119,7 +39049,6 @@
   "f38cfff76578bff1": "Trouver mes projets",
   "f3941fb9826ff5bc": "Statut et messages",
   "f398801cdffd7c63": "Vous avez approuvé",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "Impossible de vérifier ce raccourci.",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Thème ajouté, mais il n’a pas pu être sélectionné. Réessayez.",
@@ -39842,7 +39771,6 @@
   ],
   "f9048e2ce643daba": "Essayez de :",
   "f906d0b2fa139ae0": "Signature vérifiée",
-  "f90f0350d232b28f": "Filtrer les fils",
   "f9106424bd118ead": "Réessayer",
   "f91296e641fed934": "Ouvrir la page de connexion",
   "f91a794e86e68a9f": [

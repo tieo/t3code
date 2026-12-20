@@ -2779,16 +2779,6 @@
   "0e8b39933f68ff59": "Usuń klucz",
   "0e8dde6012141c76": "Identyfikatory motywów mogą zawierać tylko małe litery, cyfry i łączniki.",
   "0e8e6c1fcc13f183": "Nie udało się narysować tego slajdu.",
-  "0e9238442ff279f0": [
-    "Zmień filtr: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Nie można otworzyć ustawień systemowych.",
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "0eb6b4d6d8d550e8": [
@@ -3748,7 +3738,6 @@
   "1584ac6104a32261": "Utwórz go jako wtyczkę, a następnie zainstaluj.",
   "158a785cabe10dda": "Panel obszaru roboczego",
   "1591611d81463719": "To połączenie nie może testować hostów urządzeń.",
-  "1595800797b062fa": "tylko ten",
   "159a22a3fe191ef2": "Nie udało się skopiować wersji",
   "159ddd0d146a0f22": "Obserwacja: agent budzi się, gdy zakończą się sprawdzenia, ktoś doda komentarz lub gałęzie wejdą w konflikt. Kliknij, aby zatrzymać.",
   "15a10219aff982fb": "Zakończone powodzeniem",
@@ -8766,7 +8755,6 @@
   "33a5b339776a29de": "Publikuj aktywność agenta",
   "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",
   "33c02c55555d380f": "W tej instalacji brakuje plików potrzebnych do uruchomienia. Zainstaluj ją ponownie, aby rozwiązać problem.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Menu kontekstowe",
   "33d18dda74f6d7b3": "Anuluj automatyczne scalanie stacku",
   "33d42c9d59f5feb3": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
@@ -9199,7 +9187,6 @@
   ],
   "35d8256c1b3e02ba": "Dodaj",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
-  "35de6c93d32746da": "Filtruj hosty i projekty",
   "35e215c75ee4d42c": "Kontynuacje",
   "35e3215e8ad8e268": [
     "Zgłoszenie ",
@@ -11147,7 +11134,6 @@
   "3eb589386105b027": "Aktywne procesy",
   "3ec2048efef51b7b": "Jednostka",
   "3ec25100b0f3be83": "Ostatnie wątki",
-  "3ec5fb24a1d31358": "Wyczyść",
   "3ec8b826fe5d5456": "Rozwinięty podgląd obrazu",
   "3ec95125ff90f5aa": [
     "Oczekiwanie · ",
@@ -17534,15 +17520,6 @@
     ]
   ],
   "60669bf712200346": "webhook automatyzacje offline kolejka skrzynka t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Zachowanie kontynuacji",
   "6073fdce618424d0": "Nie udało się skopiować SHA commita do schowka.",
   "6078e9c80c32167c": "Synchronizuj ref",
@@ -19910,12 +19887,6 @@
   ],
   "6b841ed86e53896b": "Sterownik",
   "6b881c141776e1a9": "Skrót dyktowania",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Połącz ponownie ",
     [
@@ -23625,7 +23596,6 @@
   "7d8c4fc69eb08bd8": "agenci cli codex claude cursor grok fx kiro opencode antigravity google zaloguj się wyloguj się instalacja subskrypcja instancje uwierzytelnianie klucz api modele konfiguracja ścieżka binarna katalog konfiguracji codex_home shadow home punkt końcowy argumenty zmienne środowiskowe nazwa wyświetlana kolor akcentu własne ulubione ukryte auto compact natywne sesje import wznów",
   "7d8ffe2859155d11": "Niestandardowe",
   "7d90f8c7db46c3e9": "Najpierw wybierz projekt",
-  "7d9a44ad34b0fa86": "Filtruj hosty i projekty…",
   "7d9ac56125829eb1": "Sprawdź wersje",
   "7d9ccc7743329c4f": "Przeglądarka nie mogła zdekodować tego obrazu do skopiowania. Spróbuj go zapisać.",
   "7dab178ea6843399": "Automatycznie",
@@ -24348,12 +24318,6 @@
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
   "81d62ef87a847a55": "Poziomo",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Nie udało się uzyskać połączenia ze środowiskiem: ",
     [
@@ -26446,7 +26410,6 @@
     ]
   ],
   "8d4a851d370639e4": "Niebieski i pomarańczowy",
-  "8d4d8703385830cb": "Hosty",
   "8d4e9fe160369a13": "Studio Mac",
   "8d511b3d5342825f": "Wstaw odpowiedź",
   "8d52a0a93893dd39": "Podgląd ograniczony: ten dokument programu Word ma zbyt dużo znaczników sekcji.",
@@ -27011,7 +26974,6 @@
   "9064800223f7e641": "Generatory tekstu",
   "90678cefd1e1704a": "Przejdź do logowania",
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
-  "9072c4dd23c30d70": "Brak pasujących hostów lub projektów.",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
     {
@@ -27136,7 +27098,6 @@
   "90fc5f40ed8b2f39": "Wył.",
   "91024f68f8908901": "Brak serwerów MCP",
   "91036859cbc457cc": "Wklejanie do terminala przerwane. Wklej ponownie, gdy terminal będzie gotowy.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Gotowy do przeglądu",
   "9119efe941b9fc8c": "Zablokowany",
   "911b93b1f5237e0a": [
@@ -29115,7 +29076,6 @@
   "9ca6dc8dd0127c29": "Ścieżka aktualizacji nie została zmieniona.",
   "9cab5bd6475291cf": "Sprawdź ten adres",
   "9cabf6351248fa9d": "Otwórz w edytorze",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "Unieważnić ",
     [
@@ -30298,12 +30258,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Usypiaj wątki do zresetowania ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
   "a2351e890e06560d": "Plik jest binarny i nie może być wyświetlony jako tekst.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "Otwieranie w edytorze jest niedostępne.",
   "a23adc330fb9a3a3": "Pokaż mniej",
   "a243612ac78996e2": "Ta przeglądarka nie jest już dostępna do importu.",
@@ -32760,12 +32714,6 @@
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "ae5369a4ed8ad286": "Wczytywanie pliku",
   "ae6274867c074936": "Rakieta",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "Brak podłączonego komputera",
   "ae6be3b731a97a6c": "Czas CPU",
   "ae6f351d081f2eb1": "Zębatka",
@@ -33777,7 +33725,6 @@
   "b2b0196ed100a298": "Niezapisane zmiany",
   "b2ba395d5f642f3f": "Wymagany przegląd",
   "b2c0f3e7631946a4": "Wczytywanie obrazu…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "Nie udało się zaktualizować preferencji chmury środowiska.",
   "b2c855fe7aff25cf": "Uruchom dnia",
   "b2ca78e944d7f42b": "Nie udało się zaktualizować automatyzacji",
@@ -33879,10 +33826,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Tylko",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Sumy",
   "b35256ca61016104": "Dodaj źródło",
   "b354ab9a5479dd58": [
@@ -39430,12 +39375,6 @@
   "ce81a3fa832af18f": "Napisz niestandardowe instrukcje dla wszystkich",
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
   "ce96b983f10b7034": "Potwierdzenie zamknięcia terminala",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Ścieżka do pliku binarnego fx. Wszystkie instancje fx na tym komputerze współdzielą jego logowanie fx.",
   "ceadee7225c4cd7f": [
     "Nie udało się wyczyścić refów vcs: ",
@@ -45526,15 +45465,6 @@
     " w konfiguracji Niri, a następnie zapisz. Zmień klawisze, jeśli trzeba."
   ],
   "ee6c5844f9bfa854": "Udostępnij gościowi",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Otwórz komentarz na hoście",
   "ee817488b5716bc0": "Podaj konto 1Password.",
   "ee856ecaee625d1e": [
@@ -46459,7 +46389,6 @@
   "f38cfff76578bff1": "Znajdź moje projekty",
   "f3941fb9826ff5bc": "Status i komunikaty",
   "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "Nie udało się sprawdzić tego skrótu.",
   "f3a2a928169c154f": "Diffy",
   "f3a5f4bcd1a42c23": "Motyw dodany, ale nie udało się go wybrać. Spróbuj ponownie.",
@@ -47275,7 +47204,6 @@
   ],
   "f9048e2ce643daba": "Spróbuj:",
   "f906d0b2fa139ae0": "Podpis zweryfikowany",
-  "f90f0350d232b28f": "Filtruj wątki",
   "f9106424bd118ead": "Ponów",
   "f91296e641fed934": "Otwórz stronę logowania",
   "f91a794e86e68a9f": [

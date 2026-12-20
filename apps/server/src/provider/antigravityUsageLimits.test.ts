@@ -215,7 +215,8 @@ describe("Antigravity usage limits", () => {
           [
             "#!/bin/sh",
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            `IFS= read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         );
@@ -227,7 +228,7 @@ describe("Antigravity usage limits", () => {
           [
             "#!/bin/sh",
             `tool="\${MISE_DATA_DIR:-$HOME/.local/share/mise}/installs/agy/1.5.30/bin/agy"`,
-            `if [ "$(basename "$0")" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
+            `if [ "\${0##*/}" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
             `[ -x "$tool" ] || { echo "mise ERROR agy is not a valid shim." >&2; exit 1; }`,
             `exec "$tool" "$@"`,
           ].join("\n"),
@@ -270,7 +271,8 @@ describe("Antigravity usage limits", () => {
             `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 1`,
             `[ -f "$token-unified-session" ] && [ ! -e "$token" ] || exit 1`,
-            `grep -q 'active@example.com' "$token-unified" || exit 1`,
+            `IFS= read -r unified < "$token-unified"`,
+            `[ "$unified" = '${JSON.stringify({ id_token_email: "active@example.com" })}' ] || exit 1`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });

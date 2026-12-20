@@ -2397,16 +2397,6 @@
   "0e8b39933f68ff59": "Quitar clave",
   "0e8dde6012141c76": "Los id de tema solo pueden contener letras minúsculas, números y guiones.",
   "0e8e6c1fcc13f183": "No se pudo dibujar esta diapositiva.",
-  "0e9238442ff279f0": [
-    "Cambiar filtro: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "No se puede abrir Ajustes del Sistema.",
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "0eb6b4d6d8d550e8": [
@@ -3240,7 +3230,6 @@
   "1584ac6104a32261": "Créalo como plugin y luego instálalo.",
   "158a785cabe10dda": "Panel de trabajo",
   "1591611d81463719": "Esta conexión no puede probar los hosts de dispositivos.",
-  "1595800797b062fa": "solo este",
   "159a22a3fe191ef2": "No se pudo copiar la versión",
   "159ddd0d146a0f22": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos. Haz clic para dejar de seguir.",
   "15a10219aff982fb": "Superada",
@@ -7568,7 +7557,6 @@
   "33a5b339776a29de": "Publicar la actividad de los agentes",
   "33b60e0f1fb5dd0a": "Cambia las preferencias del relé o desvincula T3 Connect.",
   "33c02c55555d380f": "A esta instalación le faltan archivos necesarios para iniciarse. Reinstálala para solucionar el problema.",
-  "33c60a4eaa144f7f": "Hidden projects",
   "33d049d4935616a6": "Menú contextual",
   "33d18dda74f6d7b3": "Cancelar la fusión automática de la pila",
   "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
@@ -7949,7 +7937,6 @@
   ],
   "35d8256c1b3e02ba": "Añadir",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
-  "35de6c93d32746da": "Filtrar hosts y proyectos",
   "35e215c75ee4d42c": "Seguimientos",
   "35e3215e8ad8e268": [
     "Issue ",
@@ -9614,7 +9601,6 @@
   "3eb589386105b027": "Procesos activos",
   "3ec2048efef51b7b": "Unidad",
   "3ec25100b0f3be83": "Hilos recientes",
-  "3ec5fb24a1d31358": "Borrar",
   "3ec8b826fe5d5456": "Vista previa ampliada de la imagen",
   "3ec95125ff90f5aa": [
     "Esperando · ",
@@ -15034,15 +15020,6 @@
     ]
   ],
   "60669bf712200346": "webhook automatizaciones sin conexión cola buzón t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " of ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Comportamiento de los seguimientos",
   "6073fdce618424d0": "No se pudo copiar el SHA del commit al portapapeles.",
   "6078e9c80c32167c": "Sincronizar ref",
@@ -16998,12 +16975,6 @@
   ],
   "6b841ed86e53896b": "Controlador",
   "6b881c141776e1a9": "Atajo de dictado",
-  "6b88fb4e0ae5b3ab": [
-    "Hide ",
-    [
-      "value"
-    ]
-  ],
   "6b8a454421a668d0": [
     "Vuelve a conectar ",
     [
@@ -20139,7 +20110,6 @@
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google iniciar sesión cerrar sesión instalar suscripción instancias autenticación clave de api modelos configuración binario ruta directorio de configuración codex_home shadow home endpoint argumentos variables de entorno nombre visible color de acento personalizado favorito oculto compactación automática sesiones nativas importar reanudar",
   "7d8ffe2859155d11": "Personalizado",
   "7d90f8c7db46c3e9": "Elige primero un proyecto",
-  "7d9a44ad34b0fa86": "Filtrar hosts y proyectos…",
   "7d9ac56125829eb1": "Comprobar versiones",
   "7d9ccc7743329c4f": "El navegador no pudo decodificar esta imagen para copiarla. Prueba a guardarla.",
   "7dab178ea6843399": "Automático",
@@ -20719,12 +20689,6 @@
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
   "81d62ef87a847a55": "Dividido",
   "81db114dcfa23e26": "Comentarios de agentes",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "No se pudo llegar al entorno: ",
     [
@@ -22501,7 +22465,6 @@
     ]
   ],
   "8d4a851d370639e4": "Azul y naranja",
-  "8d4d8703385830cb": "Hosts",
   "8d4e9fe160369a13": "Mac del estudio",
   "8d511b3d5342825f": "Insertar respuesta",
   "8d52a0a93893dd39": "Vista previa limitada: este documento de Word tiene demasiado marcado de secciones.",
@@ -22998,7 +22961,6 @@
   "9064800223f7e641": "Generadores de texto",
   "90678cefd1e1704a": "Continuar al inicio de sesión",
   "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
-  "9072c4dd23c30d70": "No hay hosts ni proyectos que coincidan.",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
     {
@@ -23099,7 +23061,6 @@
   "90fc5f40ed8b2f39": "Desactivado",
   "91024f68f8908901": "No hay servidores MCP",
   "91036859cbc457cc": "Se interrumpió el pegado en la terminal. Vuelve a pegar cuando la terminal esté lista.",
-  "910af16c58238d22": "Hide all hosts",
   "9118979e7d982335": "Lista para revisión",
   "9119efe941b9fc8c": "Bloqueada",
   "911b93b1f5237e0a": [
@@ -24817,7 +24778,6 @@
   "9ca6dc8dd0127c29": "El canal de actualizaciones no cambió.",
   "9cab5bd6475291cf": "Comprobar esta dirección",
   "9cabf6351248fa9d": "Abrir en el editor",
-  "9cad03cf640282f8": "Hidden hosts",
   "9cadf972da80c2d7": [
     "¿Revocar ",
     [
@@ -25827,12 +25787,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "a2351e890e06560d": "El archivo es binario y no se puede mostrar como texto.",
-  "a2368380cc8f628a": [
-    "Filter threads: hiding ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "No se pueden abrir editores.",
   "a23adc330fb9a3a3": "Mostrar menos",
   "a243612ac78996e2": "Ese navegador ya no está disponible para importar.",
@@ -27879,12 +27833,6 @@
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "ae5369a4ed8ad286": "Cargando el archivo",
   "ae6274867c074936": "Cohete",
-  "ae631eda5a6ae55d": [
-    "Show ",
-    [
-      "value"
-    ]
-  ],
   "ae659281075cedc6": "No hay ningún equipo conectado",
   "ae6be3b731a97a6c": "Tiempo de CPU",
   "ae6f351d081f2eb1": "Engranaje",
@@ -28717,7 +28665,6 @@
   "b2b0196ed100a298": "Cambios sin guardar",
   "b2ba395d5f642f3f": "Revisión necesaria",
   "b2c0f3e7631946a4": "Cargando la imagen…",
-  "b2c15ccfb8be95fb": "Hide all projects",
   "b2c710b504122c28": "No se pudieron actualizar las preferencias de nube del entorno.",
   "b2c855fe7aff25cf": "Ejecutar el",
   "b2ca78e944d7f42b": "No se pudo actualizar la automatización",
@@ -28807,10 +28754,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Solo",
   "b342eb56e62beedd": "Según los ajustes",
   "b345a9b725d6628f": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
-  "b3479e7eb296fafe": "hide or show",
   "b3481abb98960bd9": "Totales",
   "b35256ca61016104": "Añadir origen",
   "b354ab9a5479dd58": [
@@ -33387,12 +33332,6 @@
   "ce81a3fa832af18f": "Escribir instrucciones personalizadas para todos",
   "ce84e0c74d921247": "Usando tu Codex instalado.",
   "ce96b983f10b7034": "Confirmación al cerrar terminales",
-  "cea0442d41c44127": [
-    "Show only ",
-    [
-      "value"
-    ]
-  ],
   "cea6169a06d7fac8": "Ruta al binario de fx. Todas las instancias de fx de esta máquina comparten su inicio de sesión de fx.",
   "ceadee7225c4cd7f": [
     "No se pudieron borrar las refs de VCS: ",
@@ -38511,15 +38450,6 @@
     " en tu configuración de Niri y guarda. Cambia las teclas si hace falta."
   ],
   "ee6c5844f9bfa854": "Compartir con un invitado",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Abrir el comentario en el host",
   "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
   "ee856ecaee625d1e": [
@@ -39321,7 +39251,6 @@
   "f38cfff76578bff1": "Buscar mis proyectos",
   "f3941fb9826ff5bc": "Estado y mensajes",
   "f398801cdffd7c63": "Aprobaste",
-  "f398f71f320219f1": "Show every host",
   "f39eb68f8fe1edc6": "No se pudo comprobar este atajo.",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Tema añadido, pero no se pudo seleccionar. Inténtalo de nuevo.",
@@ -40053,7 +39982,6 @@
   ],
   "f9048e2ce643daba": "Prueba a:",
   "f906d0b2fa139ae0": "Firma verificada",
-  "f90f0350d232b28f": "Filtrar hilos",
   "f9106424bd118ead": "Reintentar",
   "f91296e641fed934": "Abrir la página de inicio de sesión",
   "f91a794e86e68a9f": [

@@ -2432,16 +2432,6 @@
   "0e8b39933f68ff59": "Schlüssel entfernen",
   "0e8dde6012141c76": "Design-IDs dürfen nur Kleinbuchstaben, Ziffern und Bindestriche enthalten.",
   "0e8e6c1fcc13f183": "Diese Folie konnte nicht dargestellt werden.",
-  "0e9238442ff279f0": [
-    "Filter ändern: ",
-    [
-      "facet"
-    ],
-    " ",
-    [
-      "values"
-    ]
-  ],
   "0e9bcadb0926d4dd": "Systemeinstellungen können nicht geöffnet werden.",
   "0eb20c05c6f7254f": "Das Limit für Anhänge ist erreicht.",
   "0eb6b4d6d8d550e8": [
@@ -3276,7 +3266,6 @@
   "1584ac6104a32261": "Erstelle es als Plugin und installiere es dann.",
   "158a785cabe10dda": "Arbeitsbereichspanel",
   "1591611d81463719": "Diese Verbindung kann keine Geräte-Hosts testen.",
-  "1595800797b062fa": "nur dieses",
   "159a22a3fe191ef2": "Version konnte nicht kopiert werden",
   "159ddd0d146a0f22": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat. Klicke zum Beenden.",
   "15a10219aff982fb": "Bestanden",
@@ -7603,7 +7592,6 @@
   "33a5b339776a29de": "Agentenaktivität veröffentlichen",
   "33b60e0f1fb5dd0a": "Relay-Einstellungen ändern oder T3 Connect trennen.",
   "33c02c55555d380f": "Dieser Installation fehlen Dateien, die zum Starten benötigt werden. Installiere sie erneut, um das Problem zu beheben.",
-  "33c60a4eaa144f7f": "Ausgeblendete Projekte",
   "33d049d4935616a6": "Kontextmenü",
   "33d18dda74f6d7b3": "Auto-Merge für Stack abbrechen",
   "33d42c9d59f5feb3": "Deine Einstellungen konnten nicht gespeichert werden. Versuche es erneut.",
@@ -7982,7 +7970,6 @@
   ],
   "35d8256c1b3e02ba": "Hinzufügen",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
-  "35de6c93d32746da": "Hosts und Projekte filtern",
   "35e215c75ee4d42c": "Folgenachrichten",
   "35e3215e8ad8e268": [
     "Issue ",
@@ -9635,7 +9622,6 @@
   "3eb589386105b027": "Laufende Prozesse",
   "3ec2048efef51b7b": "Einheit",
   "3ec25100b0f3be83": "Letzte Threads",
-  "3ec5fb24a1d31358": "Zurücksetzen",
   "3ec8b826fe5d5456": "Vergrößerte Bildvorschau",
   "3ec95125ff90f5aa": [
     "Wartet · ",
@@ -15043,15 +15029,6 @@
     " einrichten"
   ],
   "60669bf712200346": "webhook automatisierungen offline warteschlange postfach t3 connect",
-  "6066e550af466e1a": [
-    [
-      "shown"
-    ],
-    " von ",
-    [
-      "total"
-    ]
-  ],
   "606a5e428d8689d7": "Verhalten bei Folgenachrichten",
   "6073fdce618424d0": "Commit-SHA konnte nicht in die Zwischenablage kopiert werden.",
   "6078e9c80c32167c": "Ref synchronisieren",
@@ -17021,12 +16998,6 @@
   ],
   "6b841ed86e53896b": "Treiber",
   "6b881c141776e1a9": "Tastenkürzel zum Diktieren",
-  "6b88fb4e0ae5b3ab": [
-    [
-      "value"
-    ],
-    " ausblenden"
-  ],
   "6b8a454421a668d0": [
     "Verbinde ",
     [
@@ -20141,7 +20112,6 @@
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
   "7d8ffe2859155d11": "Benutzerdefiniert",
   "7d90f8c7db46c3e9": "Wähle zuerst ein Projekt",
-  "7d9a44ad34b0fa86": "Hosts und Projekte filtern…",
   "7d9ac56125829eb1": "Versionen prüfen",
   "7d9ccc7743329c4f": "Der Browser konnte dieses Bild zum Kopieren nicht decodieren. Speichere es stattdessen.",
   "7dab178ea6843399": "Automatisch",
@@ -20713,12 +20683,6 @@
   "81cddad25a0e45f4": "Ein Pfad im Archiv ist zu lang für die Vorschau.",
   "81d62ef87a847a55": "Nebeneinander",
   "81db114dcfa23e26": "Agenten-Feedback",
-  "81f473568aa60ee9": [
-    "Microphone ",
-    [
-      "number"
-    ]
-  ],
   "81f6e90eef5f263d": [
     "Umgebung nicht erreichbar: ",
     [
@@ -22509,7 +22473,6 @@
     ]
   ],
   "8d4a851d370639e4": "Blau & Orange",
-  "8d4d8703385830cb": "Hosts",
   "8d4e9fe160369a13": "Studio-Mac",
   "8d511b3d5342825f": "Antwort einfügen",
   "8d52a0a93893dd39": "Vorschau eingeschränkt: Dieses Word-Dokument hat zu viel Abschnitts-Markup.",
@@ -23004,7 +22967,6 @@
   "9064800223f7e641": "Textgeneratoren",
   "90678cefd1e1704a": "Weiter zur Anmeldung",
   "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
-  "9072c4dd23c30d70": "Keine passenden Hosts oder Projekte.",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
     {
@@ -23106,7 +23068,6 @@
   "90fc5f40ed8b2f39": "Aus",
   "91024f68f8908901": "Keine MCP-Server",
   "91036859cbc457cc": "Einfügen ins Terminal unterbrochen. Füge erneut ein, sobald das Terminal bereit ist.",
-  "910af16c58238d22": "Alle Hosts ausblenden",
   "9118979e7d982335": "Bereit für Review",
   "9119efe941b9fc8c": "Gesperrt",
   "911b93b1f5237e0a": [
@@ -24821,7 +24782,6 @@
   "9ca6dc8dd0127c29": "Der Update-Kanal hat sich nicht geändert.",
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "9cabf6351248fa9d": "Im Editor öffnen",
-  "9cad03cf640282f8": "Ausgeblendete Hosts",
   "9cadf972da80c2d7": [
     [
       "name"
@@ -25828,12 +25788,6 @@
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
   "a2351e890e06560d": "Die Datei ist binär und kann nicht als Text angezeigt werden.",
-  "a2368380cc8f628a": [
-    "Threads filtern: ausgeblendet ",
-    [
-      "values"
-    ]
-  ],
   "a2387337845d97a8": "Editor kann nicht geöffnet werden.",
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "a243612ac78996e2": "Aus diesem Browser kann nicht mehr importiert werden.",
@@ -27893,12 +27847,6 @@
   "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "ae5369a4ed8ad286": "Datei wird geladen",
   "ae6274867c074936": "Rakete",
-  "ae631eda5a6ae55d": [
-    [
-      "value"
-    ],
-    " anzeigen"
-  ],
   "ae659281075cedc6": "Kein Computer verbunden",
   "ae6be3b731a97a6c": "CPU-Zeit",
   "ae6f351d081f2eb1": "Zahnrad",
@@ -28731,7 +28679,6 @@
   "b2b0196ed100a298": "Ungespeicherte Änderungen",
   "b2ba395d5f642f3f": "Review erforderlich",
   "b2c0f3e7631946a4": "Bild wird geladen…",
-  "b2c15ccfb8be95fb": "Alle Projekte ausblenden",
   "b2c710b504122c28": "Die Cloud-Einstellungen der Umgebung konnten nicht aktualisiert werden.",
   "b2c855fe7aff25cf": "Ausführen am",
   "b2ca78e944d7f42b": "Automatisierung konnte nicht aktualisiert werden",
@@ -28822,10 +28769,8 @@
     },
     "."
   ],
-  "b341aa2a30dcec74": "Nur",
   "b342eb56e62beedd": "Einstellungen folgen",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
-  "b3479e7eb296fafe": "ausblenden oder anzeigen",
   "b3481abb98960bd9": "Summen",
   "b35256ca61016104": "Quelle hinzufügen",
   "b354ab9a5479dd58": [
@@ -33412,13 +33357,6 @@
   "ce81a3fa832af18f": "Eigene Anweisungen für alle schreiben",
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
   "ce96b983f10b7034": "Bestätigung beim Schließen von Terminals",
-  "cea0442d41c44127": [
-    "Nur ",
-    [
-      "value"
-    ],
-    " anzeigen"
-  ],
   "cea6169a06d7fac8": "Pfad zur fx-Binärdatei. Alle fx-Instanzen auf diesem Rechner teilen sich die fx-Anmeldung.",
   "ceadee7225c4cd7f": [
     "VCS-Refs konnten nicht geleert werden: ",
@@ -38495,15 +38433,6 @@
     " ein und speichere. Ändere die Tasten bei Bedarf."
   ],
   "ee6c5844f9bfa854": "Mit Gast teilen",
-  "ee787f631bae158a": [
-    [
-      "facet"
-    ],
-    ": ",
-    [
-      "values"
-    ]
-  ],
   "ee7d53813ea9aa39": "Kommentar auf dem Host öffnen",
   "ee817488b5716bc0": "Gib das 1Password-Konto ein.",
   "ee856ecaee625d1e": [
@@ -39302,7 +39231,6 @@
   "f38cfff76578bff1": "Meine Projekte finden",
   "f3941fb9826ff5bc": "Status und Nachrichten",
   "f398801cdffd7c63": "Von dir genehmigt",
-  "f398f71f320219f1": "Alle Hosts anzeigen",
   "f39eb68f8fe1edc6": "Dieses Tastenkürzel konnte nicht geprüft werden.",
   "f3a2a928169c154f": "Diffs",
   "f3a5f4bcd1a42c23": "Design hinzugefügt, konnte aber nicht ausgewählt werden. Versuch es erneut.",
@@ -40029,7 +39957,6 @@
   ],
   "f9048e2ce643daba": "Versuche:",
   "f906d0b2fa139ae0": "Signatur verifiziert",
-  "f90f0350d232b28f": "Threads filtern",
   "f9106424bd118ead": "Wiederholen",
   "f91296e641fed934": "Anmeldeseite öffnen",
   "f91a794e86e68a9f": [

@@ -1247,7 +1247,7 @@ function trailingProviderFailures(
  * again before the message counts as unknown, and providers write history asynchronously, so a
  * miss is read once more after a flush delay.
  */
-export const RestartDeliveryTiming = Context.Reference<{
+const RestartDeliveryTiming = Context.Reference<{
   readonly checkTimeout: Duration.Duration;
   readonly patience: Duration.Duration;
   readonly retryDelay: Duration.Duration;
