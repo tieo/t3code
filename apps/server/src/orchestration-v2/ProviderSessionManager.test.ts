@@ -60,6 +60,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -882,6 +883,7 @@ function layerTest(input: {
           layerProviderEventIngestorTest,
           layerConfiguredMcpRegistry,
           layerTestStores,
+          Layer.succeed(RuntimePolicyV2, { resolve: () => Effect.succeed(runtimePolicy) }),
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
@@ -3352,7 +3354,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const started = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<void>();
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
         const allocator = yield* IdAllocator.IdAllocatorV2;
@@ -3386,7 +3388,7 @@ it.effect(
         const voice = yield* manager
           .startVoiceSession({ threadId, offerSdp: "offer" })
           .pipe(Stream.runDrain, Effect.forkChild);
-        yield* Deferred.await(started);
+        yield* Queue.take(started);
         assert.equal((yield* Ref.get(state)).resumeCount, 1);
         yield* TestClock.adjust("2 seconds");
         assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
@@ -3395,12 +3397,18 @@ it.effect(
         yield* TestClock.adjust("2 seconds");
         assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
         assert.equal((yield* Ref.get(state)).closeCount, 1);
+        const resumed = yield* manager
+          .startVoiceSession({ threadId, offerSdp: "second offer" })
+          .pipe(Stream.runDrain, Effect.forkChild);
+        yield* Queue.take(started);
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+        yield* Fiber.interrupt(resumed);
       }).pipe(
         Effect.provide(
           layerTest({
             state,
             idleTimeoutMs: 1000,
-            startVoiceSession: Deferred.succeed(started, undefined),
+            startVoiceSession: Queue.offer(started, undefined).pipe(Effect.asVoid),
           }),
         ),
       );

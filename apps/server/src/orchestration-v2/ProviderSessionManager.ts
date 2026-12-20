@@ -113,6 +113,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -533,6 +534,7 @@ export const layerWithOptions = (
   | McpProviderSessions.McpProviderSessions
   | McpSessionRegistry.McpSessionRegistry
   | ProjectionStore.ProjectionStoreV2
+  | RuntimePolicyV2
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
@@ -614,6 +616,7 @@ export const layerWithOptions = (
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const runtimePolicy = yield* RuntimePolicyV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
@@ -4007,25 +4010,70 @@ export const layerWithOptions = (
           ),
         );
 
-      return ProviderSessionManagerV2.of({
+      const manager: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
         startVoiceSession: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
               const projection = yield* projectionStore.getThreadRecords(input.threadId, [
                 "providerThreads",
+                "providerSessions",
               ]);
               const providerThread = projection.providerThreads.find(
                 (thread) => thread.id === projection.thread.activeProviderThreadId,
               );
-              const entry = providerThread?.providerSessionId
-                ? (yield* Ref.get(sessions)).get(sessionKey(providerThread.providerSessionId))
-                : undefined;
-              const runtime = entry?.exposedRuntime;
-              if (!providerThread || !entry || !runtime)
-                return yield* new ProviderVoiceSessionError({
+              const unavailable = () =>
+                new ProviderVoiceSessionError({
                   threadId: input.threadId,
                   detail: "The provider session is no longer running. Send a message first.",
                 });
+              if (
+                !providerThread?.providerSessionId ||
+                providerThread.pendingTranscriptEdit ||
+                projection.thread.deletedAt !== null ||
+                projection.thread.archivedAt !== null ||
+                !["idle", "active", "not_loaded"].includes(providerThread.status)
+              )
+                return yield* unavailable();
+              const key = sessionKey(providerThread.providerSessionId);
+              let entry = (yield* Ref.get(sessions)).get(key);
+              if (!entry) {
+                const session = projection.providerSessions.find(
+                  (candidate) => candidate.id === providerThread.providerSessionId,
+                );
+                const ref = providerThread.nativeThreadRef;
+                const { thread } = projection;
+                if (
+                  !session ||
+                  session.status !== "stopped" ||
+                  !ref?.nativeId ||
+                  ref.driver !== session.driver ||
+                  providerThread.driver !== session.driver ||
+                  providerThread.providerInstanceId !== session.providerInstanceId ||
+                  thread.modelSelection.instanceId !== session.providerInstanceId
+                )
+                  return yield* unavailable();
+                const opened = yield* manager.open({
+                  threadId: input.threadId,
+                  providerSessionId: session.id,
+                  modelSelection: thread.modelSelection,
+                  runtimePolicy: yield* runtimePolicy.resolve({
+                    thread,
+                    modelSelection: thread.modelSelection,
+                  }),
+                  expectedDriver: session.driver,
+                  resumeFromSession: session,
+                  initialNativeThreadId: ref.nativeId,
+                  ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+                    ? {}
+                    : {
+                        initialProviderItemIdentityVersion:
+                          providerThread.nativeMetadata.itemIdentityVersion,
+                      }),
+                });
+                entry = (yield* Ref.get(sessions)).get(key);
+                if (!entry || entry.exposedRuntime !== opened) return yield* unavailable();
+              }
+              const runtime = entry.exposedRuntime;
               if (!runtime.startVoiceSession)
                 return yield* new ProviderVoiceSessionError({
                   threadId: input.threadId,
@@ -4701,6 +4749,7 @@ export const layerWithOptions = (
             Stream.changes,
           ),
       } satisfies ProviderSessionManagerV2Shape);
+      return manager;
     }),
   );
 
