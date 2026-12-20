@@ -11790,8 +11790,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     ) {
       const nearerEnd = edge >= totalItems / 2;
       const order = sql.literal(nearerEnd ? "DESC" : "ASC");
-      return;
-      edge < 0 || edge >= totalItems
+      return edge < 0 || edge >= totalItems
         ? undefined
         : (yield* sql<typeof TimelineKey.Type>`
               SELECT ordinal, turn_item_id ${allItems}
