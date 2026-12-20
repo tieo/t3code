@@ -1073,7 +1073,13 @@ const imageToolFailure =
         },
       ],
     });
-    return Effect.logWarning(`${toolName} failed: ${errorTag}`, {
+    const invalidPage =
+      toolName === HtmlPreviewTool.name &&
+      failures.length === 1 &&
+      isOrchestratorMcpFailure(firstFailure) &&
+      firstFailure.code === "invalid_request";
+    const log = invalidPage ? Effect.logDebug : Effect.logWarning;
+    return log(`${toolName} failed: ${errorTag}`, {
       operation,
       errorTag,
       failureCount: failures.length,
