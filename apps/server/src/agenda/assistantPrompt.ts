@@ -554,6 +554,54 @@ const entries = (value: unknown): ReadonlyArray<Loose> =>
     : [];
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
 
+// Use the original spans throughout. Removing a duplicate must never create a new sole owner.
+function separateRepeats(
+  requests: AgendaAssistantResult["requests"],
+  errors: string[],
+  warnings: string[],
+) {
+  type Line = (typeof requests)[number]["lines"][number];
+  const spans = new Map<string, Array<{ itemId: string; line: Line; sole: boolean }>>();
+  for (const { match, messageId, lines } of requests) {
+    if (match?.relation !== "repeat") continue;
+    for (const line of lines) {
+      const key = JSON.stringify([messageId, line.start, line.end]);
+      const entries = spans.get(key) ?? [];
+      entries.push({ itemId: match.itemId, line, sole: lines.length === 1 });
+      spans.set(key, entries);
+    }
+  }
+  const remove = new Set<Line>();
+  for (const entries of spans.values()) {
+    if (new Set(entries.map((entry) => entry.itemId)).size < 2) continue;
+    const owners = entries.filter((entry) => entry.sole);
+    if (owners.length !== 1) {
+      errors.push("repeat clause has ambiguous ownership");
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.itemId !== owners[0]!.itemId) remove.add(entry.line);
+    }
+  }
+  const starts = new Set<string>();
+  const resolved = requests.map((request) => {
+    if (request.match?.relation !== "repeat") return request;
+    const lines = request.lines.filter((line) => !remove.has(line));
+    const first = lines[0];
+    if (!first) {
+      errors.push("repeat has no independent clause");
+      return request;
+    }
+    const key = JSON.stringify([request.messageId, first.start]);
+    if (starts.has(key)) errors.push("repeat first offsets collide");
+    starts.add(key);
+    return { ...request, lines };
+  });
+  if (remove.size && !errors.length)
+    warnings.push("duplicate repeat spans retained only on their sole owner");
+  return resolved;
+}
+
 /**
  * The model's answer as a result: labels back to ids, every quote to offsets in its message. Any
  * unknown label, unfound quote, wrong author or list over MAX_PER_LIST refuses all of it.
@@ -1023,6 +1071,9 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       );
       return lines.length === 0 ? [] : [{ ...request, lines }];
     });
+  }
+  if (!errors.length && out.requests.length > 1) {
+    out.requests = separateRepeats(out.requests, errors, warnings);
   }
   return { result: errors.length > 0 ? null : out, errors, warnings, normalized, deferred };
 }

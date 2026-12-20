@@ -216,6 +216,53 @@ describe("Agenda assistant answers", () => {
     closed: new Set(),
   });
 
+  it("keeps a repeated clause with its sole owner and rejects ambiguous asks", () => {
+    const a = "Add coverage";
+    const b = "verify the archive";
+    const text = a + " and " + b;
+    const context = {
+      ...ctx("ask"),
+      items: new Map([
+        ["i1", "coverage"],
+        ["i2", "archive"],
+        ["i3", "other"],
+      ]),
+      messages: new Map([["m1", { id: "request", who: "user", text }]]),
+    };
+    const repeat = (item: string, ...lines: string[]) => ({
+      message: "m1",
+      kind: "work",
+      lines,
+      match: { item, relation: "repeat" },
+    });
+    for (const requests of [
+      [repeat("i1", a, b), repeat("i2", b)],
+      [repeat("i2", b), repeat("i1", b, a)],
+    ]) {
+      const { result, warnings } = resolveAnswer({ requests }, context);
+      assert.deepStrictEqual(
+        Object.fromEntries(
+          result!.requests.map((q) => [
+            q.match!.itemId,
+            q.lines.map((line) => text.slice(line.start, line.end)),
+          ]),
+        ),
+        { coverage: [a], archive: [b] },
+      );
+      assert.lengthOf(warnings, 1);
+    }
+    for (const requests of [
+      [repeat("i1", a, b), repeat("i2", a, b)],
+      [repeat("i1", a), repeat("i2", a)],
+      [repeat("i1", a, b), repeat("i2", b), repeat("i3", a)],
+      [repeat("i1", a), repeat("i2", text)],
+    ]) {
+      assert.isNull(resolveAnswer({ requests }, context).result);
+    }
+    const grouped = resolveAnswer({ requests: [repeat("i1", a, b)] }, context);
+    assert.lengthOf(grouped.result!.requests[0]!.lines, 2);
+  });
+
   it("reads a decision's options as quotes, with the link and certainty code finds in each", () => {
     const text =
       "Which layout?\n- A: Stream [mock](file:///srv/mocks/a.html) (Recommended, 80 %)\n- B: Board, see /srv/mocks/b.html\n- C: Columns";
