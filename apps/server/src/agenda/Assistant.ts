@@ -1412,17 +1412,22 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* setRow(row.queueId, "running", { attempts: row.attempts });
             return yield* runRow(row, loaded).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Agenda assistant pass failed", {
+              Effect.catchCause((cause) => {
+                const next = afterRowFailure(row.attempts, at);
+                return Effect.logWarning("Agenda assistant pass failed", {
                   queueId: row.queueId,
                   cause,
                 }).pipe(
                   Effect.andThen(
-                    setRow(row.queueId, "waiting", { attempts: row.attempts + 1, nextAt: at }),
+                    setRow(row.queueId, next.state, {
+                      attempts: next.attempts,
+                      nextAt: next.state === "waiting" ? next.nextAt : null,
+                      error: "Agenda assistant pass failed",
+                    }),
                   ),
                   Effect.as("error" as const),
-                ),
-              ),
+                );
+              }),
             );
           }),
         { concurrency: loaded.concurrency },

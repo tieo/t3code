@@ -452,6 +452,23 @@ it.effect("retries a call that failed on its own, later", () =>
   }),
 );
 
+it.effect("backs off a pass defect before the queue drains again", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(
+      () => Effect.die("unexpected failure"),
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      yield* drain;
+      assert.strictEqual((yield* Ref.get(prompts)).length, 1);
+      assert.deepInclude(yield* rowOf, { state: "waiting", attempts: 1 });
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("pauses once on a model this host cannot use, naming it, and keeps the rows", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup(() => Effect.fail(unavailable), yield* packOn());
