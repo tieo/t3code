@@ -1009,6 +1009,20 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       ...cut(from, entry.quote, "outcome"),
       question: { messageId: asked?.id ?? "", ...cut(asked, question.quote, "outcome.question") },
     };
+    const answered = out.outcome.question;
+    out.requests = out.requests.flatMap((request) => {
+      if (
+        request.kind !== "question" ||
+        request.match !== null ||
+        request.messageId !== answered.messageId
+      ) {
+        return [request];
+      }
+      const lines = request.lines.filter(
+        (line) => line.start !== answered.start || line.end !== answered.end,
+      );
+      return lines.length === 0 ? [] : [{ ...request, lines }];
+    });
   }
   return { result: errors.length > 0 ? null : out, errors, warnings, normalized, deferred };
 }
