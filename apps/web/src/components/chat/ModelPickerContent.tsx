@@ -1,4 +1,8 @@
-import { modelPickerSeats, pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import {
+  type SeatPick,
+  modelPickerSeats,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -587,6 +591,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
     setQuotaTime(() => Date.now());
   }
+  const [seatPick, setSeatPick] = useState<SeatPick>();
   const seats = modelPickerSeats(
     seatSettings,
     catalog,
@@ -595,6 +600,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       model: props.model,
     },
     quotaTime,
+    null,
+    seatPick,
   );
   const instanceEntries = props.instanceEntries
     .filter((entry) => seats.visible(entry.instanceId))
@@ -781,6 +788,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+    setSeatPick(undefined);
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (view.matchMedia("(pointer: coarse)").matches) return;
@@ -1289,6 +1297,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
+            {props.groupSeats && !props.lockedProvider && !onToggleModel && (
+              <div className="flex flex-wrap gap-1 px-2 empty:hidden">
+                {seats.choices(selectedInstanceId, gt`Smart routing`).map((choice) => (
+                  <button
+                    type="button"
+                    key={choice.pick?.instanceId ?? "smart"}
+                    aria-pressed={choice.selected}
+                    className="min-h-10 flex-auto rounded-md px-2 text-xs hover:bg-muted aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                    onClick={() => setSeatPick(choice.pick)}
+                  >
+                    {choice.label}
+                    {choice.detail && (
+                      <span className="block text-muted-foreground">{choice.detail}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt`Search models...`}

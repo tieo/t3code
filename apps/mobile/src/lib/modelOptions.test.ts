@@ -1,4 +1,8 @@
-import { pickerFavorites, resolveSeatLink } from "@t3tools/client-runtime/modelPickerSeats";
+import {
+  modelPickerSeats,
+  pickerFavorites,
+  resolveSeatLink,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -79,6 +83,17 @@ describe("mobile model options", () => {
       ["claudeAgent", "opus"],
       ["other", "extra"],
     ]);
+    const seats = modelPickerSeats(catalog.settings, catalog.providers, null, 0);
+    const choices = seats.choices("claudeAgent", "Smart routing");
+    expect(choices.map((c) => c.pick?.instanceId)).toEqual([undefined, "other", "claudeAgent"]);
+    expect(seats.choices("antigravity", "Smart routing")).toEqual([]);
+    const exact = buildModelOptions(config, null, undefined, null, false, choices[1]!.pick);
+    expect(exact.map((o) => [o.selection.instanceId, o.slug]).sort()).toEqual([
+      ["antigravity", "opus"],
+      ["other", "extra"],
+      ["other", "opus"],
+    ]);
+    expect(buildModelOptions(config, null, undefined, null)).toEqual(options);
     const personal = { provider: ProviderInstanceId.make("other"), model: "opus-old" };
     const work = { provider: ProviderInstanceId.make("office"), model: "opus" };
     const row = { provider: ProviderInstanceId.make("claudeAgent"), model: "opus" };

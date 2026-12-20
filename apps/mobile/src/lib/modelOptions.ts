@@ -1,4 +1,4 @@
-import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
+import { type SeatPick, modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import {
   normalizeProviderAccentColor,
   normalizeProviderBadgeIcon,
@@ -361,6 +361,7 @@ export function buildModelOptions(
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden = false,
+  pick?: SeatPick,
 ): ReadonlyArray<ModelOption> {
   if (!config) {
     return computeModelOptions(
@@ -370,6 +371,7 @@ export function buildModelOptions(
       providerInstanceId,
       projectId,
       includeHidden,
+      pick,
     );
   }
   const now = Date.now();
@@ -384,6 +386,7 @@ export function buildModelOptions(
     providerInstanceId ?? null,
     projectId,
     includeHidden,
+    pick,
   ]);
   let options = byArguments.get(key);
   if (!options) {
@@ -394,6 +397,7 @@ export function buildModelOptions(
       providerInstanceId,
       projectId,
       includeHidden,
+      pick,
     );
     byArguments.set(key, options);
   }
@@ -407,6 +411,7 @@ function computeModelOptions(
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden: boolean,
+  pick?: SeatPick,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const lockedProvider = config?.providers.find(
@@ -595,6 +600,7 @@ function computeModelOptions(
     fallbackModelSelection,
     now,
     projectId,
+    pick,
   );
   // Manage hidden models edits preferences for one concrete instance at a time.
   if (includeHidden)

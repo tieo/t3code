@@ -1,4 +1,4 @@
-import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
+import { type SeatPick, modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -84,6 +84,7 @@ export function buildModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
+  pick?: SeatPick,
 ): ReadonlyArray<ModelOption> {
   if (config === null) return computeModelOptions(Date.now(), config, current, projectId);
   const now = Date.now();
@@ -93,10 +94,15 @@ export function buildModelOptions(
     modelOptionsCache.set(config, cache);
   }
   const { byArguments } = cache;
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([
+    current?.instanceId ?? null,
+    current?.model ?? null,
+    projectId,
+    pick,
+  ]);
   let options = byArguments.get(key);
   if (!options) {
-    options = computeModelOptions(now, config, current, projectId);
+    options = computeModelOptions(now, config, current, projectId, pick);
     byArguments.set(key, options);
   }
   return options;
@@ -115,6 +121,7 @@ function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
+  pick?: SeatPick,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const usable = (provider: Provider) =>
@@ -176,6 +183,7 @@ function computeModelOptions(
     current,
     now,
     projectId,
+    pick,
   );
   return seats
     .project([...options.values()], (option) => ({

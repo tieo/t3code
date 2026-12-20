@@ -1,5 +1,7 @@
 import {
   modelPickerAccessNotices,
+  modelPickerSeats,
+  type SeatPick,
   pickerFavorites,
 } from "@t3tools/client-runtime/modelPickerSeats";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -749,8 +751,14 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
-  const options = draftTarget ? draftOptions : threadPicks.options;
+  const [seatPick, chooseSeat] = useState<SeatPick>();
+  const projectId = draftTarget ? draftTarget.projectId : threadPicks.projectId;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
+  const options = seatPick
+    ? buildModelOptions(config, selection, projectId, seatPick)
+    : draftTarget
+      ? draftOptions
+      : threadPicks.options;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
@@ -845,7 +853,10 @@ function ModelPickerContent() {
       }
     };
     actionsRef.current = {
-      selectRail: (id) => appAtomRegistry.set(railAtom, id),
+      selectRail: (id) => {
+        chooseSeat(undefined);
+        appAtomRegistry.set(railAtom, id);
+      },
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
@@ -1120,6 +1131,33 @@ function ModelPickerContent() {
           />
           {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
           <View layout={{ flex: 1 }}>
+            {!searching &&
+              modelPickerSeats(
+                config?.settings,
+                providers,
+                selection,
+                Date.now(),
+                projectId,
+                seatPick,
+              )
+                .choices(rail, m(msg("Smart routing")))
+                .map((choice) => (
+                  <Pressable
+                    key={choice.pick?.instanceId ?? "smart"}
+                    onPress={() => chooseSeat(choice.pick)}
+                    layout={{ height: 44, alignItems: "center", justifyContent: "center" }}
+                    style={{ background: choice.selected ? theme.groupedCard : theme.screenClear }}
+                  >
+                    <Text fontSize={14} color={choice.selected ? theme.primary : theme.foreground}>
+                      {choice.label}
+                    </Text>
+                    {choice.detail ? (
+                      <Text fontSize={12} color={theme.secondary}>
+                        {choice.detail}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))}
             <View layout={{ flex: 1 }}>
               <List
                 dataSource={mainDataSource}

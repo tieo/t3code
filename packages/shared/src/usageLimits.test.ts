@@ -668,8 +668,8 @@ describe("new thread model chain", () => {
     const expiring = {
       ...second,
       usageLimits: {
-        checkedAt: new Date(now).toISOString(),
-        windows: [{ ...window, usedPercent: 40, resetsAt: new Date(now + 60000).toISOString() }],
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [{ ...window, usedPercent: 40, resetsAt: "2026-09-03T12:01:00.000Z" }],
       },
     };
     const current = { instanceId: first.instanceId, model: "gemini-neon" };
