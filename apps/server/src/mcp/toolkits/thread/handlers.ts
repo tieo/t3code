@@ -2,6 +2,7 @@ import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
   type CommandId,
+  type ModelSelection,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
@@ -198,6 +199,21 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
+const checkModelPick = Effect.fn("thread.checkModelPick")(function* (
+  current: ModelSelection,
+  modelSelection: ModelSelection,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  yield* refuseAgentModePick({
+    callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+    picked: modelSelection.options,
+    descriptors: providerOptionDescriptors(
+      providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+    ),
+    held: current.instanceId === modelSelection.instanceId ? current.options : undefined,
+  });
+});
+
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -330,6 +346,40 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
     ),
   ),
+  t3_thread_move_seat: writesThread((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.thread !== undefined) return yield* unavailable();
+      const {
+        threads,
+        projection: { thread },
+      } = yield* readThread(input.threadId);
+      if (
+        thread.modelSelection.instanceId !== input.fromInstanceId ||
+        input.modelSelection.instanceId === input.fromInstanceId ||
+        input.modelSelection.seatMode !== undefined ||
+        thread.modelSelection.seatMode === "exact" ||
+        thread.pendingModelSelection != null
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The seat move no longer applies.",
+        });
+      }
+      yield* checkModelPick(thread.modelSelection, input.modelSelection);
+      const result = yield* threads
+        .dispatch({
+          type: "provider.switch",
+          threadId: thread.id,
+          commandId: yield* newCommandId(),
+          modelSelection: input.modelSelection,
+          expectedModelSelection: thread.modelSelection,
+          externalRecovery: true,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
   t3_thread_configure: McpToolAccess.either(
     (input) => input.modelSelection === undefined && input.compactWindowTokens === undefined,
     McpToolAccess.reads((input) =>
@@ -386,18 +436,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             message: "Compaction window saved.",
           };
         }
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        yield* refuseAgentModePick({
-          callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-          picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
-          held:
-            thread.modelSelection.instanceId === modelSelection.instanceId
-              ? thread.modelSelection.options
-              : undefined,
-        });
+        yield* checkModelPick(thread.modelSelection, modelSelection);
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
