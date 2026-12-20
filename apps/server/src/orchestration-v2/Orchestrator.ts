@@ -22711,12 +22711,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.threadId,
         Effect.gen(function* () {
           const thread = yield* projectionStore
-            .getThread(input.threadId)
+            .findThread(input.threadId)
             .pipe(
               Effect.mapError(
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
+          if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
