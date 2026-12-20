@@ -200,9 +200,18 @@ export const applyShadow = Effect.fnUntraced(function* (
         ${pending.options === undefined ? null : encodeOptions(pending.options)},${pending.about ?? null},'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
-  // Assent in chat cannot establish that the user performed a separate action such as signing in.
-  const unboundGrant = (answer: AgendaAssistantResult["answers"][number]) =>
-    answer.verdict === "go" && cardAnswerTarget(answer.messageId) === null;
+  // The ask and turn passes can interpret the same assent as a grant and then as completion.
+  for (const answer of result.answers) {
+    if (answer.verdict !== "go" || cardAnswerTarget(answer.messageId) !== null) continue;
+    yield* sql`INSERT INTO agenda_assistant_shadow_withheld_grants(entry_id,message_id)
+      SELECT entry_id,${answer.messageId} FROM agenda_assistant_shadow_entries
+      WHERE entry_id=${answer.decisionId} AND kind='act' AND decision_state='open'
+      ON CONFLICT(entry_id,message_id) DO NOTHING`;
+  }
+  const eligible = (reply: { readonly decisionId: string; readonly messageId: string }) =>
+    sql`entry_id=${reply.decisionId} AND decision_state='open'
+      AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_withheld_grants
+        WHERE entry_id=${reply.decisionId} AND message_id=${reply.messageId})`;
   for (const answer of result.answers) {
     // A partial answer is kept on the decision, which stays open for the rest.
     const partial = answer.verdict === "partial";
@@ -211,18 +220,11 @@ export const applyShadow = Effect.fnUntraced(function* (
       answer_start=${answer.start},answer_end=${answer.end},
       decision_state=${partial ? "open" : "answered"},ended_at=${partial ? null : at},
       end_reason=${partial ? null : answer.verdict}
-      WHERE entry_id=${answer.decisionId} AND decision_state='open'
-        AND (kind <> 'act' OR ${unboundGrant(answer) ? 0 : 1})`;
+      WHERE ${eligible(answer)}`;
   }
   for (const done of result.done) {
-    const sameGrant = result.answers.some(
-      (grant) =>
-        unboundGrant(grant) &&
-        grant.decisionId === done.decisionId &&
-        grant.messageId === done.messageId,
-    );
     yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='acted',ended_at=${at},end_reason='acted'
-      WHERE entry_id=${done.decisionId} AND decision_state='open' AND (kind <> 'act' OR ${sameGrant ? 0 : 1})`;
+      WHERE ${eligible(done)}`;
   }
   // Only an answer to a question the user asked becomes an entry; it holds until he sees it,
   // a later message answers it, or the topic moves on.

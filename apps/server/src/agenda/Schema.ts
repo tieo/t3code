@@ -161,6 +161,10 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     created_at TEXT NOT NULL, ended_at TEXT, end_reason TEXT
   ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_entries_thread ON agenda_assistant_shadow_entries(thread_id,decision_state)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_withheld_grants (
+    entry_id TEXT NOT NULL, message_id TEXT NOT NULL,
+    PRIMARY KEY (entry_id, message_id)
+  ) WITHOUT ROWID`;
       const entryColumns = new Set(
         (yield* sql<{ readonly name: string }>`
           SELECT name FROM pragma_table_info('agenda_assistant_shadow_entries')`).map(
