@@ -84,8 +84,9 @@ it("selects an exact seat for a shared model and can return to Smart routing", a
     ),
   );
   await page.getByRole("button", { name: "Choose model" }).click();
-  const smart = page.getByRole("button", { name: "Smart routing" });
-  await expect.element(smart).toBeVisible();
+  expect(registry.get(settings)?.providerInstances[instanceId]?.seatGroup).toBe("personal");
+  const smart = page.getByRole("button", { name: /^Smart routing/ });
+  await expect.element(smart, { timeout: 3000 }).toHaveTextContent("Pro 200 · 1");
   const second = page.getByRole("button", { name: "Pro 200 · 2" });
   await second.click();
   await expect.element(second).toHaveAttribute("aria-pressed", "true");

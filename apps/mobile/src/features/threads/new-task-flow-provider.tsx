@@ -577,6 +577,7 @@ export function NewTaskFlowProvider(
       : {
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
+          ...(selectedModel.seatMode ? { seatMode: selectedModel.seatMode } : {}),
         };
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,

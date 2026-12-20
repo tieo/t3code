@@ -1769,19 +1769,16 @@ describe("composerDraftStore modelSelection", () => {
   it("replaces only the targeted provider options on the current model selection", () => {
     const store = useComposerDraftStore.getState();
 
-    store.setModelSelection(
-      threadRef,
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        effort: "max",
-        fastMode: true,
-      }),
-    );
-    store.setStickyModelSelection(
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        effort: "max",
-        fastMode: true,
-      }),
-    );
+    const exact = {
+      ...modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", { effort: "max", fastMode: true }),
+      seatMode: "exact" as const,
+    };
+    store.setModelSelection(threadRef, exact);
+    store.setStickyModelSelection(exact);
+    expect(
+      useComposerDraftStore.getState().stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE]
+        ?.seatMode,
+    ).toBeUndefined();
 
     store.setProviderModelOptions(
       threadRef,
@@ -1794,11 +1791,10 @@ describe("composerDraftStore modelSelection", () => {
 
     expect(
       draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
-    ).toEqual(
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        thinking: false,
-      }),
-    );
+    ).toEqual({
+      ...modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", { thinking: false }),
+      seatMode: "exact",
+    });
     expect(
       useComposerDraftStore.getState().stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
     ).toEqual(

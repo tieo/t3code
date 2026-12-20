@@ -3525,10 +3525,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const current = state.stickyModelSelectionByProvider[normalized.instanceId];
             // Model-only updates omit options; preserve sticky traits across model switches and new chats.
-            const nextSelection =
-              normalized.options !== undefined
-                ? normalized
-                : createModelSelection(normalized.instanceId, normalized.model, current?.options);
+            const nextSelection = createModelSelection(
+              normalized.instanceId,
+              normalized.model,
+              normalized.options ?? current?.options,
+            );
             const nextMap: Partial<Record<ProviderInstanceId, ModelSelection>> = {
               ...state.stickyModelSelectionByProvider,
               [normalized.instanceId]: nextSelection,
