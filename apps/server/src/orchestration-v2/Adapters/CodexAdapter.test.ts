@@ -1649,7 +1649,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               Effect.andThen(Deferred.succeed(release, undefined)),
               Effect.andThen(
                 scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
+                  ? Effect.fail(
+                      CodexError.CodexAppServerRequestError.fromProtocolError(
+                        { code: -32600, message: "no active turn to steer" },
+                        method,
+                        "steer-delivery-request",
+                      ),
+                    )
                   : fallback(),
               ),
             );
@@ -1666,6 +1672,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      if (scenario.rejected || scenario.recorded) {
+        yield* harness.awaitEventOf(
+          "steer.updated",
+          (event) => event.messageId === steerMessageId && event.status === "completed",
+        );
+      }
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
           messageId: event.messageId,
@@ -3584,9 +3596,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       });
       yield* thread.turn("Finish.");
       const providerThread = thread.currentProviderThread();
+      const requestCount = controller.requests().length;
       const archive = harness.session.unloadThread!({ providerThread, archive: true });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(archive)));
+      yield* archive;
       assert.isTrue(harness.session.isThreadArchived!(providerThread));
+      const firstUnloadRequests = controller.requests().slice(requestCount);
+      assert.deepEqual(
+        firstUnloadRequests.map((request) => request.method),
+        ["thread/archive", "thread/unsubscribe"],
+      );
       yield* archive;
       assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
