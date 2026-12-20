@@ -1297,7 +1297,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
-            {props.groupSeats && !props.lockedProvider && !onToggleModel && (
+            {props.groupSeats && !props.lockedProvider && !props.selectedModels && (
               <div className="flex flex-wrap gap-1 px-2 empty:hidden">
                 {seats.choices(selectedInstanceId, gt`Smart routing`).map((choice) => (
                   <button
