@@ -1,0 +1,148 @@
+import type { RunId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+const MAX_LINES = 12;
+
+const CompletionLine = Schema.Struct({
+  itemId: Schema.String,
+  lineId: Schema.Int,
+  sourceMessageId: Schema.NullOr(Schema.String),
+  status: Schema.String,
+  blockedOnKind: Schema.NullOr(Schema.String),
+  evidenceRef: Schema.NullOr(Schema.String),
+});
+
+const CompletionEvidenceJson = Schema.fromJsonString(
+  Schema.Struct({
+    state: Schema.Literals(["untracked", "outstanding", "reported_complete"]),
+    tracked: Schema.Int,
+    outstanding: Schema.Int,
+    blocked: Schema.Int,
+    declined: Schema.Int,
+    lines: Schema.Array(CompletionLine),
+  }),
+);
+const encodeEvidence = Schema.encodeEffect(CompletionEvidenceJson);
+const decodeEvidence = Schema.decodeEffect(CompletionEvidenceJson);
+
+const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvidence")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  appliedAt: string,
+) {
+  const scope = sql`
+    SELECT item.item_id AS "itemId", line.line_id AS "lineId",
+      line.source_message_id AS "sourceMessageId", line.status,
+      CASE
+        WHEN item.work_state = 'needs_user' THEN 'user'
+        WHEN item.work_state = 'blocked' THEN COALESCE(item.blocked_on_kind, 'unknown')
+        ELSE NULL
+      END AS "blockedOnKind",
+      (
+        SELECT evidence.ref FROM agenda_assistant_shadow_evidence AS evidence
+        WHERE evidence.item_id = line.item_id AND evidence.line_id = line.line_id
+          AND evidence.kind IN ('check', 'receipt') AND evidence.at >= line.status_at
+        ORDER BY evidence.evidence_id DESC LIMIT 1
+      ) AS "evidenceRef"
+    FROM agenda_assistant_shadow_items AS item
+    JOIN agenda_assistant_shadow_lines AS line ON line.item_id = item.item_id
+    WHERE item.state = 'open' AND item.origin != 'promise' AND line.status != 'waived'
+      AND (item.thread_id = ${threadId} OR item.owner_thread_id = ${threadId})
+  `;
+  const [counts] = yield* sql<{
+    readonly tracked: number;
+    readonly outstanding: number;
+    readonly blocked: number;
+  }>`
+    SELECT count(*) AS tracked,
+      count(*) FILTER (WHERE "blockedOnKind" IS NOT NULL OR status != 'claimed' OR "evidenceRef" IS NULL) AS outstanding,
+      count(*) FILTER (WHERE "blockedOnKind" IS NOT NULL) AS blocked
+    FROM (${scope})`;
+  const { tracked, outstanding, blocked } = counts!;
+  const lines = yield* sql<typeof CompletionLine.Type>`
+    SELECT * FROM (${scope})
+    ORDER BY ("blockedOnKind" IS NULL AND status = 'claimed' AND "evidenceRef" IS NOT NULL),
+      "itemId", "lineId" LIMIT ${MAX_LINES}`;
+  const state =
+    tracked === 0
+      ? ("untracked" as const)
+      : outstanding > 0
+        ? ("outstanding" as const)
+        : ("reported_complete" as const);
+  const [declined] = yield* sql<{ readonly count: number }>`
+    SELECT count(*) AS count
+    FROM agenda_assistant_shadow_items
+    WHERE state = 'closed' AND resolution = 'dropped' AND closed_at = ${appliedAt}
+      AND (thread_id = ${threadId} OR owner_thread_id = ${threadId})
+  `;
+  return { state, tracked, outstanding, blocked, declined: declined?.count ?? 0, lines };
+});
+
+export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletionEvidence")(
+  function* (
+    sql: SqlClient.SqlClient,
+    input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly sequence: number;
+      readonly at: string;
+    },
+  ) {
+    const evidence = yield* collectAgendaCompletionEvidence(sql, input.threadId, input.at);
+    const encoded = yield* encodeEvidence(evidence);
+    yield* sql`
+      INSERT INTO agenda_turn_completion_evidence(thread_id, run_id, sequence, evidence_json)
+      VALUES (${input.threadId}, ${input.runId}, ${input.sequence}, ${encoded})
+      ON CONFLICT(thread_id, run_id) DO NOTHING`;
+  },
+);
+
+export const readAgendaCompletionEvidence = Effect.fn("Agenda.readCompletionEvidence")(function* (
+  sql: SqlClient.SqlClient,
+  input: { readonly threadId: ThreadId; readonly runId: RunId },
+) {
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [pass] = yield* sql<{
+        readonly sequence: number;
+        readonly applied: number;
+      }>`
+        SELECT queue.upto_sequence AS sequence,
+          EXISTS (
+            SELECT 1 FROM agenda_assistant_calls AS call
+            WHERE call.queue_id = queue.queue_id AND call.pass = 'turn'
+              AND call.upto_sequence = queue.upto_sequence AND call.state = 'applied'
+          ) AS applied
+        FROM agenda_assistant_queue AS queue
+        JOIN orchestration_v2_projection_runs AS run ON run.run_id = queue.key
+        WHERE queue.thread_id = ${input.threadId} AND run.thread_id = queue.thread_id
+          AND queue.pass = 'turn' AND queue.key = ${input.runId}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS newer
+            WHERE newer.thread_id = run.thread_id AND newer.ordinal > run.ordinal
+          )`;
+      if (pass === undefined) {
+        const [checkpoint] = yield* sql`SELECT 1 FROM agenda_checkpoint WHERE source = 'assistant'`;
+        return {
+          ...input,
+          state: checkpoint === undefined ? ("off" as const) : ("pending" as const),
+          sequence: null,
+        };
+      }
+      if (pass.applied !== 1) {
+        return { ...input, state: "pending" as const, sequence: pass?.sequence ?? null };
+      }
+
+      const [receipt] = yield* sql<{ readonly evidence: string }>`
+        SELECT evidence_json AS evidence FROM agenda_turn_completion_evidence
+        WHERE thread_id = ${input.threadId} AND run_id = ${input.runId} AND sequence = ${pass.sequence}`;
+      if (receipt === undefined) {
+        return { ...input, state: "pending" as const, sequence: pass.sequence };
+      }
+      const evidence = yield* decodeEvidence(receipt.evidence);
+      return { ...input, ...evidence, sequence: pass.sequence };
+    }),
+  );
+});

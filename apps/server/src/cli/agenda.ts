@@ -1,4 +1,4 @@
-import { AgendaAssistantPack, ThreadId } from "@t3tools/contracts";
+import { AgendaAssistantPack, RunId, ThreadId } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,9 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as SqlClient from "effect/sql/SqlClient";
+import { readAgendaCompletionEvidence } from "../agenda/CompletionEvidence.ts";
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -145,7 +148,34 @@ const replayCommand = Command.make("replay", {
   ),
 );
 
+const completionEvidenceCommand = Command.make("completion-evidence", {
+  ...authLocationFlags,
+  thread: Flag.String("thread"),
+  run: Flag.String("run"),
+}).pipe(
+  Command.withDescription("Read the Agenda assistant's stored goal evidence for a settled turn."),
+  Command.withHandler(
+    Effect.fn("cli.agenda.completionEvidence")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      });
+      yield* Effect.gen(function* () {
+        const { dbPath } = yield* ServerConfig.ServerConfig;
+        const evidence = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return yield* readAgendaCompletionEvidence(sql, {
+            threadId: ThreadId.make(flags.thread),
+            runId: RunId.make(flags.run),
+          });
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+        yield* Console.log(yield* encodeLine(evidence));
+      }).pipe(Effect.provide(ServerConfig.layer(config)));
+    }),
+  ),
+);
+
 export const agendaCommand = Command.make("agenda").pipe(
   Command.withDescription("The Agenda's assistant, run from the command line."),
-  Command.withSubcommands([replayCommand]),
+  Command.withSubcommands([replayCommand, completionEvidenceCommand]),
 );

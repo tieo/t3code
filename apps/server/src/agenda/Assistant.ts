@@ -16,6 +16,7 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -45,6 +46,7 @@ import {
   isoPlus,
 } from "./assistantQueue.ts";
 import { applyShadow } from "./assistantShadow.ts";
+import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
 import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -1221,6 +1223,14 @@ const make = Effect.gen(function* () {
         if (planned.more) {
           yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
           return "more" as const;
+        }
+        if (row.pass === "turn") {
+          yield* recordAgendaCompletionEvidence(sql, {
+            threadId: ThreadId.make(row.threadId),
+            runId: RunId.make(row.key),
+            sequence: planned.uptoSequence,
+            at,
+          });
         }
         yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
         return "done" as const;
