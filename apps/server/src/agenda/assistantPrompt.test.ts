@@ -370,6 +370,24 @@ describe("Agenda assistant answers", () => {
     assert.lengthOf(grouped.result!.requests[0]!.lines, 2);
   });
 
+  it("binds structured answers and completions to the exact source even if it is absent", () => {
+    const quote = "Plugged in, go ahead";
+    const messages = new Map([
+      ["m1", { id: "message:info-answer:info:one", who: "user", text: quote }],
+    ]);
+    for (const field of ["answers", "done"]) {
+      const check = (target: string) =>
+        resolveAnswer(
+          { [field]: [{ message: "m1", decision: "d1", quote, verdict: "go" }] },
+          { ...ctx("ask"), messages, decisions: new Map([["d1", target]]) },
+        );
+      assert.isNotNull(check("info:one").result);
+      const wrong = check("info:one-more");
+      assert.isNull(wrong.result);
+      assert.match(wrong.errors.join(" "), /another card/);
+    }
+  });
+
   it("keeps an approval pending without offering its own action as a choice", () => {
     const resolve = (quote: string, action: string) => {
       const text = "Tests passed. " + quote;

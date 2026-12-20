@@ -45,6 +45,7 @@ import {
   isExtractorDown,
   isoPlus,
 } from "./assistantQueue.ts";
+import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
 import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
@@ -81,7 +82,6 @@ const CALL_TIMEOUT = "60 seconds";
 const REPLAY_CONCURRENCY = 3;
 const DEFAULT_REPLAY_PASSES = 20;
 const RECENTLY_CLOSED_DAYS = 30;
-const CARD_ANSWER_PREFIX = "message:info-answer:";
 
 export class AgendaAssistantStorageError extends Schema.TaggedError<AgendaAssistantStorageError>()(
   "AgendaAssistantStorageError",
@@ -1233,66 +1233,69 @@ const make = Effect.gen(function* () {
     }
     yield* pause(null, false);
     const resolved = called.resolved!;
-    if (resolved.result === null) {
+    const invalid = Effect.fnUntraced(function* (reason: string) {
       const next = afterInvalidAnswer(row.attempts, at);
-      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), next.attempts);
+      yield* record("invalid", reason, next.attempts);
       yield* setRow(row.queueId, next.state, {
         attempts: next.attempts,
         nextAt: next.state === "waiting" ? next.nextAt : null,
         error: "invalid answer",
       });
       return next.state;
-    }
+    });
+    if (resolved.result === null) return yield* invalid(resolved.errors.join("; ").slice(0, 2_000));
     const result = resolved.result;
-    const outcome = yield* sql.withTransaction(
-      Effect.gen(function* () {
-        const still =
-          row.pass === "turn"
-            ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,
+    const outcome = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const still =
+            row.pass === "turn"
+              ? yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,
                   assistant_sequence,assistant_at,assistant_message_id)
                 VALUES(${row.threadId},0,0,0,${planned.uptoSequence},${planned.at},${planned.lastMessageId})
                 ON CONFLICT(thread_id) DO UPDATE SET assistant_sequence=excluded.assistant_sequence,
                   assistant_at=excluded.assistant_at,assistant_message_id=excluded.assistant_message_id
                 WHERE assistant_at IS ${offset.at} AND assistant_message_id IS ${offset.messageId}
                 RETURNING thread_id`
-            : yield* sql`SELECT queue_id FROM agenda_assistant_queue
+              : yield* sql`SELECT queue_id FROM agenda_assistant_queue
                 WHERE queue_id=${row.queueId} AND state='running' AND upto_sequence=${row.uptoSequence}`;
-        if (still.length === 0) {
-          yield* record("late", null, row.attempts + 1);
-          // An edited message already put its ask back in the queue; a turn's messages were read.
+          if (still.length === 0) {
+            yield* record("late", null, row.attempts + 1);
+            // An edited message already put its ask back in the queue; a turn's messages were read.
+            if (row.pass === "turn") {
+              yield* setRow(row.queueId, "dropped", {
+                attempts: row.attempts + 1,
+                error: "read by a newer pass",
+              });
+            }
+            return "dropped" as const;
+          }
+          // Later passes read the store as of their last message, even when both waited in the queue.
+          yield* applyShadow(sql, {
+            threadId: row.threadId,
+            at: planned.at,
+            by: `assistant:${pack.version}`,
+            input: built.input,
+            result,
+          });
+          yield* record("applied", null, row.attempts + 1);
+          if (planned.more) {
+            yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
+            return "more" as const;
+          }
           if (row.pass === "turn") {
-            yield* setRow(row.queueId, "dropped", {
-              attempts: row.attempts + 1,
-              error: "read by a newer pass",
+            yield* recordAgendaCompletionEvidence(sql, {
+              threadId: ThreadId.make(row.threadId),
+              runId: RunId.make(row.key),
+              sequence: planned.uptoSequence,
+              at: planned.at,
             });
           }
-          return "dropped" as const;
-        }
-        // Later passes read the store as of their last message, even when both waited in the queue.
-        yield* applyShadow(sql, {
-          threadId: row.threadId,
-          at: planned.at,
-          by: `assistant:${pack.version}`,
-          input: built.input,
-          result,
-        });
-        yield* record("applied", null, row.attempts + 1);
-        if (planned.more) {
-          yield* setRow(row.queueId, "waiting", { attempts: row.attempts });
-          return "more" as const;
-        }
-        if (row.pass === "turn") {
-          yield* recordAgendaCompletionEvidence(sql, {
-            threadId: ThreadId.make(row.threadId),
-            runId: RunId.make(row.key),
-            sequence: planned.uptoSequence,
-            at: planned.at,
-          });
-        }
-        yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
-        return "done" as const;
-      }),
-    );
+          yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
+          return "done" as const;
+        }),
+      )
+      .pipe(Effect.catchTag("InvalidCardAnswer", (error) => invalid(error.reason)));
     if (outcome === "done") yield* ingestMocks(ThreadId.make(row.threadId), result);
     return outcome;
   });

@@ -1,3 +1,4 @@
+import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { extractAgenda, extractionLimit, extractionVersion } from "./Extraction.ts";
 import type { OrchestrationV2StoredEvent } from "@t3tools/contracts";
 import { compactDynamicToolOutput, htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
@@ -116,7 +117,6 @@ const advance = Effect.fnUntraced(function* (
 });
 
 const SETTLED = new Set(["completed", "interrupted", "failed", "cancelled"]);
-const CARD_ANSWER = "message:info-answer:";
 
 /**
  * Queues the Agenda assistant's passes in the commit that makes them due: an ask pass when the
@@ -146,7 +146,7 @@ export const queueAssistantPass = Effect.fnUntraced(function* (
     message.createdBy === "user" &&
     (message.creationSource === "web" ||
       message.creationSource === "mobile" ||
-      message.id.startsWith(CARD_ANSWER));
+      message.id.startsWith(CARD_ANSWER_PREFIX));
   if (!own) return;
   // An edited message supersedes its earlier pass.
   yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
