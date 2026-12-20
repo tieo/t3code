@@ -1511,6 +1511,7 @@ function queuedRunModelSelection(
   const current = effectiveThreadModelSelection(projection.thread);
   return followsCurrentConversation(message) ||
     (run.modelPickBasis !== undefined &&
+      run.modelSelection.seatMode !== "exact" &&
       !modelPickHolds(run.modelSelection, run.modelPickBasis, current))
     ? current
     : run.modelSelection;
@@ -1592,6 +1593,7 @@ function queueTailModelSelection(
         projection.messages.find((message) => message.id === run.userMessageId),
       ) ||
       (run.modelPickBasis !== undefined &&
+        run.modelSelection.seatMode !== "exact" &&
         !modelPickHolds(run.modelSelection, run.modelPickBasis, thread))
         ? thread
         : run.modelSelection,
@@ -1665,6 +1667,7 @@ function runsFollowingOffLimitedInstance(
   const pinned = projection.runs.filter(
     (run) =>
       run.status === "queued" &&
+      (!automatic || run.modelSelection.seatMode !== "exact") &&
       run.modelSelection.instanceId === left &&
       (!sameSeat ||
         (run.modelSelection.model === leftSelection.model && run.modelPickBasis === undefined)) &&
