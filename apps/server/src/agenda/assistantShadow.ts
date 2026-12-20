@@ -29,6 +29,30 @@ const encodeOptions = Schema.encodeSync(
 
 const shadowId = (messageId: string, start: number) => `shadow:${messageId}:${start}`;
 
+// A model can supply a real option label that the user never said.
+function ambiguousGrant(
+  input: AgendaAssistantInput,
+  answer: AgendaAssistantResult["answers"][number],
+  source: string,
+) {
+  const decisions = input.thread.decisions;
+  if (answer.option === null) return true;
+  if (decisions.length <= 1) return false;
+  const said = source.trim().toLowerCase();
+  if (!said) return true;
+  const matches = decisions.flatMap((decision) =>
+    (decision.options ?? [])
+      .filter((option) => option.label.trim().toLowerCase() === said)
+      .map((option) => ({ decisionId: input.labels[decision.id], option: option.id })),
+  );
+  const [match] = matches;
+  return (
+    matches.length !== 1 ||
+    match?.decisionId !== answer.decisionId ||
+    match.option !== answer.option
+  );
+}
+
 /** Writes one applied result. Runs inside the transaction that moves the thread's offset. */
 export const applyShadow = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -203,9 +227,10 @@ export const applyShadow = Effect.fnUntraced(function* (
   // The ask and turn passes can interpret the same assent as a grant and then as completion.
   for (const answer of result.answers) {
     if (answer.verdict !== "go" || cardAnswerTarget(answer.messageId) !== null) continue;
+    const ambiguous = ambiguousGrant(input, answer, textOf.get(answer.messageId) ?? "");
     yield* sql`INSERT INTO agenda_assistant_shadow_withheld_grants(entry_id,message_id)
       SELECT entry_id,${answer.messageId} FROM agenda_assistant_shadow_entries
-      WHERE entry_id=${answer.decisionId} AND kind='act' AND decision_state='open'
+      WHERE entry_id=${answer.decisionId} AND (kind='act' OR (kind='decide' AND ${ambiguous ? 1 : 0})) AND decision_state='open'
       ON CONFLICT(entry_id,message_id) DO NOTHING`;
   }
   // A terminally failed ask no longer blocks the turn, but has yet to evaluate its source.
@@ -213,7 +238,7 @@ export const applyShadow = Effect.fnUntraced(function* (
     sql`entry_id=${reply.decisionId} AND decision_state='open'
       AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_withheld_grants
         WHERE entry_id=${reply.decisionId} AND message_id=${reply.messageId})
-      AND (kind <> 'act' OR ${input.pass === "ask" ? 1 : 0} OR NOT EXISTS (
+      AND (${input.pass === "ask" ? 1 : 0} OR NOT EXISTS (
         SELECT 1 FROM agenda_assistant_queue
         WHERE thread_id=${threadId} AND pass='ask' AND key=${reply.messageId} AND state<>'done'
       ))`;
