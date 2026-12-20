@@ -1368,8 +1368,40 @@ function renderMatchInput(
   return `${out.join("\n")}\n`;
 }
 
-/** A live match call: the match pack and the open items in the system prompt, like the ask pass. */
-export function renderMatchCall(pack: AgendaAssistantPack, input: MatchInput) {
+function compareClauses(input: MatchInput) {
+  return input.review || input.candidates.some((c) => c.state === "open" && c.lines.length > 1);
+}
+export function renderMatchCall(pack: AgendaAssistantPack, input: MatchInput, paired = false) {
+  if (paired && compareClauses(input)) {
+    if (!input.review && !input.lines.length) {
+      const system = `The first pass extracted no request. Read the original message for a reference to earlier work. Each item contains its original request and subsequent refinements in order. Compare the problem, proposed mechanism and intended result across the lines of ONE item. A reminder can describe an old proposal in new words or add a new use for its result. Link only when the message continues the same concrete work. Shared vocabulary, a shared tool, or a new independent task is insufficient. Never combine different items to infer a match. If no single item fits or several fit, return null. Cite supporting line numbers in reason.\n${pack.outputFormat.trim()}`;
+      const histories = input.candidates.map((c) =>
+        [
+          `${c.id} · ${c.state} · first asked ${day(c.firstAt).slice(0, 10)}`,
+          ...c.lines.map((l, n) => `  ${c.id}.${n + 1} ${quote(l, MESSAGE_LIMIT)}`),
+        ].join("\n"),
+      );
+      return { system, user: [...histories, "MESSAGE", input.message].join("\n\n") };
+    }
+    const system = `Each numbered clause below is a separate deliverable, even inside a single request. Identify the concrete outcome or mechanism in the new message. For each clause, ask whether that clause alone already requests this outcome, proposes this mechanism for the same problem, or is being refined by this message. A change of interface or implementation question about an existing proposal can refine it. A common subject, technology or dependency alone is insufficient. If one item fits, return its item id, a relation and the supporting clause number in reason. If none or multiple items fit, return null.\n${pack.outputFormat.trim()}`;
+    const rows = input.candidates.flatMap((c) =>
+      c.lines.map(
+        (l, n) =>
+          `${c.id}.${n + 1} · ${c.state} · ${day(c.firstAt).slice(0, 10)} · ${quote(l, MESSAGE_LIMIT)}`,
+      ),
+    );
+    const user = [
+      "REQUEST CLAUSES",
+      ...rows,
+      "",
+      "MESSAGE",
+      input.message,
+      "",
+      "EXTRACTED LINES",
+      ...input.lines.map((l) => quote(l, MESSAGE_LIMIT)),
+    ].join("\n");
+    return { system, user };
+  }
   return {
     system: `${renderSystem(pack)}\n# The open items now\n\n${renderOpenItems(input)}`,
     user: renderMatchInput(input, { withItems: false }),
@@ -1459,7 +1491,18 @@ export function confirmsCandidate(
   answer: unknown,
   result: AgendaAssistantResult,
   labels: AgendaAssistantInput["labels"],
+  paired = false,
 ): boolean {
+  if (paired && compareClauses(input) && answer && typeof answer === "object") {
+    const { item, maybe } = answer as Loose;
+    for (const value of [item, maybe && typeof maybe === "object" ? (maybe as Loose).item : null]) {
+      if (value == null) continue;
+      const token =
+        typeof value === "string" ? /^([ic][0-9]+)(?:[.]([1-9][0-9]*))?$/.exec(value) : null;
+      const selected = input.candidates.find((c) => c.id === token?.[1]);
+      if (!selected || (token?.[2] && Number(token[2]) > selected.lines.length)) return false;
+    }
+  }
   if (input.groupedTarget) {
     if (!answer || typeof answer !== "object") return false;
     const { item, relation, maybe, reason } = answer as Loose;
@@ -1476,9 +1519,10 @@ export function confirmsCandidate(
       )
         return false;
     } else {
-      if (typeof item !== "string" || !relation || !input.items.some((entry) => entry.id === item))
+      const id = paired && typeof item === "string" ? item.replace(/[.]\d+$/, "") : item;
+      if (typeof id !== "string" || !relation || !input.items.some((entry) => entry.id === id))
         return false;
-      if (labels[item] === input.groupedTarget) return true;
+      if (labels[id] === input.groupedTarget) return true;
     }
     return !hasClaimsFor(result, input.groupedTarget);
   }
