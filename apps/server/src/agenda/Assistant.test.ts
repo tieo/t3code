@@ -299,6 +299,8 @@ it.effect("uses separate ask and turn instructions and limits the ask to visible
         yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
           VALUES (${id},1,'unrelated','open','2026-12-15T00:00:00.000Z','test')`;
       }
+      yield* sql`UPDATE agenda_assistant_shadow_items SET origin='legacy' WHERE item_id='extra6'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the printer' WHERE item_id='shadow:closed'`;
       const replay = yield* AgendaAssistant.makeHistoryReplay(() => null, {
         ...pack,
         version: "turn",
@@ -314,6 +316,8 @@ it.effect("uses separate ask and turn instructions and limits the ask to visible
       assert.match(ask!.prompt, /user \(image attached\)/);
       assert.isFalse(Object.values(ask!.input.labels).includes("extra0"));
       assert.match(turn!.system, /Review progress/);
+      assert.equal(turn!.input.labels.i1, "extra6");
+      assert.deepStrictEqual(turn!.input.closed, []);
       assert.isTrue(Object.values(turn!.input.labels).includes("extra0"));
       assert.deepStrictEqual(yield* Ref.get(prompts), []);
     }).pipe(Effect.provide(layer));

@@ -1588,6 +1588,14 @@ interface CloseInput {
   }>;
 }
 
+const decodeCloseLines = Schema.decodeUnknownOption(
+  Schema.Struct({
+    lines: Schema.Array(
+      Schema.Struct({ line: Schema.Int, done: Schema.Boolean, reason: Schema.String }),
+    ),
+  }),
+);
+
 // A cached close check can evaluate a claim, but only the owner can verify a receipt.
 export function replayCloseCheck(
   pack: AgendaAssistantPack,
@@ -1601,13 +1609,7 @@ export function replayCloseCheck(
   for (const e of input.evidence)
     out.push(`line ${e.line} · named: ${e.named}`, `  read back: ${e.resolved}`);
   const raw = lookup({ system: renderSystem(pack), user: out.join("\n") + "\n" });
-  const lines = Schema.decodeUnknownOption(
-    Schema.Struct({
-      lines: Schema.Array(
-        Schema.Struct({ line: Schema.Int, done: Schema.Boolean, reason: Schema.String }),
-      ),
-    }),
-  )(raw);
+  const lines = decodeCloseLines(raw);
   if (Option.isNone(lines)) return null;
   const remaining = new Set(input.lines.map((l) => l.line));
   if (!remaining.size || remaining.size !== input.lines.length) return null;

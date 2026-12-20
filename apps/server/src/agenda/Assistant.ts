@@ -61,6 +61,7 @@ import {
   itemStateText,
   finishReplayAsk,
   likelyItems,
+  wordsOf,
   parseAnswer,
   type PlannedPass,
   planThreadPasses,
@@ -230,6 +231,25 @@ function parseAnswerOrNull(text: string): unknown {
 
 const storageError = (operation: string) => (cause: unknown) =>
   new AgendaAssistantStorageError({ operation, cause });
+
+// The paired evaluation scores the original task title and uses recency to break ties.
+function replayClosedMatches<T extends { readonly text: string; readonly closedAt: string | null }>(
+  items: ReadonlyArray<T>,
+  text: string,
+) {
+  const want = wordsOf(text);
+  return items
+    .map((item) => ({
+      item,
+      score: [...wordsOf(item.text)].filter((word) => want.has(word)).length,
+    }))
+    .filter((entry) => entry.score > 0)
+    .sort(
+      (a, b) => b.score - a.score || (b.item.closedAt ?? "").localeCompare(a.item.closedAt ?? ""),
+    )
+    .slice(0, RECENTLY_CLOSED_LIMIT)
+    .map((entry) => entry.item);
+}
 
 /** Rare words a closed item shares with the new messages, weighted by how few closed items hold them. */
 function closedMatches<T extends { readonly lines: ReadonlyArray<string> }>(
@@ -444,6 +464,8 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       text: linesOf.get(item.id)?.[0] ?? "",
     }));
     const all = withLines.filter((item) => item.closedAt === null || item.closedAt > at);
+    // Paired histories append newly extracted requests after the legacy snapshot.
+    if (turnPack) all.sort((a, b) => Number(b.origin === "legacy") - Number(a.origin === "legacy"));
     const items = all.map((item, index) => ({
       id: label("i", index, item.id),
       quote: item.text,
@@ -459,7 +481,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         newText,
       ),
     );
-    const closed = closedMatches(
+    const closed = (turnPack ? replayClosedMatches : closedMatches)(
       withLines.filter((item) => item.closedAt !== null && item.closedAt <= at),
       newText,
     ).map((item) => ({ ...item, closedAt: item.closedAt ?? at }));
