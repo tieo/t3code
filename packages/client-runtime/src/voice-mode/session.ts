@@ -90,12 +90,14 @@ export function makeVoiceSessionValidator(
             (session) => session.id === providerThread?.providerSessionId,
           );
           const resumable =
-            session?.status === "stopped" &&
-            providerThread?.nativeThreadRef?.nativeId != null &&
+            (!session || session.status === "stopped") &&
+            providerThread?.providerSessionId != null &&
+            providerThread.providerInstanceId === projection.thread.modelSelection.instanceId &&
+            providerThread.nativeThreadRef?.nativeId != null &&
             !providerThread.pendingTranscriptEdit;
           if (
-            !session ||
-            (!resumable && !["ready", "running", "waiting"].includes(session.status))
+            !resumable &&
+            (!session || !["ready", "running", "waiting"].includes(session.status))
           ) {
             return yield* new VoiceSessionUnavailable({
               message: resolveMessage(
