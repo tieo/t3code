@@ -291,6 +291,7 @@
   "04a8f57c0ec439e9": "Nie udało się zmienić tej karty przeglądarki",
   "04c01f2b2fd9f85e": "Wysłać ten raport do zespołu T3?",
   "04c97ae61f290b83": "Czaty boczne rozpoczynają się po pierwszej wiadomości.",
+  "04d009b65d979dc5": "Rozmowa głosowa została zakończona",
   "04d5b11def8ab0fe": "Rebase i scal",
   "050c92d7ab3abe95": ["Uruchamianie ", ["provider"]],
   "0510d67033913b3f": "Nie udało się przeglądać tego ZIP-a",
@@ -401,6 +402,7 @@
     ["environment"],
     ". Uruchom tam serwer, a następnie spróbuj ponownie."
   ],
+  "077f9ec884e17e9e": "Włącz mikrofon",
   "0785d19a6f4077ec": "Pomarańczowy",
   "07a774f89818bc8f": "Dodaj komentarz",
   "07b88f0e514ec75b": "Schemat kolorów",
@@ -877,6 +879,7 @@
   "10264c12d025db14": "Ta aplikacja nie może potwierdzić, że to jedna z Twoich maszyn. Kod parowania, który wkleisz, zostanie tam wysłany.",
   "10521545b6e92148": "Wybrany projekt jest niedostępny. Połącz się ponownie i spróbuj ponownie.",
   "1055bdbfa8f7525f": "Wątki z grupy są wyświetlane razem, także z różnych projektów i komputerów.",
+  "10613a628ecb5add": "Błąd dźwięku rozmowy głosowej",
   "106be1e8dc6f2be8": "Steruj",
   "1072a927e7f1d2be": ["↻ +", ["percent"], "% resetuje się za chwilę"],
   "1074b03709914a69": "Sprawdzanie aktywnego linku…",
@@ -1853,6 +1856,7 @@
   ],
   "20973d6691a119af": "Ponawianie połączenia…",
   "20a26851a7d52523": "Usuń",
+  "20aa80a9ea729073": "Sesja dostawcy nie jest już aktywna. Najpierw wyślij wiadomość.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Wczytaj mimo to",
   "20c5f881388e0d08": "Nie udało się dokończyć włączania powiadomień",
@@ -2300,6 +2304,7 @@
   "28b1dbe7f0bc5e45": [["names"], " zareagował emoji hura"],
   "28b2ac113ed08075": "Jesteś na domyślnej gałęzi. Możesz utworzyć nową gałąź przy commitowaniu.",
   "28b61d66af6934a2": "Odczyt cache",
+  "28b6d58a3047819c": "Rozmowa głosowa nie powiodła się",
   "28bf693bf7f84961": "Albo skorzystaj z zarządzanego Relay",
   "28c0be74dd5fad3b": "Odśwież zarchiwizowane wątki",
   "28c84c847635a0eb": "Wyślij go jednej osobie. Działa raz i wygasa po 24 godzinach.",
@@ -3520,6 +3525,7 @@
   "3c7e71927fd34fac": "Dokładnie śledzi każde wypowiadane słowo i zaczyna czytać od wybranego słowa. Bez niego podświetlenie jest szacowane. Model jest przeznaczony wyłącznie do użytku niekomercyjnego.",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "3c85d83c78b8d9d5": "Zmieniły się tylko pliki testowe",
+  "3c8aa837223a0d3a": "Rozmowa głosowa została zakończona.",
   "3ca016f9b59fd6a9": "Stan dostawców odświeżony.",
   "3ca07b766c1166b2": "Brak wiadomości",
   "3ca50086601d8df1": "Skopiuj ścieżkę",
@@ -7015,6 +7021,7 @@
   "776aa8e1314f266d": "Ten obszar roboczy nie jest repozytorium git.",
   "776b57ff6b80a04d": "Szukaj ustawień",
   "776b65760a83bf16": "Aktualizacje Live Activity",
+  "7777229329a92acb": "Wycisz mikrofon",
   "7787148f1b8bc2dd": "Poczekaj na zakończenie klonowania projektu.",
   "778771cda9fabf61": "maszyna",
   "7791742364cd45b9": [
@@ -7101,6 +7108,7 @@
   "783fe8721ae775b4": ["Połączenie nie powiodło się. Powód: ", ["error"]],
   "7842a9e016fbdf50": "Jesteś na domyślnej gałęzi. Możesz utworzyć nową gałąź przy commitowaniu.",
   "784b49560c5d717d": "Brak projektów",
+  "7856b6948aa7961b": "Rozmowa głosowa nie powiodła się.",
   "785d723afe13e35d": "Sprawdź aktualizacje",
   "7862e9408c2e2094": "Relay odrzucił żądanie połączenia środowiska.",
   "7869c8cfc8bfe524": ["Sesja ", ["product"], " jest niedostępna."],
@@ -10461,6 +10469,7 @@
   "a65290b28738cfdc": "Nie udało się zaktualizować grupy",
   "a66e08aae1c0df14": "Pokaż przejrzane pliki",
   "a68b246164e32833": "Nazwa, np. Praca",
+  "a693c6ef47cbe77b": "Nie udało się włączyć dźwięku.",
   "a69a73702723349c": "Nie udało się wyrejestrować urządzenia mobilnego z relaya.",
   "a6a0b3a2fd82fcfe": "Pełne przesunięcie",
   "a6acbdd310cb0a6e": "Połącz maszynę z tym środowiskiem",
@@ -12726,6 +12735,7 @@
   "cea9408a178e3019": [["count"], " dni"],
   "ceaaa8a697aee9fd": "Cel",
   "ceaff808ba0d18b9": ["Przegląd PR #", ["number"]],
+  "ceb0119df74115a6": "Zakończ rozmowę głosową",
   "ceb04aa7bec4922a": "Zmiana etykiet wymaga dostępu do triage na tym trackerze.",
   "ceb3277ddbff1866": "Wczytaj więcej zgłoszeń",
   "ceb6f5523f44212a": "Podgląd wczyta się, gdy tylko środowisko będzie gotowe.",
@@ -13441,6 +13451,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "Odmówiono dostępu do mikrofonu.",
   "d8c2d73904ed6464": "Rozpoczęto pisanie przewodników przeglądu",
   "d8c589a7b99420a2": [
     {
@@ -13755,6 +13766,7 @@
     ["product"],
     " tego środowiska, aby korzystać z czatów bocznych."
   ],
+  "dcd5cf44ea41835c": ["Rozmowa głosowa została zakończona: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Wiadomość użytkownika",
   "dcd869ab1f995672": "Więcej filtrów",
   "dcdf040dcbb09692": "Ponów przygotowanie obszaru roboczego",
@@ -14168,6 +14180,7 @@
   "e0148ba13fb4142d": "Komentarz",
   "e0296e22375fb2af": "Transkrypcja głosowa jest niedostępna dla tego języka.",
   "e04eefc825d3fb91": ["'", ["name"], "' przekracza limit załączników 10 MB."],
+  "e0587bbec55de44f": "Rozmowa głosowa została przeniesiona do innego okna lub na inne urządzenie.",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
   "e05efae41456075d": "Tylko publikowanie aktywności",
   "e068ab7312d3a55a": "Oczekuje na przekazanie kontekstu",
@@ -14489,6 +14502,7 @@
   "e6923dd37872e51a": "Szary",
   "e69cef7d18483f7d": "Niestandardowy rozmiar czcionki",
   "e6a12b29a5c2e085": "Szukaj pakietów",
+  "e6a2290123ca60a0": "Nie znaleziono mikrofonu.",
   "e6ab3e7c4aff6946": ["Pełna wiadomość z ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "e6b6d7c2d3ae4edf": ["Kontrole, ", ["summary"]],
@@ -15026,6 +15040,7 @@
     " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
   "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
+  "ef84de1d6d09d9da": "Wyciszono",
   "ef8901e73886377b": ["The ", ["server"], " app was closed"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -15628,6 +15643,7 @@
   "f9cafe8af6198d6b": "Nie udało się zaktualizować repozytoriów",
   "f9d3c8aa453829ce": "Dotknij kogoś, aby zażądać przeglądu. Dotknij żądanego recenzenta, aby usunąć żądanie. Zmiany są wysyłane po zamknięciu tego panelu.",
   "f9e124abc0696b12": "Natywny widok diffu niedostępny. Wyświetlanie surowej łatki.",
+  "f9e2186b2d379f76": "Rozpocznij rozmowę głosową",
   "f9e46e77b34f2fff": [
     [
       "status",

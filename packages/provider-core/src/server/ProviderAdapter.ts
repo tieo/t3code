@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { ReasoningDispatchReport } from "./reasoningDispatch.ts";
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  ProviderVoiceSessionEvent,
+} from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   type DefaultReasoningLevel,
@@ -1097,6 +1100,14 @@ export interface ProviderAdapterSessionRuntime {
   readonly mcpApps?: ProviderAdapterMcpApps;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
+  /**
+   * Providers with realtime voice (Codex) hold a voice conversation on the
+   * thread. Interrupting the stream ends the conversation.
+   */
+  readonly startVoiceSession?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly offerSdp: string;
+  }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderAdapterError>;
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;

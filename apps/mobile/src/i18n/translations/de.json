@@ -281,6 +281,7 @@
   "04a8f57c0ec439e9": "Dieser Browser-Tab konnte nicht geändert werden",
   "04c01f2b2fd9f85e": "Diesen Bericht an das T3-Team senden?",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
+  "04d009b65d979dc5": "Sprachgespräch beendet",
   "04d5b11def8ab0fe": "Rebase und Merge",
   "050c92d7ab3abe95": [["provider"], " wird gestartet"],
   "0510d67033913b3f": "Diese ZIP-Datei konnte nicht durchsucht werden",
@@ -388,6 +389,7 @@
     ["port"],
     ". Starte dort den Server und versuche es dann erneut."
   ],
+  "077f9ec884e17e9e": "Mikrofon einschalten",
   "0785d19a6f4077ec": "Orange",
   "07a774f89818bc8f": "Kommentar hinzufügen",
   "07b88f0e514ec75b": "Farbschema",
@@ -865,6 +867,7 @@
   "10264c12d025db14": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "10521545b6e92148": "Das ausgewählte Projekt ist nicht verfügbar. Verbinde dich erneut und versuch es noch einmal.",
   "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
+  "10613a628ecb5add": "Fehler bei der Audioverbindung",
   "106be1e8dc6f2be8": "Umlenken",
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Wird gleich zurückgesetzt"],
   "1074b03709914a69": "Aktiver Link wird gesucht…",
@@ -1808,6 +1811,7 @@
   ],
   "20973d6691a119af": "Verbindung wird erneut versucht…",
   "20a26851a7d52523": "Entfernen",
+  "20aa80a9ea729073": "Die Anbietersitzung läuft nicht mehr. Sende zuerst eine Nachricht.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Trotzdem laden",
   "20c5f881388e0d08": "Aktivieren der Benachrichtigungen konnte nicht abgeschlossen werden",
@@ -2231,6 +2235,7 @@
   "28b1dbe7f0bc5e45": [["names"], " hat mit „Hurra“ reagiert"],
   "28b2ac113ed08075": "Du bist auf dem Standard-Branch. Du kannst beim Committen einen neuen Branch erstellen.",
   "28b61d66af6934a2": "Cache-Lesen",
+  "28b6d58a3047819c": "Sprachgespräch fehlgeschlagen",
   "28bf693bf7f84961": "Oder das verwaltete Relay verwenden",
   "28c0be74dd5fad3b": "Archivierte Threads aktualisieren",
   "28c84c847635a0eb": "Sende ihn an eine Person. Er kann einmal verwendet werden und läuft nach 24 Stunden ab.",
@@ -3391,6 +3396,7 @@
   "3c7e71927fd34fac": "Folgt jedem gesprochenen Wort genau und beginnt das Vorlesen direkt bei dem Wort, das du auswählst. Ohne Wort-Timing wird die Hervorhebung geschätzt. Das Modell ist nur für die nicht-kommerzielle Nutzung bestimmt.",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "3c85d83c78b8d9d5": "Nur Testdateien geändert",
+  "3c8aa837223a0d3a": "Das Sprachgespräch wurde beendet.",
   "3ca016f9b59fd6a9": "Anbieterstatus aktualisiert.",
   "3ca07b766c1166b2": "Keine Nachrichten",
   "3ca50086601d8df1": "Pfad kopieren",
@@ -6680,6 +6686,7 @@
   "776aa8e1314f266d": "Dieser Arbeitsbereich ist kein Git-Repository.",
   "776b57ff6b80a04d": "Einstellungen durchsuchen",
   "776b65760a83bf16": "Live-Aktivitäten-Updates",
+  "7777229329a92acb": "Mikrofon stummschalten",
   "7787148f1b8bc2dd": "Warte, bis das Klonen des Projekts abgeschlossen ist.",
   "778771cda9fabf61": "einen Rechner",
   "7791742364cd45b9": [
@@ -6761,6 +6768,7 @@
   "783fe8721ae775b4": ["Verbindung fehlgeschlagen. Grund: ", ["error"]],
   "7842a9e016fbdf50": "Du bist auf dem Standard-Branch. Du kannst beim Committen einen neuen Branch erstellen.",
   "784b49560c5d717d": "Noch keine Projekte",
+  "7856b6948aa7961b": "Das Sprachgespräch ist fehlgeschlagen.",
   "785d723afe13e35d": "Nach Updates suchen",
   "7862e9408c2e2094": "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt.",
   "7869c8cfc8bfe524": ["Die ", ["product"], "-Sitzung ist nicht verfügbar."],
@@ -9811,6 +9819,7 @@
   "a65290b28738cfdc": "Gruppe konnte nicht aktualisiert werden",
   "a66e08aae1c0df14": "Angesehene Dateien anzeigen",
   "a68b246164e32833": "Name, z. B. Arbeit",
+  "a693c6ef47cbe77b": "Audio konnte nicht aktiviert werden.",
   "a69a73702723349c": "Das Mobilgerät konnte nicht vom Relay abgemeldet werden.",
   "a6a0b3a2fd82fcfe": "Ganz wischen",
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
@@ -11909,6 +11918,7 @@
   "cea9408a178e3019": [["count"], " T."],
   "ceaaa8a697aee9fd": "Ziel",
   "ceaff808ba0d18b9": ["Review von PR #", ["number"]],
+  "ceb0119df74115a6": "Sprachgespräch beenden",
   "ceb04aa7bec4922a": "Zum Ändern von Labels ist Triage-Zugriff auf diesen Tracker nötig.",
   "ceb3277ddbff1866": "Weitere Issues laden",
   "ceb6f5523f44212a": "Die Vorschau wird geladen, sobald die Umgebung bereit ist.",
@@ -12558,6 +12568,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "Der Mikrofonzugriff wurde verweigert.",
   "d8c2d73904ed6464": "Schreiben von Review-Leitfäden gestartet",
   "d8c589a7b99420a2": [
     {
@@ -12842,6 +12853,7 @@
     ["product"],
     "-Server dieser Umgebung, um Nebenchats zu nutzen."
   ],
+  "dcd5cf44ea41835c": ["Das Sprachgespräch wurde beendet: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Benutzernachricht",
   "dcd869ab1f995672": "Weitere Filter",
   "dcdf040dcbb09692": "Vorbereitung des Arbeitsbereichs wiederholen",
@@ -13163,6 +13175,7 @@
   "e0148ba13fb4142d": "Kommentieren",
   "e0296e22375fb2af": "Die Sprachtranskription ist für diese Sprache nicht verfügbar.",
   "e04eefc825d3fb91": ["'", ["name"], "' überschreitet das Anhanglimit von 10 MB."],
+  "e0587bbec55de44f": "Das Sprachgespräch wurde in ein anderes Fenster oder auf ein anderes Gerät verschoben.",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "e05efae41456075d": "Nur Aktivitätsveröffentlichung",
   "e068ab7312d3a55a": "Kontextübergabe ausstehend",
@@ -13470,6 +13483,7 @@
   "e6923dd37872e51a": "Grau",
   "e69cef7d18483f7d": "Eigene Schriftgröße",
   "e6a12b29a5c2e085": "Pakete suchen",
+  "e6a2290123ca60a0": "Es wurde kein Mikrofon gefunden.",
   "e6ab3e7c4aff6946": ["Vollständige Nachricht aus ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Vor ", ["time"], " geöffnet"],
   "e6b6d7c2d3ae4edf": ["Checks, ", ["summary"]],
@@ -14004,6 +14018,7 @@
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "ef739f0494c3851b": ["Thread ", ["title"], " öffnen"],
+  "ef84de1d6d09d9da": "Stummgeschaltet",
   "ef8901e73886377b": ["Die ", ["server"], "-App wurde geschlossen"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -14577,6 +14592,7 @@
   "f9cafe8af6198d6b": "Repositorys konnten nicht aktualisiert werden",
   "f9d3c8aa453829ce": "Tippe auf eine Person, um ein Review anzufordern. Tippe auf einen angefragten Reviewer, um die Anfrage zu entfernen. Änderungen werden beim Schließen dieses Fensters gesendet.",
   "f9e124abc0696b12": "Native Diff-Ansicht nicht verfügbar. Der rohe Patch wird angezeigt.",
+  "f9e2186b2d379f76": "Sprachgespräch starten",
   "f9e46e77b34f2fff": [
     [
       "status",

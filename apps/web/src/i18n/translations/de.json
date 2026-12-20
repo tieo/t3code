@@ -444,6 +444,7 @@
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "04cc8c241c47c990": "Warte, bis die Anhänge hochgeladen sind, oder entferne fehlgeschlagene Uploads.",
   "04cca521aac5d7a5": "Das Dokument hat keine Seiten erzeugt",
+  "04d009b65d979dc5": "Sprachgespräch beendet",
   "04d149d37bd64a45": [
     "Nicht beantwortet: ",
     {
@@ -549,6 +550,7 @@
   "05ef30f104d234b1": "Relay offline",
   "05f89c8c6ec39a3f": "Aktiv",
   "05feec65e7f5810d": "Terminal: Vorheriges",
+  "060e3a33cfb25dc9": "Sprache: Mikrofon stummschalten oder aktivieren",
   "0611af5c77d01f62": "In diesem Repository",
   "06159fe223ae0433": "Codeblöcke überspringen",
   "061db4286660c980": "Dieses Gerät ist offline",
@@ -2140,6 +2142,7 @@
   "182883a609f139c2": "Mit ChatGPT fortfahren",
   "1837a3e6015a5ac4": "Aufnahme verwalten",
   "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "1851513e3e9efa4e": "Ein Sprachgespräch starten",
   "1855d5d0f7f62b9e": "Jede Ausführung startet einen neuen Thread mit dem Arbeitsbereich und Modell unten.",
   "1856db128592c098": ["Browser-Element, ", ["label"]],
   "18592efd7024bc8e": [
@@ -2875,6 +2878,7 @@
   "208b09bf47d09af2": "Detached HEAD: Checke vor dem Pushen einen Branch aus.",
   "2095109f28cf40e5": "Videovorschau nicht verfügbar",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
+  "20aa80a9ea729073": "Die Anbietersitzung läuft nicht mehr. Sende zuerst eine Nachricht.",
   "20c4328b8a2ecc7e": "Keine Umgebung ausgewählt",
   "20ca5cb3825b5d89": "3D-Ansicht",
   "20d38004ec3b981e": "Archivieren von Threads bestätigen",
@@ -5568,6 +5572,7 @@
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "3c8915c9260b5385": "Text der Bedienelemente der Werkzeugleiste",
   "3c8a9de1773bb67a": "Kommentar verwerfen?",
+  "3c8aa837223a0d3a": "Das Sprachgespräch wurde beendet.",
   "3c8d7447f0ca2b4e": ["Farbton von ", ["label"]],
   "3c8e70455c369887": "Interaktives 3D-Gerät. Ziehe auf dem Bildschirm, um es zu bedienen. Ziehe außerhalb oder wische mit zwei Fingern, um es zu drehen.",
   "3c99f6570374198e": "Standard",
@@ -7119,6 +7124,7 @@
   "4b3db949f2222922": "Anweisungen für Review-Leitfäden auf Standard zurücksetzen",
   "4b4347a583a51a97": "Braucht dich",
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
+  "4b4632be2c36ce9f": "Sprachverbindung hergestellt",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10158,6 +10164,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Anbieterinstanz hinzugefügt",
   "6b283ade3bc91978": "Checks erfolgreich",
+  "6b3710c78195e8f1": "Sprachgespräch beenden",
   "6b3d4217064fa954": ["Täglich um ", ["time"]],
   "6b3d4937bd201f1a": "Keine Umgebung verbunden",
   "6b3e8bc1f3ded083": "Nachricht",
@@ -11028,6 +11035,7 @@
   "73ae933280f91012": "Threads werden synchronisiert...",
   "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
   "73b40c54f292b3df": "Noch kein Pull Request auf diesem Branch.",
+  "73b46700d89bcb02": "Sprache: Gespräch starten oder beenden",
   "73b5306b70c02abc": "Pull Requests werden geladen…",
   "73b730302b8f5dda": "Dieses E-Book benötigt ein Lesegerät, das sein DRM unterstützt.",
   "73bdcde8e15c5551": "Auswahl nicht verfügbar",
@@ -11546,6 +11554,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Anbieterstatus nicht verfügbar. Öffne Einstellungen -> Versionskontrolle & Issues und suche erneut.",
   "7853bd9e23f25bb6": "Gesamt",
+  "7856b6948aa7961b": "Das Sprachgespräch ist fehlgeschlagen.",
   "785d723afe13e35d": "Nach Updates suchen",
   "7862e9408c2e2094": "Das Relay hat die Verbindungsanfrage der Umgebung abgelehnt.",
   "7863022caf672849": [
@@ -13084,6 +13093,7 @@
   "8903c3c58a4c1352": "Options-ID",
   "89052811c1c99cf6": "inaktiv",
   "890633db902ad836": "Hänge abgelegte Dateien erneut an oder entferne sie, bevor du ablegst",
+  "8907af7c99c1dfbf": "Mikrofon stummschalten",
   "890b662798f00182": "Keine Ausgabe.",
   "890cdce94f210444": [
     [
@@ -13910,6 +13920,7 @@
   "924e03e2b25540c1": "Thread-Details auf Standard zurücksetzen",
   "925784e5630d12ab": "Diese App ist nicht damit verbunden",
   "9258c0e31a62c306": "Tastenkürzel zum Senden auf Standard zurücksetzen",
+  "925f5131f24bb630": "Mikrofonpegel",
   "92628396c558d315": "Wird vorbereitet",
   "92644435a810d293": "Profile trennen Cookies und Anmeldungen. Inkognito-Daten werden beim Schließen der App gelöscht.",
   "926484cbb3c88023": "Dieses Issue liegt außerhalb des Bereichs aller Projekte und ist hier daher schreibgeschützt.",
@@ -15935,6 +15946,7 @@
   ],
   "a7cc5ea7388fc0bd": "Proxy und Firewall prüfen",
   "a7d90441942c4c42": ["Cookies von ", ["browser"], " für diesen Import lesen."],
+  "a7e0dc43e1c57d68": "Das Sprachgespräch beenden",
   "a7e2554c47b04d38": "Ansicht löschen",
   "a7e28cc09bb85621": "Checkout entfernen",
   "a7e53d815b06c809": [
@@ -18769,6 +18781,7 @@
   "c4e024a0269050de": ["Nebenchat „", ["title"], "“ löschen?"],
   "c4e68ca143d1cb28": "Konto wechseln",
   "c4ef799443971ddd": "Bewegung",
+  "c4f0185846cb114c": "Lautsprecherpegel",
   "c4f2e7b1283ce298": "ACP-Sitzung konnte nicht importiert werden",
   "c4fbcbd61e1e6c38": "Checks",
   "c500529ec3ebdd80": [
@@ -20102,6 +20115,7 @@
   "d0cb6c38a4897276": "Diese Datei ist zu groß für die vollständige Anzeige. Die Zahlen umfassen alle Änderungen.",
   "d0de6edac3c5ea25": "Dateien auswählen",
   "d0e044944aaf0bfb": "Dieses Modell ist in einer ausgewählten Umgebung nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen.",
+  "d0e3a3e536618964": "Sprachgespräch konnte nicht gestartet werden",
   "d0e96f3fe761fab8": "Eigener API-Endpunkt",
   "d0eb90f0a42166b7": "Nicht erlauben",
   "d0f0ffdbc8828415": [
@@ -20476,6 +20490,7 @@
   "d551f6223b16f499": "Ort der Transkription konnte nicht geändert werden",
   "d55514f06c3526dd": "Die Einstellungsbereiche umbenennen",
   "d555ef79e7e50037": "T3 Connect prüfen",
+  "d559881bdc13d8ab": "Sprachverbindung wird hergestellt…",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
   "d5604fd43cb6d42a": ["Öffne diesen Thread auf ", ["label"], ", um diese Darstellung zu sehen."],
   "d567966a45ff32be": "Arbeit der Subagenten",
@@ -20892,6 +20907,7 @@
     ["omitted"],
     " davon aus."
   ],
+  "d8b3760b9675b6d7": "Der Mikrofonzugriff wurde verweigert.",
   "d8b7199edb364a4e": "Standard",
   "d8c0f52208a305b3": "Energie-Intervall des inaktiven Hosts erhöhen",
   "d8c1d99f74954d77": "Keine Umgebung ausgewählt.",
@@ -21269,6 +21285,7 @@
     },
     " ein."
   ],
+  "dcd5cf44ea41835c": ["Das Sprachgespräch wurde beendet: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Benutzernachricht",
   "dce129cd3f56619c": [["provider"], " ist nicht authentifiziert"],
   "dce85eef4a49db6c": ["Xcode und iOS-Simulator sind auf ", ["host"], " verfügbar."],
@@ -21543,6 +21560,7 @@
   "e051bdc6c63a0b4b": "Keine Umgebungen verbunden.",
   "e053282fe38fdc95": "Versionskonflikt. Bringe Client und Server auf dieselbe T3-Code-Version.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "Das Sprachgespräch wurde in ein anderes Fenster oder auf ein anderes Gerät verschoben.",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "e05b29979ff43021": ["Design ", ["label"], " verwenden"],
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
@@ -22066,6 +22084,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "Es wurde kein Mikrofon gefunden.",
   "e6aa7d6cb8c10fb1": [
     [
       "term",
@@ -22388,6 +22407,7 @@
   ],
   "e99415bce01b1962": "Erstellt",
   "e9942aa9c39c7e16": "Der T3-Connect-Zugriff wurde widerrufen, und ein Host-Platz ist jetzt frei.",
+  "e99496a03d25907b": "Mikrofon einschalten",
   "e9a2106deb26d981": "Zurück zur Liste",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "e9ac4ff71923dfa0": "Service-Schnittstellen vor Implementierungen zeigen. Testdateien überspringen, außer sie ändern Verhalten. Zusammenfassungen auf zwei Sätze beschränken.",
@@ -23026,6 +23046,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "Stummgeschaltet",
   "ef8d60e92c2f08a2": "Aufschlüsselung wird geladen",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
@@ -23896,6 +23917,7 @@
     "“ hat keine helle Palette. Erstelle ein Design mit demselben Namen, um eine hinzuzufügen."
   ],
   "f9e09253d998c3a3": "Wähle als Nächstes dein Tastenkürzel.",
+  "f9e2186b2d379f76": "Sprachgespräch starten",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -23915,6 +23937,7 @@
   "f9f3f5a213e56730": "Nie",
   "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
   "fa06965dfd9ea0d0": "Mit OpenRouter anmelden",
+  "fa081cfca6657e83": "Stummschaltung aufheben",
   "fa0ad46087381b40": "Tage",
   "fa0f26ad5ff3153c": "Öffnen",
   "fa14a558fc13996b": "Review-Zusammenfassung",
@@ -24197,6 +24220,7 @@
   "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
   "fd9f4d3d3f64f954": "gewartet",
   "fda0450ccea561e4": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
+  "fdacfa462e6fa207": "Stummschalten",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Die Verknüpfung der Umgebung mit der Cloud konnte nicht gelöst werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",

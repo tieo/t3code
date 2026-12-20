@@ -442,6 +442,7 @@
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
   "04cc8c241c47c990": "Aguarde o término do upload dos anexos ou remova os uploads com falha.",
   "04cca521aac5d7a5": "O documento não gerou páginas",
+  "04d009b65d979dc5": "Conversa por voz encerrada",
   "04d149d37bd64a45": [
     "Não respondida: ",
     {
@@ -546,6 +547,7 @@
   "05ef30f104d234b1": "Relay offline",
   "05f89c8c6ec39a3f": "Em execução",
   "05feec65e7f5810d": "Terminal: anterior",
+  "060e3a33cfb25dc9": "Voz: Ativar ou silenciar o microfone",
   "0611af5c77d01f62": "Neste repositório",
   "06159fe223ae0433": "Pular blocos de código",
   "061db4286660c980": "Este dispositivo está offline",
@@ -2140,6 +2142,7 @@
   "182883a609f139c2": "Continuar com o ChatGPT",
   "1837a3e6015a5ac4": "Gerenciar captura",
   "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "1851513e3e9efa4e": "Iniciar uma conversa por voz",
   "1855d5d0f7f62b9e": "Cada execução inicia uma nova thread com o workspace e o modelo abaixo.",
   "1856db128592c098": ["Elemento do navegador, ", ["label"]],
   "18592efd7024bc8e": [
@@ -2882,6 +2885,7 @@
   "208b09bf47d09af2": "HEAD desanexado: faça checkout de um branch antes de fazer push.",
   "2095109f28cf40e5": "Pré-visualização do vídeo indisponível",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
+  "20aa80a9ea729073": "A sessão do provedor não está mais ativa. Envie uma mensagem primeiro.",
   "20c4328b8a2ecc7e": "Nenhum ambiente selecionado",
   "20ca5cb3825b5d89": "Visualização 3D",
   "20d38004ec3b981e": "Confirmar ao arquivar threads",
@@ -5570,6 +5574,7 @@
   "3c857a9759c68dc6": "Gerando novamente…",
   "3c8915c9260b5385": "Texto dos controles da barra de ferramentas",
   "3c8a9de1773bb67a": "Descartar seu comentário?",
+  "3c8aa837223a0d3a": "A conversa por voz foi encerrada.",
   "3c8d7447f0ca2b4e": ["Matiz de ", ["label"]],
   "3c8e70455c369887": "Dispositivo 3D interativo. Arraste a tela para interagir. Arraste fora dela ou deslize com dois dedos para girar.",
   "3c99f6570374198e": "Padrão",
@@ -7082,6 +7087,7 @@
   "4b3db949f2222922": "Redefinir as instruções dos guias de revisão para o padrão",
   "4b4347a583a51a97": "Precisam de você",
   "4b45e056cfaefaf6": "Dispensar da thread",
+  "4b4632be2c36ce9f": "Voz conectada",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10133,6 +10139,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Instância do provedor adicionada",
   "6b283ade3bc91978": "Verificações passando",
+  "6b3710c78195e8f1": "Parar conversa por voz",
   "6b3d4217064fa954": ["Diariamente às ", ["time"]],
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
   "6b3e8bc1f3ded083": "Mensagem",
@@ -10995,6 +11002,7 @@
   "73ae933280f91012": "Sincronizando threads...",
   "73b1134b02efda15": "Continuar em outra máquina…",
   "73b40c54f292b3df": "Ainda não há pull request neste branch.",
+  "73b46700d89bcb02": "Voz: Iniciar ou encerrar conversa",
   "73b5306b70c02abc": "Carregando os pull requests…",
   "73b730302b8f5dda": "Este e-book exige um leitor compatível com seu DRM.",
   "73bdcde8e15c5551": "Seleção indisponível",
@@ -11513,6 +11521,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Status do provedor indisponível. Abra Configurações -> Controle de versão e issues e verifique novamente.",
   "7853bd9e23f25bb6": "Total",
+  "7856b6948aa7961b": "A conversa por voz falhou.",
   "785d723afe13e35d": "Verificar atualizações",
   "7862e9408c2e2094": "O relay rejeitou a solicitação de conexão do ambiente.",
   "7863022caf672849": [
@@ -13080,6 +13089,7 @@
   "8903c3c58a4c1352": "ID da opção",
   "89052811c1c99cf6": "ocioso",
   "890633db902ad836": "Anexe novamente os arquivos soltos ou remova-os antes de guardar",
+  "8907af7c99c1dfbf": "Silenciar microfone",
   "890b662798f00182": "Sem saída.",
   "890cdce94f210444": [
     [
@@ -13894,6 +13904,7 @@
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
   "925784e5630d12ab": "Este app não está conectado a ela",
   "9258c0e31a62c306": "Redefinir o atalho de envio para o padrão",
+  "925f5131f24bb630": "Nível do microfone",
   "92628396c558d315": "Preparando",
   "92644435a810d293": "Perfis separam cookies e logins. Os dados anônimos são apagados quando o app fecha.",
   "926484cbb3c88023": "Esta issue está fora do escopo de todos os projetos, então aqui ela é somente leitura.",
@@ -15918,6 +15929,7 @@
   ],
   "a7cc5ea7388fc0bd": "Verificar o proxy e o firewall",
   "a7d90441942c4c42": ["Ler os cookies do ", ["browser"], " para esta importação."],
+  "a7e0dc43e1c57d68": "Parar a conversa por voz",
   "a7e2554c47b04d38": "Excluir visualização",
   "a7e28cc09bb85621": "Remover checkout",
   "a7e53d815b06c809": [
@@ -18727,6 +18739,7 @@
   "c4e024a0269050de": ["Excluir o chat paralelo \"", ["title"], "\"?"],
   "c4e68ca143d1cb28": "Trocar de conta",
   "c4ef799443971ddd": "Movimento",
+  "c4f0185846cb114c": "Nível do alto-falante",
   "c4f2e7b1283ce298": "Não foi possível importar a sessão ACP",
   "c4fbcbd61e1e6c38": "Verificações",
   "c500529ec3ebdd80": [
@@ -20040,6 +20053,7 @@
   "d0cb6c38a4897276": "Este arquivo é grande demais para ser mostrado por inteiro. As contagens incluem todas as alterações.",
   "d0de6edac3c5ea25": "Escolher arquivos",
   "d0e044944aaf0bfb": "Este modelo não está disponível em um ambiente selecionado. Selecione esse ambiente para escolher o modelo dele separadamente.",
+  "d0e3a3e536618964": "Não foi possível iniciar a conversa por voz",
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "d0eb90f0a42166b7": "Não permitir",
   "d0f0ffdbc8828415": [
@@ -20416,6 +20430,7 @@
   "d551f6223b16f499": "Não foi possível mudar onde a transcrição é feita",
   "d55514f06c3526dd": "Renomear as seções de configurações",
   "d555ef79e7e50037": "Verificar o T3 Connect",
+  "d559881bdc13d8ab": "Conectando voz…",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
   "d5604fd43cb6d42a": ["Abra este thread em ", ["label"], " para ver este visual."],
   "d567966a45ff32be": "Trabalho de subagentes",
@@ -20833,6 +20848,7 @@
     ["omitted"],
     " deles."
   ],
+  "d8b3760b9675b6d7": "O acesso ao microfone foi negado.",
   "d8b7199edb364a4e": "Padrão",
   "d8c0f52208a305b3": "Aumentar o intervalo de energia do host ocioso",
   "d8c1d99f74954d77": "Nenhum ambiente selecionado.",
@@ -21203,6 +21219,7 @@
     },
     "."
   ],
+  "dcd5cf44ea41835c": ["A conversa por voz foi encerrada: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Mensagem do usuário",
   "dce129cd3f56619c": [["provider"], " não está autenticado"],
   "dce85eef4a49db6c": ["O Xcode e o iOS Simulator estão disponíveis em ", ["host"], "."],
@@ -21474,6 +21491,7 @@
   "e051bdc6c63a0b4b": "Nenhum ambiente conectado.",
   "e053282fe38fdc95": "Versões incompatíveis. Tente sincronizar o cliente e o servidor na mesma versão do T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "A conversa por voz foi transferida para outra janela ou dispositivo.",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "e05b29979ff43021": ["Usar o tema ", ["label"]],
   "e05df18a60c4310e": "Política compartilhada",
@@ -21993,6 +22011,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "Nenhum microfone foi encontrado.",
   "e6aa7d6cb8c10fb1": [
     "Carregando o diff ",
     [
@@ -22318,6 +22337,7 @@
   ],
   "e99415bce01b1962": "Criada",
   "e9942aa9c39c7e16": "O acesso ao T3 Connect foi revogado e um espaço de host está disponível agora.",
+  "e99496a03d25907b": "Ativar microfone",
   "e9a2106deb26d981": "Voltar para a lista",
   "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "e9ac4ff71923dfa0": "Mostre as interfaces de serviço antes das implementações. Pule os arquivos de teste, a menos que mudem o comportamento. Limite os resumos a duas frases.",
@@ -22967,6 +22987,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "Silenciado",
   "ef8d60e92c2f08a2": "Carregando o detalhamento",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "Este servidor MCP não existe mais.",
@@ -23840,6 +23861,7 @@
     "” não tem paleta clara. Crie um tema com o mesmo nome para adicionar uma."
   ],
   "f9e09253d998c3a3": "Agora, escolha seu atalho.",
+  "f9e2186b2d379f76": "Iniciar conversa por voz",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -23859,6 +23881,7 @@
   "f9f3f5a213e56730": "Nunca",
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
   "fa06965dfd9ea0d0": "Entrar com o OpenRouter",
+  "fa081cfca6657e83": "Ativar som",
   "fa0ad46087381b40": "Dias",
   "fa0f26ad5ff3153c": "Abrir",
   "fa14a558fc13996b": "Resumo da revisão",
@@ -24140,6 +24163,7 @@
   "fd9d8d170c75cbb5": "Falha ao fixar o ambiente.",
   "fd9f4d3d3f64f954": "na fila",
   "fda0450ccea561e4": "Isso apaga permanentemente o histórico de conversa dessas threads.",
+  "fdacfa462e6fa207": "Silenciar",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Não foi possível desvincular o ambiente da nuvem.",
   "fdc822182cb2f080": "Falha ao carregar os endpoints anunciados do desktop.",

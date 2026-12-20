@@ -281,6 +281,7 @@
   "04a8f57c0ec439e9": "Kunde inte ändra webbläsarfliken",
   "04c01f2b2fd9f85e": "Skicka den här rapporten till T3-teamet?",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
+  "04d009b65d979dc5": "Röstsamtalet avslutades",
   "04d5b11def8ab0fe": "Rebasa och merga",
   "050c92d7ab3abe95": ["Startar ", ["provider"]],
   "0510d67033913b3f": "Kunde inte bläddra i ZIP-filen",
@@ -389,6 +390,7 @@
     ["environment"],
     ". Starta servern där och försök sedan igen."
   ],
+  "077f9ec884e17e9e": "Slå på mikrofonen",
   "0785d19a6f4077ec": "Orange",
   "07a774f89818bc8f": "Lägg till kommentar",
   "07b88f0e514ec75b": "Färgschema",
@@ -858,6 +860,7 @@
   "10264c12d025db14": "Appen kan inte bekräfta att det är en av dina datorer. Parkopplingskoden du klistrar in skickas dit.",
   "10521545b6e92148": "Det valda projektet är inte tillgängligt. Återanslut och försök igen.",
   "1055bdbfa8f7525f": "Trådar i en grupp listas tillsammans, även över projekt och datorer.",
+  "10613a628ecb5add": "Ljudfel i röstsamtalet",
   "106be1e8dc6f2be8": "Styr om",
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Återställs strax"],
   "1074b03709914a69": "Söker efter en aktiv länk…",
@@ -1788,6 +1791,7 @@
   ],
   "20973d6691a119af": "Försöker ansluta igen…",
   "20a26851a7d52523": "Ta bort",
+  "20aa80a9ea729073": "Leverantörssessionen körs inte längre. Skicka ett meddelande först.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Läs in ändå",
   "20c5f881388e0d08": "Kunde inte slutföra aktiveringen av aviseringar",
@@ -2215,6 +2219,7 @@
   "28b1dbe7f0bc5e45": [["names"], " reagerade med hurra-emoji"],
   "28b2ac113ed08075": "Du är på standardgrenen. Du kan skapa en ny gren när du committar.",
   "28b61d66af6934a2": "Cacheläsning",
+  "28b6d58a3047819c": "Röstsamtalet misslyckades",
   "28bf693bf7f84961": "Eller använd det hanterade reläet",
   "28c0be74dd5fad3b": "Uppdatera arkiverade trådar",
   "28c84c847635a0eb": "Skicka den till en person. Länken kan användas en gång och går ut om 24 timmar.",
@@ -3364,6 +3369,7 @@
   "3c7e71927fd34fac": "Följer varje uppläst ord exakt och börjar läsa precis vid ordet du väljer. Utan den är markeringen uppskattad. Modellen får endast användas icke-kommersiellt.",
   "3c857a9759c68dc6": "Genererar om…",
   "3c85d83c78b8d9d5": "Endast testfiler har ändrats",
+  "3c8aa837223a0d3a": "Röstsamtalet har avslutats.",
   "3ca016f9b59fd6a9": "Leverantörsstatusen uppdaterades.",
   "3ca07b766c1166b2": "Inga meddelanden",
   "3ca50086601d8df1": "Kopiera sökväg",
@@ -6583,6 +6589,7 @@
   "776aa8e1314f266d": "Arbetsytan är inte ett Git-repo.",
   "776b57ff6b80a04d": "Sök i inställningar",
   "776b65760a83bf16": "Uppdateringar av liveaktiviteter",
+  "7777229329a92acb": "Stäng av mikrofonen",
   "7787148f1b8bc2dd": "Vänta tills kloningen av projektet är klar.",
   "778771cda9fabf61": "en dator",
   "7791742364cd45b9": [
@@ -6663,6 +6670,7 @@
   "783fe8721ae775b4": ["Anslutningen misslyckades. Orsak: ", ["error"]],
   "7842a9e016fbdf50": "Du är på standardgrenen. Du kan skapa en ny gren när du committar.",
   "784b49560c5d717d": "Inga projekt ännu",
+  "7856b6948aa7961b": "Röstsamtalet misslyckades.",
   "785d723afe13e35d": "Sök efter uppdateringar",
   "7862e9408c2e2094": "Reläet avvisade miljöns anslutningsbegäran.",
   "7869c8cfc8bfe524": [["product"], "-sessionen är inte tillgänglig."],
@@ -9724,6 +9732,7 @@
   "a65290b28738cfdc": "Det gick inte att uppdatera gruppen",
   "a66e08aae1c0df14": "Visa visade filer",
   "a68b246164e32833": "Namn, t.ex. Jobb",
+  "a693c6ef47cbe77b": "Det gick inte att aktivera ljudet.",
   "a69a73702723349c": "Kunde inte avregistrera mobil enhet hos reläet.",
   "a6a0b3a2fd82fcfe": "Svep hela vägen",
   "a6acbdd310cb0a6e": "Länka en dator till den här miljön",
@@ -11768,6 +11777,7 @@
   "cea9408a178e3019": [["count"], " d"],
   "ceaaa8a697aee9fd": "Mål",
   "ceaff808ba0d18b9": ["Granskning av PR #", ["number"]],
+  "ceb0119df74115a6": "Avsluta röstsamtal",
   "ceb04aa7bec4922a": "Att ändra etiketter kräver triageåtkomst i den här ärendehanteraren.",
   "ceb3277ddbff1866": "Läs in fler ärenden",
   "ceb6f5523f44212a": "Förhandsvisningen läses in så snart miljön är klar.",
@@ -12412,6 +12422,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "Åtkomst till mikrofonen nekades.",
   "d8c2d73904ed6464": "Började skriva granskningsguider",
   "d8c589a7b99420a2": [
     {
@@ -12692,6 +12703,7 @@
   "dcb66ca96253d444": "Citera markering i inmatningsfältet",
   "dccefaab6417df17": "Utdata från konfigurationsskriptet",
   "dccf14facc5fd5a5": ["Uppdatera miljöns ", ["product"], "-server för att använda sidochattar."],
+  "dcd5cf44ea41835c": ["Röstsamtalet har avslutats: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Användarmeddelande",
   "dcd869ab1f995672": "Fler filter",
   "dcdf040dcbb09692": "Försök förbereda arbetsytan igen",
@@ -13012,6 +13024,7 @@
   "e0148ba13fb4142d": "Kommentera",
   "e0296e22375fb2af": "Rösttranskribering är inte tillgänglig för det här språket.",
   "e04eefc825d3fb91": ["'", ["name"], "' överskrider gränsen på 10 MB för bilagor."],
+  "e0587bbec55de44f": "Röstsamtalet har flyttats till ett annat fönster eller en annan enhet.",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "e05efae41456075d": "Endast aktivitetspublicering",
   "e068ab7312d3a55a": "Kontextöverlämning väntar",
@@ -13312,6 +13325,7 @@
   "e6923dd37872e51a": "Grå",
   "e69cef7d18483f7d": "Anpassad teckenstorlek",
   "e6a12b29a5c2e085": "Sök paket",
+  "e6a2290123ca60a0": "Ingen mikrofon hittades.",
   "e6ab3e7c4aff6946": ["Hela meddelandet från ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Öppnades för ", ["time"], " sedan"],
   "e6b6d7c2d3ae4edf": ["Kontroller, ", ["summary"]],
@@ -13828,6 +13842,7 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
+  "ef84de1d6d09d9da": "Mikrofonen avstängd",
   "ef8901e73886377b": ["Appen ", ["server"], " stängdes"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -14390,6 +14405,7 @@
   "f9cafe8af6198d6b": "Det gick inte att uppdatera repon",
   "f9d3c8aa453829ce": "Tryck på någon för att begära en granskning. Tryck på en begärd granskare för att ta bort begäran. Ändringarna skickas när du stänger det här bladet.",
   "f9e124abc0696b12": "Den inbyggda diff-vyn är inte tillgänglig. Visar den råa patchen.",
+  "f9e2186b2d379f76": "Starta röstsamtal",
   "f9e46e77b34f2fff": [
     [
       "status",

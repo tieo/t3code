@@ -284,6 +284,7 @@
   "04a8f57c0ec439e9": "Não foi possível alterar esta aba do navegador",
   "04c01f2b2fd9f85e": "Enviar este relatório para a equipe do T3?",
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
+  "04d009b65d979dc5": "Conversa por voz encerrada",
   "04d5b11def8ab0fe": "Rebase e merge",
   "050c92d7ab3abe95": ["Iniciando ", ["provider"]],
   "0510d67033913b3f": "Não foi possível navegar por este ZIP",
@@ -392,6 +393,7 @@
     ["environment"],
     ". Inicie o servidor lá e tente novamente."
   ],
+  "077f9ec884e17e9e": "Ativar microfone",
   "0785d19a6f4077ec": "Laranja",
   "07a774f89818bc8f": "Adicionar comentário",
   "07b88f0e514ec75b": "Esquema de cores",
@@ -865,6 +867,7 @@
   "10264c12d025db14": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
   "10521545b6e92148": "O projeto selecionado não está disponível. Reconecte e tente novamente.",
   "1055bdbfa8f7525f": "As threads de um grupo aparecem juntas, também entre projetos e máquinas.",
+  "10613a628ecb5add": "Falha no áudio da conversa",
   "106be1e8dc6f2be8": "Direcionar",
   "1072a927e7f1d2be": ["↻ +", ["percent"], "% Renova em instantes"],
   "1074b03709914a69": "Verificando se há um link ativo…",
@@ -1812,6 +1815,7 @@
   ],
   "20973d6691a119af": "Tentando conectar novamente…",
   "20a26851a7d52523": "Remover",
+  "20aa80a9ea729073": "A sessão do provedor não está mais ativa. Envie uma mensagem primeiro.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "20c5f881388e0d08": "Não foi possível concluir a ativação das notificações",
@@ -2239,6 +2243,7 @@
   "28b1dbe7f0bc5e45": [["names"], " reagiu com o emoji de comemoração"],
   "28b2ac113ed08075": "Você está no branch padrão. Você pode criar um novo branch ao fazer commit.",
   "28b61d66af6934a2": "Leitura de cache",
+  "28b6d58a3047819c": "Falha na conversa por voz",
   "28bf693bf7f84961": "Ou use o relay gerenciado",
   "28c0be74dd5fad3b": "Atualizar threads arquivadas",
   "28c84c847635a0eb": "Envie para uma pessoa. O link só pode ser usado uma vez e expira em 24 horas.",
@@ -3396,6 +3401,7 @@
   "3c7e71927fd34fac": "Acompanha exatamente cada palavra falada e começa a ler bem na palavra que você escolher. Sem ela, o destaque é estimado. O modelo é apenas para uso não comercial.",
   "3c857a9759c68dc6": "Gerando novamente…",
   "3c85d83c78b8d9d5": "Só arquivos de teste foram alterados",
+  "3c8aa837223a0d3a": "A conversa por voz foi encerrada.",
   "3ca016f9b59fd6a9": "Status dos provedores atualizado.",
   "3ca07b766c1166b2": "Nenhuma mensagem",
   "3ca50086601d8df1": "Copiar caminho",
@@ -6648,6 +6654,7 @@
   "776aa8e1314f266d": "Este workspace não é um repositório git.",
   "776b57ff6b80a04d": "Buscar configurações",
   "776b65760a83bf16": "Atualizações de Live Activity",
+  "7777229329a92acb": "Silenciar microfone",
   "7787148f1b8bc2dd": "Aguarde a clonagem do projeto terminar.",
   "778771cda9fabf61": "uma máquina",
   "7791742364cd45b9": [
@@ -6728,6 +6735,7 @@
   "783fe8721ae775b4": ["Falha na conexão. Motivo: ", ["error"]],
   "7842a9e016fbdf50": "Você está no branch padrão. Você pode criar um novo branch ao fazer commit.",
   "784b49560c5d717d": "Ainda não há projetos",
+  "7856b6948aa7961b": "A conversa por voz falhou.",
   "785d723afe13e35d": "Verificar atualizações",
   "7862e9408c2e2094": "O relay rejeitou a solicitação de conexão do ambiente.",
   "7869c8cfc8bfe524": ["A sessão do ", ["product"], " não está disponível."],
@@ -9802,6 +9810,7 @@
   "a65290b28738cfdc": "Não foi possível atualizar o grupo",
   "a66e08aae1c0df14": "Mostrar arquivos vistos",
   "a68b246164e32833": "Nome, ex.: Trabalho",
+  "a693c6ef47cbe77b": "Não foi possível ativar o áudio.",
   "a69a73702723349c": "Não foi possível cancelar o registro do dispositivo móvel no relay.",
   "a6a0b3a2fd82fcfe": "Deslizar até o fim",
   "a6acbdd310cb0a6e": "Vincular uma máquina a este ambiente",
@@ -11878,6 +11887,7 @@
   "cea9408a178e3019": [["count"], " d"],
   "ceaaa8a697aee9fd": "Meta",
   "ceaff808ba0d18b9": ["Revisão do PR #", ["number"]],
+  "ceb0119df74115a6": "Encerrar conversa por voz",
   "ceb04aa7bec4922a": "Alterar rótulos exige acesso de triagem neste rastreador.",
   "ceb3277ddbff1866": "Carregar mais issues",
   "ceb6f5523f44212a": "A pré-visualização vai carregar assim que o ambiente estiver pronto.",
@@ -12525,6 +12535,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "O acesso ao microfone foi negado.",
   "d8c2d73904ed6464": "Começou a escrever guias de revisão",
   "d8c589a7b99420a2": [
     {
@@ -12805,6 +12816,7 @@
     ["product"],
     " deste ambiente para usar chats paralelos."
   ],
+  "dcd5cf44ea41835c": ["A conversa por voz foi encerrada: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Mensagem do usuário",
   "dcd869ab1f995672": "Mais filtros",
   "dcdf040dcbb09692": "Tentar preparar o workspace novamente",
@@ -13124,6 +13136,7 @@
   "e0148ba13fb4142d": "Comentar",
   "e0296e22375fb2af": "A transcrição de voz não está disponível para este idioma.",
   "e04eefc825d3fb91": ["'", ["name"], "' excede o limite de 10 MB por anexo."],
+  "e0587bbec55de44f": "A conversa por voz foi transferida para outra janela ou dispositivo.",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "e05efae41456075d": "Só publicação de atividade",
   "e068ab7312d3a55a": "Transferência de contexto pendente",
@@ -13432,6 +13445,7 @@
   "e6923dd37872e51a": "Cinza",
   "e69cef7d18483f7d": "Tamanho de fonte personalizado",
   "e6a12b29a5c2e085": "Pesquisar pacotes",
+  "e6a2290123ca60a0": "Nenhum microfone foi encontrado.",
   "e6ab3e7c4aff6946": ["Mensagem completa de ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Aberta há ", ["time"]],
   "e6b6d7c2d3ae4edf": ["Verificações, ", ["summary"]],
@@ -13954,6 +13968,7 @@
     " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
   ],
   "ef739f0494c3851b": ["Abrir a thread ", ["title"]],
+  "ef84de1d6d09d9da": "Silenciado",
   "ef8901e73886377b": ["O app ", ["server"], " foi fechado"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -14531,6 +14546,7 @@
   "f9cafe8af6198d6b": "Falha ao atualizar os repositórios",
   "f9d3c8aa453829ce": "Toque em alguém para solicitar uma revisão. Toque em um revisor solicitado para remover a solicitação. As alterações são enviadas quando você fecha esta folha.",
   "f9e124abc0696b12": "Visualização nativa do diff indisponível. Mostrando o patch bruto.",
+  "f9e2186b2d379f76": "Iniciar conversa por voz",
   "f9e46e77b34f2fff": [
     [
       "status",

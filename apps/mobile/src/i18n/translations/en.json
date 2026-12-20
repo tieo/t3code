@@ -277,6 +277,7 @@
   "04a8f57c0ec439e9": "Could not change this browser tab",
   "04c01f2b2fd9f85e": "Send this report to the T3 team?",
   "04c97ae61f290b83": "Side chats start after the first message.",
+  "04d009b65d979dc5": "Voice conversation ended",
   "04d5b11def8ab0fe": "Rebase and merge",
   "050c92d7ab3abe95": ["Starting ", ["provider"]],
   "0510d67033913b3f": "Couldn't browse this ZIP",
@@ -385,6 +386,7 @@
     ["environment"],
     ". Start the server there, then try again."
   ],
+  "077f9ec884e17e9e": "Unmute microphone",
   "0785d19a6f4077ec": "Orange",
   "07a774f89818bc8f": "Add comment",
   "07b88f0e514ec75b": "Color scheme",
@@ -844,6 +846,7 @@
   "10264c12d025db14": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
   "10521545b6e92148": "The selected project is unavailable. Reconnect and try again.",
   "1055bdbfa8f7525f": "Threads in a group list together, also across projects and machines.",
+  "10613a628ecb5add": "Voice audio failed",
   "106be1e8dc6f2be8": "Steer",
   "1072a927e7f1d2be": ["↻ +", ["percent"], "% Resets momentarily"],
   "1074b03709914a69": "Checking for an active link…",
@@ -1775,6 +1778,7 @@
   ],
   "20973d6691a119af": "Retrying connection…",
   "20a26851a7d52523": "Remove",
+  "20aa80a9ea729073": "The provider session is no longer running. Send a message first.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Load anyway",
   "20c5f881388e0d08": "Couldn't finish enabling notifications",
@@ -2193,6 +2197,7 @@
   "28b1dbe7f0bc5e45": [["names"], " reacted with hooray emoji"],
   "28b2ac113ed08075": "You’re on the default branch. You can create a new branch when committing.",
   "28b61d66af6934a2": "Cache read",
+  "28b6d58a3047819c": "Voice conversation failed",
   "28bf693bf7f84961": "Or use the managed relay",
   "28c0be74dd5fad3b": "Refresh archived threads",
   "28c84c847635a0eb": "Send it to one person. It works once and expires in 24 hours.",
@@ -3337,6 +3342,7 @@
   "3c7e71927fd34fac": "Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.",
   "3c857a9759c68dc6": "Regenerating…",
   "3c85d83c78b8d9d5": "Only test files changed",
+  "3c8aa837223a0d3a": "Voice conversation ended.",
   "3ca016f9b59fd6a9": "Provider status refreshed.",
   "3ca07b766c1166b2": "No messages",
   "3ca50086601d8df1": "Copy path",
@@ -6556,6 +6562,7 @@
   "776aa8e1314f266d": "This workspace is not a git repository.",
   "776b57ff6b80a04d": "Search settings",
   "776b65760a83bf16": "Live Activity Updates",
+  "7777229329a92acb": "Mute microphone",
   "7787148f1b8bc2dd": "Wait for the project clone to finish.",
   "778771cda9fabf61": "a machine",
   "7791742364cd45b9": [
@@ -6631,6 +6638,7 @@
   "783fe8721ae775b4": ["Connection failed. Reason: ", ["error"]],
   "7842a9e016fbdf50": "You’re on the default branch. You can create a new branch when committing.",
   "784b49560c5d717d": "No projects yet",
+  "7856b6948aa7961b": "Voice conversation failed.",
   "785d723afe13e35d": "Check for updates",
   "7862e9408c2e2094": "Relay rejected the environment connection request.",
   "7869c8cfc8bfe524": ["The ", ["product"], " session is unavailable."],
@@ -9678,6 +9686,7 @@
   "a65290b28738cfdc": "Could not update group",
   "a66e08aae1c0df14": "Show viewed files",
   "a68b246164e32833": "Name, e.g. Work",
+  "a693c6ef47cbe77b": "Could not activate audio.",
   "a69a73702723349c": "Could not unregister relay mobile device.",
   "a6a0b3a2fd82fcfe": "Full swipe",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
@@ -11702,6 +11711,7 @@
   "cea9408a178e3019": [["count"], "d"],
   "ceaaa8a697aee9fd": "Goal",
   "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
+  "ceb0119df74115a6": "End voice conversation",
   "ceb04aa7bec4922a": "Changing labels needs triage access on this tracker.",
   "ceb3277ddbff1866": "Load more issues",
   "ceb6f5523f44212a": "The preview will load as soon as the environment is ready.",
@@ -12349,6 +12359,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "Microphone access was denied.",
   "d8c2d73904ed6464": "Started writing review guides",
   "d8c589a7b99420a2": [
     {
@@ -12618,6 +12629,7 @@
   "dcb66ca96253d444": "Quote selection in composer",
   "dccefaab6417df17": "Setup script output",
   "dccf14facc5fd5a5": ["Update this environment's ", ["product"], " server to use side chats."],
+  "dcd5cf44ea41835c": ["Voice conversation ended: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "User message",
   "dcd869ab1f995672": "More filters",
   "dcdf040dcbb09692": "Retry workspace preparation",
@@ -12933,6 +12945,7 @@
   "e0148ba13fb4142d": "Comment",
   "e0296e22375fb2af": "Voice transcription is not available for this language.",
   "e04eefc825d3fb91": ["'", ["name"], "' exceeds the 10 MB attachment limit."],
+  "e0587bbec55de44f": "Voice conversation moved to another window or device.",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "e05efae41456075d": "Activity publishing only",
   "e068ab7312d3a55a": "Context handoff pending",
@@ -13230,6 +13243,7 @@
   "e6923dd37872e51a": "Gray",
   "e69cef7d18483f7d": "Custom font size",
   "e6a12b29a5c2e085": "Search packages",
+  "e6a2290123ca60a0": "No microphone was found.",
   "e6ab3e7c4aff6946": ["Full message from ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "e6b6d7c2d3ae4edf": ["Checks, ", ["summary"]],
@@ -13745,6 +13759,7 @@
     " could not refresh limits. Showing the last known values."
   ],
   "ef739f0494c3851b": ["Open thread ", ["title"]],
+  "ef84de1d6d09d9da": "Muted",
   "ef8901e73886377b": ["The ", ["server"], " app was closed"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -14304,6 +14319,7 @@
   "f9cafe8af6198d6b": "Failed to update repositories",
   "f9d3c8aa453829ce": "Tap someone to request a review. Tap a requested reviewer to remove the request. Changes are sent when you close this sheet.",
   "f9e124abc0696b12": "Native diff view unavailable. Showing the raw patch.",
+  "f9e2186b2d379f76": "Start voice conversation",
   "f9e46e77b34f2fff": [
     [
       "status",

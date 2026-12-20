@@ -448,6 +448,7 @@
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec.",
   "04cca521aac5d7a5": "Le document n’a produit aucune page",
+  "04d009b65d979dc5": "Conversation vocale terminée",
   "04d149d37bd64a45": [
     "Non répondu : ",
     {
@@ -552,6 +553,7 @@
   "05ef30f104d234b1": "Relais hors ligne",
   "05f89c8c6ec39a3f": "En cours",
   "05feec65e7f5810d": "Terminal : précédent",
+  "060e3a33cfb25dc9": "Voix : Activer ou couper le micro",
   "0611af5c77d01f62": "Dans ce dépôt",
   "06159fe223ae0433": "Ignorer les blocs de code",
   "061db4286660c980": "Cet appareil est hors ligne",
@@ -2160,6 +2162,7 @@
   "182883a609f139c2": "Continuer avec ChatGPT",
   "1837a3e6015a5ac4": "Gérer la capture",
   "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "1851513e3e9efa4e": "Démarrer une conversation vocale",
   "1855d5d0f7f62b9e": "Chaque exécution démarre un nouveau fil avec l’espace de travail et le modèle ci-dessous.",
   "1856db128592c098": ["Élément du navigateur, ", ["label"]],
   "18592efd7024bc8e": [
@@ -2903,6 +2906,7 @@
   "208b09bf47d09af2": "HEAD détachée : basculez sur une branche avant de pousser.",
   "2095109f28cf40e5": "Aperçu vidéo indisponible",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
+  "20aa80a9ea729073": "La session du fournisseur n’est plus active. Envoyez d’abord un message.",
   "20c4328b8a2ecc7e": "Aucun environnement sélectionné",
   "20ca5cb3825b5d89": "Vue 3D",
   "20d38004ec3b981e": "Confirmer l’archivage des fils",
@@ -5600,6 +5604,7 @@
   "3c857a9759c68dc6": "Régénération…",
   "3c8915c9260b5385": "Texte des contrôles de la barre d’outils",
   "3c8a9de1773bb67a": "Abandonner votre commentaire ?",
+  "3c8aa837223a0d3a": "La conversation vocale est terminée.",
   "3c8d7447f0ca2b4e": ["Teinte de ", ["label"]],
   "3c8e70455c369887": "Appareil 3D interactif. Faites glisser l’écran pour interagir. Faites glisser en dehors ou balayez avec deux doigts pour le faire tourner.",
   "3c99f6570374198e": "Par défaut",
@@ -7123,6 +7128,7 @@
   "4b3db949f2222922": "Réinitialiser les instructions des guides de revue à la valeur par défaut",
   "4b4347a583a51a97": "Vous attendent",
   "4b45e056cfaefaf6": "Écarter du fil",
+  "4b4632be2c36ce9f": "Connexion vocale établie",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10184,6 +10190,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Instance du fournisseur ajoutée",
   "6b283ade3bc91978": "Vérifications réussies",
+  "6b3710c78195e8f1": "Arrêter la conversation vocale",
   "6b3d4217064fa954": ["Tous les jours à ", ["time"]],
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "6b3e8bc1f3ded083": "Message",
@@ -11055,6 +11062,7 @@
   "73ae933280f91012": "Synchronisation des fils...",
   "73b1134b02efda15": "Continuer sur une autre machine…",
   "73b40c54f292b3df": "Pas encore de pull request sur cette branche.",
+  "73b46700d89bcb02": "Voix : Démarrer ou terminer la conversation",
   "73b5306b70c02abc": "Chargement des pull requests…",
   "73b730302b8f5dda": "Ce livre numérique nécessite une liseuse compatible avec son DRM.",
   "73bdcde8e15c5551": "Sélection indisponible",
@@ -11577,6 +11585,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Statut du fournisseur indisponible. Ouvrez Paramètres -> Gestion de versions et tickets et relancez l’analyse.",
   "7853bd9e23f25bb6": "Total",
+  "7856b6948aa7961b": "La conversation vocale a échoué.",
   "785d723afe13e35d": "Rechercher des mises à jour",
   "7862e9408c2e2094": "Le relais a rejeté la demande de connexion à l’environnement.",
   "7863022caf672849": [
@@ -13133,6 +13142,7 @@
   "8903c3c58a4c1352": "ID de l’option",
   "89052811c1c99cf6": "inactif",
   "890633db902ad836": "Joignez à nouveau les fichiers retirés ou supprimez-les avant de mettre de côté",
+  "8907af7c99c1dfbf": "Couper le microphone",
   "890b662798f00182": "Aucune sortie.",
   "890cdce94f210444": [
     [
@@ -13951,6 +13961,7 @@
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
   "925784e5630d12ab": "Cette app n’y est pas connectée",
   "9258c0e31a62c306": "Réinitialiser le raccourci d’envoi à la valeur par défaut",
+  "925f5131f24bb630": "Niveau du microphone",
   "92628396c558d315": "Préparation",
   "92644435a810d293": "Les profils séparent les cookies et les identifiants. Les données de navigation privée sont effacées à la fermeture de l’app.",
   "926484cbb3c88023": "Ce ticket est hors du périmètre de chaque projet ; il est donc en lecture seule ici.",
@@ -15977,6 +15988,7 @@
   ],
   "a7cc5ea7388fc0bd": "Vérifier le proxy et le pare-feu",
   "a7d90441942c4c42": ["Lire les cookies de ", ["browser"], " pour cet import."],
+  "a7e0dc43e1c57d68": "Arrêter la conversation vocale",
   "a7e2554c47b04d38": "Supprimer la vue",
   "a7e28cc09bb85621": "Supprimer le checkout",
   "a7e53d815b06c809": [
@@ -18800,6 +18812,7 @@
   "c4e024a0269050de": ["Supprimer la discussion annexe « ", ["title"], " » ?"],
   "c4e68ca143d1cb28": "Changer de compte",
   "c4ef799443971ddd": "Mouvements",
+  "c4f0185846cb114c": "Niveau du haut-parleur",
   "c4f2e7b1283ce298": "Impossible d’importer la session ACP",
   "c4fbcbd61e1e6c38": "Vérifications",
   "c500529ec3ebdd80": [
@@ -20120,6 +20133,7 @@
   "d0cb6c38a4897276": "Ce fichier est trop volumineux pour être affiché en entier. Les totaux incluent toutes les modifications.",
   "d0de6edac3c5ea25": "Choisir des fichiers",
   "d0e044944aaf0bfb": "Ce modèle n’est pas disponible dans un environnement sélectionné. Sélectionnez cet environnement pour choisir son modèle séparément.",
+  "d0e3a3e536618964": "Impossible de démarrer la conversation vocale",
   "d0e96f3fe761fab8": "API personnalisée",
   "d0eb90f0a42166b7": "Ne pas autoriser",
   "d0f0ffdbc8828415": [
@@ -20496,6 +20510,7 @@
   "d551f6223b16f499": "Impossible de changer où la transcription s’exécute",
   "d55514f06c3526dd": "Renommer les sections des réglages",
   "d555ef79e7e50037": "Vérifier T3 Connect",
+  "d559881bdc13d8ab": "Connexion vocale…",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
   "d5604fd43cb6d42a": ["Ouvrez ce fil sur ", ["label"], " pour voir ce visuel."],
   "d567966a45ff32be": "Travail des sous-agents",
@@ -20913,6 +20928,7 @@
     ["omitted"],
     "."
   ],
+  "d8b3760b9675b6d7": "L’accès au microphone a été refusé.",
   "d8b7199edb364a4e": "Standard",
   "d8c0f52208a305b3": "Augmenter l’intervalle d’énergie de l’hôte inactif",
   "d8c1d99f74954d77": "Aucun environnement n’est sélectionné.",
@@ -21287,6 +21303,7 @@
     },
     "."
   ],
+  "dcd5cf44ea41835c": ["La conversation vocale est terminée : ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Message de l’utilisateur",
   "dce129cd3f56619c": [["provider"], " n’est pas authentifié"],
   "dce85eef4a49db6c": ["Xcode et le simulateur iOS sont disponibles sur ", ["host"], "."],
@@ -21558,6 +21575,7 @@
   "e051bdc6c63a0b4b": "Aucun environnement connecté.",
   "e053282fe38fdc95": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "La conversation vocale a été transférée vers une autre fenêtre ou un autre appareil.",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
   "e05b29979ff43021": ["Utiliser le thème ", ["label"]],
   "e05df18a60c4310e": "Politique partagée",
@@ -22081,6 +22099,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "Aucun microphone n’a été trouvé.",
   "e6aa7d6cb8c10fb1": [
     "Chargement du diff de la ",
     [
@@ -22406,6 +22425,7 @@
   ],
   "e99415bce01b1962": "Créée",
   "e9942aa9c39c7e16": "L’accès T3 Connect a été révoqué et un emplacement d’hôte est désormais disponible.",
+  "e99496a03d25907b": "Réactiver le microphone",
   "e9a2106deb26d981": "Retour à la liste",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
   "e9ac4ff71923dfa0": "Montrer les interfaces de service avant les implémentations. Ignorer les fichiers de test sauf s’ils changent le comportement. Limiter les résumés à deux phrases.",
@@ -23063,6 +23083,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "Microphone coupé",
   "ef8d60e92c2f08a2": "Chargement de la répartition",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "Ce serveur MCP n’existe plus.",
@@ -23936,6 +23957,7 @@
     " » n’a pas de palette claire. Créez un thème du même nom pour en ajouter une."
   ],
   "f9e09253d998c3a3": "Ensuite, choisissez votre raccourci.",
+  "f9e2186b2d379f76": "Démarrer une conversation vocale",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -23955,6 +23977,7 @@
   "f9f3f5a213e56730": "Jamais",
   "f9f538bd9cc68303": "Choisissez ce qu’affichent les cartes de fil de la barre latérale, et où.",
   "fa06965dfd9ea0d0": "Se connecter avec OpenRouter",
+  "fa081cfca6657e83": "Réactiver le son",
   "fa0ad46087381b40": "Jours",
   "fa0f26ad5ff3153c": "Ouvrir",
   "fa14a558fc13996b": "Résumé de la revue",
@@ -24236,6 +24259,7 @@
   "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
   "fd9f4d3d3f64f954": "en attente",
   "fda0450ccea561e4": "Cela efface définitivement l’historique de conversation de ces fils.",
+  "fdacfa462e6fa207": "Couper le son",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Impossible de dissocier l’environnement du cloud.",
   "fdc822182cb2f080": "Échec du chargement des points de terminaison desktop annoncés.",

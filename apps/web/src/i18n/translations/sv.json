@@ -439,6 +439,7 @@
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
   "04cca521aac5d7a5": "Dokumentet gav inga sidor",
+  "04d009b65d979dc5": "Röstsamtalet avslutades",
   "04d149d37bd64a45": [
     "Inte besvarad: ",
     {
@@ -543,6 +544,7 @@
   "05ef30f104d234b1": "Reläet är offline",
   "05f89c8c6ec39a3f": "Körs",
   "05feec65e7f5810d": "Terminal: föregående",
+  "060e3a33cfb25dc9": "Röst: Slå på eller av mikrofonen",
   "0611af5c77d01f62": "I det här repot",
   "06159fe223ae0433": "Hoppa över kodblock",
   "061db4286660c980": "Den här enheten är offline",
@@ -2125,6 +2127,7 @@
   "182883a609f139c2": "Fortsätt med ChatGPT",
   "1837a3e6015a5ac4": "Hantera skärmfångst",
   "184c28e16922152d": "Det här är T3 Code. Agentens svar är redo att läsas upp.",
+  "1851513e3e9efa4e": "Starta ett röstsamtal",
   "1855d5d0f7f62b9e": "Varje körning startar en ny tråd med arbetsytan och modellen nedan.",
   "1856db128592c098": ["Webbläsarelement, ", ["label"]],
   "18592efd7024bc8e": [
@@ -2867,6 +2870,7 @@
   "208b09bf47d09af2": "Frånkopplat HEAD: checka ut en gren innan du pushar.",
   "2095109f28cf40e5": "Videoförhandsvisning är inte tillgänglig",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
+  "20aa80a9ea729073": "Leverantörssessionen körs inte längre. Skicka ett meddelande först.",
   "20c4328b8a2ecc7e": "Ingen miljö vald",
   "20ca5cb3825b5d89": "3D-vy",
   "20d38004ec3b981e": "Bekräfta arkivering av trådar",
@@ -5542,6 +5546,7 @@
   "3c857a9759c68dc6": "Genererar om…",
   "3c8915c9260b5385": "Text i verktygsfältets kontroll",
   "3c8a9de1773bb67a": "Kasta din kommentar?",
+  "3c8aa837223a0d3a": "Röstsamtalet har avslutats.",
   "3c8d7447f0ca2b4e": ["Nyans för ", ["label"]],
   "3c8e70455c369887": "Interaktiv enhet i 3D. Dra på skärmen för att interagera. Dra utanför den eller svep med två fingrar för att vrida.",
   "3c99f6570374198e": "Standard",
@@ -7050,6 +7055,7 @@
   "4b3db949f2222922": "Återställ instruktioner för granskningsguider till standard",
   "4b4347a583a51a97": "Behöver dig",
   "4b45e056cfaefaf6": "Avfärda från tråden",
+  "4b4632be2c36ce9f": "Röstanslutning upprättad",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10074,6 +10080,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Leverantörsinstansen lades till",
   "6b283ade3bc91978": "Kontroller godkända",
+  "6b3710c78195e8f1": "Stoppa röstsamtal",
   "6b3d4217064fa954": ["Dagligen kl. ", ["time"]],
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "6b3e8bc1f3ded083": "Meddelande",
@@ -10925,6 +10932,7 @@
   "73ae933280f91012": "Synkroniserar trådar...",
   "73b1134b02efda15": "Fortsätt på en annan dator…",
   "73b40c54f292b3df": "Ingen pull request på den här grenen än.",
+  "73b46700d89bcb02": "Röst: Starta eller avsluta samtal",
   "73b5306b70c02abc": "Läser in pull requests…",
   "73b730302b8f5dda": "Den här e-boken kräver en läsare som stöder dess DRM.",
   "73bdcde8e15c5551": "Urvalet är inte tillgängligt",
@@ -11441,6 +11449,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Leverantörsstatus är inte tillgänglig. Öppna Inställningar -> Versionshantering och ärenden och sök igen.",
   "7853bd9e23f25bb6": "Totalt",
+  "7856b6948aa7961b": "Röstsamtalet misslyckades.",
   "785d723afe13e35d": "Sök efter uppdateringar",
   "7862e9408c2e2094": "Reläet avvisade miljöns anslutningsbegäran.",
   "7863022caf672849": [
@@ -12989,6 +12998,7 @@
   "8903c3c58a4c1352": "Alternativ-id",
   "89052811c1c99cf6": "inaktiv",
   "890633db902ad836": "Bifoga släppta filer igen eller ta bort dem innan du lägger undan",
+  "8907af7c99c1dfbf": "Stäng av mikrofonen",
   "890b662798f00182": "Inga utdata.",
   "890cdce94f210444": [
     [
@@ -13797,6 +13807,7 @@
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "925784e5630d12ab": "Den här appen är inte ansluten till den",
   "9258c0e31a62c306": "Återställ kortkommando för att skicka till standard",
+  "925f5131f24bb630": "Mikrofonnivå",
   "92628396c558d315": "Förbereder",
   "92644435a810d293": "Profiler håller isär cookies och inloggningar. Inkognitodata rensas när appen stängs.",
   "926484cbb3c88023": "Det här ärendet ligger utanför alla projekts eget omfång, så det är skrivskyddat här.",
@@ -15810,6 +15821,7 @@
   ],
   "a7cc5ea7388fc0bd": "Kontrollera proxyn och brandväggen",
   "a7d90441942c4c42": ["Läs cookies från ", ["browser"], " för den här importen."],
+  "a7e0dc43e1c57d68": "Stoppa röstsamtalet",
   "a7e2554c47b04d38": "Ta bort vy",
   "a7e28cc09bb85621": "Ta bort utcheckning",
   "a7e53d815b06c809": [
@@ -18590,6 +18602,7 @@
   "c4e024a0269050de": ["Ta bort sidochatten ”", ["title"], "”?"],
   "c4e68ca143d1cb28": "Byt konto",
   "c4ef799443971ddd": "Rörelse",
+  "c4f0185846cb114c": "Högtalarnivå",
   "c4f2e7b1283ce298": "Kunde inte importera ACP-sessionen",
   "c4fbcbd61e1e6c38": "Kontroller",
   "c500529ec3ebdd80": [
@@ -19902,6 +19915,7 @@
   "d0cb6c38a4897276": "Den här filen är för stor för att visas i sin helhet. Antalen inkluderar alla ändringar.",
   "d0de6edac3c5ea25": "Välj filer",
   "d0e044944aaf0bfb": "Modellen är inte tillgänglig i en vald miljö. Välj den miljön för att välja dess modell separat.",
+  "d0e3a3e536618964": "Det gick inte att starta röstsamtalet",
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "d0eb90f0a42166b7": "Tillåt inte",
   "d0f0ffdbc8828415": [
@@ -20272,6 +20286,7 @@
   "d551f6223b16f499": "Kunde inte ändra var transkriberingen körs",
   "d55514f06c3526dd": "Byt namn på inställningsavsnitten",
   "d555ef79e7e50037": "Kontrollera T3 Connect",
+  "d559881bdc13d8ab": "Ansluter röstsamtal…",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
   "d5604fd43cb6d42a": [
     "Öppna den här tråden på ",
@@ -20691,6 +20706,7 @@
     ["omitted"],
     " av dem."
   ],
+  "d8b3760b9675b6d7": "Åtkomst till mikrofonen nekades.",
   "d8b7199edb364a4e": "Standard",
   "d8c0f52208a305b3": "Öka strömintervall för inaktiv värd",
   "d8c1d99f74954d77": "Ingen miljö är vald.",
@@ -21062,6 +21078,7 @@
     },
     "."
   ],
+  "dcd5cf44ea41835c": ["Röstsamtalet har avslutats: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Användarmeddelande",
   "dce129cd3f56619c": [["provider"], " är inte autentiserad"],
   "dce85eef4a49db6c": ["Xcode och iOS-simulatorn är tillgängliga på ", ["host"], "."],
@@ -21332,6 +21349,7 @@
   "e051bdc6c63a0b4b": "Inga miljöer anslutna.",
   "e053282fe38fdc95": "Versionerna matchar inte. Försök synka klienten och servern till samma T3 Code-version.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "Röstsamtalet har flyttats till ett annat fönster eller en annan enhet.",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "e05b29979ff43021": ["Använd temat ", ["label"]],
   "e05df18a60c4310e": "Delad policy",
@@ -21847,6 +21865,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "Ingen mikrofon hittades.",
   "e6aa7d6cb8c10fb1": [
     "Läser in diff för ",
     [
@@ -22169,6 +22188,7 @@
   ],
   "e99415bce01b1962": "Skapad",
   "e9942aa9c39c7e16": "Åtkomsten till T3 Connect återkallades och en värdplats är nu ledig.",
+  "e99496a03d25907b": "Slå på mikrofonen",
   "e9a2106deb26d981": "Tillbaka till listan",
   "e9a32d3bc6c4b17d": "Under takten",
   "e9ac4ff71923dfa0": "Visa tjänstegränssnitt före implementationer. Hoppa över testfiler om de inte ändrar beteende. Håll sammanfattningar till två meningar.",
@@ -22809,6 +22829,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "Mikrofonen avstängd",
   "ef8d60e92c2f08a2": "Läser in fördelning",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "MCP-servern finns inte längre.",
@@ -23667,6 +23688,7 @@
     "” har ingen ljus palett. Skapa ett tema med samma namn för att lägga till en."
   ],
   "f9e09253d998c3a3": "Välj sedan ditt kortkommando.",
+  "f9e2186b2d379f76": "Starta röstsamtal",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -23686,6 +23708,7 @@
   "f9f3f5a213e56730": "Aldrig",
   "f9f538bd9cc68303": "Välj vad sidofältets trådkort visar och var.",
   "fa06965dfd9ea0d0": "Logga in med OpenRouter",
+  "fa081cfca6657e83": "Slå på ljudet",
   "fa0ad46087381b40": "Dagar",
   "fa0f26ad5ff3153c": "Öppna",
   "fa14a558fc13996b": "Granskningssammanfattning",
@@ -23964,6 +23987,7 @@
   "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
   "fd9f4d3d3f64f954": "köade",
   "fda0450ccea561e4": "Det här rensar konversationshistoriken för de här trådarna permanent.",
+  "fdacfa462e6fa207": "Stäng av ljudet",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Kunde inte ta bort miljöns länk till molnet.",
   "fdc822182cb2f080": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",

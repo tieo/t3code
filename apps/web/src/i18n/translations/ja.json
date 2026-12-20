@@ -448,6 +448,7 @@
   "04c97ae61f290b83": "Side chats start after the first message.",
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
   "04cca521aac5d7a5": "The document produced no pages",
+  "04d009b65d979dc5": "音声会話が終了しました",
   "04d149d37bd64a45": [
     "Not answered: ",
     {
@@ -552,6 +553,7 @@
   "05ef30f104d234b1": "Relay offline",
   "05f89c8c6ec39a3f": "Running",
   "05feec65e7f5810d": "Terminal: Previous",
+  "060e3a33cfb25dc9": "音声：マイクのミュートを切り替え",
   "0611af5c77d01f62": "In this repository",
   "06159fe223ae0433": "Skip code blocks",
   "061db4286660c980": "This device is offline",
@@ -2124,6 +2126,7 @@
   "182883a609f139c2": "Continue with ChatGPT",
   "1837a3e6015a5ac4": "Manage capture",
   "184c28e16922152d": "This is T3 Code. Your agent’s response is ready to read aloud.",
+  "1851513e3e9efa4e": "音声会話を開始",
   "1855d5d0f7f62b9e": "Each run starts a new thread with the workspace and model below.",
   "1856db128592c098": ["Browser element, ", ["label"]],
   "18592efd7024bc8e": [
@@ -2855,6 +2858,7 @@
   "208b09bf47d09af2": "Detached HEAD: checkout a branch before pushing.",
   "2095109f28cf40e5": "Video preview unavailable",
   "209af684ae725118": "Unknown IndexedDB cursor error",
+  "20aa80a9ea729073": "プロバイダーのセッションは終了しています。先にメッセージを送信してください。",
   "20c4328b8a2ecc7e": "No environment selected",
   "20ca5cb3825b5d89": "3D view",
   "20d38004ec3b981e": "Confirm thread archiving",
@@ -5522,6 +5526,7 @@
   "3c857a9759c68dc6": "Regenerating…",
   "3c8915c9260b5385": "Toolbar control text",
   "3c8a9de1773bb67a": "Discard your comment?",
+  "3c8aa837223a0d3a": "音声会話が終了しました。",
   "3c8d7447f0ca2b4e": [["label"], " hue"],
   "3c8e70455c369887": "Interactive 3D device. Drag the screen to interact. Drag outside it or swipe with two fingers to turn.",
   "3c99f6570374198e": "Default",
@@ -7026,6 +7031,7 @@
   "4b3db949f2222922": "Reset review guide instructions to default",
   "4b4347a583a51a97": "Needs you",
   "4b45e056cfaefaf6": "Dismiss from thread",
+  "4b4632be2c36ce9f": "音声接続済み",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10024,6 +10030,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Provider instance added",
   "6b283ade3bc91978": "Checks passing",
+  "6b3710c78195e8f1": "音声会話を停止",
   "6b3d4217064fa954": ["Daily at ", ["time"]],
   "6b3d4937bd201f1a": "No environment connected",
   "6b3e8bc1f3ded083": "Message",
@@ -10869,6 +10876,7 @@
   "73ae933280f91012": "Syncing threads...",
   "73b1134b02efda15": "Continue on another machine…",
   "73b40c54f292b3df": "No pull request on this branch yet.",
+  "73b46700d89bcb02": "音声：会話を開始または終了",
   "73b5306b70c02abc": "Loading pull requests…",
   "73b730302b8f5dda": "This ebook requires a reader that supports its DRM.",
   "73bdcde8e15c5551": "Unavailable selection",
@@ -11385,6 +11393,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Provider status unavailable. Open Settings -> Source control & issues and rescan.",
   "7853bd9e23f25bb6": "Total",
+  "7856b6948aa7961b": "音声会話に失敗しました。",
   "785d723afe13e35d": "Check for updates",
   "7862e9408c2e2094": "Relay rejected the environment connection request.",
   "7863022caf672849": [
@@ -12917,6 +12926,7 @@
   "8903c3c58a4c1352": "Option id",
   "89052811c1c99cf6": "idle",
   "890633db902ad836": "Attach dropped files again or remove them before stashing",
+  "8907af7c99c1dfbf": "マイクをミュート",
   "890b662798f00182": "No output.",
   "890cdce94f210444": [
     [
@@ -13719,6 +13729,7 @@
   "924e03e2b25540c1": "Reset thread details to default",
   "925784e5630d12ab": "This app is not connected to it",
   "9258c0e31a62c306": "Reset send shortcut to default",
+  "925f5131f24bb630": "マイクレベル",
   "92628396c558d315": "Preparing",
   "92644435a810d293": "Profiles separate cookies and logins. Incognito data is cleared when the app closes.",
   "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
@@ -15725,6 +15736,7 @@
   ],
   "a7cc5ea7388fc0bd": "Checking the proxy and the firewall",
   "a7d90441942c4c42": ["Read ", ["browser"], "'s cookies for this import."],
+  "a7e0dc43e1c57d68": "音声会話を停止",
   "a7e2554c47b04d38": "Delete view",
   "a7e28cc09bb85621": "Remove checkout",
   "a7e53d815b06c809": [
@@ -18481,6 +18493,7 @@
   "c4e024a0269050de": ["Delete side chat \"", ["title"], "\"?"],
   "c4e68ca143d1cb28": "Change account",
   "c4ef799443971ddd": "Motion",
+  "c4f0185846cb114c": "スピーカーレベル",
   "c4f2e7b1283ce298": "Could not import ACP session",
   "c4fbcbd61e1e6c38": "Checks",
   "c500529ec3ebdd80": [
@@ -19784,6 +19797,7 @@
   "d0cb6c38a4897276": "This file is too large to show in full. Counts include all changes.",
   "d0de6edac3c5ea25": "Choose files",
   "d0e044944aaf0bfb": "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
+  "d0e3a3e536618964": "音声会話を開始できませんでした",
   "d0e96f3fe761fab8": "Custom API endpoint",
   "d0eb90f0a42166b7": "Don't allow",
   "d0f0ffdbc8828415": [
@@ -20152,6 +20166,7 @@
   "d551f6223b16f499": "Could not change where transcription runs",
   "d55514f06c3526dd": "Rename the settings sections",
   "d555ef79e7e50037": "Check T3 Connect",
+  "d559881bdc13d8ab": "音声を接続中…",
   "d55b31cfbd775004": "Could not start a side chat.",
   "d5604fd43cb6d42a": ["Open this thread on ", ["label"], " to see this visual."],
   "d567966a45ff32be": "Subagent work",
@@ -20573,6 +20588,7 @@
     ["omitted"],
     " of them."
   ],
+  "d8b3760b9675b6d7": "マイクへのアクセスが拒否されました。",
   "d8b7199edb364a4e": "Standard",
   "d8c0f52208a305b3": "Increase idle host power interval",
   "d8c1d99f74954d77": "No environment is selected.",
@@ -20939,6 +20955,7 @@
     },
     "."
   ],
+  "dcd5cf44ea41835c": ["音声会話が終了しました: ", ["_gt_1"], "。"],
   "dcd6d2153897f9d9": "User message",
   "dce129cd3f56619c": [["provider"], " is unauthenticated"],
   "dce85eef4a49db6c": ["Xcode and iOS Simulator are available on ", ["host"], "."],
@@ -21205,6 +21222,7 @@
   "e051bdc6c63a0b4b": "No environments connected.",
   "e053282fe38fdc95": "Version mismatch. Try syncing the client and server to the same T3 Code version.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "音声会話が別のウィンドウまたはデバイスに移動しました。",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "e05b29979ff43021": ["Use ", ["label"], " theme"],
   "e05df18a60c4310e": "Shared policy",
@@ -21716,6 +21734,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "マイクが見つかりませんでした。",
   "e6aa7d6cb8c10fb1": [
     "Loading ",
     [
@@ -22038,6 +22057,7 @@
   ],
   "e99415bce01b1962": "Created",
   "e9942aa9c39c7e16": "T3 Connect access was revoked and a host space is now available.",
+  "e99496a03d25907b": "マイクのミュートを解除",
   "e9a2106deb26d981": "Back to the list",
   "e9a32d3bc6c4b17d": "Under pace",
   "e9ac4ff71923dfa0": "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
@@ -22688,6 +22708,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "ミュート中",
   "ef8d60e92c2f08a2": "Loading breakdown",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "This MCP server no longer exists.",
@@ -23528,6 +23549,7 @@
     "” has no light palette. Create a theme with the same name to add one."
   ],
   "f9e09253d998c3a3": "Next, choose your shortcut.",
+  "f9e2186b2d379f76": "音声会話を開始",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -23547,6 +23569,7 @@
   "f9f3f5a213e56730": "Never",
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "fa06965dfd9ea0d0": "Sign in with OpenRouter",
+  "fa081cfca6657e83": "ミュート解除",
   "fa0ad46087381b40": "Days",
   "fa0f26ad5ff3153c": "Open",
   "fa14a558fc13996b": "Review summary",
@@ -23824,6 +23847,7 @@
   "fd9d8d170c75cbb5": "Failed to pin the environment.",
   "fd9f4d3d3f64f954": "queued",
   "fda0450ccea561e4": "This permanently clears conversation history for these threads.",
+  "fdacfa462e6fa207": "ミュート",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Could not unlink the environment from cloud.",
   "fdc822182cb2f080": "Failed to load advertised desktop endpoints.",

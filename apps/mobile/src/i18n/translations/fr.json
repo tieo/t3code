@@ -285,6 +285,7 @@
   "04a8f57c0ec439e9": "Impossible de modifier cet onglet du navigateur",
   "04c01f2b2fd9f85e": "Envoyer ce rapport à l'équipe T3 ?",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
+  "04d009b65d979dc5": "Conversation vocale terminée",
   "04d5b11def8ab0fe": "Rebase and merge",
   "050c92d7ab3abe95": ["Démarrage de ", ["provider"]],
   "0510d67033913b3f": "Impossible de parcourir ce ZIP",
@@ -393,6 +394,7 @@
     ["environment"],
     ". Démarre le serveur là-bas, puis réessaie."
   ],
+  "077f9ec884e17e9e": "Réactiver le microphone",
   "0785d19a6f4077ec": "Orange",
   "07a774f89818bc8f": "Ajouter un commentaire",
   "07b88f0e514ec75b": "Jeu de couleurs",
@@ -869,6 +871,7 @@
   "10264c12d025db14": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
   "10521545b6e92148": "Le projet sélectionné n’est pas disponible. Reconnectez-vous et réessayez.",
   "1055bdbfa8f7525f": "Les fils d'un groupe s'affichent ensemble, y compris entre projets et machines.",
+  "10613a628ecb5add": "Échec de l’audio vocal",
   "106be1e8dc6f2be8": "Réorienter",
   "1072a927e7f1d2be": ["↻ +", ["percent"], " % Réinitialisation imminente"],
   "1074b03709914a69": "Recherche d'un lien actif…",
@@ -1814,6 +1817,7 @@
   ],
   "20973d6691a119af": "Nouvelle tentative de connexion…",
   "20a26851a7d52523": "Supprimer",
+  "20aa80a9ea729073": "La session du fournisseur n’est plus active. Envoyez d’abord un message.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "20bcb51b72f81d18": "Charger quand même",
   "20c5f881388e0d08": "Impossible de terminer l’activation des notifications",
@@ -2241,6 +2245,7 @@
   "28b1dbe7f0bc5e45": [["names"], " a réagi avec l’emoji hourra"],
   "28b2ac113ed08075": "Vous êtes sur la branche par défaut. Vous pouvez créer une nouvelle branche lors du commit.",
   "28b61d66af6934a2": "Lecture du cache",
+  "28b6d58a3047819c": "Échec de la conversation vocale",
   "28bf693bf7f84961": "Ou utilisez le relais géré",
   "28c0be74dd5fad3b": "Actualiser les fils archivés",
   "28c84c847635a0eb": "Envoyez-le à une personne. Il est à usage unique et expire dans 24 heures.",
@@ -3403,6 +3408,7 @@
   "3c7e71927fd34fac": "Suit exactement chaque mot prononcé et commence la lecture pile au mot choisi. Sans elle, la surbrillance est estimée. Le modèle est réservé à un usage non commercial.",
   "3c857a9759c68dc6": "Régénération…",
   "3c85d83c78b8d9d5": "Seuls des fichiers de test ont changé",
+  "3c8aa837223a0d3a": "La conversation vocale est terminée.",
   "3ca016f9b59fd6a9": "Statut des fournisseurs actualisé.",
   "3ca07b766c1166b2": "Aucun message",
   "3ca50086601d8df1": "Copier le chemin",
@@ -6680,6 +6686,7 @@
   "776aa8e1314f266d": "Cet espace de travail n’est pas un dépôt git.",
   "776b57ff6b80a04d": "Rechercher dans les paramètres",
   "776b65760a83bf16": "Mises à jour des Live Activities",
+  "7777229329a92acb": "Couper le microphone",
   "7787148f1b8bc2dd": "Attendez la fin du clonage du projet.",
   "778771cda9fabf61": "une machine",
   "7791742364cd45b9": [
@@ -6760,6 +6767,7 @@
   "783fe8721ae775b4": ["Échec de la connexion. Raison : ", ["error"]],
   "7842a9e016fbdf50": "Vous êtes sur la branche par défaut. Vous pouvez créer une nouvelle branche lors du commit.",
   "784b49560c5d717d": "Aucun projet pour le moment",
+  "7856b6948aa7961b": "La conversation vocale a échoué.",
   "785d723afe13e35d": "Rechercher des mises à jour",
   "7862e9408c2e2094": "Le relais a rejeté la demande de connexion à l’environnement.",
   "7869c8cfc8bfe524": ["La session ", ["product"], " n’est pas disponible."],
@@ -9834,6 +9842,7 @@
   "a65290b28738cfdc": "Impossible de mettre à jour le groupe",
   "a66e08aae1c0df14": "Afficher les fichiers consultés",
   "a68b246164e32833": "Nom, ex. Travail",
+  "a693c6ef47cbe77b": "Impossible d’activer l’audio.",
   "a69a73702723349c": "Impossible de désinscrire l’appareil mobile du relais.",
   "a6a0b3a2fd82fcfe": "Balayage complet",
   "a6acbdd310cb0a6e": "Associer une machine à cet environnement",
@@ -11915,6 +11924,7 @@
   "cea9408a178e3019": [["count"], " j"],
   "ceaaa8a697aee9fd": "Objectif",
   "ceaff808ba0d18b9": ["Revue de la PR #", ["number"]],
+  "ceb0119df74115a6": "Terminer la conversation vocale",
   "ceb04aa7bec4922a": "La modification des libellés nécessite un accès de triage sur ce gestionnaire de tickets.",
   "ceb3277ddbff1866": "Charger plus de tickets",
   "ceb6f5523f44212a": "L’aperçu se chargera dès que l’environnement sera prêt.",
@@ -12564,6 +12574,7 @@
     ["code"],
     "."
   ],
+  "d8b3760b9675b6d7": "L’accès au microphone a été refusé.",
   "d8c2d73904ed6464": "Rédaction des guides de revue lancée",
   "d8c589a7b99420a2": [
     {
@@ -12848,6 +12859,7 @@
     ["product"],
     " de cet environnement pour utiliser les discussions annexes."
   ],
+  "dcd5cf44ea41835c": ["La conversation vocale est terminée : ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Message de l’utilisateur",
   "dcd869ab1f995672": "Plus de filtres",
   "dcdf040dcbb09692": "Relancer la préparation de l’espace de travail",
@@ -13167,6 +13179,7 @@
   "e0148ba13fb4142d": "Commenter",
   "e0296e22375fb2af": "La transcription vocale n’est pas disponible pour cette langue.",
   "e04eefc825d3fb91": ["« ", ["name"], " » dépasse la limite de 10 Mo par pièce jointe."],
+  "e0587bbec55de44f": "La conversation vocale a été transférée vers une autre fenêtre ou un autre appareil.",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
   "e05efae41456075d": "Publication de l’activité uniquement",
   "e068ab7312d3a55a": "Transfert de contexte en attente",
@@ -13478,6 +13491,7 @@
   "e6923dd37872e51a": "Gris",
   "e69cef7d18483f7d": "Taille de police personnalisée",
   "e6a12b29a5c2e085": "Rechercher des paquets",
+  "e6a2290123ca60a0": "Aucun microphone n’a été trouvé.",
   "e6ab3e7c4aff6946": ["Message complet de ", ["thread"]],
   "e6b4b5bdcd6e1fdd": ["Ouvert il y a ", ["time"]],
   "e6b6d7c2d3ae4edf": ["Vérifications, ", ["summary"]],
@@ -14008,6 +14022,7 @@
     " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
   ],
   "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
+  "ef84de1d6d09d9da": "Microphone coupé",
   "ef8901e73886377b": ["L’app ", ["server"], " a été fermée"],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef8f35e57f70b21c": [
@@ -14581,6 +14596,7 @@
   "f9cafe8af6198d6b": "Échec de la mise à jour des dépôts",
   "f9d3c8aa453829ce": "Touchez une personne pour lui demander une revue. Touchez un relecteur sollicité pour retirer la demande. Les modifications sont envoyées à la fermeture de ce panneau.",
   "f9e124abc0696b12": "Vue native du diff indisponible. Affichage du patch brut.",
+  "f9e2186b2d379f76": "Démarrer une conversation vocale",
   "f9e46e77b34f2fff": [
     [
       "status",

@@ -479,6 +479,7 @@
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
   "04cca521aac5d7a5": "Dokument nie wygenerował żadnych stron",
+  "04d009b65d979dc5": "Rozmowa głosowa została zakończona",
   "04d149d37bd64a45": [
     "Bez odpowiedzi: ",
     {
@@ -587,6 +588,7 @@
   "05ef30f104d234b1": "Relay offline",
   "05f89c8c6ec39a3f": "Uruchomione",
   "05feec65e7f5810d": "Terminal: Poprzedni",
+  "060e3a33cfb25dc9": "Głos: Przełącz wyciszenie mikrofonu",
   "0611af5c77d01f62": "W tym repozytorium",
   "06159fe223ae0433": "Pomijaj bloki kodu",
   "061db4286660c980": "To urządzenie jest offline",
@@ -2269,6 +2271,7 @@
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "1837a3e6015a5ac4": "Zarządzaj przechwytywaniem",
   "184c28e16922152d": "To jest T3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "1851513e3e9efa4e": "Rozpocznij rozmowę głosową",
   "1855d5d0f7f62b9e": "Każde uruchomienie tworzy nowy wątek z poniższym workspace i modelem.",
   "1856db128592c098": ["Element przeglądarki, ", ["label"]],
   "18592efd7024bc8e": [
@@ -3032,6 +3035,7 @@
   "208b09bf47d09af2": "Detached HEAD: przełącz się na gałąź przed pushem.",
   "2095109f28cf40e5": "Podgląd wideo niedostępny",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
+  "20aa80a9ea729073": "Sesja dostawcy nie jest już aktywna. Najpierw wyślij wiadomość.",
   "20c4328b8a2ecc7e": "Nie wybrano środowiska",
   "20ca5cb3825b5d89": "Widok 3D",
   "20d38004ec3b981e": "Potwierdzaj archiwizację wątków",
@@ -5876,6 +5880,7 @@
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "3c8915c9260b5385": "Tekst kontrolki paska narzędzi",
   "3c8a9de1773bb67a": "Odrzucić komentarz?",
+  "3c8aa837223a0d3a": "Rozmowa głosowa została zakończona.",
   "3c8d7447f0ca2b4e": ["Odcień ", ["label"]],
   "3c8e70455c369887": "Interaktywne urządzenie 3D. Przeciągnij ekran, aby wejść w interakcję. Przeciągnij poza nim lub przesuń dwoma palcami, aby obrócić.",
   "3c99f6570374198e": "Domyślne",
@@ -7530,6 +7535,7 @@
   "4b3db949f2222922": "Zresetuj instrukcje przewodnika przeglądu do domyślnych",
   "4b4347a583a51a97": "Potrzebuje Ciebie",
   "4b45e056cfaefaf6": "Odrzuć z wątku",
+  "4b4632be2c36ce9f": "Połączono głosowo",
   "4b4e3f89847aaaef": [
     [
       "count",
@@ -10815,6 +10821,7 @@
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "6b2748dff14da0f2": "Dodano instancję dostawcy",
   "6b283ade3bc91978": "Kontrole przechodzą",
+  "6b3710c78195e8f1": "Zakończ rozmowę głosową",
   "6b3d4217064fa954": ["Codziennie o ", ["time"]],
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "6b3e8bc1f3ded083": "Wiadomość",
@@ -11721,6 +11728,7 @@
   "73ae933280f91012": "Synchronizowanie wątków...",
   "73b1134b02efda15": "Kontynuuj na innym komputerze…",
   "73b40c54f292b3df": "Brak pull requesta na tej gałęzi.",
+  "73b46700d89bcb02": "Głos: Rozpocznij lub zakończ rozmowę",
   "73b5306b70c02abc": "Wczytywanie pull requestów…",
   "73b730302b8f5dda": "Ten e-book wymaga czytnika obsługującego jego DRM.",
   "73bdcde8e15c5551": "Niedostępny wybór",
@@ -12264,6 +12272,7 @@
   "784e4da940fd83ad": "Memory could not be read",
   "78506b3d25672be9": "Status dostawcy niedostępny. Otwórz Ustawienia -> Kontrola wersji i zgłoszenia i przeskanuj ponownie.",
   "7853bd9e23f25bb6": "Razem",
+  "7856b6948aa7961b": "Rozmowa głosowa nie powiodła się.",
   "785d723afe13e35d": "Sprawdź aktualizacje",
   "7862e9408c2e2094": "Relay odrzuciło żądanie połączenia ze środowiskiem.",
   "7863022caf672849": [
@@ -13922,6 +13931,7 @@
   "8903c3c58a4c1352": "Identyfikator opcji",
   "89052811c1c99cf6": "bezczynne",
   "890633db902ad836": "Załącz ponownie upuszczone pliki albo usuń je przed odłożeniem",
+  "8907af7c99c1dfbf": "Wycisz mikrofon",
   "890b662798f00182": "Brak wyjścia.",
   "890cdce94f210444": [
     [
@@ -14765,6 +14775,7 @@
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
   "925784e5630d12ab": "Ta aplikacja nie jest z nią połączona",
   "9258c0e31a62c306": "Zresetuj skrót wysyłania do domyślnego",
+  "925f5131f24bb630": "Poziom mikrofonu",
   "92628396c558d315": "Przygotowywanie",
   "92644435a810d293": "Profile rozdzielają pliki cookie i loginy. Dane incognito są czyszczone po zamknięciu aplikacji.",
   "926484cbb3c88023": "To zgłoszenie wykracza poza zakres każdego projektu, więc tutaj jest tylko do odczytu.",
@@ -16954,6 +16965,7 @@
     ["browser"],
     " na potrzeby tego importu."
   ],
+  "a7e0dc43e1c57d68": "Zakończ rozmowę głosową",
   "a7e2554c47b04d38": "Usuń widok",
   "a7e28cc09bb85621": "Usuń checkout",
   "a7e53d815b06c809": [
@@ -20041,6 +20053,7 @@
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "c4e68ca143d1cb28": "Zmień konto",
   "c4ef799443971ddd": "Ruch",
+  "c4f0185846cb114c": "Poziom głośnika",
   "c4f2e7b1283ce298": "Nie udało się zaimportować sesji ACP",
   "c4fbcbd61e1e6c38": "Sprawdzenia",
   "c500529ec3ebdd80": [
@@ -21486,6 +21499,7 @@
   "d0cb6c38a4897276": "Ten plik jest zbyt duży, aby wyświetlić go w całości. Liczniki obejmują wszystkie zmiany.",
   "d0de6edac3c5ea25": "Wybierz pliki",
   "d0e044944aaf0bfb": "Ten model jest niedostępny w jednym z wybranych środowisk. Wybierz to środowisko, aby osobno wybrać jego model.",
+  "d0e3a3e536618964": "Nie udało się rozpocząć rozmowy głosowej",
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "d0eb90f0a42166b7": "Nie zezwalaj",
   "d0f0ffdbc8828415": [
@@ -21870,6 +21884,7 @@
   "d551f6223b16f499": "Nie udało się zmienić miejsca transkrypcji",
   "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
   "d555ef79e7e50037": "Sprawdź T3 Connect",
+  "d559881bdc13d8ab": "Łączenie rozmowy głosowej…",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
   "d5604fd43cb6d42a": ["Otwórz ten wątek na ", ["label"], ", aby zobaczyć ten element wizualny."],
   "d567966a45ff32be": "Praca subagenta",
@@ -22303,6 +22318,7 @@
     ["omitted"],
     " z nich."
   ],
+  "d8b3760b9675b6d7": "Odmówiono dostępu do mikrofonu.",
   "d8b7199edb364a4e": "Standardowe",
   "d8c0f52208a305b3": "Zwiększ interwał zasilania bezczynnego hosta",
   "d8c1d99f74954d77": "Nie wybrano środowiska.",
@@ -22725,6 +22741,7 @@
     },
     "."
   ],
+  "dcd5cf44ea41835c": ["Rozmowa głosowa została zakończona: ", ["_gt_1"], "."],
   "dcd6d2153897f9d9": "Wiadomość użytkownika",
   "dce129cd3f56619c": [["provider"], ": brak uwierzytelnienia"],
   "dce85eef4a49db6c": ["Xcode i symulator iOS są dostępne na hoście ", ["host"], "."],
@@ -23002,6 +23019,7 @@
   "e051bdc6c63a0b4b": "Brak połączonych środowisk.",
   "e053282fe38fdc95": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji T3 Code.",
   "e055a70312edc92d": [["environment"], " paired again"],
+  "e0587bbec55de44f": "Rozmowa głosowa została przeniesiona do innego okna lub na inne urządzenie.",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
   "e05b29979ff43021": ["Użyj motywu ", ["label"]],
   "e05df18a60c4310e": "Wspólne zasady",
@@ -23535,6 +23553,7 @@
       }
     ]
   ],
+  "e6a2290123ca60a0": "Nie znaleziono mikrofonu.",
   "e6aa7d6cb8c10fb1": [
     "Wczytywanie różnic ",
     [
@@ -23881,6 +23900,7 @@
   ],
   "e99415bce01b1962": "Utworzono",
   "e9942aa9c39c7e16": "Dostęp T3 Connect został cofnięty, a miejsce hosta jest teraz dostępne.",
+  "e99496a03d25907b": "Włącz mikrofon",
   "e9a2106deb26d981": "Wróć do listy",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
   "e9ac4ff71923dfa0": "Pokazuj interfejsy usług przed implementacjami. Pomijaj pliki testowe, chyba że zmieniają zachowanie. Ogranicz podsumowania do dwóch zdań.",
@@ -24564,6 +24584,7 @@
       }
     ]
   ],
+  "ef84de1d6d09d9da": "Wyciszono",
   "ef8d60e92c2f08a2": "Wczytywanie analizy",
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
   "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
@@ -25472,6 +25493,7 @@
     "” nie ma jasnej palety. Utwórz motyw o tej samej nazwie, żeby ją dodać."
   ],
   "f9e09253d998c3a3": "Następnie wybierz swój skrót.",
+  "f9e2186b2d379f76": "Rozpocznij rozmowę głosową",
   "f9e46e77b34f2fff": [
     [
       "status",
@@ -25491,6 +25513,7 @@
   "f9f3f5a213e56730": "Nigdy",
   "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
   "fa06965dfd9ea0d0": "Zaloguj się przez OpenRouter",
+  "fa081cfca6657e83": "Włącz dźwięk",
   "fa0ad46087381b40": "Dni",
   "fa0f26ad5ff3153c": "Otwórz",
   "fa14a558fc13996b": "Podsumowanie przeglądu",
@@ -25778,6 +25801,7 @@
   "fd9d8d170c75cbb5": "Przypinanie środowiska nie powiodło się.",
   "fd9f4d3d3f64f954": "w kolejce",
   "fda0450ccea561e4": "To trwale czyści historię konwersacji tych wątków.",
+  "fdacfa462e6fa207": "Wycisz",
   "fdb07d6509f37d90": "Bot",
   "fdbd1c065b321168": "Nie udało się odwiązać środowiska od chmury.",
   "fdc822182cb2f080": "Nie udało się wczytać rozgłaszanych punktów końcowych desktopa.",
