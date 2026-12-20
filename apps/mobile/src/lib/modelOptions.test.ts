@@ -66,7 +66,7 @@ describe("mobile model options", () => {
     const link = (search: string) => resolveSeatLink(search, catalog, ProjectId.make("sample"), 0);
     expect(link("?seat=%6Fther")).toEqual({
       kind: "selected",
-      selection: { instanceId: "other", model: "opus" },
+      selection: { instanceId: "other", model: "opus", seatMode: "exact" },
     });
     expect(link("?seat=office").kind).toBe("unavailable");
     expect(link("?seat=other&seat=claudeAgent").kind).toBe("unavailable");

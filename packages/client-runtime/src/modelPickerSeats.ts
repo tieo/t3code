@@ -290,6 +290,9 @@ export function resolveSeatLink(
   );
   const model = offered.find((entry) => entry.isDefault) ?? offered[0];
   return model
-    ? { kind: "selected", selection: { instanceId: seat.instanceId, model: model.slug } }
+    ? {
+        kind: "selected",
+        selection: { instanceId: seat.instanceId, model: model.slug, seatMode: "exact" },
+      }
     : { kind: "unavailable" };
 }

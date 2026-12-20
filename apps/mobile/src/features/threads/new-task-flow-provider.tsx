@@ -215,6 +215,7 @@ type NewTaskFlowContextValue = {
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
+    seatMode?: ModelSelection["seatMode"],
   ) => void;
   readonly setWorkspaceMode: (mode: WorkspaceMode) => void;
   readonly selectBranch: (branch: VcsRef) => void;
@@ -536,6 +537,7 @@ export function NewTaskFlowProvider(
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
+    seatMode?: ModelSelection["seatMode"],
   ) => {
     if (!key || !selectedProjectDraftKey) {
       return;
@@ -560,7 +562,9 @@ export function NewTaskFlowProvider(
       option.capabilities,
     );
     rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
-    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: seatMode ? { ...selection, seatMode } : selection,
+    });
     setStickyComposerModelSelection(selection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {

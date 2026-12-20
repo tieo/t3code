@@ -546,7 +546,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
-  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
+  onInstanceModelChange: (instanceId: ProviderInstanceId, model: string, exact?: boolean) => void;
+  exactSeat?: boolean;
   /** The owning popup moves focus here when it opens (its `initialFocus`). */
   searchInputRef: RefObject<HTMLInputElement | null>;
   /** Sits beside an effort column: fills the shared row, and stacks above it on narrow screens. */
@@ -591,7 +592,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
     setQuotaTime(() => Date.now());
   }
-  const [seatPick, setSeatPick] = useState<SeatPick>();
+  const [seatPick, setSeatPick] = useState<SeatPick>(() =>
+    props.exactSeat
+      ? { tab: props.activeInstanceId, instanceId: props.activeInstanceId }
+      : undefined,
+  );
   const seats = modelPickerSeats(
     seatSettings,
     catalog,
@@ -838,7 +843,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
-      onInstanceModelChange(instanceId, resolvedModel);
+      onInstanceModelChange(instanceId, resolvedModel, seatPick?.instanceId === instanceId);
     }
     return resolvedModel;
   };

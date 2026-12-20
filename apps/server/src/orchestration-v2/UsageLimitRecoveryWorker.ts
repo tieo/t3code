@@ -224,6 +224,7 @@ function limitedThreadPlan(
   readonly weighed: ReadonlyArray<SeatCandidate>;
 } {
   const weighed: Array<SeatCandidate> = [];
+  if (context.currentModelSelection.seatMode === "exact") return { target: null, weighed };
   const current = context.currentModelSelection;
   const seat = providers.find((provider) => provider.instanceId === current.instanceId);
   // A removed seat is no longer listed; its driver then comes from the chain entry naming its model.

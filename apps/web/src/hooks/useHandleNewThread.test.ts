@@ -355,7 +355,7 @@ describe("useNewThreadHandler", () => {
     const opened = await useNewThreadHandler()(ref, { seatSearch: "?seat=or-key" });
     expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
       opened?.draftId,
-      { instanceId: "or-key", model: "free" },
+      { instanceId: "or-key", model: "free", seatMode: "exact" },
       { replaceOptions: true },
     );
     expect(testState.draftStore.setModelSelection).toHaveBeenCalledBefore(

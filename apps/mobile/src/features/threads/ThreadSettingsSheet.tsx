@@ -376,7 +376,12 @@ function ThreadSettingsSessionProvider(
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
-  const [seatPick, chooseSeat] = useState<SeatPick>();
+  const [quotaTime] = useState(Date.now);
+  const [seatPick, chooseSeat] = useState<SeatPick>(() =>
+    props.selectedModel?.seatMode === "exact"
+      ? { tab: props.selectedModel.instanceId, instanceId: props.selectedModel.instanceId }
+      : undefined,
+  );
   const providerGroups =
     seatPick && config
       ? groupByProvider(
@@ -574,7 +579,10 @@ function ThreadSettingsSessionProvider(
   const pressModel = (option: ModelOption) => {
     const selection = pendingModelAfterPress({
       pressed: option,
-      pressedIsApplied: isApplied(option),
+      pressedIsApplied:
+        isApplied(option) &&
+        (props.selectedModel?.seatMode === "exact") ===
+          (seatPick?.instanceId === option.selection.instanceId),
       restoreSelection: props.restoreSelection,
     });
     if (selection && !canCommitPendingModel(selection, providerGroups)) {
@@ -586,7 +594,14 @@ function ThreadSettingsSessionProvider(
     }
     void Haptics.selectionAsync();
     if (selection) {
-      props.onSelectModel(selection);
+      const { seatMode: _mode, ...unlocked } = selection.selection;
+      props.onSelectModel({
+        ...selection,
+        selection:
+          seatPick?.instanceId === unlocked.instanceId
+            ? { ...unlocked, seatMode: "exact" }
+            : unlocked,
+      });
       const mode = compatibleRuntimeModeForChoices(
         props.runtimeMode,
         runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
@@ -636,7 +651,7 @@ function ThreadSettingsSessionProvider(
           settings,
           config?.providers ?? [],
           props.selectedModel,
-          Date.now(),
+          quotaTime,
           props.projectId,
           seatPick,
         ).choices(rail, gt`Smart routing`),
@@ -1511,7 +1526,9 @@ export function NewTaskThreadSettingsRouteScreen() {
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
-      onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
+      onSelectModel={(option) =>
+        flow.setSelectedModelKey(option.key, option.selection.options, option.selection.seatMode)
+      }
       restoreSelection={withRememberedModelOptions}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
