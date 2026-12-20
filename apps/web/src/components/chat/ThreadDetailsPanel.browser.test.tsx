@@ -542,4 +542,28 @@ it("keeps OpenRouter account credit separate from key usage and missing thread s
   await expect.element(screen.getByText("999 of 1,000 left")).toBeVisible();
   await summary.click();
   await expect.element(summary).toHaveAttribute("aria-expanded", "false");
+  _providers.mockReturnValue(
+    Atom.make([
+      {
+        ...provider,
+        usageLimits: {
+          checkedAt,
+          windows: [],
+          openRouter: {
+            totalCredits: null,
+            totalUsage: null,
+            keyUsage: 10,
+            usageDaily: 0.9524,
+            usageWeekly: 7.6948,
+            usageMonthly: 9,
+          },
+        },
+      },
+    ]),
+  );
+  await screen.rerender(<ThreadDetailsUsage {...props} threadId={threadRef.threadId} />);
+  await screen
+    .getByRole("button", { name: /Thread \$0.90.*OpenRouter credits.*Unavailable/ })
+    .click();
+  await expect.element(screen.getByText("$7.6948")).toBeVisible();
 });

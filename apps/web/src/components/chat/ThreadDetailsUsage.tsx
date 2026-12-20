@@ -337,8 +337,14 @@ function OpenRouterUsageRow({
   const gt = useGT();
   const locale = useFormattingLocale();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const balance = usage.totalCredits - usage.totalUsage;
-  const percent = usage.totalCredits > 0 ? Math.max(0, balance / usage.totalCredits) * 100 : null;
+  const balance =
+    usage.totalCredits === null || usage.totalUsage === null
+      ? null
+      : usage.totalCredits - usage.totalUsage;
+  const percent =
+    balance !== null && usage.totalCredits !== null && usage.totalCredits > 0
+      ? Math.max(0, balance / usage.totalCredits) * 100
+      : null;
   const total = threadSpend ? threadSpend.directUsd + threadSpend.childrenUsd : null;
   const free = usage.freeDaily;
   const detail = new Intl.NumberFormat(locale, {
@@ -346,6 +352,7 @@ function OpenRouterUsageRow({
     currency: "USD",
     maximumFractionDigits: 4,
   });
+  const money = (value: number | null) => (value === null ? gt`Unavailable` : detail.format(value));
   const row = (label: string, value: string, heading = false) => (
     <div
       className={cn(
@@ -378,7 +385,9 @@ function OpenRouterUsageRow({
           </span>
         )}
         <span className="ms-auto text-end whitespace-normal text-warning-foreground">
-          {gt`${{ amount: formatUsd(balance, locale) }} left`}
+          {balance === null
+            ? gt`OpenRouter credits` + " · " + gt`Unavailable`
+            : gt`${{ amount: formatUsd(balance, locale) }} left`}
         </span>
         <ChevronDownIcon
           aria-hidden
@@ -401,27 +410,35 @@ function OpenRouterUsageRow({
               )}
           </dl>
           <dl>
-            {row(gt`OpenRouter credits`, gt`${{ amount: detail.format(balance) }} left`, true)}
-            {row(gt`Total credits`, detail.format(usage.totalCredits))}
-            {row(gt`Account spend`, detail.format(usage.totalUsage))}
+            {row(
+              gt`OpenRouter credits`,
+              balance === null ? gt`Unavailable` : gt`${{ amount: detail.format(balance) }} left`,
+              true,
+            )}
+            {row(gt`Total credits`, money(usage.totalCredits))}
+            {row(gt`Account spend`, money(usage.totalUsage))}
           </dl>
           <dl>
-            {row(gt`API key spend`, detail.format(usage.keyUsage), true)}
-            {row(gt`Today`, detail.format(usage.usageDaily))}
-            {row(gt`This week`, detail.format(usage.usageWeekly))}
-            {row(gt`This month`, detail.format(usage.usageMonthly))}
-            {row(
-              usage.limitReset === "daily"
-                ? gt`Daily key budget`
-                : usage.limitReset === "weekly"
-                  ? gt`Weekly key budget`
-                  : usage.limitReset === "monthly"
-                    ? gt`Monthly key budget`
-                    : gt`Key budget`,
-              usage.limit === undefined ? gt`No key budget` : detail.format(usage.limit),
+            {row(gt`API key spend`, money(usage.keyUsage), true)}
+            {usage.keyUsage !== null && (
+              <>
+                {row(gt`Today`, money(usage.usageDaily))}
+                {row(gt`This week`, money(usage.usageWeekly))}
+                {row(gt`This month`, money(usage.usageMonthly))}
+                {row(
+                  usage.limitReset === "daily"
+                    ? gt`Daily key budget`
+                    : usage.limitReset === "weekly"
+                      ? gt`Weekly key budget`
+                      : usage.limitReset === "monthly"
+                        ? gt`Monthly key budget`
+                        : gt`Key budget`,
+                  usage.limit === undefined ? gt`No key budget` : money(usage.limit),
+                )}
+                {usage.limitRemaining !== undefined &&
+                  row(gt({ context: "remaining usage" })`Left`, money(usage.limitRemaining))}
+              </>
             )}
-            {usage.limitRemaining !== undefined &&
-              row(gt({ context: "remaining usage" })`Left`, detail.format(usage.limitRemaining))}
           </dl>
           {free && (
             <dl>

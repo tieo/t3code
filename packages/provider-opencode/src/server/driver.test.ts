@@ -262,8 +262,21 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         const failed = yield* probe("sk-or-v1-test").pipe(
           Effect.provideService(HttpClient.HttpClient, partial),
         );
-        assert.strictEqual(failed.unavailable?.reason, "probeFailed");
-        assert.isUndefined(failed.openRouter);
+        assert.strictEqual(failed.openRouter?.totalCredits, 25);
+        assert.strictEqual(failed.openRouter?.totalUsage, 10);
+        assert.isNull(failed.openRouter?.keyUsage);
+        const offline = yield* probe(reference).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+              ),
+            ),
+          ),
+        );
+        assert.isNull(offline.openRouter?.totalCredits);
+        assert.isNull(offline.openRouter?.keyUsage);
       }).pipe(Effect.scoped),
   );
 
