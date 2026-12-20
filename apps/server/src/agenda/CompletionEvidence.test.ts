@@ -48,8 +48,19 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
         }),
       );
     });
-    yield* apply();
-    assert.equal((yield* read()).state, "untracked");
+    yield* sql`INSERT INTO agenda_intake(thread_id,message_id,sequence,role,revision,created_at,extraction_json)
+      VALUES (${threadId},'message:user',1,'user',${now},${now},'{"spans":[{"kind":"request","start":0,"end":19}]}')`;
+    for (const position of [2, 20]) {
+      ordinal = position - 1;
+      yield* sql`INSERT INTO agenda_intake(thread_id,message_id,sequence,role,revision,created_at)
+        VALUES (${threadId},${`auto:${position}`},${position},'assistant',${now},${now})`;
+      yield* apply();
+      const gap = yield* read();
+      assert.equal(gap.state, "untracked");
+      if (gap.state !== "untracked") return yield* Effect.die("Missing source");
+      assert.deepEqual(gap.unlinkedRequestMessageIds, ["message:user"]);
+      assert.equal(gap.outstanding, 0);
+    }
     yield* sql`INSERT INTO agenda_assistant_shadow_items (
       item_id, origin, state, thread_id, source_message_id, created_at
     ) VALUES ('request', 'assistant', 'open', ${threadId}, 'message:user', ${now})`;
@@ -64,6 +75,7 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     const partial = yield* read();
     assert.equal(partial.state, "outstanding");
     if (partial.state !== "outstanding") return yield* Effect.die("Missing partial scope");
+    assert.isUndefined(partial.unlinkedRequestMessageIds);
     assert.equal(partial.outstanding, 1);
     assert.deepEqual(
       partial.lines.map((line) => line.lineId),
