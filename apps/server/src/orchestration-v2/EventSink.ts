@@ -822,6 +822,13 @@ const layerBase: Layer.Layer<
         batch === undefined &&
         event !== undefined &&
         input.events.length === 1 &&
+        // Agenda intake and its checkpoint must commit with completed source events.
+        !(event.type === "message.updated" && !event.payload.streaming) &&
+        !(
+          event.type === "turn-item.updated" &&
+          event.payload.type === "dynamic_tool" &&
+          event.payload.status === "completed"
+        ) &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
         input.commandId === undefined &&
