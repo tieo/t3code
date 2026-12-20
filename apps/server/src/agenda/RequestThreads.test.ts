@@ -255,6 +255,6 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       assert.isTrue(yield* valid());
       yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='Changed scope' WHERE line_id=1`;
       assert.isFalse(yield* valid());
-    }).pipe(Effect.provide(Requests.layer), Effect.provide(layer));
+    }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
   }),
 );
