@@ -40,8 +40,10 @@ export function ComposerVoiceModeButton(props: {
     <Pressable
       accessibilityLabel={live ? gt`End voice conversation` : gt`Start voice conversation`}
       accessibilityRole="button"
+      accessibilityElementsHidden={live}
+      importantForAccessibility={live ? "no-hide-descendants" : "auto"}
       accessibilityState={{ disabled: props.disabled, selected: live }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-[48px] shrink-0 items-center justify-center active:opacity-70"
       disabled={props.disabled}
       onPress={props.onPress}
       style={{ opacity: props.disabled ? 0.4 : 1 }}
@@ -89,8 +91,7 @@ function StripButton(props: {
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
-      className="size-9 items-center justify-center rounded-full active:bg-subtle"
-      hitSlop={4}
+      className="size-[48px] items-center justify-center rounded-full active:bg-subtle"
       onPress={props.onPress}
     >
       <SymbolView name={props.icon} size={16} tintColorClassName="accent-icon" type="monochrome" />
@@ -129,7 +130,12 @@ export function ComposerVoiceStrip() {
   const captions = state.captions.slice(-VISIBLE_CAPTIONS);
 
   return (
-    <View className="mb-2 gap-1 rounded-2xl border border-composer-border bg-card px-3 py-1.5">
+    <View
+      className={cn(
+        "mb-2 gap-1 rounded-2xl border border-composer-border bg-card px-3",
+        captions.length > 0 ? "pb-1.5" : undefined,
+      )}
+    >
       <View className="flex-row items-center gap-2">
         <View
           accessibilityElementsHidden
