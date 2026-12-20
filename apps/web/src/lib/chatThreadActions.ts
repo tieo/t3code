@@ -59,10 +59,10 @@ export function resolveNewThreadModelSelectionOverride(input: {
   readonly carrySourceDraftId: string | null;
   readonly destinationDraftId: string;
 }): ModelSelection | null {
-  return (
-    input.projectDefaultSelection ??
-    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)
-  );
+  if (input.projectDefaultSelection) return input.projectDefaultSelection;
+  if (input.carrySourceDraftId === input.destinationDraftId || !input.carrySelection) return null;
+  const { seatMode: _mode, ...selection } = input.carrySelection;
+  return selection;
 }
 
 export function hasExplicitComposerModelSelection(
