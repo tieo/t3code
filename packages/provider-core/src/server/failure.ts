@@ -167,7 +167,7 @@ function curatedCauseMessages(cause: unknown): {
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
         case "ClaudeSeatUnavailableError":
-          if (cause instanceof ClaudeSeatUnavailableError) {
+          if (Schema.is(ClaudeSeatUnavailableError)(cause)) {
             return { known: cause.message, category: categoryMessage(), seatRefusal: cause };
           }
           break;
