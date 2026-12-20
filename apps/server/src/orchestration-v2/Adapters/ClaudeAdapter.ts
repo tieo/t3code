@@ -286,6 +286,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
+  ClaudeSeatUnavailableError,
   isProviderStartFailure,
   makeProviderFailure,
   makeProviderRetryTurnItem,
@@ -928,15 +929,6 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
 ) {
   override get message(): string {
     return `${this.status} before it started. ${this.guidance}`;
-  }
-}
-
-class ClaudeSeatUnavailableError extends Schema.TaggedError<ClaudeSeatUnavailableError>()(
-  "ClaudeSeatUnavailableError",
-  {},
-) {
-  override get message(): string {
-    return "Claude could not start because this host has no eligible account.";
   }
 }
 
