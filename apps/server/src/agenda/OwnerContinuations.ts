@@ -156,7 +156,8 @@ const eligible = (
     AND NOT EXISTS (
       SELECT 1 FROM owner_continuation_jobs AS binding
       JOIN t3_jobs AS job ON job.job_id = binding.job_id
-      WHERE binding.request_id = revision.request_id AND job.state = 'running'
+      WHERE binding.request_id = revision.request_id AND binding.revision = revision.revision
+        AND job.state = 'running'
     )`;
 
 export const queueOwnerContinuation = Effect.fn("OwnerContinuations.queue")(function* (

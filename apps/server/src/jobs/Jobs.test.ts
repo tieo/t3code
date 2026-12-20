@@ -516,9 +516,19 @@ it.effect("admits a completed owner only once for a current authorized request",
           : [],
       );
       assert.deepEqual(ownerWakeThreads, [ownerThreadId]);
+      const superseded = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        continuation: { requestId, revision: 4 },
+      });
       assert.isTrue(yield* record(5, { kind: "ready" }));
       assert.isFalse(yield* admit(4));
       assert.isTrue(yield* queue(5));
+      yield* sql`UPDATE t3_jobs SET state = 'exited', ended_at = ${now} WHERE job_id = ${superseded.jobId}`;
+      assert.isEmpty(
+        yield* sql`SELECT revision FROM owner_continuation_events WHERE source_id = ${superseded.jobId}`,
+      );
       assert.isTrue(yield* admit(5));
       assert.isFalse(yield* admit(5));
       assert.isTrue(yield* record(6, { kind: "ready" }));

@@ -34,7 +34,8 @@ export const installOwnerContinuationEvents = Effect.fn("OwnerContinuations.inst
             WHERE request_id = revision.request_id
           );
       END`;
-    yield* sql`CREATE TRIGGER IF NOT EXISTS owner_continuation_job_terminal
+    yield* sql`DROP TRIGGER IF EXISTS owner_continuation_job_terminal`;
+    yield* sql`CREATE TRIGGER IF NOT EXISTS owner_continuation_job_revision_terminal
       AFTER UPDATE OF state ON t3_jobs
       WHEN OLD.state = 'running' AND NEW.state != 'running' AND NEW.ended_at IS NOT NULL
       BEGIN
@@ -43,6 +44,7 @@ export const installOwnerContinuationEvents = Effect.fn("OwnerContinuations.inst
           NEW.ended_at
         FROM owner_continuation_jobs AS binding
         JOIN owner_continuation_revisions AS revision ON revision.request_id = binding.request_id
+          AND revision.revision = binding.revision
         WHERE binding.job_id = NEW.job_id
           AND revision.owner_thread_id = NEW.thread_id AND revision.state = 'ready'
           AND revision.revision = (
@@ -80,7 +82,11 @@ export const pendingOwnerContinuationSignals = (
     SELECT latest.run_id FROM orchestration_v2_projection_runs AS latest
     WHERE latest.thread_id = signal.owner_thread_id ORDER BY latest.ordinal DESC LIMIT 1
   ) AND run.status = 'completed'
-  WHERE NOT EXISTS (
+  WHERE (signal.source_kind != 'job' OR EXISTS (
+    SELECT 1 FROM owner_continuation_jobs AS binding
+    WHERE binding.job_id = signal.source_id AND binding.request_id = signal.request_id
+      AND binding.revision = signal.revision
+  )) AND NOT EXISTS (
     SELECT 1 FROM owner_continuation_event_handled AS handled
     WHERE handled.request_id = signal.request_id AND handled.revision = signal.revision
       AND handled.source_kind = signal.source_kind AND handled.source_id = signal.source_id
