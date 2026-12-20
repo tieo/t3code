@@ -337,6 +337,21 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const continuationApproval = (
+  sql: SqlClient.SqlClient,
+  approvalThreadId: ThreadId,
+  createdBy: "agent" | "user",
+) => {
+  const messageId = MessageId.make(`message:${createdBy}-approval`);
+  return sql`
+    INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES (
+      ${messageId}, ${approvalThreadId}, 'user', 0, '2026-12-20T10:00:00Z', '2026-12-20T10:00:00Z',
+      ${JSON.stringify({ createdBy, creationSource: "web" })}
+    )`.pipe(Effect.as(messageId));
+};
+
 it.effect("binds a job only to the current ready revision owned by its thread", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
@@ -345,12 +360,14 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
       const sql = yield* SqlClient.SqlClient;
       const jobs = yield* Jobs.Jobs;
       const requestId = OpenItemId.make("open-item:job-binding");
+      const approvalId = yield* continuationApproval(sql, threadId, "user");
       const entry = {
         requestId,
         revision: 1,
         ownerThreadId: threadId,
         milestone: "verify",
-        approval: { threadId, messageId: MessageId.make("message:approval") },
+        artifactRef: "candidate:verification",
+        approval: { threadId, messageId: approvalId },
         progressMessageId: null,
         state: { kind: "ready" },
       } as const;
@@ -365,6 +382,16 @@ it.effect("binds a job only to the current ready revision owned by its thread", 
           continuation: { requestId, revision },
         });
 
+      const agentApprovalId = yield* continuationApproval(sql, threadId, "agent");
+      assert.isFalse(
+        yield* record({ ...entry, approval: { threadId, messageId: agentApprovalId } }),
+      );
+      assert.isFalse(
+        yield* record({
+          ...entry,
+          approval: { threadId: ThreadId.make("thread:another-owner"), messageId: approvalId },
+        }),
+      );
       assert.isTrue(yield* record(entry));
       assert.isFalse(yield* record(entry));
       assert.isFalse(yield* record({ ...entry, revision: 3 }));
@@ -412,13 +439,15 @@ it.effect("admits a completed owner only once for a current authorized request",
         run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
       ) VALUES (${terminalRunId}, ${ownerThreadId}, 5597, 'codex', 'completed', ${now}, ${now}, '{}')`;
 
+      const approvalId = yield* continuationApproval(sql, ownerThreadId, "user");
       const record = (revision: number, state: OwnerContinuations.ContinuationState) =>
         OwnerContinuations.recordOwnerContinuation(sql, {
           requestId,
           revision,
           ownerThreadId,
           milestone: "verify",
-          approval: { threadId: ownerThreadId, messageId: MessageId.make("message:approval") },
+          artifactRef: "candidate:verification",
+          approval: { threadId: ownerThreadId, messageId: approvalId },
           progressMessageId: null,
           state,
         });
