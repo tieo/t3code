@@ -32,6 +32,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import { installOwnerContinuationEvents } from "../agenda/OwnerContinuationEvents.ts";
 import * as OwnerContinuations from "../agenda/OwnerContinuations.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -322,6 +323,10 @@ const make = Effect.gen(function* () {
 
   yield* OwnerContinuations.installOwnerContinuations(sql).pipe(
     Effect.mapError(storageError("install continuation bindings for")),
+  );
+
+  yield* installOwnerContinuationEvents(sql).pipe(
+    Effect.mapError(storageError("install continuation events for")),
   );
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
