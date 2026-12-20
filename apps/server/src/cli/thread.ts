@@ -660,13 +660,14 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   return match;
 });
 
-/** Every item on a timeline view, oldest first. */
-const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
+/** A forward-only server requires a full scan, but only the last match needs to stay in memory. */
+const findRunItemForward = Effect.fn("cli.thread.findRunItemForward")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   view: "messages" | "activity",
+  matches: (item: OrchestratorMcpThreadTimelineItem) => boolean,
 ) {
-  const items: Array<OrchestratorMcpThreadTimelineItem> = [];
+  let latest: OrchestratorMcpThreadTimelineItem | undefined;
   let afterPosition: number | null = -1;
   let page: OrchestratorMcpThreadReadResult;
   do {
@@ -682,10 +683,16 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
       },
       OrchestratorMcpThreadReadResult,
     );
-    items.push(...page.items);
+    latest = page.items.findLast(matches) ?? latest;
+    if (page.hasMore && (page.nextPosition === null || page.nextPosition <= afterPosition)) {
+      return yield* new ThreadToolFailedError({
+        tool: "t3_thread_read",
+        detail: "The server returned a thread page without advancing its cursor.",
+      });
+    }
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
-  return items;
+  return latest;
 });
 
 /** The server's words for an argument it does not know, from servers that predate it. */
@@ -736,7 +743,7 @@ const findRunItem = Effect.fn("cli.thread.findRunItem")(function* (
     if (beforePosition !== undefined && page.earlierPosition >= beforePosition) break;
     beforePosition = page.earlierPosition;
   }
-  return (yield* readTimeline(tools, threadId, view)).findLast(matches);
+  return yield* findRunItemForward(tools, threadId, view, matches);
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
