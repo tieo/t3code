@@ -801,6 +801,10 @@ describe("Agenda assistant match step", () => {
         },
       ],
     };
+    assert.strictEqual(
+      matchInputFor({ ...input, items: [], closed: [], labels: {} }, [], empty, message),
+      null,
+    );
     assert.strictEqual(matchInputFor(input, pool, linked, message), null);
     assert.strictEqual(matchInputFor(input, pool, empty, { ...message, text: "ok go" }), null);
   });
