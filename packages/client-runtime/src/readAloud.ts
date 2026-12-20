@@ -8,7 +8,7 @@ import {
   type SpeechSynthesisTimings,
   type SpeechSynthesisWord,
 } from "@t3tools/contracts";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
@@ -269,6 +269,29 @@ export function readingVoice(voices: readonly string[], selected: string, part?:
   return part === "source" ? (voices.find((voice) => voice !== primary) ?? primary) : primary;
 }
 
+export function conversationVoice(
+  settings: ReadAloudSettings,
+  environmentId: EnvironmentId,
+  locale: string,
+  models: SpeechSynthesisCatalog["models"],
+): ReadAloudSettings | undefined {
+  if (settings.provider !== "off") return settings;
+  const language = settings.language === "auto" ? locale : settings.language;
+  const code = language.toLowerCase().split(/[-_]/)[0];
+  const model =
+    code === "de" ? "pocket-tts-german" : code === "en" ? "pocket-tts-english" : undefined;
+  const entry = models.find((item) => item.id === model);
+  if (entry?.install?.state !== "installed" || !entry.voices.includes("Alba")) return undefined;
+  return {
+    ...settings,
+    environmentId,
+    provider: "local",
+    model: entry.id,
+    voice: "Alba",
+    language,
+  };
+}
+
 /**
  * Speech made on the read-aloud environment, for clients to play with their own player.
  * `connection` finds a connected environment, or null.
@@ -279,6 +302,9 @@ export function createEnvironmentReadAloud(options: {
 }) {
   // A reply read in chunks asks for the catalog once, keyed by the reading's signal.
   const catalogs = new WeakMap<AbortSignal, Promise<SpeechSynthesisCatalog>>();
+  // The playback controller creates its own signal after choosing a voice. Reuse that lookup
+  // only for the settings object created for this reply.
+  const selectedCatalogs = new WeakMap<ReadAloudSettings, SpeechSynthesisCatalog>();
   const connected = (environmentId: EnvironmentId | null) => {
     const prepared = environmentId ? options.connection(environmentId) : null;
     if (!prepared)
@@ -286,6 +312,33 @@ export function createEnvironmentReadAloud(options: {
     return prepared;
   };
   return {
+    conversationSettings: async (
+      settings: ReadAloudSettings,
+      environmentId: EnvironmentId | null,
+      locale: string,
+      signal: AbortSignal,
+      fallback: "system" | "local" = "system",
+    ): Promise<ReadAloudSettings> => {
+      if (settings.provider !== "off") return settings;
+      const previous = { ...settings, provider: fallback, environmentId };
+      if (!environmentId || signal.aborted) return previous;
+      const prepared = options.connection(environmentId);
+      if (!prepared) return previous;
+      try {
+        const catalog = await options.run(
+          getSpeechSynthesisModels(prepared, "local").pipe(Effect.timeout("2 seconds")),
+          signal,
+        );
+        if (catalog.error || signal.aborted) return previous;
+        const selected =
+          conversationVoice(settings, environmentId, locale, catalog.models) ?? previous;
+        if (selected.provider === "local") selectedCatalogs.set(selected, catalog);
+        return selected;
+      } catch (error) {
+        if (!signal.aborted) console.warn("Conversation voice lookup failed", error);
+        return previous;
+      }
+    },
     warm: createReadAloudWarmup(async (environmentId, model) => {
       const prepared = options.connection(environmentId);
       if (!prepared) throw new Error("The read-aloud environment is not connected.");
@@ -303,6 +356,11 @@ export function createEnvironmentReadAloud(options: {
       if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
       if (provider === "system") throw new Error("System voices are read on this device.");
       const prepared = connected(settings.environmentId);
+      const selected = selectedCatalogs.get(settings);
+      if (selected) {
+        selectedCatalogs.delete(settings);
+        catalogs.set(signal, Promise.resolve(selected));
+      }
       let pending = catalogs.get(signal);
       if (!pending) {
         pending = options.run(getSpeechSynthesisModels(prepared, provider), signal);

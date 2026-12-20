@@ -139,6 +139,7 @@ const connection = (environmentId: EnvironmentId) =>
   );
 const environmentReadAloud = createEnvironmentReadAloud({ connection, run: runSpeech });
 
+export const agendaVoiceSettings = environmentReadAloud.conversationSettings;
 export const warmReadAloud = environmentReadAloud.warm;
 
 /**

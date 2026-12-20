@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { getMessages, msg, useMessages } from "gt-react";
+import { getLocale, getMessages, msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { CONVERSATION_PLAYBACK_PREFIX } from "~/speech/readAloud";
@@ -35,7 +35,7 @@ import { environmentServerConfigsAtom } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { conversationReadAloudSettings, readAloudController } from "./readAloud";
+import { agendaVoiceSettings, readAloudController } from "./readAloud";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 
 const EMPTY_DRAFT = { text: "", selection: { start: 0, end: 0 } };
@@ -50,7 +50,7 @@ const SPOKEN_PREFIX = "[spoken] ";
 async function playAloud(
   playbackId: string,
   text: string,
-  settings: ReturnType<typeof conversationReadAloudSettings>,
+  settings: Awaited<ReturnType<typeof agendaVoiceSettings>>,
   signal: AbortSignal,
 ) {
   const stop = () => readAloudController.interrupt(playbackId, "stop");
@@ -267,9 +267,10 @@ export function useAgendaCall(input: {
     }
   });
 
-  const play = useStableCallback((text: string, signal: AbortSignal) =>
-    playAloud(playbackId, text, conversationReadAloudSettings(preferences, environmentId), signal),
-  );
+  const play = useStableCallback(async (text: string, signal: AbortSignal) => {
+    const settings = await agendaVoiceSettings(preferences, environmentId, getLocale(), signal);
+    if (!signal.aborted) await playAloud(playbackId, text, settings, signal);
+  });
 
   const [driver] = useState<CallDriver>(() =>
     createCallDriver({
