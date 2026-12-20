@@ -104,6 +104,11 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
         thread_id TEXT NOT NULL, run_id TEXT NOT NULL, sequence INTEGER NOT NULL, evidence_json TEXT NOT NULL,
         PRIMARY KEY(thread_id, run_id)
       ) WITHOUT ROWID`;
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_request_starts (
+        item_id TEXT PRIMARY KEY, owner_thread_id TEXT NOT NULL UNIQUE,
+        asker_thread_id TEXT NOT NULL, message_id TEXT NOT NULL, scope TEXT NOT NULL,
+        last_run_id TEXT, remaining INTEGER
+      ) WITHOUT ROWID`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_items (
     item_id TEXT PRIMARY KEY, origin TEXT NOT NULL, state TEXT NOT NULL, thread_id TEXT NOT NULL,
     source_message_id TEXT, asks INTEGER NOT NULL DEFAULT 0, last_ask_at TEXT, lines_moved_at TEXT,

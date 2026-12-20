@@ -1,6 +1,18 @@
-import type { MessageId, OpenItemId, RunId, T3JobId, ThreadId } from "@t3tools/contracts";
+import {
+  type MessageId,
+  OpenItemId,
+  type RunId,
+  type T3JobId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+
+import { installAgendaSchema } from "./Schema.ts";
+
+export const requestScope = (sql: SqlClient.SqlClient, id: string) => sql`
+  SELECT json_group_array(json_array(line_id,source_thread_id,source_message_id,start_offset,end_offset,quote) ORDER BY line_id)
+  FROM agenda_assistant_shadow_lines WHERE item_id=${id}`;
 
 export interface ContinuationRef {
   readonly requestId: OpenItemId;
@@ -13,7 +25,7 @@ export type ContinuationState =
 
 export interface ContinuationRevision extends ContinuationRef {
   readonly ownerThreadId: ThreadId;
-  readonly milestone: "verify" | "integrate" | "rollout";
+  readonly milestone: "request" | "verify" | "integrate" | "rollout";
   readonly artifactRef: string;
   readonly approval: { readonly threadId: ThreadId; readonly messageId: MessageId };
   readonly progressMessageId: MessageId | null;
@@ -23,6 +35,7 @@ export interface ContinuationRevision extends ContinuationRef {
 export const installOwnerContinuations = Effect.fn("OwnerContinuations.install")(function* (
   sql: SqlClient.SqlClient,
 ) {
+  yield* installAgendaSchema(sql);
   yield* sql`CREATE TABLE IF NOT EXISTS owner_continuation_revisions (
     request_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0),
     owner_thread_id TEXT NOT NULL, milestone TEXT NOT NULL, artifact_ref TEXT NOT NULL,
@@ -48,6 +61,22 @@ const current = (sql: SqlClient.SqlClient, requestId: OpenItemId) => sql`
   ORDER BY revision DESC LIMIT 1
 `;
 
+const startedRequest = (sql: SqlClient.SqlClient, id: string, owner: ThreadId) => sql`
+  SELECT start.*, item.wait_until, item.waiting_on AS waiting_for,
+    (SELECT count(*) FROM agenda_assistant_shadow_lines l WHERE l.item_id=item.item_id AND l.status='open') AS outstanding
+  FROM agenda_request_starts start JOIN agenda_assistant_shadow_items item ON item.item_id=start.item_id
+  JOIN orchestration_v2_projection_messages m ON m.thread_id=start.asker_thread_id AND m.message_id=start.message_id
+  WHERE start.item_id=${id} AND start.owner_thread_id=${owner}
+    AND item.owner_thread_id=start.owner_thread_id AND item.thread_id=start.asker_thread_id
+    AND item.source_message_id=start.message_id AND item.state='open' AND item.reopened_count=0
+    AND item.work_state='in_progress' AND item.blocked_on_kind IS NULL
+    AND start.scope=(${requestScope(sql, id)})
+    AND m.role='user' AND m.streaming=0 AND json_extract(m.payload_json,'$.createdBy')='user'
+    AND json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
+    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_entries e
+      WHERE e.thread_id=start.owner_thread_id AND e.kind IN ('decide','act') AND e.decision_state='open'
+        AND (e.about_item_id IS NULL OR e.about_item_id=start.item_id))`;
+
 const ownedRequest = (
   sql: SqlClient.SqlClient,
   requestId: OpenItemId,
@@ -58,6 +87,9 @@ const ownedRequest = (
   JOIN agenda_request_threads AS owner ON owner.item_id = request.item_id
   WHERE request.item_id = ${requestId} AND request.kind = 'request'
     AND request.closed_at IS NULL AND owner.thread_id = ${ownerThreadId}
+  UNION ALL
+  SELECT asker_thread_id,wait_until,waiting_for FROM (${startedRequest(sql, requestId, ownerThreadId)})
+    WHERE outstanding > 0
 `;
 
 // Only the trusted request writer may record approval and progress evidence.
@@ -125,6 +157,10 @@ const eligible = (
   JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = revision.owner_thread_id
   WHERE revision.revision = ${ref.revision} AND revision.owner_thread_id = ${input.ownerThreadId}
     AND revision.state = 'ready'
+    AND (revision.milestone != 'request' OR EXISTS (
+      SELECT 1 FROM (${startedRequest(sql, ref.requestId, input.ownerThreadId)})
+      WHERE last_run_id=${input.terminalRunId} AND remaining=outstanding AND outstanding>0
+    ))
     AND EXISTS (
       SELECT 1 FROM (${ownedRequest(sql, ref.requestId, input.ownerThreadId)}) AS request
       WHERE request.waiting_for IS NULL
@@ -199,4 +235,47 @@ export const admitOwnerContinuation = Effect.fn("OwnerContinuations.admit")(func
       AND EXISTS (${eligible(sql, ref, input)})
     RETURNING request_id`;
   return updated.length === 1;
+});
+
+// A repeated verdict without a smaller remainder cannot generate another paid turn.
+export const reconcileStartedRequest = Effect.fn("OwnerContinuations.reconcileStart")(function* (
+  sql: SqlClient.SqlClient,
+  id: string,
+  ownerThreadId: ThreadId,
+  terminalRunId: RunId,
+  now: string,
+) {
+  const [start] = yield* sql<{
+    readonly asker_thread_id: ThreadId;
+    readonly message_id: MessageId;
+    readonly outstanding: number;
+  }>`
+    SELECT asker_thread_id,message_id,outstanding FROM (${startedRequest(sql, id, ownerThreadId)})
+    WHERE outstanding>0 AND (remaining IS NULL OR outstanding<remaining)
+      AND last_run_id IS NOT ${terminalRunId}
+      AND waiting_for IS NULL AND (wait_until IS NULL OR julianday(wait_until)<=julianday(${now}))
+      AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
+        WHERE r.thread_id=${ownerThreadId} AND r.run_id=${terminalRunId} AND r.status='completed'
+          AND r.ordinal=(SELECT max(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=${ownerThreadId}))`;
+  if (!start) return false;
+  const requestId = OpenItemId.make(id);
+  const [prior] = yield* sql<{ readonly revision: number; readonly milestone: string }>`
+    SELECT revision,milestone FROM (${current(sql, requestId)})`;
+  if (prior && prior.milestone !== "request") return false;
+  const revision = (prior?.revision ?? 0) + 1;
+  const ref = { requestId, revision };
+  if (
+    !(yield* recordOwnerContinuation(sql, {
+      ...ref,
+      ownerThreadId,
+      milestone: "request",
+      artifactRef: `request-thread:${id}`,
+      approval: { threadId: start.asker_thread_id, messageId: start.message_id },
+      progressMessageId: null,
+      state: { kind: "ready" },
+    }))
+  )
+    return false;
+  yield* sql`UPDATE agenda_request_starts SET last_run_id=${terminalRunId},remaining=${start.outstanding} WHERE item_id=${id}`;
+  return yield* queueOwnerContinuation(sql, ref, { ownerThreadId, terminalRunId, now });
 });

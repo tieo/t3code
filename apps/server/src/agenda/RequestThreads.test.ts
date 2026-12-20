@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { OpenItemId, RunId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -12,6 +12,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { assistantAgendaRows } from "./assistantAgenda.ts";
+import * as Owner from "./OwnerContinuations.ts";
+import * as Requests from "./Requests.ts";
 import { startRequestThread } from "./RequestThreads.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
@@ -206,5 +208,47 @@ it.effect("falls back to the request text when no ask can be read", () =>
       const launch = yield* firstLaunch(launches);
       assert.include((launch.initialMessage as { text: string }).text, "> ship it");
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("only recovers the open scope explicitly started by the user", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* prepare;
+      yield* Owner.installOwnerContinuations(sql);
+      yield* sql`CREATE TABLE t3_jobs(job_id TEXT PRIMARY KEY,state TEXT)`;
+      const itemId = OpenItemId.make("shadow:ask-1:0");
+      yield* message("ask-1", "Fix the sidebar");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web') WHERE message_id='ask-1'`;
+      yield* request(itemId, "Fix the sidebar", [["ask-1", 0, 15]]);
+      const input = { itemId, provider, model: "gpt-test" };
+      const { threadId } = yield* startRequestThread(input);
+      assert.isFalse((yield* startRequestThread(input)).created);
+      const run = RunId.make("run:started");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${threadId},'project-1','Work','codex','default','default',${at},${at},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES (${run},${threadId},1,'codex','completed',${at},${at},'{}')`;
+      const recover = () =>
+        sql.withTransaction(Owner.reconcileStartedRequest(sql, itemId, threadId, run, at));
+      yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='needs_user'`;
+      assert.isFalse(yield* recover());
+      yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='in_progress'`;
+      assert.isTrue(yield* recover());
+      assert.isFalse(yield* recover());
+      const valid = () =>
+        Owner.isOwnerContinuationAdmissible(
+          sql,
+          { requestId: itemId, revision: 1 },
+          { ownerThreadId: threadId, terminalRunId: run, now: at },
+        );
+      assert.isTrue(yield* valid());
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='Changed scope' WHERE line_id=1`;
+      assert.isFalse(yield* valid());
+    }).pipe(Effect.provide(Requests.layer), Effect.provide(layer));
   }),
 );
