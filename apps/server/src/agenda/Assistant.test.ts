@@ -493,17 +493,21 @@ it.effect(
 
 it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
   Effect.gen(function* () {
-    const answer = JSON.stringify({
-      requests: [
-        {
-          message: "m1",
-          kind: "work",
-          lines: ["fix the sidebar"],
-          match: { item: "i1", relation: "refines" },
-        },
-      ],
-    });
-    const { layer, prompts } = yield* setup([answer], yield* packOn());
+    const answer = (line: string) =>
+      JSON.stringify({
+        requests: [
+          {
+            message: "m1",
+            kind: "work",
+            lines: [line],
+            match: { item: "i1", relation: "refines" },
+          },
+        ],
+      });
+    const { layer, prompts } = yield* setup(
+      [answer("fix the sidebar"), answer("by tomorrow")],
+      yield* packOn(),
+    );
     yield* Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
@@ -519,6 +523,20 @@ it.effect("rejects a refinement quoting only existing lines before applying the 
       assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, []);
       assert.isNull((yield* offsetOf)?.sequence ?? null);
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      const [first, retry] = yield* Ref.get(prompts);
+      assert.isTrue(
+        retry?.startsWith(first + "\n\nRetry: A refinement repeated existing lines.") === true,
+      );
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["invalid", "applied"],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT quote FROM agenda_assistant_shadow_lines WHERE item_id='shadow:open' ORDER BY line_id`,
+        [{ quote: "fix the sidebar" }, { quote: "by tomorrow" }],
+      );
     }).pipe(Effect.provide(layer));
   }),
 );

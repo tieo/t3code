@@ -161,6 +161,27 @@ export class AgendaAssistant extends Context.Service<
   }
 >()("t3/agenda/Assistant/AgendaAssistant") {}
 
+// Diagnostics include untrusted quotes. Only fixed validation categories cross into a retry.
+function retryReason(error: string) {
+  if (error === "refinement only quotes existing lines") return "duplicate refinement";
+  if (/^outcome\.question: m\d+ is not the user's own words/.test(error)) return "question source";
+  if (error.includes("quote not in message")) return "quote source";
+  return "invalid answer";
+}
+
+function retryGuidance(reason: string | null) {
+  switch (reason) {
+    case "duplicate refinement":
+      return "A refinement repeated existing lines. Quote the new requirement exactly. Use repeat only if the request adds nothing.";
+    case "question source":
+      return "The answer cited a question from the wrong speaker. Cite the user's own message and exact question, or omit the unsupported outcome.";
+    case "quote source":
+      return "A quote did not occur in its cited message. Check the message label and copy the exact words. Omit unsupported evidence.";
+    default:
+      return "";
+  }
+}
+
 /** The model's answer resolved against the labels of the input it read. */
 function resolveOrRefuse(
   answer: string,
@@ -688,9 +709,13 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     built: Effect.Success<ReturnType<typeof buildInput>>,
     planned: PlannedPass,
     modelSelection: ModelSelection,
+    guidance = "",
   ) {
     const call = renderCall(packs.pack, built.focused ?? built.input, built.context);
-    const called = yield* callModel(call, modelSelection);
+    const called = yield* callModel(
+      guidance ? { ...call, user: call.user + "\n\nRetry: " + guidance } : call,
+      modelSelection,
+    );
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
     }
@@ -1195,6 +1220,7 @@ const make = Effect.gen(function* () {
     readonly uptoSequence: number;
     readonly uptoAt: string;
     readonly attempts: number;
+    readonly error: string | null;
   };
 
   /**
@@ -1351,7 +1377,13 @@ const make = Effect.gen(function* () {
     }
     const built = yield* buildInput(ThreadId.make(row.threadId), planned);
     const modelSelection = yield* modelOf(undefined);
-    const called = yield* readPass(packs, built, planned, modelSelection);
+    const called = yield* readPass(
+      packs,
+      built,
+      planned,
+      modelSelection,
+      row.pass === "turn" && row.attempts > 0 ? retryGuidance(row.error) : "",
+    );
     const at = yield* now;
     if (
       called.failure !== null &&
@@ -1423,7 +1455,7 @@ const make = Effect.gen(function* () {
       yield* setRow(row.queueId, next.state, {
         attempts: next.attempts,
         nextAt: next.state === "waiting" ? next.nextAt : null,
-        error: "invalid answer",
+        error: row.pass === "turn" ? retryReason(reason) : "invalid answer",
       });
       return next.state;
     });
@@ -1661,7 +1693,7 @@ const make = Effect.gen(function* () {
       // The oldest due row of each thread, so one thread's passes run in order.
       const due =
         yield* sql<QueueRow>`SELECT queue_id AS "queueId", thread_id AS "threadId", pass, key,
-          upto_sequence AS "uptoSequence", upto_at AS "uptoAt", attempts
+          upto_sequence AS "uptoSequence", upto_at AS "uptoAt", attempts, error
         FROM agenda_assistant_queue q WHERE state='waiting' AND (next_at IS NULL OR next_at<=${at})
           AND NOT EXISTS (SELECT 1 FROM agenda_assistant_queue o WHERE o.thread_id=q.thread_id
             AND o.state IN ('waiting','running') AND (o.upto_sequence<q.upto_sequence
@@ -1671,7 +1703,7 @@ const make = Effect.gen(function* () {
         due,
         (row) =>
           Effect.gen(function* () {
-            yield* setRow(row.queueId, "running", { attempts: row.attempts });
+            yield* setRow(row.queueId, "running", { attempts: row.attempts, error: row.error });
             return yield* runRow(row, loaded).pipe(
               Effect.catchCause((cause) => {
                 const next = afterRowFailure(row.attempts, at);
