@@ -760,6 +760,11 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
             original &&
             lines.every((line) => original.lines.includes(message.text.slice(line.start, line.end)))
           ) {
+            // A duplicate excerpt may omit a new constraint elsewhere in the message.
+            if (original.lines.some((line) => line.trim() === message.text.trim())) {
+              requests.push({ ...scoped, match: { ...match, relation: "repeat" as const } });
+              continue;
+            }
             return {
               ...answer,
               result: null,
