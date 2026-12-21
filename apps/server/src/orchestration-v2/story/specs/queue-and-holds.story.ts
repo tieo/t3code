@@ -310,4 +310,47 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+  it.effect("gives job results that reach an idle thread within the window one turn", () => {
+    const story = Story.make({ name: "job-results-window" });
+    const thread = Thread.ref("job-results-window");
+    return story(
+      Story.runningTurn(thread, "start the checks"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.jobResult(thread, "t3job-aaaaaaaaaaa1", "JOB_ONE_EXIT_0")),
+      Story.advance("2 seconds"),
+      Story.when(Thread.jobResult(thread, "t3job-aaaaaaaaaaa2", "JOB_TWO_EXIT_0")),
+      Story.advance("3 seconds"),
+      Story.when(Thread.jobResult(thread, "t3job-aaaaaaaaaaa3", "JOB_THREE_EXIT_1")),
+      Story.runs(thread, ["completed", "queued", "queued", "queued"]),
+      Story.advance("20 seconds"),
+      Story.turnStarts(thread, /JOB_ONE_EXIT_0[\s\S]*JOB_TWO_EXIT_0[\s\S]*JOB_THREE_EXIT_1/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed", "cancelled", "cancelled"]),
+    );
+  });
+
+  it.effect("starts a message sent while job results collect at once, carrying them", () => {
+    const story = Story.make({ name: "job-results-carried" });
+    const thread = Thread.ref("job-results-carried");
+    return story(
+      Story.runningTurn(thread, "start the checks"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.jobResult(thread, "t3job-bbbbbbbbbbb1", "JOB_RESULT_WAITING")),
+      Story.advance("2 seconds"),
+      Story.when(Thread.send(thread, "what is the status?")),
+      Story.turnStarts(thread, /what is the status\?[\s\S]*JOB_RESULT_WAITING/),
+      Story.runs(thread, ["completed", "cancelled", "running"]),
+      Story.projection(thread, (p) => {
+        const run = p.runs.find((candidate) => candidate.status === "running");
+        // The person's message stays as they wrote it; the result shows as its own item.
+        const message = p.messages.find((candidate) => candidate.id === run?.userMessageId);
+        assert.equal(message?.text, "what is the status?");
+        const items = p.turnItems.filter((item) => item.runId === run?.id);
+        assert.isTrue(items.some((item) => item.type === "notification"));
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.advance("30 seconds"),
+      Story.runs(thread, ["completed", "cancelled", "completed"]),
+    );
+  });
 });

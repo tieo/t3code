@@ -1519,19 +1519,16 @@ const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake
           options.handle(payload).pipe(
             Effect.flatMap((result) =>
               Effect.gen(function* () {
-                if (
-                  !isCallToolResult(result) ||
-                  result.isError === true ||
+                if (!isCallToolResult(result) || result.isError === true) return result;
+                const isQueueRead =
                   resolveT3McpToolId(options.tool.name) === "t3_queue" ||
-                  options.tool.name === "t3_queue"
-                )
-                  return result;
+                  options.tool.name === "t3_queue";
                 const scope = Option.getOrUndefined(
                   yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
                 );
                 if (scope?.thread === undefined || scope.client !== undefined) return result;
                 const queued = yield* takeIntake(scope.thread.threadId);
-                if (queued.length === 0) return result;
+                if (queued.length === 0 || isQueueRead) return result;
                 return new McpSchema.CallToolResult({
                   ...result,
                   content: [

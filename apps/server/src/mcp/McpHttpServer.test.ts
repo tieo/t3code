@@ -990,6 +990,13 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       };
       const seen: Array<McpInvocationContext.McpInvocationScope> = [];
       const ProbeToolkit = Toolkit.make(
+        Tool.make("t3_queue", {
+          description: "Reads the queue.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
         Tool.make("probe", {
           description: "Reports the caller.",
           success: Schema.Struct({ ok: Schema.Boolean }),
@@ -998,10 +1005,12 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           dependencies: [McpInvocationContext.McpInvocationContext],
         }),
       );
+      let intakeReads = 0;
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           ProbeToolkit,
           McpToolAccess.toLayer(ProbeToolkit, {
+            t3_queue: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
                 Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
@@ -1014,11 +1023,10 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Layer.provide(
           Layer.mock(EventSink.EventSinkV2)({
             takeQueuedMessageIntake: (threadId) =>
-              Effect.succeed(
-                threadId === providerScope.thread?.threadId
-                  ? [RunId.make("queued-correction")]
-                  : [],
-              ),
+              Effect.sync(() => {
+                if (threadId !== providerScope.thread?.threadId || intakeReads++ > 0) return [];
+                return [RunId.make("queued-correction")];
+              }),
           }),
         ),
         Layer.provide(ServerSettings.layerTest()),
@@ -1053,7 +1061,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Effect.withTracer(traced.tracer),
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const call = (token: string | undefined) =>
+      const call = (token: string | undefined, tool = "probe") =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
@@ -1074,15 +1082,22 @@ it.effect("admits provider and OAuth client credentials and points only clients 
               "mcp-protocol-version": "2025-06-18",
             },
             body: HttpBody.text(
-              `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe","arguments":{}}}`,
+              `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"${tool}","arguments":{}}}`,
               "application/json",
             ),
           });
         });
 
+      const queueRead = yield* call(providerToken, "t3_queue");
+      expect(queueRead.status).toBe(200);
+      expect(yield* queueRead.text).not.toContain("queued-correction");
       const providerResult = yield* call(providerToken);
       expect(providerResult.status).toBe(200);
-      expect(yield* providerResult.text).toContain(
+      expect(yield* providerResult.text).not.toContain("queued-correction");
+      intakeReads = 0;
+      const providerNotice = yield* call(providerToken);
+      expect(providerNotice.status).toBe(200);
+      expect(yield* providerNotice.text).toContain(
         "queuedRunIds with t3_queue read: queued-correction",
       );
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
@@ -1104,6 +1119,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(clientResult.status).toBe(200);
       expect(yield* clientResult.text).not.toContain("queued-correction");
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
+        "provider-session",
         "provider-session",
         "client:session-1",
       ]);
