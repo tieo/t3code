@@ -92,6 +92,20 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
       partial.lines.map((line) => line.evidenceRef),
       [null, "archive-receipt"],
     );
+    // A later empty extraction must retain the previous outstanding receipt when a repaired
+    // projection temporarily moves the item outside the current thread scope.
+    yield* sql`UPDATE agenda_assistant_shadow_items SET thread_id='other-thread', owner_thread_id='other-thread'
+      WHERE item_id='request'`;
+    yield* apply();
+    const carried = yield* read();
+    if (carried.state !== "outstanding") return yield* Effect.die("Missing carried scope");
+    assert.equal(carried.outstanding, 1);
+    assert.deepEqual(
+      carried.lines.map((line) => line.lineId),
+      [1, 2],
+    );
+    yield* sql`UPDATE agenda_assistant_shadow_items SET thread_id=${threadId}, owner_thread_id=NULL
+      WHERE item_id='request'`;
     yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id=${threadId},
       start_offset=0,end_offset=12 WHERE line_id=1`;
     yield* sql`UPDATE agenda_intake SET extraction_json='{"spans":[
