@@ -37,19 +37,24 @@ interface StoreAsk {
   readonly threadId: string;
   readonly messageId: string;
   readonly start: number;
-  readonly end: number | null;
+  readonly end: number;
+  readonly unlinkedQuote: string | null;
 }
 
-/** One ask as its message wrote it: the span the assistant read, or the message from there on. */
+/** One ask as its message wrote it: only the bounded span the assistant read. */
 const readAsk = (sql: SqlClient.SqlClient, ask: StoreAsk) =>
   sql<{ readonly text: string | null }>`
     SELECT json_extract(m.payload_json,'$.text') AS text
     FROM orchestration_v2_projection_messages m
     JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
     WHERE m.thread_id = ${ask.threadId} AND m.message_id = ${ask.messageId}
-      AND m.streaming = 0 AND t.deleted_at IS NULL`.pipe(
-    Effect.map((rows) => rows[0]?.text?.slice(ask.start, ask.end ?? undefined).trim() ?? ""),
-    Effect.orElseSucceed(() => ""),
+      AND m.role='user' AND m.streaming = 0 AND t.deleted_at IS NULL`.pipe(
+    Effect.map((rows) => {
+      const text = rows[0]?.text;
+      if (!text || ask.start < 0 || ask.end > text.length || ask.end <= ask.start) return "";
+      const span = text.slice(ask.start, ask.end);
+      return ask.unlinkedQuote === null || span === ask.unlinkedQuote ? span.trim() : "";
+    }),
   );
 
 /**
@@ -76,6 +81,7 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   }>`
     SELECT (${requestScope(sql, input.itemId)}) AS scope, s.thread_id AS "threadId", s.owner_thread_id AS "ownerThreadId",
       COALESCE((SELECT l.quote FROM agenda_assistant_shadow_lines l WHERE l.item_id=s.item_id
+        AND l.source_thread_id=s.thread_id AND l.status='open' AND length(trim(l.quote))>0
         ORDER BY l.line_id LIMIT 1), '') AS text
     FROM agenda_assistant_shadow_items s WHERE s.item_id=${input.itemId} AND s.state='open'`.pipe(
     Effect.mapError(fail),
@@ -87,6 +93,8 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
       created: false,
     } satisfies AgendaStartRequestThreadResult;
   }
+
+  if (!item.text) return yield* refuse("No open instruction remains in the requesting thread.");
 
   const projectId =
     input.projectId ??
@@ -110,29 +118,35 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
     return yield* refuse("Pass a provider and model: the project has no default.");
   }
 
+  // The ask index is unique across cards. Recover missing links only from a matching source span.
   const storedAsks = yield* sql<StoreAsk>`
-    WITH spans AS (
-      SELECT a.thread_id AS "threadId", a.message_id AS "messageId", a.start_offset AS start,
-        COALESCE(a.end_offset, (SELECT l.end_offset FROM agenda_assistant_shadow_lines l
-          WHERE l.item_id=a.item_id AND l.source_message_id=a.message_id
-            AND l.start_offset=a.start_offset LIMIT 1)) AS "end", a.at
-      FROM agenda_assistant_shadow_asks a WHERE a.item_id=${input.itemId}
+    WITH asks AS (
+      SELECT * FROM agenda_assistant_shadow_asks
+      WHERE item_id=${input.itemId} AND thread_id=${item.threadId}
+    ), lines AS (
+      SELECT * FROM agenda_assistant_shadow_lines
+      WHERE item_id=${input.itemId} AND source_thread_id=${item.threadId}
+    ), spans AS (
+      SELECT l.source_message_id AS "messageId",l.start_offset AS start,l.end_offset AS "end",COALESCE(min(a.at),m.created_at) AS at,
+        CASE WHEN min(a.at) IS NULL THEN l.quote END AS "unlinkedQuote"
+      FROM lines l LEFT JOIN asks a ON a.message_id=l.source_message_id AND a.start_offset<=l.start_offset
+      LEFT JOIN orchestration_v2_projection_messages m
+        ON m.thread_id=l.source_thread_id AND m.message_id=l.source_message_id
+      WHERE l.status='open' AND l.start_offset IS NOT NULL AND l.end_offset IS NOT NULL
+      GROUP BY l.line_id
       UNION ALL
-      SELECT l.source_thread_id,l.source_message_id,l.start_offset,l.end_offset,min(a.at)
-      FROM agenda_assistant_shadow_lines l
-      JOIN agenda_assistant_shadow_asks a ON a.item_id=l.item_id
-        AND a.thread_id=l.source_thread_id AND a.message_id=l.source_message_id
-      WHERE l.item_id=${input.itemId} AND l.start_offset IS NOT NULL AND l.end_offset IS NOT NULL
-        AND l.status='open'
-      GROUP BY l.line_id HAVING min(a.start_offset)<l.start_offset
-        AND max(a.start_offset=l.start_offset)=0
+      SELECT a.message_id,a.start_offset,a.end_offset,a.at,NULL FROM asks a
+      WHERE a.relation='repeat' AND a.end_offset IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.source_message_id=a.message_id
+          AND l.start_offset=a.start_offset)
+        AND NOT EXISTS (SELECT 1 FROM lines WHERE status!='open')
     )
-    SELECT "threadId","messageId",start,"end" FROM spans ORDER BY at,"messageId",start`.pipe(
+    SELECT ${item.threadId} AS "threadId","messageId",start,"end","unlinkedQuote" FROM spans ORDER BY at,"messageId",start`.pipe(
     Effect.mapError(fail),
   );
-  const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask))).filter(
-    (text) => text !== "",
-  );
+  const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask)).pipe(
+    Effect.mapError(fail),
+  )).filter((text) => text !== "");
   const threadId = ThreadId.make(`thread:request:${input.itemId}`);
   const launched = yield* launcher
     .launch({
