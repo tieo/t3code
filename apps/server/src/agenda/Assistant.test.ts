@@ -481,6 +481,9 @@ it.effect("applies an exact repeat mislabeled as a refinement without another re
   Effect.gen(function* () {
     const answer = (line: string) =>
       JSON.stringify({
+        evidence: [
+          { item: "i1", line: 8, message: "m2", quote: "Fixed and pushed.", verdict: "done" },
+        ],
         requests: [
           {
             message: "m1",
@@ -494,9 +497,13 @@ it.effect("applies an exact repeat mislabeled as a refinement without another re
     yield* Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar' WHERE item_id='shadow:open'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar', line_id=8 WHERE item_id='shadow:open'`;
       yield* sql`UPDATE agenda_intake SET run_id='run-1' WHERE message_id='m1'`;
       yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1', payload_json=${JSON.stringify({ text: "fix the sidebar", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      for (let n = 1; n < 8; n++) {
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+          VALUES ('shadow:open',${n},${"other work " + n},'open','2026-12-15T00:00:00.000Z','test')`;
+      }
       yield* queueTurn;
       yield* drain;
       assert.deepStrictEqual(
@@ -505,9 +512,12 @@ it.effect("applies an exact repeat mislabeled as a refinement without another re
       );
       assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, 1);
       assert.lengthOf(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, 1);
+      assert.deepStrictEqual(yield* sql`SELECT line_id FROM agenda_assistant_shadow_evidence`, [
+        { line_id: 8 },
+      ]);
       assert.lengthOf(
         yield* sql`SELECT * FROM agenda_assistant_shadow_lines WHERE item_id='shadow:open'`,
-        1,
+        8,
       );
     }).pipe(Effect.provide(layer));
   }),
