@@ -526,7 +526,13 @@ export interface ResolveContext {
   readonly pass: "ask" | "turn";
   readonly messages: ReadonlyMap<
     string,
-    { readonly id: string; readonly text: string; readonly who: string; readonly at?: string }
+    {
+      readonly id: string;
+      readonly text: string;
+      readonly who: string;
+      readonly context?: boolean;
+      readonly at?: string;
+    }
   >;
   readonly items: ReadonlyMap<string, string>;
   readonly decisions: ReadonlyMap<string, string>;
@@ -861,10 +867,46 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       );
     const itemId = match === null || onClosed ? null : id(ctx.items, match.item, where, "item");
     const references = from ? collectComposerContextReferences(from.text) : [];
-    const spans = lines
+    // A turn may group two user messages under one label. A quote already
+    // stored on this item needs no new write. Never transfer its match to another message.
+    const retained =
+      ctx.pass === "turn" && kind === "work" && relation === "refines" && from && !from.context
+        ? ctx.pool?.find((item) => item.ref === itemId && item.state === "open")?.sources
+        : undefined;
+    const fresh = lines.filter((line, index) => {
+      if (!retained?.length || typeof line !== "string" || !line.trim() || !from) return true;
+      const candidates = [...ctx.messages.values()].filter(
+        (m) => m.who === "user" && m.text.includes(line),
+      );
+      const [source] = candidates;
+      if (
+        !source ||
+        candidates.length !== 1 ||
+        source.context ||
+        source.text.indexOf(line) !== source.text.lastIndexOf(line)
+      )
+        return true;
+      if (source.id === from.id && source.text.trim() !== line.trim()) return true;
+      const start = source.text.indexOf(line);
+      if (
+        !retained.some(
+          (r) =>
+            r.messageId === source.id &&
+            r.start === start &&
+            r.end === start + r.quote.length &&
+            source.text.slice(r.start, r.end) === r.quote &&
+            (r.quote === line || r.quote === line + "."),
+        )
+      )
+        return true;
+      warnings.push(`${where}.lines[${index}]: already recorded on this item`);
+      return false;
+    });
+    if (lines.length && !fresh.length) return;
+    const spans = fresh
       .map((line, at) => cut(from, line, `${where}.lines[${at}]`))
       .filter((span) => !references.some((ref) => ref.start <= span.start && span.end <= ref.end));
-    if (spans.length !== lines.length) {
+    if (spans.length !== fresh.length) {
       warnings.push(`${where}: omitted lines quoting only attached context`);
       if (spans.length === 0) return;
     }
@@ -1354,6 +1396,12 @@ export function planThreadPasses(
 
 /** An item the match step may offer: open or recently closed, with every line. */
 export interface PoolItem {
+  readonly sources?: ReadonlyArray<{
+    readonly messageId: string;
+    readonly start: number;
+    readonly end: number;
+    readonly quote: string;
+  }>;
   readonly lineIds?: ReadonlyArray<number>;
   readonly sourceMessageId?: string | null;
   readonly ref: string;
