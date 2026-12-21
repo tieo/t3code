@@ -756,6 +756,19 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     if (found === undefined) errors.push(`${where}: unknown ${kind} ${JSON.stringify(label)}`);
     return found ?? "";
   };
+  // Prompt positions are contiguous. Stored IDs can have gaps after a
+  // duplicate refinement, so resolve against the exact lines shown.
+  const storedLine = (itemId: string, value: unknown, where: string) => {
+    const ids = ctx.pool?.find((item) => item.ref === itemId)?.lineIds;
+    if (!ids) return typeof value === "number" ? value : String(value);
+    const position = typeof value === "string" && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+    const lineId =
+      typeof position === "number" && Number.isSafeInteger(position)
+        ? ids[position - 1]
+        : undefined;
+    if (lineId === undefined) errors.push(`${where}: unknown line position`);
+    return lineId ?? 0;
+  };
   const cut = (
     from: { readonly id: string; readonly text: string } | undefined,
     wanted: unknown,
@@ -884,9 +897,10 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
   entries(body.waives).forEach((waive, index) => {
     const where = `waives[${index}]`;
     const from = message(waive.message, where);
+    const itemId = id(ctx.items, waive.item, where, "item");
     out.waives.push({
-      itemId: id(ctx.items, waive.item, where, "item"),
-      lineId: typeof waive.line === "number" ? waive.line : String(waive.line),
+      itemId,
+      lineId: storedLine(itemId, waive.line, where),
       messageId: from?.id ?? "",
       ...cut(from, waive.quote, where),
     });
@@ -1026,7 +1040,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       return;
     }
     const itemId = id(ctx.items, entry.item, where, "item");
-    const lineId = typeof entry.line === "number" ? entry.line : String(entry.line);
+    const lineId = storedLine(itemId, entry.line, where);
     const said = entry.verdict ?? "done";
     if (!isLineVerdict(said)) {
       warnings.push(`${where}: verdict ${JSON.stringify(said)}, left out`);
@@ -1311,6 +1325,7 @@ export function planThreadPasses(
 
 /** An item the match step may offer: open or recently closed, with every line. */
 export interface PoolItem {
+  readonly lineIds?: ReadonlyArray<number>;
   readonly sourceMessageId?: string | null;
   readonly ref: string;
   readonly lines: ReadonlyArray<string>;
