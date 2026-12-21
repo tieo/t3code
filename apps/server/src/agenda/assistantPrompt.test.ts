@@ -1184,6 +1184,32 @@ describe("Agenda assistant match step", () => {
     assert.deepStrictEqual(checkRequestOwnership(related, answer).result?.requests[0], request);
     const handoff = { ...built, items: built.items.map((item) => ({ ...item, here: true })) };
     assert.deepStrictEqual(checkRequestOwnership(handoff, answer).result?.requests[0], request);
+    const commands = "$catch-up continue and $doner";
+    const local = {
+      ...built,
+      messages: built.messages.map((entry) => ({ ...entry, text: commands })),
+      items: built.items.map((item) => ({ ...item, lines: ["$catch-up continue", "$doner"] })),
+    };
+    const repeated = [
+      { start: 0, end: 18 },
+      { start: 23, end: 29 },
+    ].map((line) => ({
+      ...request,
+      lines: [line],
+      match: { ...request.match, relation: "repeat" as const },
+    }));
+    const replay = { ...answer, result: { ...result, requests: repeated } };
+    assert.deepStrictEqual(
+      checkRequestOwnership(local, replay).result?.requests,
+      repeated.map((entry) => ({ ...entry, match: null })),
+    );
+    assert.deepStrictEqual(
+      checkRequestOwnership(
+        { ...local, items: local.items.map((item) => ({ ...item, here: true })) },
+        replay,
+      ).result?.requests,
+      repeated,
+    );
   });
 
   it("retains both quotes when a grouped match is rejected without dependent claims", () => {
