@@ -745,6 +745,11 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       errors.push(`${key} has ${list.length} entries, more than ${MAX_PER_LIST}`);
     }
   }
+  const sources = [...ctx.messages.values()];
+  const internalTurn =
+    ctx.pass === "turn" &&
+    sources.some((source) => source.who === "other") &&
+    !sources.some((source) => source.who === "user");
   const message = (label: unknown, where: string) => {
     const found = typeof label === "string" ? ctx.messages.get(label) : undefined;
     if (found === undefined) errors.push(`${where}: unknown message ${JSON.stringify(label)}`);
@@ -834,6 +839,10 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     // unanswered. One asked again about a listed item is a repeat and counts at once.
     if (ctx.pass === "ask" && kind === "question" && match === null) {
       deferred++;
+      return;
+    }
+    if (internalTurn) {
+      warnings.push(`${where}: no human request source, left out`);
       return;
     }
     const from = message(request.message, where);
@@ -1136,7 +1145,23 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     return itemId === "" ? null : itemId;
   };
-  const agentMessage = (label: unknown, where: string) => {
+  const agentMessage = (label: unknown, where: string, quote: unknown) => {
+    // A duplicated quote can replace a label only when the exact span independently
+    // identifies a single current agent message across every speaker.
+    if (typeof label === "string" && label === quote && label.trim() && !ctx.messages.has(label)) {
+      const hits = sources.filter((source) => source.text.includes(label));
+      const [hit] = hits;
+      if (
+        hits.length === 1 &&
+        hit &&
+        hit.who === "agent" &&
+        !hit.context &&
+        hit.text.indexOf(label) === hit.text.lastIndexOf(label)
+      ) {
+        warnings.push(`${where}: recovered a message label from its exact quote`);
+        return hit;
+      }
+    }
     const from = message(label, where);
     if (from !== undefined && from.who !== "agent") {
       warnings.push(`${where}: ${String(label)} is not the agent's, left out`);
@@ -1169,7 +1194,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       ) {
         errors.push(`${where}: blocked needs on user, session, external, job`);
       } else {
-        const from = agentMessage(blocked.message, `${where}.blocked`);
+        const from = agentMessage(blocked.message, `${where}.blocked`, blocked.quote);
         if (from !== undefined) {
           let ref: string | null = null;
           if (kind === "job" && typeof blocked.ref === "string" && blocked.ref !== "") {
@@ -1200,7 +1225,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       return;
     }
     const itemId = openItem(entry.item, where);
-    const from = agentMessage(entry.message, where);
+    const from = agentMessage(entry.message, where, entry.quote);
     if (from === undefined || itemId === null) return;
     const hit = cut(from, entry.quote, where);
     const at = isoTime(entry.at);
@@ -1228,15 +1253,10 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       warnings.push(`${where}: the ask pass returns no promises, left out`);
       return;
     }
-    const from = agentMessage(entry.message, where);
+    const from = agentMessage(entry.message, where, entry.quote);
     if (from === undefined) return;
     out.promises.push({ messageId: from.id, ...cut(from, entry.quote, where) });
   });
-  const sources = [...ctx.messages.values()];
-  const internalTurn =
-    ctx.pass === "turn" &&
-    sources.some((source) => source.who === "other") &&
-    !sources.some((source) => source.who === "user");
   const uncited: { id: string; where: string }[] = [];
   entries(body.findings).forEach((entry, index) => {
     const where = `findings[${index}]`;
@@ -1244,7 +1264,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
       warnings.push(`${where}: the ask pass returns no findings, left out`);
       return;
     }
-    const from = agentMessage(entry.message, where);
+    const from = agentMessage(entry.message, where, entry.quote);
     if (from === undefined) return;
     const hit = locate(from.text, entry.quote);
     if (internalTurn && typeof entry.quote === "string" && entry.quote.trim() && !hit) {

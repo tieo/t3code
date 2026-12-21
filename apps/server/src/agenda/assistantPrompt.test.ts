@@ -269,6 +269,33 @@ describe("Agenda assistant answers", () => {
     );
   });
 
+  it("ignores invented work in an automated turn and binds a copied quote only to one real agent span", () => {
+    const turn = ctx();
+    const messages = new Map(turn.messages);
+    messages.delete("m1");
+    const quote = "blocked until the shop opens";
+    const requests = [{ kind: "work", message: "m99", lines: ["start a new task"], match: null }];
+    const findings = [{ message: "m4", quote }];
+    const valid = resolveAnswer({ requests, findings }, { ...turn, messages });
+    assert.deepEqual(valid.result?.requests, []);
+    assert.lengthOf(valid.result!.findings, 1);
+    assert.isNull(resolveAnswer({ requests, findings }, turn).result);
+    const states = [
+      { item: "i1", state: "blocked", blocked: { on: "job", message: quote, quote } },
+    ];
+    const read = () => resolveAnswer({ states }, { ...turn, messages }).result;
+    assert.equal(read()?.states[0]?.blockedOn?.messageId, "msg-work");
+    messages.set("m5", { id: "another", who: "agent", text: quote });
+    assert.isNull(read());
+    messages.set("m5", { id: "user", who: "user", text: quote });
+    assert.isNull(read());
+    messages.delete("m5");
+    messages.set("m4", { id: "twice", who: "agent", text: quote + " " + quote });
+    assert.isNull(read());
+    messages.set("m4", { id: "old", who: "agent", text: quote, context: true });
+    assert.isNull(read());
+  });
+
   it("omits an internal answer only when the turn contains no human question source", () => {
     const turn = ctx();
     const messages = new Map(turn.messages);
