@@ -247,6 +247,16 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
   const rows: AgendaItem[] = [];
   for (const item of items) {
     const itemLines = lines.filter((line) => line.itemId === item.id);
+    const itemAsks = asks.filter((ask) => ask.itemId === item.id);
+    const localAsk =
+      item.origin === "promise"
+        ? itemAsks.find(
+            (ask) =>
+              ask.threadId === item.threadId &&
+              itemLines.some((line) => line.messageId === ask.messageId),
+          )
+        : undefined;
+    const source = localAsk?.messageId ?? item.sourceMessageId;
     const state =
       item.workState === "needs_user" ||
       item.workState === "in_progress" ||
@@ -275,7 +285,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       ...blank,
       id: item.id,
       kind: "request",
-      text: itemLines[0]?.quote ?? "",
+      text: itemLines.find((line) => line.messageId === source)?.quote ?? itemLines[0]?.quote ?? "",
       at: item.lastAskAt ?? item.createdAt,
       threadId: ThreadId.make(item.threadId),
       projectId: item.projectId === null ? null : ProjectId.make(item.projectId),
@@ -284,14 +294,12 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       progressAt: item.linesMovedAt,
       waitUntil: item.waitUntil,
       requestThreadId: ThreadId.make(item.threadId),
-      messageId: item.sourceMessageId === null ? null : MessageId.make(item.sourceMessageId),
+      messageId: source === null ? null : MessageId.make(source),
       waitingFor: item.waitingOn,
-      asks: asks
-        .filter((ask) => ask.itemId === item.id)
-        .map((ask) => ({
-          at: ask.at,
-          quote: quoteOf(ask.threadId, ask.messageId, ask.start, ask.end)!,
-        })),
+      asks: itemAsks.map((ask) => ({
+        at: ask.at,
+        quote: quoteOf(ask.threadId, ask.messageId, ask.start, ask.end)!,
+      })),
       lines: itemLines.map((line) => ({
         id: line.lineId,
         quote: line.quote,
@@ -320,7 +328,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       })),
       stalledSince: moved <= isoPlus(now, -STALL_MS) ? moved : null,
       reopened: item.reopened,
-      origin: item.origin === "promise" ? "promised" : "asked",
+      origin: item.origin === "promise" && itemAsks.length === 0 ? "promised" : "asked",
       ...(state === undefined ? {} : { state }),
       ...(blockedOn === undefined ? {} : { blockedOn }),
       ...(item.ownerThreadId === null ? {} : { ownerThreadId: ThreadId.make(item.ownerThreadId) }),

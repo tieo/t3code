@@ -136,7 +136,11 @@ export const applyShadow = Effect.fnUntraced(function* (
       VALUES(${itemId},${threadId},${messageId},${start},${end},${at},${relation},${by})
       ON CONFLICT(message_id,start_offset) DO NOTHING RETURNING item_id`;
     if (added.length > 0) {
-      yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks+1,last_ask_at=${at} WHERE item_id=${itemId}`;
+      yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks+1,last_ask_at=${at},
+        origin=CASE WHEN origin='promise' AND thread_id=${threadId} THEN 'assistant' ELSE origin END,
+        source_message_id=CASE WHEN origin='promise' AND thread_id=${threadId}
+          THEN ${messageId} ELSE source_message_id END
+        WHERE item_id=${itemId}`;
     }
   });
 
@@ -234,7 +238,7 @@ export const applyShadow = Effect.fnUntraced(function* (
     yield* sql`UPDATE agenda_assistant_shadow_items SET lines_moved_at=${at} WHERE item_id=${entry.itemId}`;
     // The agent's own "done" settles what it promised, never what the user asked for.
     yield* sql`UPDATE agenda_assistant_shadow_items SET state='closed',resolution='done',closed_at=${at}
-      WHERE item_id=${entry.itemId} AND origin='promise' AND state='open'
+      WHERE item_id=${entry.itemId} AND origin='promise' AND asks=0 AND state='open'
         AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
           WHERE item_id=${entry.itemId} AND status NOT IN ('claimed','waived'))`;
   }

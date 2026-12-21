@@ -77,6 +77,11 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     yield* sql`INSERT INTO agenda_assistant_shadow_evidence (
       item_id, line_id, kind, ref, by, at
     ) VALUES ('request', 2, 'receipt', 'archive-receipt', 'fixture', ${now})`;
+    yield* sql`UPDATE agenda_assistant_shadow_items SET origin='promise',asks=1 WHERE item_id='request'`;
+    yield* apply();
+    const adopted = yield* read();
+    assert.equal(adopted.state, "outstanding");
+    yield* sql`UPDATE agenda_assistant_shadow_items SET origin='assistant' WHERE item_id='request'`;
     yield* apply();
     const partial = yield* read();
     assert.equal(partial.state, "outstanding");
