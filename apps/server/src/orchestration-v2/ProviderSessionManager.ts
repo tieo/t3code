@@ -1,3 +1,4 @@
+import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -142,6 +143,49 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
+// A short reference in speech may depend on the last answer even after the provider compacted.
+function voiceHistory(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  providerThreadId: ProviderThreadId,
+) {
+  const history: ProviderAdapter.VoiceHistoryItem[] = [];
+  let budget = 6000;
+  let commentary = 0;
+  for (const item of items.toReversed()) {
+    if (item.providerThreadId !== providerThreadId || item.status !== "completed") continue;
+    if (item.type === "user_message") {
+      if (
+        item.createdBy !== "user" ||
+        item.senderThreadId ||
+        item.linkedSender ||
+        item.workflowScript ||
+        item.scheduledTaskId ||
+        item.idleCompaction
+      )
+        continue;
+    } else if (item.type === "assistant_message") {
+      if (item.streaming || (item.phase === "commentary" && ++commentary > 3)) continue;
+    } else continue;
+    if (!item.text.trim()) continue;
+    const max = Math.min(
+      budget,
+      item.type === "user_message" ? 3500 : item.phase === "commentary" ? 600 : 2400,
+    );
+    const bytes = Buffer.from(item.text.slice(0, max));
+    const text =
+      bytes.length <= max && item.text.length <= max
+        ? item.text
+        : bytes
+            .subarray(0, max - 3)
+            .toString("utf8")
+            .replace(/\uFFFD$/u, "") + "…";
+    history.push({ role: item.type === "user_message" ? "user" : "assistant", text });
+    budget -= Buffer.byteLength(text);
+    if (history.length >= 10 || budget < 128) break;
+  }
+  return history.reverse();
+}
+
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
 type ProviderRetryItem = ProviderErrorItem & {
   readonly providerTurnId: ProviderTurnId;
@@ -4119,7 +4163,40 @@ export const layerWithOptions = (
                 providerThread,
                 threadId: input.threadId,
               });
+              const page = yield* projectionStore.getTimelinePage(input.threadId, {
+                view: "messages",
+                beforePosition: Number.POSITIVE_INFINITY,
+                limit: 48,
+              });
+              const turnItems = page.items
+                .filter(
+                  (row) => row.visibility === "local" && row.sourceThreadId === input.threadId,
+                )
+                .map((row) => row.item);
+              const runIds = [
+                ...new Set(turnItems.flatMap((item) => (item.runId === null ? [] : [item.runId]))),
+              ];
+              const { runs } = yield* projectionStore.getThreadRecords(input.threadId, ["runs"], {
+                runIds,
+              });
+              const bounded = turnItemsSinceContextBoundary({ runs, turnItems });
+              const omitted = bounded.turnItems.flatMap((item) =>
+                (item.type === "user_message" || item.type === "assistant_message") &&
+                item.textOmitted
+                  ? [item.messageId]
+                  : [],
+              );
+              const messages = omitted.length
+                ? yield* projectionStore.getMessagesById(input.threadId, omitted)
+                : undefined;
+              const history = bounded.turnItems.map((item) =>
+                (item.type === "user_message" || item.type === "assistant_message") &&
+                item.textOmitted
+                  ? { ...item, text: messages?.get(item.messageId)?.text ?? item.text }
+                  : item,
+              );
               return runtime.startVoiceSession({
+                initialItems: voiceHistory(history, loadedThread.id),
                 providerThread: loadedThread,
                 offerSdp: input.offerSdp,
               });

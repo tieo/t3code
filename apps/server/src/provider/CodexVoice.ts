@@ -1,5 +1,6 @@
 /** Thread-scoped WebRTC signaling; audio stays between the client and OpenAI.
  * Client handoffs start Codex turns, then append their final answer to live speech. */
+import type { VoiceHistoryItem } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderVoiceSessionEvent } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -99,6 +100,7 @@ interface ActiveVoice {
 export interface CodexVoiceStartInput {
   readonly providerThreadId: string;
   readonly offerSdp: string;
+  readonly initialItems?: ReadonlyArray<VoiceHistoryItem> | undefined;
   readonly voice?: string | undefined;
 }
 
@@ -329,6 +331,7 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
                   version: "v3",
                   clientManagedHandoffs: true,
                   includeStartupContext: false,
+                  ...(input.initialItems?.length ? { initialItems: input.initialItems } : {}),
                   ...(input.voice ? { voice: input.voice } : {}),
                 }),
               );

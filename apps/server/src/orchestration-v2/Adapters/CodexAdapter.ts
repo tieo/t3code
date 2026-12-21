@@ -11516,6 +11516,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   {
                     providerThreadId: nativeThreadId,
                     offerSdp: voiceInput.offerSdp,
+                    initialItems: voiceInput.initialItems,
                     ...(adapterOptions.settings.voice
                       ? { voice: adapterOptions.settings.voice }
                       : {}),
