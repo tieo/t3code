@@ -160,14 +160,9 @@ export function mergeJsonDict(
   const baseParsed = parseJsonStrict(baseText);
   const oursParsed = parseJsonStrict(oursText);
   const theirsParsed = parseJsonStrict(theirsText);
-  if (!baseParsed.ok || !oursParsed.ok || !theirsParsed.ok) {
-    const reason = !baseParsed.ok
-      ? `base: ${baseParsed.reason}`
-      : !oursParsed.ok
-        ? `ours: ${oursParsed.reason}`
-        : `theirs: ${theirsParsed.reason}`;
-    return { ok: false, reason };
-  }
+  if (!baseParsed.ok) return { ok: false, reason: `base: ${baseParsed.reason}` };
+  if (!oursParsed.ok) return { ok: false, reason: `ours: ${oursParsed.reason}` };
+  if (!theirsParsed.ok) return { ok: false, reason: `theirs: ${theirsParsed.reason}` };
   if (
     !isPlainObject(baseParsed.value) ||
     !isPlainObject(oursParsed.value) ||

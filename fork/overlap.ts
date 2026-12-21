@@ -276,10 +276,11 @@ export function parseGitLog(output: string): IncomingCommit[] {
 }
 
 function entryUpstreamNumbers(entry: ForkChangeEntry): Set<number> {
-  const urls = Array.isArray(entry.upstream)
-    ? entry.upstream
-    : entry.upstream?.issue
-      ? [entry.upstream.issue]
+  const upstream = entry.upstream;
+  const urls = Array.isArray(upstream)
+    ? upstream
+    : upstream && "issue" in upstream && upstream.issue
+      ? [upstream.issue]
       : [];
   const numbers = new Set<number>();
   for (const url of urls) {
