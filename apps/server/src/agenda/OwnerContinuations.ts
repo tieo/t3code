@@ -66,6 +66,7 @@ const startedRequest = (sql: SqlClient.SqlClient, id: string, owner: ThreadId) =
     (SELECT count(*) FROM agenda_assistant_shadow_lines l WHERE l.item_id=item.item_id
       AND l.source_thread_id=start.asker_thread_id AND l.status='open') AS outstanding
   FROM agenda_request_starts start JOIN agenda_assistant_shadow_items item ON item.item_id=start.item_id
+  JOIN orchestration_v2_projection_threads asker ON asker.thread_id=start.asker_thread_id AND asker.deleted_at IS NULL
   JOIN orchestration_v2_projection_messages m ON m.thread_id=start.asker_thread_id AND m.message_id=start.message_id
   WHERE start.item_id=${id} AND start.owner_thread_id=${owner}
     AND item.owner_thread_id=start.owner_thread_id AND item.thread_id=start.asker_thread_id

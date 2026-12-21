@@ -147,6 +147,13 @@ export const startRequestThread = Effect.fn("RequestThreads.start")(function* (
   const asks = (yield* Effect.forEach(storedAsks, (ask) => readAsk(sql, ask)).pipe(
     Effect.mapError(fail),
   )).filter((text) => text !== "");
+  const [current] = yield* sql`SELECT 1 FROM agenda_assistant_shadow_items s
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
+    WHERE s.item_id=${input.itemId} AND s.thread_id=${item.threadId} AND t.deleted_at IS NULL
+      AND s.state='open' AND s.owner_thread_id IS NULL AND (${requestScope(sql, input.itemId)})=${item.scope}`.pipe(
+    Effect.mapError(fail),
+  );
+  if (!current) return yield* refuse(`No open request has the id ${input.itemId}.`);
   const threadId = ThreadId.make(`thread:request:${input.itemId}`);
   const launched = yield* launcher
     .launch({
