@@ -477,6 +477,42 @@ it.effect(
     }),
 );
 
+it.effect("applies an exact repeat mislabeled as a refinement without another reader call", () =>
+  Effect.gen(function* () {
+    const answer = (line: string) =>
+      JSON.stringify({
+        requests: [
+          {
+            message: "m1",
+            kind: "work",
+            lines: [line],
+            match: { item: "i1", relation: "refines" },
+          },
+        ],
+      });
+    const { layer } = yield* setup([answer("fix the sidebar")], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='fix the sidebar' WHERE item_id='shadow:open'`;
+      yield* sql`UPDATE agenda_intake SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1', payload_json=${JSON.stringify({ text: "fix the sidebar", createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      yield* queueTurn;
+      yield* drain;
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["applied"],
+      );
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, 1);
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_turn_completion_evidence`, 1);
+      assert.lengthOf(
+        yield* sql`SELECT * FROM agenda_assistant_shadow_lines WHERE item_id='shadow:open'`,
+        1,
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
   Effect.gen(function* () {
     const answer = (line: string) =>
