@@ -63,7 +63,8 @@ const current = (sql: SqlClient.SqlClient, requestId: OpenItemId) => sql`
 
 const startedRequest = (sql: SqlClient.SqlClient, id: string, owner: ThreadId) => sql`
   SELECT start.*, item.wait_until, item.waiting_on AS waiting_for,
-    (SELECT count(*) FROM agenda_assistant_shadow_lines l WHERE l.item_id=item.item_id AND l.status='open') AS outstanding
+    (SELECT count(*) FROM agenda_assistant_shadow_lines l WHERE l.item_id=item.item_id
+      AND l.source_thread_id=start.asker_thread_id AND l.status='open') AS outstanding
   FROM agenda_request_starts start JOIN agenda_assistant_shadow_items item ON item.item_id=start.item_id
   JOIN orchestration_v2_projection_messages m ON m.thread_id=start.asker_thread_id AND m.message_id=start.message_id
   WHERE start.item_id=${id} AND start.owner_thread_id=${owner}

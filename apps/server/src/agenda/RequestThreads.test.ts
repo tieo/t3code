@@ -224,6 +224,9 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web') WHERE message_id='ask-1'`;
       yield* request(itemId, "Fix the sidebar", [["ask-1", 0, 15]]);
       yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='test it', start_offset=20,end_offset=27 WHERE line_id=2`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines
+        (item_id,line_id,quote,source_thread_id,source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES (${itemId},3,'foreign','other','unrelated',0,7,'open',${at},'test')`;
       const input = { itemId, provider, model: "gpt-test" };
       const { threadId } = yield* startRequestThread(input);
       const launch = yield* firstLaunch(launches);
@@ -268,6 +271,10 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
           { ownerThreadId: threadId, terminalRunId: run, now: later },
         );
       assert.isTrue(yield* valid());
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE source_thread_id=${asker}`;
+      assert.isFalse(yield* valid());
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='open' WHERE source_thread_id=${asker}`;
+      assert.isTrue(yield* valid());
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
         VALUES ('run:stopped',${threadId},2,'codex','interrupted',${later},${later},'{}')`;
@@ -276,5 +283,43 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='Changed scope' WHERE line_id=1`;
       assert.isFalse(yield* valid());
     }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
+  }),
+);
+
+it.effect("starts only the remaining local instruction on a mixed card", () =>
+  Effect.gen(function* () {
+    const { layer, launches } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* prepare;
+      const sql = yield* SqlClient.SqlClient;
+      yield* message("ask-1", "Publish it");
+      yield* message("ask-2", "Keep a draft");
+      yield* message("ask-3", "Install it");
+      yield* message("ask-4", "Keep the comments");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES ('other','project-1','Other','codex','default','default',${at},${at},'{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET thread_id='other' WHERE message_id='ask-3'`;
+      const itemId = "shadow:ask-1:0";
+      yield* request(itemId, "Publish it", [
+        ["ask-1", 0, 10],
+        ["ask-2", 0, 12],
+        ["ask-3", 0, 10],
+      ]);
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines
+        (item_id,line_id,quote,source_thread_id,source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES (${itemId},5,'Keep the comments',${asker},'ask-4',0,17,'open',${at},'test')`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='waived' WHERE source_message_id='ask-1'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='Keep a draft' WHERE source_message_id='ask-2'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id='other' WHERE source_message_id='ask-3'`;
+      yield* sql`UPDATE agenda_assistant_shadow_asks SET thread_id='other' WHERE message_id='ask-3'`;
+      yield* startRequestThread({ itemId, provider, model: "gpt-test" });
+      const launch = yield* firstLaunch(launches);
+      assert.deepStrictEqual(
+        (launch.initialMessage as { text: string }).text.split("\n\n").slice(1),
+        ["> Keep the comments", "> Keep a draft"],
+      );
+      assert.strictEqual(launch.title, "Keep a draft");
+    }).pipe(Effect.provide(layer));
   }),
 );
