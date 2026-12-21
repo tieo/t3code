@@ -10,8 +10,11 @@ import { useEnvironmentScope } from "~/state/session";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
-import { CallRow, isCallLive } from "./AgendaChrome";
+import { isCallLive } from "./AgendaChrome";
+import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
+import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { closeAgenda, consumeAgendaCallToggle, useAgenda } from "./agendaStore";
+import { Tip } from "./Tip";
 
 export function WorkspaceAssistantPanel({ initialHost }: { initialHost: string | null }) {
   const environments = useAtomValue(environmentSummaries.environmentsAtom);
@@ -33,7 +36,7 @@ function AssistantSession({
 }) {
   const gt = useGT();
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { driver, state, unavailable, items, sendText, restore } = useAgendaCall({ environmentId });
+  const { driver, state, items, sendText, restore } = useAgendaCall({ environmentId });
   const draft = useAgenda((s) => s.drafts.get(environmentId ?? "") ?? "");
   const setDraft = (value: string) => {
     if (!environmentId) return;
@@ -87,23 +90,14 @@ function AssistantSession({
     <aside
       data-agenda-panel=""
       aria-label={gt`Assistant`}
-      className="fixed inset-0 z-[51] flex h-dvh min-w-0 flex-col border-l bg-background text-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
+      className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 text-sm">
+      <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2 text-sm">
         <BotIcon className="size-4 shrink-0" />
-        <span className="font-medium">{gt`Assistant`}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{title}</span>
-        {!live && (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={gt`Conversation mode`}
-            disabled={!canSend || !environmentId}
-            onClick={() => void driver.start()}
-          >
-            <AudioLinesIcon />
-          </Button>
-        )}
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{gt`Assistant`}</div>
+          <div className="truncate text-xs text-muted-foreground">{title}</div>
+        </div>
         <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={closeAgenda}>
           <XIcon />
         </Button>
@@ -111,7 +105,7 @@ function AssistantSession({
       <div
         ref={scroll}
         role="log"
-        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 text-sm wrap-anywhere"
+        className="min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain px-3 py-4 text-sm wrap-anywhere"
         onScroll={(event) => {
           const node = event.currentTarget;
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32;
@@ -132,49 +126,113 @@ function AssistantSession({
           return null;
         })}
       </div>
-      {(!environmentId || failure) && (
-        <div role="alert" className="px-3 py-2 text-sm text-destructive">
-          {failure ?? gt`Cannot reach the assistant`}
-        </div>
-      )}
-      {live ? (
-        <CallRow driver={driver} unavailable={unavailable} />
-      ) : (
+      <footer className="min-w-0 border-t p-2">
+        {(!environmentId || failure) && (
+          <div role="alert" className="mb-2 text-sm text-destructive">
+            {failure ?? gt`Cannot reach the assistant`}
+          </div>
+        )}
+        {live ? (
+          <div role="status" className="mb-2 truncate text-xs text-muted-foreground">
+            {gt`Conversation mode is active`}
+          </div>
+        ) : null}
         <form
-          className="flex items-end gap-1 border-t p-2"
+          className="flex min-w-0 items-end gap-1"
           onSubmit={(event) => {
             event.preventDefault();
             void send();
           }}
         >
-          <div className="min-w-0 flex-1">
-            <Textarea
-              disabled={!environmentId || !canSend}
-              autoFocus
-              rows={1}
-              size="sm"
-              value={draft}
-              aria-label={gt`Message`}
-              placeholder={gt`Message`}
-              onChange={(event) => setDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void send();
-                }
-              }}
+          <Textarea
+            className="min-w-0 flex-1"
+            disabled={!environmentId || !canSend}
+            autoFocus
+            rows={1}
+            size="sm"
+            value={draft}
+            aria-label={gt`Message`}
+            placeholder={gt`Message`}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          {environmentId ? (
+            <AssistantSpeechControls
+              environmentId={environmentId}
+              draft={draft}
+              setDraft={setDraft}
+              disabled={!canSend}
             />
-          </div>
-          <Button
-            type="submit"
-            size="icon"
-            aria-label={gt`Send`}
-            disabled={!canSend || !environmentId || pending || !draft.trim()}
-          >
-            <SendHorizontalIcon />
-          </Button>
+          ) : null}
+          <Tip label={gt`Conversation mode`}>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant={live ? "secondary" : "ghost"}
+              aria-label={gt`Conversation mode`}
+              aria-pressed={live}
+              disabled={!canSend || !environmentId}
+              onClick={() => (live ? driver.end() : void driver.start())}
+            >
+              <AudioLinesIcon />
+            </Button>
+          </Tip>
+          <Tip label={gt`Send`}>
+            <Button
+              type="submit"
+              size="icon-sm"
+              aria-label={gt`Send`}
+              disabled={!canSend || !environmentId || pending || !draft.trim()}
+            >
+              <SendHorizontalIcon />
+            </Button>
+          </Tip>
         </form>
-      )}
+      </footer>
     </aside>
+  );
+}
+
+function AssistantSpeechControls({
+  environmentId,
+  draft,
+  setDraft,
+  disabled,
+}: {
+  environmentId: EnvironmentId;
+  draft: string;
+  setDraft: (value: string) => void;
+  disabled: boolean;
+}) {
+  const gt = useGT();
+  const speech = useEnvironmentSpeechInput({
+    environmentId,
+    ownerKey: `assistant:${environmentId}`,
+    disabled,
+    readsActivity: false,
+    allowDraftEdits: true,
+    readDraft: () => ({ text: draft, selection: { start: draft.length, end: draft.length } }),
+    commitDraft: (text) => setDraft(text),
+    label: gt`Assistant`,
+    presented: true,
+  });
+  return (
+    <ComposerSpeechControls
+      floatingStatus
+      state={speech.state}
+      rawAudio={speech.rawAudio}
+      disabled={disabled || speech.busyElsewhere}
+      onStart={() => void speech.start()}
+      onPrewarm={speech.prewarm}
+      onStop={() => void speech.stop()}
+      onCancel={() => speech.cancel()}
+      onSkipPostProcessing={() => speech.skipPostProcessing()}
+      size="compact"
+    />
   );
 }
