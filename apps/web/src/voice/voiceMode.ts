@@ -94,6 +94,18 @@ export function isVoiceTargetFor(
   );
 }
 
+function getVoiceOwner() {
+  const state = voiceMode.getState();
+  return state.phase === "idle" ? null : state.target;
+}
+
+export function useVoiceOwner() {
+  const owner = useSyncExternalStore(voiceMode.subscribe, getVoiceOwner, getVoiceOwner);
+  return owner
+    ? scopeThreadRef(EnvironmentId.make(owner.environmentId), ThreadId.make(owner.threadId))
+    : null;
+}
+
 export function useVoiceModeState(): VoiceModeState {
   return useSyncExternalStore(voiceMode.subscribe, voiceMode.getState, voiceMode.getState);
 }

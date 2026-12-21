@@ -51,6 +51,7 @@ import {
   AlarmClockIcon,
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
+  AudioLinesIcon,
   BotIcon,
   CheckIcon,
   CircleAlertIcon,
@@ -962,6 +963,7 @@ type SidebarThreadRowProps = {
   snoozedUntil: string | null;
   wokeAt: string | null;
   isActive: boolean;
+  voiceLabel?: string | null;
   // Set on the active row only; scrolls it into view when a reveal is owed.
   revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
   // Unlike isActive, never true for the ancestor standing in for an open
@@ -1072,6 +1074,18 @@ const NO_INTENT_PREFETCH = {
   onPointerLeave: undefined,
   onPointerDown: undefined,
 } as const;
+
+function VoiceMarker({ label }: { label: string }) {
+  return (
+    <span
+      className="me-1 inline-flex rounded-full bg-success-foreground/10 p-0.5 align-middle text-success-foreground"
+      title={label}
+      aria-hidden
+    >
+      <AudioLinesIcon className="size-3.5" />
+    </span>
+  );
+}
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
@@ -1434,7 +1448,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: [props.voiceLabel, pendingSync ? gt`Pending` : topStatus?.label]
+      .filter(Boolean)
+      .join(", "),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1501,6 +1517,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       dir={textDirection(thread.title)}
     >
+      {props.voiceLabel ? <VoiceMarker label={props.voiceLabel} /> : null}
       {thread.title}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
@@ -2449,6 +2466,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isKeyboardHighlighted?: boolean;
   scrollIntoView: boolean;
   isRouteActive: boolean;
+  voiceLabel: string | null;
   resultId: string;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
@@ -2469,7 +2487,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     props.thread;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: null,
+    statusLabel: props.voiceLabel,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
   });
@@ -2634,6 +2652,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     : "text-foreground",
               )}
             >
+              {props.voiceLabel ? <VoiceMarker label={props.voiceLabel} /> : null}
               {thread.title}
               {isRegeneratingTitle ? (
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>

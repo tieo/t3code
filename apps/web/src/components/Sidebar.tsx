@@ -87,7 +87,7 @@ import {
   unreachableShownHosts,
 } from "@t3tools/client-runtime/state/host-filter";
 
-import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ArrowUpLeftIcon, AudioLinesIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -261,6 +261,8 @@ import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
+import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+import { useVoiceOwner, useVoicePhaseFor } from "../voice/voiceMode";
 import { textDirection } from "../textDirection";
 import {
   joinableGroups,
@@ -1301,6 +1303,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
+  const voiceOwner = useVoiceOwner();
+  const voicePhase = useVoicePhaseFor(voiceOwner);
+  const voiceKey = voiceOwner ? scopedThreadKey(voiceOwner) : null;
+  const voiceLabel = voicePhase === "active" ? gt`Voice connected` : gt`Connecting voice…`;
+  const voiceTitle =
+    voiceOwner && voiceKey !== routeThreadKey
+      ? (allThreads.find(
+          (thread) =>
+            thread.id === voiceOwner.threadId && thread.environmentId === voiceOwner.environmentId,
+        )?.title ?? gt`Untitled thread`)
+      : null;
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -4013,6 +4026,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {voiceOwner && voiceTitle !== null ? (
+              <SidebarMenuButton
+                size="lg"
+                onClick={() =>
+                  void navigateToThread(
+                    resolveThreadOpenRoute(voiceOwner, readThreadShell(voiceOwner), false),
+                  )
+                }
+              >
+                <span className="shrink-0 rounded-full bg-success-foreground/10 p-1 text-success-foreground">
+                  <AudioLinesIcon className="size-4" aria-hidden />
+                </span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-xs text-success-foreground">{voiceLabel}</span>
+                  <span
+                    className="truncate text-sidebar-foreground"
+                    dir={textDirection(voiceTitle)}
+                  >
+                    {voiceTitle}
+                  </span>
+                </span>
+              </SidebarMenuButton>
+            ) : null}
           </SidebarGroup>
         }
       >
@@ -4155,6 +4191,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
                           scrollIntoView={isHighlighted && scrollActiveSearchResult}
                           isRouteActive={routeRowThreadKey === threadKey}
+                          voiceLabel={voiceKey === threadKey ? voiceLabel : null}
                           resultId={threadSearchResultId(index)}
                           searchMatch={
                             threadSearchMatchByKey.get(
@@ -4360,6 +4397,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                         isActive={routeRowThreadKey === threadKey}
+                        voiceLabel={voiceKey === threadKey ? voiceLabel : null}
                         revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                         isRouteThread={routeThreadKey === threadKey}
                         outsideFilter={
