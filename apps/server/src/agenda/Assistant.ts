@@ -1544,12 +1544,13 @@ const make = Effect.gen(function* () {
     at: string,
   ) {
     for (const ask of yield* dueEtaAsks(sql, at)) {
+      const key = `${ask.itemId}:${ask.ownerThreadId}:${ask.lineId}:${ask.previousAsk ?? "first"}`;
       const sent = yield* orchestrator
         .dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`server:agenda-eta:${ask.itemId}:${at}`),
+          commandId: CommandId.make(`server:agenda-eta:${key}`),
           threadId: ThreadId.make(ask.ownerThreadId),
-          messageId: MessageId.make(`message:agenda-eta:${ask.itemId}:${at}`),
+          messageId: MessageId.make(`message:agenda-eta:${key}`),
           text: etaQuestion(ask.quote),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -1566,7 +1567,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as(false)),
           ),
         );
-      if (sent) yield* markEtaAsked(sql, ask.itemId, at);
+      if (sent) yield* markEtaAsked(sql, ask, at);
     }
   });
 
