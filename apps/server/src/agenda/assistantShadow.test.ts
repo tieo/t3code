@@ -437,12 +437,19 @@ describe("Agenda assistant shadow", () => {
               },
             ],
           },
-          "2026-12-17T11:00:00Z",
+          "2026-12-17T13:00:00Z",
         );
         assert.deepStrictEqual(
-          yield* sql`SELECT work_state AS state, blocked_on_kind AS kind, eta_at AS eta
+          yield* sql`SELECT work_state AS state, blocked_on_kind AS kind, eta_since AS since, eta_at AS eta
           FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`,
-          [{ state: "in_progress", kind: null, eta: "2026-12-17T14:00:00.000Z" }],
+          [
+            {
+              state: "in_progress",
+              kind: null,
+              since: "2026-12-17T12:30:00.000Z",
+              eta: "2026-12-17T14:00:00.000Z",
+            },
+          ],
         );
         assert.deepStrictEqual(
           yield* sql`SELECT eta_at AS eta, status, why FROM agenda_assistant_shadow_eta_history

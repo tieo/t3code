@@ -121,6 +121,14 @@ describe("request row display", () => {
       kind: "late",
       at,
     });
+    expect(agendaEtaDisplay({ at, status: "overdue", since, quote: null })).toEqual({
+      kind: "late",
+      at,
+    });
+    expect(agendaEtaDisplay({ at: since, status: "overdue", since, quote: null })).toEqual({
+      kind: "overdue",
+      since,
+    });
     expect(agendaEtaDisplay({ at: null, status: "overdue", since, quote: null })).toEqual({
       kind: "overdue",
       since,
