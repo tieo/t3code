@@ -110,6 +110,22 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     const linked = yield* read();
     if (linked.state !== "outstanding") return yield* Effect.die("Missing linked request");
     assert.isUndefined(linked.unmatchedRequestSpans);
+    yield* sql`INSERT INTO agenda_assistant_shadow_items
+      (item_id, origin, state, thread_id, source_message_id, created_at)
+      VALUES ('earlier','assistant','open',${threadId},'old',${now})`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_lines
+      (item_id,line_id,quote,source_message_id,status,status_at,status_by)
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12)
+      SELECT 'earlier',i,'old','old','open',${now},'fixture' FROM n`;
+    yield* sql`UPDATE agenda_intake SET run_id=${`run:completion:${ordinal + 1}`} WHERE message_id='message:user'`;
+    yield* apply();
+    const crowded = yield* read();
+    if (crowded.state !== "outstanding") return yield* Effect.die("Missing crowded scope");
+    assert.equal(crowded.outstanding, 13);
+    assert.lengthOf(crowded.lines, 12);
+    assert.equal(crowded.lines[0]?.sourceMessageId, "message:user");
+    yield* sql`DELETE FROM agenda_assistant_shadow_lines WHERE item_id='earlier'`;
+    yield* sql`DELETE FROM agenda_assistant_shadow_items WHERE item_id='earlier'`;
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='blocked', blocked_on_kind='user'`;
     yield* apply();
     const blocked = yield* read();

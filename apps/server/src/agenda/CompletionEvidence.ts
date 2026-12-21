@@ -35,6 +35,7 @@ const decodeEvidence = Schema.decodeEffect(CompletionEvidenceJson);
 const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvidence")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
+  runId: RunId,
   appliedAt: string,
 ) {
   const goals = sql`
@@ -81,6 +82,9 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
   const lines = yield* sql<typeof CompletionLine.Type>`
     SELECT * FROM (${scope})
     ORDER BY (status = 'claimed' AND "evidenceRef" IS NOT NULL),
+      EXISTS (SELECT 1 FROM agenda_intake a
+        WHERE a.thread_id=${threadId} AND a.message_id="sourceMessageId"
+          AND a.role='user' AND a.run_id=${runId}) DESC,
       "itemId", "lineId" LIMIT ${MAX_LINES}`;
   const state =
     tracked === 0
@@ -107,7 +111,12 @@ export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletion
       readonly at: string;
     },
   ) {
-    const evidence = yield* collectAgendaCompletionEvidence(sql, input.threadId, input.at);
+    const evidence = yield* collectAgendaCompletionEvidence(
+      sql,
+      input.threadId,
+      input.runId,
+      input.at,
+    );
     // Bound the lookback by human messages. Automated turns must not displace a source,
     // and an extraction hint alone never counts as an outstanding or authorized goal.
     const unlinked = yield* sql<{ readonly id: string; readonly hinted: number }>`
