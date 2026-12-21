@@ -3009,7 +3009,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               harness: "Cursor",
               model: turnInput.modelSelection.model,
               reasoningEffort: cursorSdkReasoningEffort(
-                cursorSdkModelSelection(turnInput.modelSelection, adapterOptions.getModels?.() ?? []),
+                cursorSdkModelSelection(
+                  turnInput.modelSelection,
+                  adapterOptions.getModels?.() ?? [],
+                ),
               ),
               runtimePolicy: turnInput.runtimePolicy,
             }),

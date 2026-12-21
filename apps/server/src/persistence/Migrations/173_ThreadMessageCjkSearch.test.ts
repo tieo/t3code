@@ -11,7 +11,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("173_ThreadMessageCjk
   it.effect("indexes the CJK pairs of messages stored before it", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 162 });
+      yield* runMigrations({ toMigrationInclusive: 172 });
       const insertMessage = (messageId: string, text: string, searchText: string | null) => sql`
         INSERT INTO orchestration_v2_projection_messages (
           message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text
@@ -24,7 +24,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("173_ThreadMessageCjk
       yield* insertMessage("kana", "がんばって検索します", null);
       yield* insertMessage("latin", "plain résumé text", null);
 
-      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* runMigrations({ toMigrationInclusive: 173 });
 
       const indexed = (bigram: string) =>
         sql<{ readonly message_id: string }>`
