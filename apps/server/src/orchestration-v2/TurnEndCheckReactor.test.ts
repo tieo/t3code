@@ -239,12 +239,16 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     },
   });
   const promise = "Next I’ll verify how to silence it specifically on MC61 during automated tests";
+  const next =
+    "Next is connecting actual l3code installations and reloads to that history, then verifying rollback against real installed files.";
   const ending = (thread: string) =>
-    thread === "t-promise"
-      ? promise
-      : thread === "t-wait"
-        ? "Next I’ll verify the build when the bench is ready."
-        : "Done.";
+    thread === "t-receipt"
+      ? "The test passed, including pending and completed history entries. " + next
+      : thread === "t-promise"
+        ? promise
+        : thread === "t-wait"
+          ? "Next I’ll verify the build when the bench is ready."
+          : "Done.";
   const records = (provider: string, thread: string) => ({
     thread: {
       id: thread,
@@ -271,8 +275,8 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         ordinal: 0,
         type: "user_message",
         inputIntent: "turn_start",
-        createdBy: "user",
-        text: "go",
+        createdBy: thread === "t-receipt" ? "agent" : "user",
+        text: thread === "t-receipt" ? "Hardware check finished." : "go",
       },
       { ordinal: 1, type: "assistant_message", messageId: "answer", text: ending(thread) },
     ],
@@ -383,6 +387,11 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     assert.strictEqual(continuation.threadId, "t-promise");
     assert.include(continuation.messageId, "c=announced-work:");
     assert.include(continuation.text, promise);
+    const receipt = completed("codex", "t-receipt");
+    yield* reactor.handle(receipt as never);
+    yield* reactor.handle(receipt as never);
+    assert.strictEqual(dispatched.length, 4);
+    assert.include((dispatched[3] as { text: string }).text, next);
     assert.strictEqual(recorded.length, 2);
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),

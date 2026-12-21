@@ -1,3 +1,11 @@
+// A result can end with an impersonal next action, even on a completion receipt.
+// Restrict this form to a final, unconditional action so a following blocker wins.
+const NEXT_ACTION =
+  /^(?:next|what remains) is (?:to (?:connect|verify|check|test|implement|integrate|run|fix|build|compare|finish)|connecting|verifying|checking|testing|implementing|integrating|running|fixing|building|comparing|finishing)\b/i;
+const CONDITIONAL =
+  /\b(?:if|when|once|after|until|unless|but|pending|blocked|waiting|approval|permission|requires?|needs?|cannot|can't|unavailable|offline|tomorrow|later|you|your)\b/i;
+const BLOCKER =
+  /\b(?:blocked|waiting|(?:is|are|still|remains?) pending|pending (?:access|approval|confirmation)|approval|permission|unavailable|offline|cannot|can't|on hold|paused)\b/i;
 const ANNOUNCE = [
   /\b(I'?ll|I will|I'?m going to|I'?m starting|I start|I begin|I'?m moving on|I move on)\b(?!\s+(leave|keep|wait|hold|let|stay|need))[^.?!\n]{0,140}\b(now|next|right away|straight away|first|today|soon|shortly)\b/i,
   /^(next|now|first|then),? (I'?ll|I will|I'?m going to|I'?m)\b(?!\s+(leave|keep|wait|waiting|hold|let|stay|need))/i,
@@ -38,7 +46,13 @@ export function announcedWork(text: string): string | null {
     .slice(-6);
   for (const source of sentences) {
     const sentence = source.replaceAll("’", "'");
-    if (!ANNOUNCE.some((pattern) => pattern.test(sentence))) continue;
+    const nextAction =
+      source === sentences.at(-1) &&
+      NEXT_ACTION.test(sentence) &&
+      !CONDITIONAL.test(sentence) &&
+      !sentences.slice(0, -1).some((prior) => BLOCKER.test(prior.replaceAll("’", "'"))) &&
+      !sentence.endsWith("?");
+    if (!nextAction && !ANNOUNCE.some((pattern) => pattern.test(sentence))) continue;
     if (NEGATED.test(sentence)) continue;
     if (NEEDS_YES.test(sentence) || WAITS.test(sentence) || ON_REPLY.test(sentence)) continue;
     if (sentence.endsWith("?") && CHOICE_BETWEEN.test(sentence)) continue;
