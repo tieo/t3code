@@ -308,6 +308,37 @@ function launcherFixture(files: Record<string, string> = {}) {
   };
 }
 
+it("keeps direct tests and separates reviewed importer coverage from a full check", () => {
+  const critical = "packages/web/critical.test.ts";
+  const regression = "packages/web/regression.test.ts";
+  const direct = "packages/example/api.test.ts";
+  const consumer = 'import { value } from "example/api";';
+  using project = launcherFixture({
+    "packages/example/package.json": JSON.stringify({
+      name: "example",
+      exports: { "./api": "./api.ts" },
+    }),
+    "packages/example/api.ts": "export const value = 1;",
+    [direct]: "export {};",
+    [critical]: consumer,
+    [regression]: consumer,
+  });
+  project.write("packages/example/api.ts", "export const value = 2;");
+  const reviewed = project.run("", ["--critical-dependents", critical]);
+  expect(reviewed.status, reviewed.stdout + reviewed.stderr).toBe(0);
+  const tests = () =>
+    project
+      .calls()
+      .filter((call) => call.args[0] === "test")
+      .flatMap((call) => call.args);
+  expect(tests()).toEqual(expect.arrayContaining([direct, critical]));
+  expect(tests()).not.toContain(regression);
+  const full = project.run();
+  expect(full.status, full.stdout + full.stderr).toBe(0);
+  expect(tests()).toContain(regression);
+  expect(project.run("", ["--critical-dependents", "unknown.test.ts"]).status).toBe(1);
+});
+
 it("invalidates cached checks for same-size tracked binary edits", () => {
   using project = launcherFixture();
   const run = () => {
