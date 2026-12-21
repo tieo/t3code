@@ -34,7 +34,9 @@ const observedDelegateReport = (sql: SqlClient.SqlClient) => sql`(
             AND s.thread_id=json_extract(t.payload_json,'$.lineage.parentThreadId')
             AND s.origin='app_owned' AND s.status='completed' AND s.completed_at>=e.created_at
             AND s.completion_delivery_state='acknowledged'
-            AND json_extract(s.payload_json,'$.completionDelivery.observedByRunId') IS NOT NULL
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs observer
+              WHERE observer.run_id=json_extract(s.payload_json,'$.completionDelivery.observedByRunId')
+                AND observer.thread_id=s.thread_id)
             AND (e.kind='answer' OR json_extract(s.payload_json,'$.createdBy')='agent')
             AND (instr(json_extract(s.payload_json,'$.result'),e.quote)>0
               OR (e.kind='answer' AND json_extract(s.payload_json,'$.createdBy')='agent'))

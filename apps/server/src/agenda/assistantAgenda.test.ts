@@ -215,6 +215,9 @@ describe("Agenda from the assistant's store", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* installAgendaSchema(sql);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('parent-run','parent',1,'codex','completed',${now},${now},'{}')`;
       yield* thread("child");
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=
         '{"lineage":{"relationshipToParent":"subagent","parentThreadId":"parent"}}' WHERE thread_id='child'`;
@@ -271,6 +274,11 @@ describe("Agenda from the assistant's store", () => {
         changed.map((row) => row.item_id),
         ["progress", "shadow:m-choice", "shadow:m-trial"],
       );
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('owner-run','another',1,'codex','completed',${now},${now},'{}')`;
+      assert.strictEqual((yield* ids()).length, 4);
+      yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id='parent' WHERE run_id='owner-run'`;
       assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
       yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
         VALUES ('ask','child',NULL,'user',0,${now},${now},'{"createdBy":"user"}')`;
