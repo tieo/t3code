@@ -36,6 +36,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { create } from "zustand";
 import { cn } from "~/lib/utils";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
@@ -43,6 +44,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { AgendaDock, LaterButton, SentBar, type AgendaLater, type DockImage } from "./AgendaDock";
+
+import type { AnswerPost } from "./agendaAnswers";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
 import { BlockedChip, EtaLabel, SourceChip, StartThreadButton, ThreadChip } from "./AgendaRows";
@@ -54,7 +57,7 @@ export type ItemActions = {
   openUrl: (url: string) => void;
   later?: AgendaLater | undefined;
   startThread: () => void;
-  sendFollowUp: (text: string) => void;
+  sendFollowUp: ((text: string) => ReturnType<AnswerPost>) | null;
   /** The text of the message that answers an answer row. */
   loadAnswer: (quote: AgendaQuote) => Promise<{ text: string; truncated: boolean } | null>;
 };
@@ -496,36 +499,66 @@ function Request({
   );
 }
 
-function FollowUp({ onSend }: { onSend: (text: string) => void }) {
+type FollowUpDraft = { text: string; pending: boolean; failure: string | null };
+const emptyFollowUp: FollowUpDraft = { text: "", pending: false, failure: null };
+const useFollowUps = create<ReadonlyMap<string, FollowUpDraft>>(() => new Map());
+
+function FollowUp({ rowKey, onSend }: { rowKey: string; onSend: ItemActions["sendFollowUp"] }) {
   const gt = useGT();
-  const [text, setText] = useState("");
+  const { text, pending, failure } = useFollowUps((drafts) => drafts.get(rowKey) ?? emptyFollowUp);
+  const update = (patch: Partial<FollowUpDraft>) => {
+    const drafts = new Map(useFollowUps.getState());
+    const next = { ...(drafts.get(rowKey) ?? emptyFollowUp), ...patch };
+    if (next.text || next.pending) drafts.set(rowKey, next);
+    else drafts.delete(rowKey);
+    useFollowUps.setState(drafts, true);
+  };
+  const send = async () => {
+    if (!onSend || pending || !text.trim()) return;
+    update({ pending: true, failure: null });
+    try {
+      const result = await onSend(text.trim());
+      update({
+        pending: false,
+        failure: result.ok ? null : result.reason,
+        ...(result.ok && useFollowUps.getState().get(rowKey)?.text === text ? { text: "" } : {}),
+      });
+    } catch {
+      update({ pending: false, failure: gt`The message did not reach the thread` });
+    }
+  };
   return (
-    <div className="flex items-center gap-1 border-t p-2">
-      <Input
-        value={text}
-        aria-label={gt`Follow up`}
-        placeholder={gt`Follow up`}
-        onChange={(event) => setText(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && text.trim() !== "") {
-            onSend(text.trim());
-            setText("");
-          }
-        }}
-      />
-      <Button
-        size="icon"
-        variant={text.trim() ? "default" : "ghost-muted"}
-        aria-label={gt`Send`}
-        disabled={text.trim() === ""}
-        onClick={() => {
-          onSend(text.trim());
-          setText("");
+    <>
+      {failure ? (
+        <div role="alert" className="px-2 text-xs text-destructive-foreground">
+          {failure}
+        </div>
+      ) : null}
+      <form
+        className="flex items-center gap-1 border-t p-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
         }}
       >
-        <SendHorizontalIcon />
-      </Button>
-    </div>
+        <Input
+          value={text}
+          disabled={!onSend}
+          aria-label={gt`Follow up`}
+          placeholder={gt`Follow up`}
+          onChange={(event) => update({ text: event.currentTarget.value, failure: null })}
+        />
+        <Button
+          type="submit"
+          size="icon"
+          variant={text.trim() ? "default" : "ghost-muted"}
+          aria-label={gt`Send`}
+          disabled={!onSend || pending || !text.trim()}
+        >
+          <SendHorizontalIcon />
+        </Button>
+      </form>
+    </>
   );
 }
 
@@ -721,7 +754,7 @@ function AnswerPanel({
           {gt`Open thread`}
         </Button>
       </div>
-      <FollowUp onSend={actions.sendFollowUp} />
+      <FollowUp rowKey={row.key} onSend={actions.sendFollowUp} />
     </>
   );
 }
