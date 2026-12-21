@@ -347,7 +347,18 @@ function latestAndroidReleaseBase({ releases, target, isAncestor }) {
   return undefined;
 }
 
+function reusableBrowser(receipt, gate) {
+  return (
+    /^[a-f0-9]{40}$/.test(receipt?.sha) &&
+    receipt.sha === gate?.sha &&
+    matchingReleaseImage(receipt.imageId, gate.imageId) &&
+    /^[a-f0-9]{64}$/.test(receipt.browserInputs) &&
+    receipt.browserInputs === gate.browserInputs
+  );
+}
+
 module.exports = {
+  reusableBrowser,
   androidInputsChanged,
   askCeiling,
   archiveFromReceipts,

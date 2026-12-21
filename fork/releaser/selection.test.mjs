@@ -316,3 +316,17 @@ test("picks the newest published ancestor release carrying apks.json and both AP
     undefined,
   );
 });
+
+test("reuses a browser pass on requeue only for identical validation inputs", () => {
+  const receipt = {
+    sha: evidence.sha,
+    imageId: "c".repeat(64),
+    browserInputs: evidence.fingerprint,
+  };
+  NodeAssert.equal(selection.reusableBrowser(receipt, { ...receipt }), true);
+  for (const key of Object.keys(receipt)) {
+    for (const value of [undefined, "d".repeat(receipt[key].length)]) {
+      NodeAssert.equal(selection.reusableBrowser(receipt, { ...receipt, [key]: value }), false);
+    }
+  }
+});

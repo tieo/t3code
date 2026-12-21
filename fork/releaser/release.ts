@@ -10,6 +10,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 const REPO = "tieo/t3code";
@@ -62,6 +63,7 @@ const {
   publishedCliCheckBase,
   releaseProfile,
   reusableAndroid,
+  reusableBrowser,
   smallValidationKey,
   stepMem,
   validationKeyMem,
@@ -234,10 +236,16 @@ function runLogged(
     const child = NodeChildProcess.spawn(command, args, {
       cwd: options.cwd,
       env: options.env,
-      stdio: ["ignore", out, out],
+      stdio: ["ignore", "pipe", out],
+    });
+    if (!child.stdout) throw new Error("Missing check output pipe");
+    const lines = NodeReadline.createInterface({ input: child.stdout });
+    lines.on("line", (line) => {
+      NodeFS.writeSync(out, line + "\n");
+      if (line.startsWith("CHECK_CHANGED_PLAN ")) console.log(line);
     });
     child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 1));
+    child.on("close", (code) => resolve(code ?? 1));
   }).finally(() => NodeFS.closeSync(out));
 }
 
@@ -574,6 +582,19 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     log(`Focused preflight passed. Receipts in ${receipts.dir}`);
     return;
   }
+  if (values.has("validate-only") || values.has("browser-only")) {
+    const key = NodeCrypto.createHash("sha256")
+      .update(
+        JSON.stringify([
+          process.version,
+          publicConfig,
+          base,
+          [...TOOL_FILES, "../connect-config.cjs"].map((file) => sha256(NodePath.join(HERE, file))),
+        ]),
+      )
+      .digest("hex");
+    NodeFS.writeFileSync(NodePath.join(logDir, "browser-inputs"), key);
+  }
   if (values.has("browser-only")) {
     const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
     const failed = await runSuites(web, cwd, env, logDir, receipts, "browser");
@@ -618,7 +639,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     }
     const check = await runLogged("vp", checkArgs, {
       cwd,
-      env,
+      env: { ...env, T3_CHECK_PHASE: "prepublication" },
       log: NodePath.join(logDir, "check-changed.log"),
     });
     const asked = /give a run of this change at least (\d+) GiB/.exec(
@@ -1059,13 +1080,14 @@ function build(values: Map<string, string | true>): void {
     NodeFS.rmSync(home, { recursive: true, force: true });
   }
   run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+  const browserInputs = () => NodeFS.readFileSync(NodePath.join(logs, "browser-inputs"), "utf8");
   if (browserOnly) {
-    console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
+    console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId, browserInputs: browserInputs() }));
     return;
   }
   if (preflight) return;
   if (values.has("validate-only")) {
-    console.log(GATE_PREFIX + JSON.stringify({ sha, imageId }));
+    console.log(GATE_PREFIX + JSON.stringify({ sha, imageId, browserInputs: browserInputs() }));
     if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
       console.log(REQUEUE);
       return;
@@ -1516,7 +1538,12 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   }
 }
 
-async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
+type BrowserReceipt = { sha: string; imageId: string; browserInputs: string };
+async function release(
+  values: Map<string, string | true>,
+  validationKey?: string,
+  priorBrowser?: BrowserReceipt,
+): Promise<void> {
   const preflight = focusedTest(values);
   if (preflight && (values.has("connector") || values.has("validate-only"))) {
     throw new Error("--preflight cannot be combined with --connector or --validate-only");
@@ -1732,15 +1759,29 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       });
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   };
-  const browserTests = async (imageId: () => Promise<string>) => {
+  const browserTests = async (checks: Promise<string>) => {
     if (!browserElsewhere) return;
+    if (
+      priorBrowser &&
+      priorBrowser.sha === sha &&
+      reusableBrowser(priorBrowser, gateImage(await checks))
+    ) {
+      log("Reusing the matching browser pass from this validation retry.");
+      return priorBrowser;
+    }
     const output = await worker("browser");
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
     if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
-    const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
-    if (receipt.sha !== sha || receipt.imageId !== (await imageId())) {
-      throw new Error("Web browser tests ran on another commit or release image");
+    const receipt: BrowserReceipt = JSON.parse(line.slice(BROWSER_PREFIX.length));
+    const gate = gateImage(await checks);
+    if (
+      receipt.sha !== sha ||
+      receipt.imageId !== gate.imageId ||
+      (values.has("validate-only") && !reusableBrowser(receipt, gate))
+    ) {
+      throw new Error("Web browser tests ran with different release inputs");
     }
+    return receipt;
   };
   // The signed Android APKs of the commit, from the build host, as android.ts reported them.
   const androidApps = async () => {
@@ -1807,13 +1848,13 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   }
   if (values.has("validate-only")) {
     const checks = worker("checks");
-    const [output] = await allOrStop<[string, void]>([
+    const [output, proof] = await allOrStop<[string, BrowserReceipt | undefined]>([
       checks,
-      browserTests(async () => gateImage(await checks).imageId),
+      browserTests(checks),
     ]);
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
-      await release(values);
+      await release(values, undefined, proof);
     } else if (!output.includes(`Full validation passed for ${sha} in `)) {
       throw new Error(`Missing validation result for ${sha}`);
     }
@@ -1857,11 +1898,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   // Suppress unhandled rejection if Android fails while the CLI gate is still running.
   androidPromise?.catch(() => undefined);
   const pendingAndroid = androidPromise ? [androidPromise] : [];
-  const gateSteps = [
-    checks,
-    buildArchive(),
-    browserTests(async () => gateImage(await checks).imageId),
-  ] as const;
+  const gateSteps = [checks, buildArchive(), browserTests(checks)] as const;
   const [checked, archived] = await Promise.all(gateSteps).catch((error) =>
     stopRunning(error, [...gateSteps, ...pendingAndroid]),
   );
