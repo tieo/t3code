@@ -560,6 +560,34 @@ it.effect("applies an exact repeat mislabeled as a refinement without another re
   }),
 );
 
+it.effect("preserves the original request when the turn repeats a stored refinement", () =>
+  Effect.gen(function* () {
+    const quote = "and also it needs to be rotateable";
+    const answer = JSON.stringify({
+      requests: [
+        { message: "m1", kind: "work", lines: [quote], match: { item: "i1", relation: "refines" } },
+      ],
+    });
+    const { layer, prompts } = yield* setup([answer], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote=${quote}, source_message_id='m1',source_thread_id=${thread},start_offset=0,end_offset=${quote.length} WHERE item_id='shadow:open'`;
+      yield* sql`UPDATE agenda_intake SET run_id='run-1' WHERE message_id='m1'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1', payload_json=${JSON.stringify({ text: quote, createdBy: "user", creationSource: "web" })} WHERE message_id='m1'`;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.lengthOf(yield* Ref.get(prompts), 1);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM agenda_assistant_shadow_asks`, []);
+      assert.deepStrictEqual(
+        yield* sql`SELECT quote,source_message_id FROM agenda_assistant_shadow_lines WHERE item_id='shadow:open'`,
+        [{ quote, source_message_id: "m1" }],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("rejects a refinement quoting only existing lines before applying the turn", () =>
   Effect.gen(function* () {
     const answer = (line: string) =>

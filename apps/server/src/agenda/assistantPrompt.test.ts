@@ -222,6 +222,53 @@ describe("Agenda assistant answers", () => {
     closed: new Set(),
   });
 
+  it("keeps new work when a grouped refinement cites an already stored neighboring message", () => {
+    const turn = ctx();
+    const text = "and with sparkling as i said";
+    const source = { id: "original", text, who: "user", context: false };
+    const pool = [
+      {
+        ref: "open-item:1",
+        lines: [text],
+        state: "open",
+        firstAt: "",
+        thread: "",
+        sources: [{ messageId: source.id, start: 0, end: text.length, quote: text }],
+      },
+    ];
+    const messages = new Map(turn.messages);
+    messages.set("m5", source);
+    const request = {
+      message: "m1",
+      kind: "work",
+      match: { item: "i1", relation: "refines" },
+      lines: ["ok ask dealer", text],
+    };
+    const body = { requests: [request] };
+    const context = { ...turn, messages, pool };
+    const resolved = resolveAnswer(body, context);
+    assert.deepStrictEqual(resolved.result?.requests[0]?.lines, [{ start: 0, end: 13 }]);
+    assert.lengthOf(resolved.warnings, 1);
+    assert.isNull(resolveAnswer(body, { ...context, pool: [] }).result);
+    assert.isNull(resolveAnswer(body, { ...context, pass: "ask" }).result);
+    for (const other of [
+      { ...source, who: "agent" },
+      { ...source, context: true },
+      { ...source, id: "wrong" },
+      { ...source, text: "edited " + text },
+    ]) {
+      assert.isNull(
+        resolveAnswer(body, { ...context, messages: new Map(messages).set("m5", other) }).result,
+      );
+    }
+    assert.isNull(
+      resolveAnswer(body, {
+        ...context,
+        messages: new Map(messages).set("m6", { ...source, id: "second" }),
+      }).result,
+    );
+  });
+
   it("omits an internal answer only when the turn contains no human question source", () => {
     const turn = ctx();
     const messages = new Map(turn.messages);

@@ -227,6 +227,7 @@ function resolveOrRefuse(
           id: input.labels[message.id] ?? message.id,
           text: message.text,
           who: message.who,
+          context: message.context,
           at: message.at,
         },
       ]),
@@ -484,21 +485,39 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       ? yield* sql<{
           readonly id: string;
           readonly lineId: number;
+          readonly messageId: string | null;
+          readonly start: number | null;
+          readonly end: number | null;
           readonly quote: string;
           readonly status: string;
         }>`
-          SELECT l.item_id AS id, l.line_id AS "lineId", l.quote, l.status FROM agenda_assistant_shadow_lines l
+          SELECT l.item_id AS id, l.line_id AS "lineId", l.quote, l.status,
+            CASE WHEN l.source_thread_id=${threadId} THEN l.source_message_id END AS messageId,
+            l.start_offset AS start, l.end_offset AS end FROM agenda_assistant_shadow_lines l
           JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
           WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
           ORDER BY l.item_id, l.line_id`
       : [];
-    const linesOf = new Map<string, { lines: string[]; lineIds: number[] }>();
+    const userSources = new Set<string>(
+      planned.messages.filter((m) => m.who === "user" && !m.context).map((m) => m.id),
+    );
+    const linesOf = new Map<
+      string,
+      {
+        lines: string[];
+        lineIds: number[];
+        sources: Array<NonNullable<PoolItem["sources"]>[number]>;
+      }
+    >();
     // What the session last said of a line, so a later "verified" or "fixed" can move it on.
     for (const line of storedLines) {
       const said = OPEN_VERDICTS.has(line.status) ? ` [${line.status}]` : "";
-      const group = linesOf.get(line.id) ?? { lines: [], lineIds: [] };
+      const group = linesOf.get(line.id) ?? { lines: [], lineIds: [], sources: [] };
       group.lines.push(`${line.quote}${said}`);
       group.lineIds.push(line.lineId);
+      const { messageId, start, end, quote } = line;
+      if (messageId && userSources.has(messageId) && start != null && end != null)
+        group.sources.push({ messageId, start, end, quote });
       linesOf.set(line.id, group);
     }
     const withLines = stored.map((item) => ({
@@ -644,6 +663,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       ...all.map((item) => ({
         ref: item.id,
         sourceMessageId: item.sourceMessageId,
+        sources: linesOf.get(item.id)?.sources ?? [],
         lines: item.lines,
         lineIds: item.lineIds,
         thread: item.askerTitle ?? "",
