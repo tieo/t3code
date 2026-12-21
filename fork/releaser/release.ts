@@ -444,11 +444,11 @@ function suitePlan(
       save(file, names);
       NodeFS.rmSync(partial, { force: true });
     };
-    if (values.has("validate-only") && NodeFS.existsSync(partial)) {
+    if (values.has("validate-only")) {
       const { validationSuites } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
       const remaining: string[] = validationSuites(
         names,
-        JSON.parse(NodeFS.readFileSync(partial, "utf8")),
+        NodeFS.existsSync(partial) ? JSON.parse(NodeFS.readFileSync(partial, "utf8")) : undefined,
         sha,
         fingerprint,
       );
@@ -462,7 +462,7 @@ function suitePlan(
     if (!values.has("validate-only") && profile === "fast") {
       return { selected: [], record: () => save(partial, []) };
     }
-    if (profile === "safe" || values.has("validate-only") || !NodeFS.existsSync(file)) {
+    if (profile === "safe" || !NodeFS.existsSync(file)) {
       return { selected: suites, record };
     }
     try {
@@ -843,7 +843,7 @@ function cachedReleaseImage(
   });
 }
 
-async function alternateArchiveImage(
+async function alternateWorkerImage(
   host: string,
   archiveHost: string,
   sha: string,
@@ -968,7 +968,7 @@ function build(values: Map<string, string | true>): void {
     throw new Error("Missing release image ID");
   }
   if (requiredImage !== undefined && imageId !== requiredImage) {
-    throw new Error("Archive worker image changed before the build");
+    throw new Error("Worker image changed before the build");
   }
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git", "cargo-target"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
@@ -1543,6 +1543,7 @@ async function release(
   values: Map<string, string | true>,
   validationKey?: string,
   priorBrowser?: BrowserReceipt,
+  fullValidationImage?: string,
 ): Promise<void> {
   const preflight = focusedTest(values);
   if (preflight && (values.has("connector") || values.has("validate-only"))) {
@@ -1688,7 +1689,7 @@ async function release(
           [
             "--host",
             workerHost,
-            // Every step needs this host's image cache, Android SDK, signing key and outputs.
+            // Placement has already checked the worker's image or host specific inputs.
             "--stay",
             "--mem",
             archiveOnly
@@ -1847,14 +1848,43 @@ async function release(
     return;
   }
   if (values.has("validate-only")) {
-    const checks = worker("checks");
+    const checks = (async () => {
+      if (fullValidationImage) {
+        const memory = (validationKey && validationKeyMem(validationKey)) || checkMem;
+        const candidate = NodeChildProcess.spawnSync(
+          "heavy-host",
+          [
+            "--now",
+            "--mem",
+            String(memory),
+            "--cpu",
+            String(BUILD_CPUS),
+            "--require-path",
+            "/etc/t3-build/bin/node",
+          ],
+          { encoding: "utf8", timeout: 18000 },
+        );
+        const target = candidate.status === 0 ? candidate.stdout.trim() : "";
+        if (target !== host && /^[a-z0-9][a-z0-9.-]*$/i.test(target)) {
+          const image = await alternateWorkerImage(host, target, sha);
+          if (matchingReleaseImage(fullValidationImage, image)) {
+            log(
+              `Full validation on ${target} with the published image. Browser timing stays on ${host}.`,
+            );
+            return worker("checks", target, fullValidationImage);
+          }
+        }
+        log(`Keeping validation on ${host}. No alternate with verified room and image.`);
+      }
+      return worker("checks");
+    })();
     const [output, proof] = await allOrStop<[string, BrowserReceipt | undefined]>([
       checks,
       browserTests(checks),
     ]);
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
-      await release(values, undefined, proof);
+      await release(values, undefined, proof, fullValidationImage);
     } else if (!output.includes(`Full validation passed for ${sha} in `)) {
       throw new Error(`Missing validation result for ${sha}`);
     }
@@ -1870,7 +1900,7 @@ async function release(
       profile === "fast" &&
       !values.has("keep-archive-on-host")
     ) {
-      const image = await alternateArchiveImage(host, archiveCandidate, sha);
+      const image = await alternateWorkerImage(host, archiveCandidate, sha);
       if (image !== undefined) {
         log(`Trying the release archive on ${archiveCandidate} with the matching cached image.`);
         try {
@@ -2045,6 +2075,9 @@ async function release(
             ["validate-only", true],
           ]),
           values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
+          undefined,
+          // A medium release keeps its partial suite evidence on the original worker.
+          profile === "fast" ? gate.imageId : undefined,
         ),
       );
     }
