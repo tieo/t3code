@@ -24,24 +24,45 @@ function unescapeXmlText(text: string): string {
 }
 
 /** The spoken request inside a Codex realtime delegation message, if `text` is one. */
-export function readRealtimeDelegationInput(text: string): string | undefined {
+export function readRealtimeDelegationInput(text: string, previous?: string): string | undefined {
   const trimmed = text.trim();
   if (!trimmed.startsWith(DELEGATION_OPEN) || !trimmed.endsWith(DELEGATION_CLOSE)) {
     return undefined;
   }
   const match = /<input>([\s\S]*?)<\/input>/.exec(trimmed);
   const input = match?.[1] ? unescapeXmlText(match[1]).trim() : "";
-  return input.length > 0 ? input : undefined;
+  if (!input) return undefined;
+  // Codex can echo a suffix as the final user entry after the full utterance and
+  // an assistant acknowledgment. Short replies can match unrelated speech.
+  if (input.length < 16) return input;
+  const delta = /<transcript_delta>([\s\S]*?)<\/transcript_delta>/.exec(trimmed)?.[1];
+  if (!delta) return input;
+  const users = delta.split(/\r?\n/).filter((line) => line.startsWith("user:"));
+  const echo = users.at(-1);
+  const utterance = users.at(-2);
+  if (!echo || !utterance || unescapeXmlText(echo.slice(5)).trim() !== input) return input;
+  const speech = unescapeXmlText(utterance.slice(5)).trim();
+  if (!speech.endsWith(input)) return input;
+  const prefix = speech.slice(0, -input.length);
+  if (!/\s$/.test(prefix)) return input;
+  if (previous && (speech === previous || prefix.includes(previous))) {
+    if (!prefix.startsWith(previous) || !/^\s/.test(prefix.slice(previous.length))) return input;
+    return speech.slice(previous.length).trimStart();
+  }
+  return speech;
 }
 
 /** Reads the delegation input from a Codex `userMessage` item. */
-export function readRealtimeDelegationFromItem(item: unknown): string | undefined {
+export function readRealtimeDelegationFromItem(
+  item: unknown,
+  previous?: string,
+): string | undefined {
   if (!item || typeof item !== "object") return undefined;
   const record = item as { type?: unknown; content?: unknown };
   if (record.type !== "userMessage" || !Array.isArray(record.content)) return undefined;
   const [only, ...rest] = record.content as ReadonlyArray<{ type?: unknown; text?: unknown }>;
   if (rest.length > 0 || only?.type !== "text" || typeof only.text !== "string") return undefined;
-  return readRealtimeDelegationInput(only.text);
+  return readRealtimeDelegationInput(only.text, previous);
 }
 
 /**

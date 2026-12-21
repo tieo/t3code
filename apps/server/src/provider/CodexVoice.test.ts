@@ -136,6 +136,33 @@ describe("readRealtimeDelegationInput", () => {
     );
   });
 
+  it("recovers only a contiguous user utterance with the delegated suffix", () => {
+    const input = ".And I think we need to write that down";
+    const speech =
+      "Um, I think a fundamental problem with dictation mode is that it is using a slow model. " +
+      input;
+    const message = (previous: string, request = input) =>
+      `<realtime_delegation>
+  <input>${request}</input>
+  <transcript_delta>user:  Earlier discussion
+${previous}
+assistant:  Mm.
+user: ${request}</transcript_delta>
+</realtime_delegation>`;
+    NodeAssert.equal(readRealtimeDelegationInput(message(`user:  ${speech}`)), speech);
+    NodeAssert.equal(readRealtimeDelegationInput(message(`assistant:  ${speech}`)), input);
+    NodeAssert.equal(readRealtimeDelegationInput(message(`user:  ${speech} later`)), input);
+    NodeAssert.equal(readRealtimeDelegationInput(message("user:  Oh yes", "yes")), "yes");
+    NodeAssert.equal(readRealtimeDelegationInput(message(`user:  ${speech}`), speech), input);
+    NodeAssert.equal(
+      readRealtimeDelegationInput(
+        message(`user:  Earlier discussion ${speech}`),
+        "Earlier discussion",
+      ),
+      speech,
+    );
+  });
+
   it("ignores ordinary user messages", () => {
     NodeAssert.equal(readRealtimeDelegationInput("please fix the build"), undefined);
   });
