@@ -12,6 +12,7 @@ import {
   dismissAnswer,
   setActionDone,
 } from "./assistantAgenda.ts";
+import { installAssistantChanges } from "./Changes.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
@@ -236,6 +237,44 @@ describe("Agenda from the assistant's store", () => {
       yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
         VALUES ('ask','child',NULL,'user',0,${now},${now},'{"createdBy":"user"}')`;
       assert.deepStrictEqual(yield* ids(), ["question", "report"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("routes a delegate's intermediate findings and bare recommendation to its parent", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* installAssistantChanges(sql);
+      yield* thread("child");
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=
+        '{"lineage":{"relationshipToParent":"subagent","parentThreadId":"parent"}}' WHERE thread_id='child'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,completed_at,updated_at,payload_json,completion_delivery_state)
+        VALUES ('task','parent','root','codex','child','app_owned','completed',${now},${now},
+        '{"createdBy":"agent","result":"text trial","completionDelivery":{"observedByRunId":"owner-run"}}','acknowledged')`;
+      yield* entry("progress", "answer", "child", now);
+      yield* entry("trial", "decide", "child", now);
+      yield* entry("choice", "decide", "child", now);
+      yield* entry("login", "act", "child", now);
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET question_message_id=NULL`;
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET context='Approval needed' WHERE entry_id='choice'`;
+      const ids = () =>
+        Effect.map(assistantAgendaRows(sql, now), (rows) =>
+          rows.map((row) => row.messageId).sort(),
+        );
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completion_delivery_state='pending'`;
+      assert.strictEqual((yield* ids()).length, 4);
+      yield* sql`DELETE FROM agenda_changes`;
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET completion_delivery_state='acknowledged'`;
+      const changed = yield* sql`SELECT item_id FROM agenda_changes ORDER BY item_id`;
+      assert.deepStrictEqual(
+        changed.map((row) => row.item_id),
+        ["progress", "shadow:m-choice", "shadow:m-trial"],
+      );
+      assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('ask','child',NULL,'user',0,${now},${now},'{"createdBy":"user"}')`;
+      assert.strictEqual((yield* ids()).length, 4);
     }).pipe(Effect.provide(layer)),
   );
 
