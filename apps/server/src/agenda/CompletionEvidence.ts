@@ -164,8 +164,27 @@ export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletion
             AND a.start_offset<hi AND a.end_offset>lo)
       ORDER BY sequence DESC,lo,hi LIMIT ${MAX_LINES}`;
     const hinted = unlinked.filter((row) => row.hinted === 1);
+    const [previous] = yield* sql<{ readonly evidence: string }>`
+      SELECT evidence_json AS evidence FROM agenda_turn_completion_evidence
+      WHERE thread_id=${input.threadId} AND sequence < ${input.sequence}
+      ORDER BY sequence DESC LIMIT 1`;
+    const previousEvidence = previous ? yield* decodeEvidence(previous.evidence) : null;
+    // An empty extraction pass must not erase a still-outstanding receipt. This can happen when
+    // projection repair or a handoff moves the source outside the new pass scope. Keep the last
+    // outstanding lines until a later pass explicitly settles them.
+    const carried =
+      evidence.state === "untracked" && previousEvidence?.state === "outstanding"
+        ? {
+            ...evidence,
+            state: "outstanding" as const,
+            tracked: previousEvidence.tracked,
+            outstanding: previousEvidence.outstanding,
+            blocked: previousEvidence.blocked,
+            lines: previousEvidence.lines,
+          }
+        : evidence;
     const encoded = yield* encodeEvidence({
-      ...evidence,
+      ...carried,
       ...(unmatched.length ? { unmatchedRequestSpans: unmatched } : {}),
       ...(unlinked.length ? { unlinkedUserMessageIds: unlinked.map((row) => row.id) } : {}),
       ...(hinted.length ? { unlinkedRequestMessageIds: hinted.map((row) => row.id) } : {}),
