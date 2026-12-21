@@ -234,7 +234,7 @@ export class VoiceModeController {
     }
   }
 
-  async start(target: VoiceSessionTarget): Promise<void> {
+  async start(target: VoiceSessionTarget, prepare?: () => Promise<void>): Promise<void> {
     this.stop();
     const session: ActiveSession = {
       target,
@@ -268,6 +268,10 @@ export class VoiceModeController {
     });
 
     try {
+      if (prepare) {
+        await prepare();
+        if (this.session !== session) return;
+      }
       await this.platform.validateTarget?.(target);
       if (this.session !== session) return;
       const microphone = await this.platform.getMicrophone();

@@ -83,6 +83,16 @@ export function makeVoiceSessionValidator(
               threadId: ThreadId.make(threadId),
             }),
           );
+          if (
+            projection.thread.activeProviderThreadId === null &&
+            projection.thread.archivedAt === null &&
+            projection.thread.deletedAt === null &&
+            projection.thread.forkedFrom === null &&
+            projection.thread.historyOrigin == null &&
+            projection.providerThreads.length === 0 &&
+            projection.runs.length === 0
+          )
+            return;
           const providerThread = projection.providerThreads.find(
             (thread) => thread.id === projection.thread.activeProviderThreadId,
           );

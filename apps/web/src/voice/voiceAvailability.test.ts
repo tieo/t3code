@@ -25,10 +25,9 @@ describe("resolveThreadVoiceAvailability", () => {
     ).toEqual({ kind: "unsupported" });
   });
 
-  it("explains that a new thread needs a first message", () => {
+  it("allows a first voice conversation on an empty thread", () => {
     expect(resolveThreadVoiceAvailability(thread({ provider: codex }), providers)).toEqual({
-      kind: "unavailable",
-      reason: "Send a message before starting voice",
+      kind: "ready",
     });
   });
 

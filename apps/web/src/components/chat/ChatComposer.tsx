@@ -615,7 +615,7 @@ export interface ChatComposerProps {
   onSend: (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
-    submissionIntent?: ComposerSubmissionIntent,
+    submissionIntent?: ComposerSubmissionIntent | "voice",
   ) => void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
@@ -1330,12 +1330,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  // Voice follows the provider that owns the thread; a draft without a thread
-  // shell follows the composer's selection and waits for its first message.
   const voiceThread = activeThread ?? props.activeThreadShell ?? null;
-  const voiceProviderInstanceId = voiceThread?.providerInstanceId ?? selectedInstanceId;
+  const voiceProviderInstanceId =
+    routeKind === "draft"
+      ? selectedInstanceId
+      : (voiceThread?.providerInstanceId ?? selectedInstanceId);
   const voiceAvailability = resolveVoiceAvailability({
-    provider: providerStatuses.find((provider) => provider.instanceId === voiceProviderInstanceId),
+    provider:
+      multipleModelSelections === null
+        ? providerStatuses.find((provider) => provider.instanceId === voiceProviderInstanceId)
+        : null,
     hasMessages: voiceThread?.latestUserMessageAt != null,
     hasSession: voiceThread?.activeProviderThreadId != null,
     canOperateThread,
@@ -1344,7 +1348,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const voiceEngaged = voicePhase !== "idle";
   // A conversation stays stoppable here even if its provider stopped offering voice.
   const voiceSupported = voiceAvailability.kind !== "unsupported" || voiceEngaged;
-  const toggleVoice = useStableCallback(() => toggleThreadVoice(routeThreadRef, voiceAvailability));
+  const toggleVoice = useStableCallback(() => {
+    if (routeKind === "draft" && !voiceEngaged && voiceAvailability.kind === "ready") {
+      onSend(undefined, "auto", "voice");
+      return;
+    }
+    toggleThreadVoice(routeThreadRef, voiceAvailability);
+  });
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;

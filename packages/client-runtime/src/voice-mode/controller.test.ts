@@ -142,6 +142,27 @@ describe("VoiceModeController", () => {
     controller.stop();
   });
 
+  it("does not open the microphone if a call ends while its draft becomes a thread", async () => {
+    const fake = makeFakePlatform();
+    const prepared = Promise.withResolvers<void>();
+    let microphoneRequested = false;
+    const controller = new VoiceModeController({
+      ...fake.platform,
+      getMicrophone: async () => {
+        microphoneRequested = true;
+        return fake.platform.getMicrophone();
+      },
+    });
+    const starting = controller.start(target, () => prepared.promise);
+    expect(controller.isActiveFor(target)).toBe(true);
+    controller.stop();
+    prepared.resolve();
+    await starting;
+    expect(microphoneRequested).toBe(false);
+    expect(fake.sessions).toHaveLength(0);
+    expect(controller.getState().phase).toBe("idle");
+  });
+
   it("checks the provider session before requesting microphone access", async () => {
     const fake = makeFakePlatform();
     let microphoneRequested = false;

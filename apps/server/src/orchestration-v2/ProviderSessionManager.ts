@@ -35,6 +35,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
@@ -4054,6 +4055,78 @@ export const layerWithOptions = (
           ),
         );
 
+      const voiceStarts = yield* KeyedLock.make<ThreadId>();
+      const prepareEmptyVoiceThread = Effect.fn("ProviderSessionManager.prepareEmptyVoiceThread")(
+        function* (thread: OrchestrationV2AppThread) {
+          const threadId = thread.id;
+          const { modelSelection } = thread;
+          const providerInstanceId = modelSelection.instanceId;
+          const empty = Effect.gen(function* () {
+            const current = yield* projectionStore.getThreadRecords(threadId, [
+              "providerThreads",
+              "runs",
+            ]);
+            return (
+              current.providerThreads.length === 0 &&
+              current.runs.length === 0 &&
+              current.thread.activeProviderThreadId === null &&
+              current.thread.deletedAt === null &&
+              current.thread.archivedAt === null &&
+              current.thread.forkedFrom === null &&
+              current.thread.historyOrigin == null &&
+              current.thread.worktreePath === thread.worktreePath &&
+              current.thread.runtimeMode === thread.runtimeMode &&
+              current.thread.interactionMode === thread.interactionMode &&
+              Equal.equals(current.thread.modelSelection, modelSelection)
+            );
+          });
+          if (!(yield* empty)) return undefined;
+          const adapter = yield* registry.get(providerInstanceId);
+          const capabilities = yield* adapter.getCapabilities();
+          const providerSessionId = capabilities.sessions.supportsMultipleProviderThreadsPerSession
+            ? idAllocator.derive.providerSession({ providerInstanceId })
+            : yield* idAllocator.allocate.providerSession({ providerInstanceId, threadId });
+          const policy = yield* runtimePolicy.resolve({ thread, modelSelection });
+          const opened = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy: policy,
+            expectedDriver: adapter.driver,
+          });
+          if (!opened.startVoiceSession) return undefined;
+          const prepared = yield* opened.ensureThread({
+            threadId,
+            title: thread.title,
+            modelSelection,
+            runtimePolicy: policy,
+            providerSessionId,
+          });
+          // Native startup can overlap a first send. Never replace the provider thread that won it.
+          return yield* threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              if (!(yield* empty)) return undefined;
+              const committed = yield* eventSink.write({
+                unlessNativeThreadOwned: prepared,
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                    type: "provider-thread.updated",
+                    threadId,
+                    driver: prepared.driver,
+                    providerInstanceId,
+                    occurredAt: yield* DateTime.now,
+                    payload: prepared,
+                  },
+                ],
+              });
+              return committed.length ? prepared : undefined;
+            }),
+          );
+        },
+      );
+
       const manager: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
         startVoiceSession: (input) =>
           Stream.unwrap(
@@ -4062,9 +4135,15 @@ export const layerWithOptions = (
                 "providerThreads",
                 "providerSessions",
               ]);
-              const providerThread = projection.providerThreads.find(
-                (thread) => thread.id === projection.thread.activeProviderThreadId,
-              );
+              const preparing = projection.thread.activeProviderThreadId === null;
+              const providerThread = preparing
+                ? yield* voiceStarts.withLock(
+                    input.threadId,
+                    prepareEmptyVoiceThread(projection.thread),
+                  )
+                : projection.providerThreads.find(
+                    (thread) => thread.id === projection.thread.activeProviderThreadId,
+                  );
               const unavailable = () =>
                 new ProviderVoiceSessionError({
                   threadId: input.threadId,
@@ -4159,10 +4238,12 @@ export const layerWithOptions = (
                 () =>
                   markIdle(providerSessionId, providerThread.id, voiceOrdinal).pipe(Effect.ignore),
               );
-              const loadedThread = yield* runtime.resumeThread({
-                providerThread,
-                threadId: input.threadId,
-              });
+              const loadedThread = preparing
+                ? providerThread
+                : yield* runtime.resumeThread({
+                    providerThread,
+                    threadId: input.threadId,
+                  });
               const page = yield* projectionStore.getTimelinePage(input.threadId, {
                 view: "messages",
                 beforePosition: Number.POSITIVE_INFINITY,

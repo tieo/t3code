@@ -457,6 +457,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
+    readonly ensureThread?: ProviderAdapter.ProviderAdapterSessionRuntime["ensureThread"];
     readonly startVoiceSession?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
     readonly unloads?: Queue.Queue<string>;
@@ -599,7 +600,8 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
-          ensureThread: () => unimplemented("ensureThread unused in test"),
+          ensureThread:
+            options.ensureThread ?? (() => unimplemented("ensureThread unused in test")),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
               ...current,
@@ -723,6 +725,7 @@ function layerTest(input: {
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
+  readonly ensureThread?: ProviderAdapter.ProviderAdapterSessionRuntime["ensureThread"];
   readonly startVoiceSession?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly unloads?: Queue.Queue<string>;
@@ -765,6 +768,7 @@ function layerTest(input: {
     Effect.forEach([modelSelection.instanceId, ...(input.extraInstanceIds ?? [])], (instanceId) =>
       makeProviderAdapter(input.state, {
         instanceId,
+        ...(input.ensureThread ? { ensureThread: input.ensureThread } : {}),
         ...(input.startVoiceSession === undefined
           ? {}
           : { startVoiceSession: input.startVoiceSession }),
@@ -3209,6 +3213,96 @@ it.effect(
         assert.equal(yield* archivesOfChild, 1);
         assert.equal(yield* archivesOfChild, 0);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
+);
+
+it.effect.each([false, true])(
+  "opens a first voice thread without a turn (first send wins: %s)",
+  (raced) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const started = yield* Queue.unbounded<void>();
+      const preparing = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const threadId = ThreadId.make("voice-empty");
+      const prepared = yield* Deferred.make<OrchestrationV2ProviderThread>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const records = yield* ProjectionStore.ProjectionStoreV2;
+        const allocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const providerSessionId = allocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const created = yield* makeThreadCreatedEvent({ idAllocator: allocator, threadId, now });
+        yield* sink.write({
+          events: [{ ...created, payload: { ...created.payload, activeProviderThreadId: null } }],
+        });
+        const voiceThread = makeProviderThread({
+          idAllocator: allocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* Deferred.succeed(prepared, voiceThread);
+        const voice = yield* manager
+          .startVoiceSession({ threadId, offerSdp: "offer" })
+          .pipe(Stream.runDrain, Effect.forkChild);
+        yield* Deferred.await(preparing);
+        const typed = makeProviderThread({
+          idAllocator: allocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "typed",
+        });
+        if (raced)
+          yield* sink.write({
+            events: [
+              {
+                id: yield* allocator.allocate.event({ threadId }),
+                type: "provider-thread.updated",
+                threadId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: typed,
+              },
+            ],
+          });
+        yield* Deferred.succeed(proceed, undefined);
+        if (raced) {
+          const error = yield* Fiber.join(voice).pipe(Effect.flip);
+          assert.equal(error._tag, "ProviderVoiceSessionError");
+          assert.deepEqual(yield* Queue.clear(started), []);
+        } else {
+          yield* Queue.take(started);
+          yield* Fiber.interrupt(voice);
+        }
+        const result = yield* records.getThreadRecords(threadId, [
+          "runs",
+          "messages",
+          "providerThreads",
+        ]);
+        assert.equal(result.thread.activeProviderThreadId, raced ? typed.id : voiceThread.id);
+        assert.lengthOf(result.providerThreads, 1);
+        assert.lengthOf(result.runs, 0);
+        assert.lengthOf(result.messages, 0);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1000,
+            startVoiceSession: Queue.offer(started, undefined).pipe(Effect.asVoid),
+            ensureThread: () =>
+              Deferred.succeed(preparing, undefined).pipe(
+                Effect.andThen(Deferred.await(proceed)),
+                Effect.andThen(Deferred.await(prepared)),
+              ),
+          }),
+        ),
+        Effect.scoped,
+      );
     }),
 );
 

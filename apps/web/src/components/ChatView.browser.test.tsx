@@ -32,6 +32,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -186,6 +187,48 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("starting voice in a draft launches an empty thread without sending the draft", async () => {
+  using _environment = installFakeEnvironment([], {
+    providers: [{ ...CODEX_PROVIDER, supportsVoice: true }],
+  });
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-first-voice");
+  const threadId = ThreadId.make("thread-first-voice");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId,
+      envMode: "local",
+      workspaceExplicit: true,
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Start voice conversation" }))
+    .toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Still composing this");
+  await expect.element(editor).toHaveTextContent("Still composing this");
+  await page.getByRole("button", { name: "Start voice conversation" }).click();
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]?.threadId).toBe(threadId);
+  expect(launch.calls[0]?.initialMessage).toBeUndefined();
+  await page.getByRole("button", { name: "Stop voice conversation" }).click();
+  launch.release();
+  await expect.element(editor).toHaveTextContent("Still composing this");
 });
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {

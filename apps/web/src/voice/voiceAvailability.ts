@@ -22,10 +22,11 @@ export function resolveVoiceAvailability(input: {
   if (input.canOperateThread === false) {
     return { kind: "unavailable", reason: "This connection cannot operate threads" };
   }
-  // The server hands voice requests to the thread's bound provider session,
-  // which only exists once a turn has been sent.
-  if (!input.hasMessages || !input.hasSession) {
-    return { kind: "unavailable", reason: "Send a message before starting voice" };
+  if (input.hasMessages && !input.hasSession) {
+    return {
+      kind: "unavailable",
+      reason: "The provider session is no longer running. Send a message first.",
+    };
   }
   return { kind: "ready" };
 }
