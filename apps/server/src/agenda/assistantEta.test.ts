@@ -26,8 +26,8 @@ const item = (
         work_state,owner_thread_id,eta_at,eta_status,eta_asked_at)
       VALUES (${id},'assistant',${fields.state ?? "open"},'thread-asker',1,'2026-12-17T08:00:00Z',
         ${fields.workState},'thread-owner',${fields.etaAt ?? null},${fields.etaStatus ?? "none"},${fields.askedAt ?? null})`;
-    yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,status,status_at,status_by)
-      VALUES (${id},1,${`do ${id}`},'open','2026-12-17T08:00:00Z','test')`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,status,status_at,status_by)
+      VALUES (${id},1,${`do ${id}`},'thread-asker','open','2026-12-17T08:00:00Z','test')`;
   });
 
 describe("Agenda assistant estimates", () => {
@@ -90,14 +90,15 @@ describe("Agenda assistant estimates", () => {
         yield* item("blocked", { workState: "blocked" });
         yield* item("needs-user", { workState: "needs_user" });
         yield* item("recent", { workState: "in_progress", askedAt: "2026-12-17T12:00:00.000Z" });
-        for (const id of ["claimed", "waiting", "future"]) {
+        for (const id of ["claimed", "waiting", "future", "unrelated"]) {
           yield* item(id, { workState: "in_progress" });
         }
         yield* sql`UPDATE agenda_assistant_shadow_items SET waiting_on='owner' WHERE item_id='waiting'`;
         yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until='2026-12-18T00:00:00Z' WHERE item_id='future'`;
         yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE item_id IN ('claimed','none')`;
-        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,status,status_at,status_by)
-          VALUES ('none',2,'remaining task','open','2026-12-17T09:00:00Z','test')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,status,status_at,status_by)
+          VALUES ('none',2,'remaining task','thread-owner','open','2026-12-17T09:00:00Z','test')`;
+        yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id='third-party' WHERE item_id='unrelated'`;
         const due = yield* dueEtaAsks(sql, "2026-12-17T12:00:00.000Z");
         assert.deepStrictEqual(
           due.map((ask) => [ask.itemId, ask.ownerThreadId, ask.quote]),
