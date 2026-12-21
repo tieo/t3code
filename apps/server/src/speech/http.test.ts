@@ -41,6 +41,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as RemoteSpeech from "./RemoteSpeech.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -634,6 +635,7 @@ effectIt.effect(
           Layer.succeed(
             SpeechModelStore.SpeechModelStore,
             SpeechModelStore.SpeechModelStore.of({
+              availableBytes: Effect.undefined,
               isReady: () => Effect.succeed(false),
               installedPath: () => Effect.undefined,
               download: () =>
@@ -661,6 +663,14 @@ effectIt.effect(
               release: Effect.void,
             }),
           ),
+        ),
+        Layer.provide(
+          Layer.succeed(RemoteSpeech.RemoteSpeech, {
+            links: Effect.succeed([]),
+            status: () => Effect.die("Unexpected remote speech status request"),
+            openStream: () => Effect.die("Unexpected remote speech stream request"),
+            transcribe: () => Effect.die("Unexpected remote transcription request"),
+          }),
         ),
         Layer.provide(serverSettingsLayer),
         Layer.provide(NodeServices.layer),
