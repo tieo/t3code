@@ -198,6 +198,35 @@ describe("Agenda from the assistant's store", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps delegate findings until the parent observes the exact result", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("child");
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=
+        '{"lineage":{"relationshipToParent":"subagent","parentThreadId":"parent"}}' WHERE thread_id='child'`;
+      yield* entry("report", "answer", "child", now);
+      yield* entry("question", "answer", "child", now);
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET question_message_id=NULL WHERE entry_id='report'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents
+        (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,completed_at,updated_at,payload_json,completion_delivery_state)
+        VALUES ('task','parent','root','codex','child','app_owned','completed',${now},${now},
+        '{"result":"text report and text question"}','acknowledged')`;
+      const ids = () =>
+        Effect.map(assistantAgendaRows(sql, now), (rows) => rows.map((row) => row.id).sort());
+      assert.deepStrictEqual(yield* ids(), ["question", "report"]);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=
+        '{"result":"text report and text question","completionDelivery":{"observedByRunId":"parent-run"}}'`;
+      assert.deepStrictEqual(yield* ids(), ["question"]);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result','different result')`;
+      assert.deepStrictEqual(yield* ids(), ["question", "report"]);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json=json_set(payload_json,'$.result','text report')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('ask','child',NULL,'user',0,${now},${now},'{"createdBy":"user"}')`;
+      assert.deepStrictEqual(yield* ids(), ["question", "report"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("shows a finding like an answer with no question, until he dismisses it", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

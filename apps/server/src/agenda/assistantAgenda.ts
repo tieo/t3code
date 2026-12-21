@@ -339,6 +339,25 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       AND t.deleted_at IS NULL AND t.archived_at IS NULL
     WHERE e.kind='answer' AND e.decision_state='open'
       AND e.created_at > COALESCE(json_extract(t.payload_json,'$.lastVisitedAt'),'')
+      -- A parent's receipt covers only the quoted finding in its own delegate's result.
+      AND NOT (
+        e.question_message_id IS NULL AND length(trim(e.quote)) > 0
+        AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS 'subagent'
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents s
+          WHERE s.child_thread_id=e.thread_id
+            AND s.thread_id=json_extract(t.payload_json,'$.lineage.parentThreadId')
+            AND s.origin='app_owned' AND s.status='completed' AND s.completed_at>=e.created_at
+            AND s.completion_delivery_state='acknowledged'
+            AND json_extract(s.payload_json,'$.completionDelivery.observedByRunId') IS NOT NULL
+            AND instr(json_extract(s.payload_json,'$.result'),e.quote)>0
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages m
+          WHERE m.thread_id=e.thread_id AND m.role='user' AND m.created_at<=e.created_at
+            AND json_extract(m.payload_json,'$.createdBy')='user'
+        )
+      )
     ORDER BY e.created_at, e.entry_id`;
   for (const entry of answers) {
     const message = quoteOf(entry.threadId, entry.messageId, entry.start, entry.end);
