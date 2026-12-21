@@ -485,6 +485,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       ? yield* sql<{
           readonly id: string;
           readonly lineId: number;
+          readonly anchor: number | null;
           readonly messageId: string | null;
           readonly start: number | null;
           readonly end: number | null;
@@ -492,6 +493,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           readonly status: string;
         }>`
           SELECT l.item_id AS id, l.line_id AS "lineId", l.quote, l.status,
+            (l.source_thread_id IS NULL OR l.source_thread_id IN (s.thread_id,s.owner_thread_id)) AS anchor,
             CASE WHEN l.source_thread_id=${threadId} THEN l.source_message_id END AS messageId,
             l.start_offset AS start, l.end_offset AS end FROM agenda_assistant_shadow_lines l
           JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
@@ -510,7 +512,17 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       }
     >();
     // What the session last said of a line, so a later "verified" or "fixed" can move it on.
+    const anchors = new Map(
+      stored.map(
+        (item) =>
+          [
+            item.id,
+            { lines: [] as string[], delegated: item.owner !== null && item.owner !== item.asker },
+          ] as const,
+      ),
+    );
     for (const line of storedLines) {
+      if (line.anchor) anchors.get(line.id)?.lines.push(line.quote);
       const said = OPEN_VERDICTS.has(line.status) ? ` [${line.status}]` : "";
       const group = linesOf.get(line.id) ?? { lines: [], lineIds: [], sources: [] };
       group.lines.push(`${line.quote}${said}`);
@@ -679,7 +691,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         state: `closed ${item.resolution ?? "done"}`,
       })),
     ];
-    if (!turnPack || planned.pass !== "ask") return { input, pool };
+    if (!turnPack || planned.pass !== "ask") return { input, pool, anchors };
     const images = new Set<string>();
     for (const message of input.messages) {
       if (message.context || message.who !== "user") continue;
@@ -688,7 +700,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
          AND CASE WHEN a.type='object' THEN json_extract(a.value,'$.type')='image' ELSE 0 END LIMIT 1`;
       if (image) images.add(message.id);
     }
-    return { input, pool, focused: focusAsk(input), context: { images } };
+    return { input, pool, anchors, focused: focusAsk(input), context: { images } };
   });
 
   /** One model call on a built input: the answer resolved, or why there is none. */
@@ -802,10 +814,14 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         }
         requests.push(scoped);
       }
-      return checkRequestOwnership(built.input, {
-        ...answer,
-        result: { ...answer.result, requests },
-      });
+      return checkRequestOwnership(
+        built.input,
+        {
+          ...answer,
+          result: { ...answer.result, requests },
+        },
+        built.anchors,
+      );
     };
     const resolved = resolveOrRefuse(called.answer, input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
