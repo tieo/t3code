@@ -27,6 +27,16 @@ export function WorkspaceAssistantPanel({ initialHost }: { initialHost: string |
   );
 }
 
+export const assistantConversationDisabled = ({
+  live,
+  canSend,
+  environmentId,
+}: {
+  live: boolean;
+  canSend: boolean;
+  environmentId: EnvironmentId | null;
+}) => !environmentId || (!live && !canSend);
+
 function AssistantSession({
   environmentId,
   title,
@@ -90,7 +100,7 @@ function AssistantSession({
     <aside
       data-agenda-panel=""
       aria-label={gt`Assistant`}
-      className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
+      className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:h-full md:w-(--agenda-width) md:shrink-0"
     >
       <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2 text-sm">
         <BotIcon className="size-4 shrink-0" />
@@ -176,7 +186,7 @@ function AssistantSession({
               variant={live ? "secondary" : "ghost"}
               aria-label={gt`Conversation mode`}
               aria-pressed={live}
-              disabled={!canSend || !environmentId}
+              disabled={assistantConversationDisabled({ live, canSend, environmentId })}
               onClick={() => (live ? driver.end() : void driver.start())}
             >
               <AudioLinesIcon />

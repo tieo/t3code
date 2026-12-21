@@ -6,9 +6,11 @@ import {
   type CallDriver,
 } from "@t3tools/client-runtime/conversation/callDriver";
 import { expect, it } from "vite-plus/test";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import { AgendaButton } from "./AgendaButton";
 import { closeAgenda, useAgenda } from "./agendaStore";
+import { assistantConversationDisabled } from "./WorkspaceAssistantPanel";
 import { act, render } from "../../../test/render";
 import { CallOrb, CallRow, isCallLive, useCallState } from "./AgendaChrome";
 
@@ -164,4 +166,21 @@ it("opens the assistant directly and switches to Agenda without starting a call"
   } finally {
     closeAgenda();
   }
+});
+
+it("keeps a live Assistant call stoppable after operate permission drops", () => {
+  expect(
+    assistantConversationDisabled({
+      live: true,
+      canSend: false,
+      environmentId: "env-1" as EnvironmentId,
+    }),
+  ).toBe(false);
+  expect(
+    assistantConversationDisabled({
+      live: false,
+      canSend: false,
+      environmentId: "env-1" as EnvironmentId,
+    }),
+  ).toBe(true);
 });
