@@ -223,7 +223,19 @@ export function useAgendaCall(input: {
 
   const readShell = useStableCallback(() => shell);
 
-  const sendTurn = useStableCallback(async (turn: number, text: string) => {
+  const restore = useStableCallback(async (signal: AbortSignal) => {
+    if (!environmentId) return;
+    const found = await locate({ environmentId, input: {} });
+    if (signal.aborted) return;
+    if (found._tag === "Failure")
+      throw new CallPortError({
+        kind: "unreachable",
+        message: m(msg("Cannot reach the assistant")),
+      });
+    if (found.value.exists) setThreadId(found.value.threadId);
+  });
+
+  const sendTurn = useStableCallback(async (turn: number | null, text: string) => {
     const id = await ensureThread();
     const thread = scopeThreadRef(environmentId!, id);
     // The thread's own modes decide how it runs: wait for its shell, never assume them.
@@ -241,7 +253,7 @@ export function useAgendaCall(input: {
       });
     });
     const messageId = MessageId.make(randomUUID());
-    sentMessages.current.set(turn, { id: messageId, at: performance.now() });
+    if (turn !== null) sentMessages.current.set(turn, { id: messageId, at: performance.now() });
     const result = await startTurn({
       environmentId: thread.environmentId,
       input: {
@@ -250,7 +262,7 @@ export function useAgendaCall(input: {
         message: {
           messageId,
           role: "user",
-          text: SPOKEN_PREFIX + text,
+          text: turn === null ? text : SPOKEN_PREFIX + text,
           attachments: [],
         },
         runtimeMode: loaded.runtimeMode,
@@ -338,5 +350,8 @@ export function useAgendaCall(input: {
     threadId,
     unavailable: recording.unavailable,
     level: readLevel,
+    restore,
+    items,
+    sendText: (text: string) => sendTurn(null, text),
   };
 }

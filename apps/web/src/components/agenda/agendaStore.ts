@@ -3,6 +3,8 @@ import { create } from "zustand";
 
 type AgendaState = {
   open: boolean;
+  assistant: boolean;
+  drafts: ReadonlyMap<string, string>;
   project: string | null;
   opener: HTMLElement | null;
   host: string | null;
@@ -17,6 +19,8 @@ type AgendaState = {
 
 export const useAgenda = create<AgendaState>(() => ({
   open: false,
+  assistant: false,
+  drafts: new Map(),
   project: null,
   opener: null,
   host: null,
@@ -29,15 +33,25 @@ export const useAgenda = create<AgendaState>(() => ({
 
 export function closeAgenda() {
   const { opener } = useAgenda.getState();
-  useAgenda.setState({ open: false, opener: null, opened: null, pendingCallToggle: false });
+  useAgenda.setState({
+    open: false,
+    assistant: false,
+    opener: null,
+    opened: null,
+    pendingCallToggle: false,
+  });
   opener?.focus({ preventScroll: true });
 }
 function openAgenda(opener: HTMLElement | null = null) {
-  useAgenda.setState({ open: true, opener, query: null, opened: null });
+  useAgenda.setState({ open: true, assistant: false, opener, query: null, opened: null });
 }
 export function toggleAgenda(opener: HTMLElement | null = null) {
-  if (useAgenda.getState().open) return closeAgenda();
+  if (useAgenda.getState().open && !useAgenda.getState().assistant) return closeAgenda();
   openAgenda(opener);
+}
+export function toggleAssistant(opener: HTMLElement) {
+  if (useAgenda.getState().assistant) return closeAgenda();
+  useAgenda.setState({ open: true, assistant: true, opener, pendingCallToggle: false });
 }
 export function requestAgendaCallToggle() {
   if (useAgenda.getState().open) {
@@ -46,6 +60,7 @@ export function requestAgendaCallToggle() {
   }
   useAgenda.setState({
     open: true,
+    assistant: true,
     opener: null,
     query: null,
     opened: null,
