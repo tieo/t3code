@@ -4,6 +4,9 @@ import { announcedWork } from "./announcedWork.ts";
 
 // Endings agents really wrote: work they could start themselves, then the turn ended.
 const STALLS = [
+  "The isolated test passed. Next is connecting the installation history.",
+  "What remains is verifying the restore on a fresh machine.",
+  "Next is to check the recovered files.",
   "| Step 6: shared memory | Waiting on the fork setup |\n\nI'll start on the monitor now unless you'd rather have the Codex hooks first.",
   "The clean fix is to let each agent connect to the hub itself. I'll research that next.",
   "I'd do them after registration works.\n\nI'm starting with step 1 now: the test Authelia and the passkey import check.",
@@ -20,6 +23,19 @@ const STALLS = [
 ];
 
 const LEGITIMATE_ENDINGS = [
+  "Next is waiting for the installer.",
+  "The bench is offline. Next is checking the restore.",
+  "I need approval. Next is connecting the hardware.",
+  "Access is blocked. Next is to verify the result.",
+  "Bench access is pending. Next is connecting the hardware.",
+  "Next is checking the restore when the bench is available.",
+  "What remains is verifying the device after you approve access.",
+  "Next is connecting the device if you agree.",
+  "Next is to verify the result once the build finishes.",
+  "Next is buying the replacement.",
+  "What remains is a decision.",
+  "Next is testing, but the lab is offline.",
+  "Next is checking the files. I need your approval first.",
   "Shall I send the reply to Stefan?",
   "Point 1 is still open: should I make both sign-ups now, paid with your card?",
   "- **Phone notifications:** should I run our own ntfy server on staging (recommended, 80 %)?",
