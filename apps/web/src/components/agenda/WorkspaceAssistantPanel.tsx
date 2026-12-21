@@ -44,7 +44,7 @@ export const assistantConversationDisabled = ({
   environmentId: EnvironmentId | null;
 }) => !environmentId || (!live && !canSend);
 
-export const assistantStateKey = (phase: CallPhase, unavailable: boolean) => {
+const assistantStateKey = (phase: CallPhase, unavailable: boolean) => {
   if (unavailable) return "unavailable" as const;
   if (phase === "failed") return "failed" as const;
   return (
