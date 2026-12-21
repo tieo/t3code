@@ -168,8 +168,9 @@ test("a validation set gets a smaller reservation only inside a measured set", (
   NodeAssert.equal(memOf(six), "4");
   NodeAssert.equal(memOf(["@t3tools/contracts"]), "4");
   NodeAssert.equal(memOf(four.slice(1)), "3");
+  NodeAssert.equal(memOf([...six, "t3", "@t3tools/web", "@t3tools/mobile"]), "8");
   // Anything not inside one measured set, an empty set or an unknown toolchain runs at full size.
-  for (const other of [[], [...six, "t3"], ["t3"], ["@t3tools/web", "effect-acp"]]) {
+  for (const other of [[], [...six, "unknown-suite"], ["t3", "unknown-suite"]]) {
     NodeAssert.equal(memOf(other), undefined);
   }
   NodeAssert.equal(memOf(four, "unknown"), undefined);
