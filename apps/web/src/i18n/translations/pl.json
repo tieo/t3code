@@ -144,7 +144,6 @@
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "011b1ef726fa9928": "Przewiń każdą część, aby przeczytać całość.",
   "012159ac7b90ba7c": "Nie można otworzyć linku pull requesta",
-  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " wymaga aktualizacji"],
   "012b7628608bc604": "Brak pasujących projektów.",
   "012c67c7f1a99e33": "Automatyczne scalanie stacku",
@@ -2933,7 +2932,6 @@
   "1fa5fc7da32a345d": "Open VSX zwróciło nieprawidłowe szczegóły motywu.",
   "1fa6718f54a57470": "Oczekuje na dane",
   "1fa714c0c7855545": "Twoi agenci działają na Twoim komputerze.",
-  "1fb09646b75dcf28": "Show every project",
   "1fc10612259e5bb7": [
     [
       "status",
@@ -3498,7 +3496,6 @@
       "v": "v"
     }
   ],
-  "25d4455656910848": "Show only this project",
   "25d6c1f546c3d157": "Szablon dokumentu",
   "25e426ab34432e18": "Włącz snapshoty",
   "25e962f28e8be4fb": ["Ostatnie uruchomienie ", ["when"], ". Odzyskano ", ["bytes"], "."],
@@ -3753,6 +3750,7 @@
   "2807ec63d88fcb0e": "Pokazuj najpierw najstarsze komentarze",
   "28084be4401eb99b": "Lokalne",
   "2808dc7e629ca6a2": "Nieprawidłowy wskaźnik metadanych TIFF.",
+  "2809aeaf6482b9b8": "Twoja odpowiedź",
   "280f5129804c69ed": [["label"], " (opcjonalnie)"],
   "2817cd8f9d90912d": "Generowanie tekstu",
   "281d3070965b1ad3": "Czytaj ukończone odpowiedzi przyciskiem odtwarzania obok Kopiuj. Dostawcy hostowani otrzymują tekst odpowiedzi przez wybrane środowisko; model lokalny działa w nim.",
@@ -3820,6 +3818,7 @@
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "2916e741be39d31d": ["Uruchomiono ", ["program"]],
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
+  "29182ea1a0763344": "Nie udało się oznaczyć jako ukończone",
   "2921b05cd53a6a10": "Nie udało się odczytać klucza DPoP.",
   "2926a1b785e6fa61": "Żądana ścieżka znajduje się poza obszarem roboczym.",
   "29271645ae45d161": ["Zakończ obserwację #", ["number"]],
@@ -6074,6 +6073,7 @@
   "3dfea5720723bed0": "Nie udało się wznowić wątku.",
   "3e02b74615e20d82": "Konfiguracja ręczna",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
+  "3e07caf61ddef26e": "Zadania agentów",
   "3e12875cfcd4c782": ["Push na ", ["branch"]],
   "3e1a1303f43f8f8d": [
     [
@@ -8198,6 +8198,7 @@
   ],
   "512373bedfc9726f": "Dodawanie konta…",
   "512f8a349811f09b": "Dodaj motyw",
+  "5138bc460a71d7c7": "Nie udało się przywrócić elementu",
   "513b28420718a6d7": "Wybierz gałąź bazową przed wysłaniem w trybie nowego worktree.",
   "514428a5026a2e75": "Poproś właściciela o nowy link. Każdy link działa w jednej przeglądarce.",
   "5145e5f0cbd6a98b": "Ten checkout nie jest już dostępny w wybranym projekcie i środowisku.",
@@ -13188,6 +13189,7 @@
   "80d7f39019e4e48e": "Oś czasu zasobów",
   "80de5b45f1bfe113": "Nie udało się wznowić celu.",
   "80dfbd830cae1af9": "Czas resetu niedostępny; ponów ręcznie",
+  "80eea8bf570080ab": "Przejrzyj",
   "80efb3b748eec039": [["counts"], " na każdym komputerze"],
   "80f2e896f90df81a": "Środowisko nie jest połączone.",
   "80f4072d6a200117": "Wykonywanie checkoutu...",
@@ -14073,7 +14075,6 @@
   "8a239b0b1a372440": "Nie udało się skopiować adresu URL webhooka do schowka.",
   "8a24ec2ea7eeb8de": "Nie udało się połączyć ze środowiskiem przez relay:",
   "8a26eab2f53bfc4e": "Ścieżka",
-  "8a29434179934718": "No chat is open",
   "8a2d2c84b7651e57": "Czat boczny czeka",
   "8a30892cbcdde512": "Fork rozmowy",
   "8a34e6f68c332c58": "Brak dostawców",
@@ -14528,7 +14529,6 @@
     ]
   ],
   "8faa4d870b9d92cd": "Przerwano",
-  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb2556815ae2a75": "Otwórz wątek subagenta",
   "8fb3727695864f33": [
     "Działa: wyłączone z",
@@ -15276,7 +15276,6 @@
   "97997b64983b4f64": "Następna tura",
   "97a0918368637d1a": "Pakiet Android SDK jest dostępny.",
   "97a623ff8f124677": "Checkout projektu lub nowy worktree, z wybranym modelem.",
-  "97b07fbb4def7162": "Show only the items of this chat",
   "97b38194c60f3fc7": ["Odłącz ", ["tracker"]],
   "97b6b88a5ee56086": "Dodaj",
   "97b85134b9d73306": "Responsywny",
@@ -18536,7 +18535,6 @@
       "v": "v"
     }
   ],
-  "b506ac441d03826c": "Dodaj notatkę",
   "b50f44cd6c5c9bfa": [
     {
       "t": "a",
@@ -21660,7 +21658,6 @@
       "v": "v"
     }
   ],
-  "d290cf921347d28d": "Zakres",
   "d292627e33bc2cc2": "Niestandardowe",
   "d293587abc871e7c": "Niezcommitowane",
   "d29629934e55f0af": "the chosen environment",
@@ -22230,7 +22227,6 @@
     },
     ". Sprawdź ścieżkę linku lub znajdź plik w Plikach."
   ],
-  "d783c50f8d5f6df0": ["Przejrzyj ", ["count"]],
   "d78cfeb7477ba03b": "To połączenie nie może odczytać plików hosta.",
   "d794ec1b0592d85a": "To urządzenie",
   "d795226536612d09": "Potwierdzić automatyczne scalanie?",
@@ -24725,7 +24721,6 @@
   "f1437ead1647b865": "Nie udało się wczytać pliku. Zamknij go i spróbuj ponownie.",
   "f144193ca84271f5": "Koszt",
   "f144f369ccedfeb3": "worktree lokalizacja folder katalog ścieżka napęd zewnętrzny dysk",
-  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f16215f14985b810": "model obszar roboczy środowiska projekty dziedziczenie checkout",
   "f164c9289b344ca4": ["na ", ["label"]],
   "f171602fc732804c": "Ukryj polecenie",

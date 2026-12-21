@@ -136,7 +136,6 @@
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "011b1ef726fa9928": "Scroll each part to read all of it.",
   "012159ac7b90ba7c": "Unable to open pull request link",
-  "0121f4e1a35892b3": [["host"], " answered: ", ["count"], " items"],
   "0127d42a4267b052": [["label"], " needs an update"],
   "012b7628608bc604": "No matching projects.",
   "012c67c7f1a99e33": "Auto-merge stack",
@@ -2760,7 +2759,6 @@
   "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
   "1fa6718f54a57470": "Awaiting Input",
   "1fa714c0c7855545": "Your agents run on your computer.",
-  "1fb09646b75dcf28": "Show every project",
   "1fc10612259e5bb7": [
     [
       "status",
@@ -3277,7 +3275,6 @@
       "v": "v"
     }
   ],
-  "25d4455656910848": "Show only this project",
   "25d6c1f546c3d157": "Document template",
   "25e426ab34432e18": "Enable snapshots",
   "25e962f28e8be4fb": ["Last run ", ["when"], ". ", ["bytes"], " recovered."],
@@ -3504,6 +3501,7 @@
   "2807ec63d88fcb0e": "Show oldest comments first",
   "28084be4401eb99b": "Local",
   "2808dc7e629ca6a2": "Invalid TIFF metadata pointer.",
+  "2809aeaf6482b9b8": "回答",
   "280f5129804c69ed": [["label"], " (optional)"],
   "2817cd8f9d90912d": "Text generation",
   "281d3070965b1ad3": "Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.",
@@ -3571,6 +3569,7 @@
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "2916e741be39d31d": ["Ran ", ["program"]],
   "291741e84bb0c0fd": "Resize image attachments",
+  "29182ea1a0763344": "完了にできませんでした",
   "2921b05cd53a6a10": "Could not read DPoP key.",
   "2926a1b785e6fa61": "The requested path is outside the workspace.",
   "29271645ae45d161": ["Stop watching #", ["number"]],
@@ -5693,6 +5692,7 @@
   "3dfea5720723bed0": "Could not resume thread.",
   "3e02b74615e20d82": "Manual setup",
   "3e04fb123bbf31b4": "Draft attachment could not be saved locally and may be lost on navigation.",
+  "3e07caf61ddef26e": "エージェントの作業",
   "3e12875cfcd4c782": ["Push to ", ["branch"]],
   "3e1a1303f43f8f8d": [
     [
@@ -7634,6 +7634,7 @@
   ],
   "512373bedfc9726f": "Adding account…",
   "512f8a349811f09b": "Add theme",
+  "5138bc460a71d7c7": "項目を復元できませんでした",
   "513b28420718a6d7": "Select a base branch before sending in New worktree mode.",
   "514428a5026a2e75": "Ask the owner for a new link. Each link works in one browser.",
   "5145e5f0cbd6a98b": "This checkout is no longer available in the selected project and environment.",
@@ -12234,6 +12235,7 @@
   "80d7f39019e4e48e": "Resource timeline",
   "80de5b45f1bfe113": "Failed to resume goal.",
   "80dfbd830cae1af9": "Reset time unavailable; retry manually",
+  "80eea8bf570080ab": "確認",
   "80efb3b748eec039": [["counts"], " on every machine"],
   "80f2e896f90df81a": "The environment is not connected.",
   "80f4072d6a200117": "Checking out...",
@@ -13060,7 +13062,6 @@
   "8a239b0b1a372440": "Failed to copy webhook URL to the clipboard.",
   "8a24ec2ea7eeb8de": "Could not connect relay environment:",
   "8a26eab2f53bfc4e": "Path",
-  "8a29434179934718": "No chat is open",
   "8a2d2c84b7651e57": "Side chat waiting",
   "8a30892cbcdde512": "Conversation fork",
   "8a34e6f68c332c58": "No providers",
@@ -13491,7 +13492,6 @@
     ]
   ],
   "8faa4d870b9d92cd": "Interrupted",
-  "8fb02ccf12e48d99": [["host"], " is connected, its items are on the way"],
   "8fb2556815ae2a75": "Open subagent thread",
   "8fb3727695864f33": [
     "Running: Disabled from",
@@ -14188,7 +14188,6 @@
   "97997b64983b4f64": "Next turn",
   "97a0918368637d1a": "The Android SDK is available.",
   "97a623ff8f124677": "A project checkout or a fresh worktree, with the model you chose.",
-  "97b07fbb4def7162": "Show only the items of this chat",
   "97b38194c60f3fc7": ["Disconnect ", ["tracker"]],
   "97b6b88a5ee56086": "Add",
   "97b85134b9d73306": "Responsive",
@@ -17151,7 +17150,6 @@
       "v": "v"
     }
   ],
-  "b506ac441d03826c": "Add a note",
   "b50f44cd6c5c9bfa": [
     {
       "t": "a",
@@ -19953,7 +19951,6 @@
       "v": "v"
     }
   ],
-  "d290cf921347d28d": "Scope",
   "d292627e33bc2cc2": "Custom",
   "d293587abc871e7c": "Uncommitted",
   "d29629934e55f0af": "the chosen environment",
@@ -20506,7 +20503,6 @@
     },
     ". Check the link's path or locate the file in Files."
   ],
-  "d783c50f8d5f6df0": ["Review ", ["count"]],
   "d78cfeb7477ba03b": "This connection cannot read host files.",
   "d794ec1b0592d85a": "This device",
   "d795226536612d09": "Confirm auto-merge?",
@@ -22845,7 +22841,6 @@
   "f1437ead1647b865": "The file could not be loaded. Close it and try again.",
   "f144193ca84271f5": "Cost",
   "f144f369ccedfeb3": "worktree location folder directory path drive external disk",
-  "f15a8eefd48aeedf": ["Connecting to ", ["host"]],
   "f16215f14985b810": "model workspace environments projects inheritance checkout",
   "f164c9289b344ca4": ["on ", ["label"]],
   "f171602fc732804c": "Hide command",
