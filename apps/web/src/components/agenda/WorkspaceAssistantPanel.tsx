@@ -2,7 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { agendaHosts } from "@t3tools/client-runtime/state/agenda";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { AudioLinesIcon, BotIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import {
+  AudioLinesIcon,
+  BotIcon,
+  MessageCircleIcon,
+  SendHorizontalIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import type { CallPhase } from "@t3tools/client-runtime/conversation/callMachine";
@@ -136,13 +142,17 @@ function AssistantSession({
       aria-label={gt`Assistant`}
       className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:h-full md:w-(--agenda-width) md:shrink-0"
     >
-      <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2 text-sm">
+      <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2.5 text-sm">
         <BotIcon className="size-4 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{gt`Assistant`}</div>
           <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             <span className="truncate">{title}</span>
-            <span className="shrink-0" data-assistant-state="">
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs leading-none text-muted-foreground"
+              data-assistant-state={stateKey}
+            >
+              <span className="size-1.5 rounded-full bg-muted-foreground" aria-hidden />
               {stateLabel}
             </span>
           </div>
@@ -160,6 +170,19 @@ function AssistantSession({
           follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32;
         }}
       >
+        {items.length === 0 ? (
+          <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 px-6 text-center">
+            <span className="grid size-10 place-items-center rounded-xl border bg-muted/30 text-muted-foreground">
+              <MessageCircleIcon className="size-5" aria-hidden />
+            </span>
+            <div className="space-y-1">
+              <p className="font-medium">{gt`How can I help?`}</p>
+              <p className="text-sm text-muted-foreground">
+                {gt`Ask about this session or send work to it.`}
+              </p>
+            </div>
+          </div>
+        ) : null}
         {items.map(({ item }) => {
           if (item.type === "user_message")
             return (
@@ -175,7 +198,7 @@ function AssistantSession({
           return null;
         })}
       </div>
-      <footer className="min-w-0 border-t p-2">
+      <footer className="min-w-0 border-t bg-muted/10 p-2.5">
         {(!environmentId || failure) && (
           <div role="alert" className="mb-2 text-sm text-destructive">
             {failure ?? gt`Cannot reach the assistant`}
