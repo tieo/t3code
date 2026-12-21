@@ -18,6 +18,11 @@ import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import * as DateTime from "effect/DateTime";
+import { readerEligible, selectApprovedReader } from "../mcp/approvedReader.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
@@ -262,6 +267,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const processes = yield* ProcessRunner;
   const recorder = yield* HookTextRecorder;
+  const registry = yield* ProviderRegistry;
+  const adapters = yield* ProviderAdapterRegistryV2;
+  const config = yield* ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
   const hooks = yield* Option.match(hooksValue, {
@@ -348,7 +356,29 @@ const make = Effect.gen(function* () {
           toolCallsOf(records.turnItems),
           HOOK_INPUT_TOTAL_LIMIT - assistantTexts.join("").length,
         );
+        // Use the server snapshots. A hook cannot infer project access from global seat usage.
+        const settings = yield* config.getSettings.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Turn reader settings unavailable", error).pipe(Effect.as(null)),
+          ),
+        );
+        const ids = new Set(yield* adapters.list());
+        const group = settings?.providerInstances[thread.providerInstanceId]?.seatGroup;
+        const approved =
+          settings &&
+          selectApprovedReader({
+            fixed: {},
+            providers: yield* registry.getProviders,
+            nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+            eligible: (provider) =>
+              readerEligible(provider, settings, thread.projectId, group, thread.runtimeMode, ids),
+            hidden: (provider, slug) =>
+              settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
+                slug,
+              ) ?? false,
+          });
         const input = hookInput({
+          approved_reader: approved,
           hook_event_name: "Stop",
           session_id: thread.id,
           thread_id: thread.id,

@@ -5,12 +5,16 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { hookTextDigest } from "@t3tools/provider-core/server/hookText";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { ProcessRunner } from "../processRunner.ts";
 import { HookTextRecorder, type HookTextEntry } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -221,6 +225,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   const hook = NodePath.join(dir, "t3-turn-end-claims");
   NodeFS.writeFileSync(hook, "#!/bin/sh\n");
   const reason = "Verify before you claim it works: ünïcode.";
+  const targets: unknown[] = [];
   const dispatched: Array<unknown> = [];
   const recorded: Array<HookTextEntry> = [];
   const completed = (provider: string, thread: string) => ({
@@ -237,7 +242,8 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     thread: {
       id: thread,
       providerInstanceId: provider,
-      projectId: "project",
+      projectId: thread,
+      runtimeMode: "full-access",
       worktreePath: dir,
       archivedAt: null,
       deletedAt: null,
@@ -268,14 +274,52 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         Effect.succeed(records(thread === "t-claude" ? "claudeAgent" : "codex", thread)),
     } as never),
     Layer.succeed(ProjectStore.ProjectStoreV2, { get: () => Effect.succeedNone } as never),
+    ServerSettings.layerTest({
+      projectSettingsOverrides: {
+        [ProjectId.make("t-claude")]: {
+          providerInstances: { [ProviderInstanceId.make("reader")]: { enabled: false } },
+        },
+        [ProjectId.make("t-codex")]: {
+          providerInstances: { [ProviderInstanceId.make("reader")]: { enabled: true } },
+        },
+      },
+    }),
+    Layer.succeed(ProviderAdapterRegistryV2, { list: () => Effect.succeed(["reader"]) } as never),
+    Layer.succeed(ProviderRegistry, {
+      getProviders: Effect.sync(() => [
+        {
+          instanceId: "reader",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models: [{ slug: "gpt-6-luna" }],
+          usageLimits: {
+            checkedAt: new Date(0).toISOString(),
+            windows: [
+              {
+                id: "weekly",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 20,
+                resetsAt: new Date(86400000).toISOString(),
+              },
+            ],
+          },
+        },
+      ]),
+    } as never),
     Layer.succeed(ProcessRunner, {
-      run: () =>
-        Effect.succeed({
+      run: ({ stdin }: { stdin: string }) => {
+        targets.push(JSON.parse(stdin).approved_reader?.target?.providerInstanceId ?? null);
+        return Effect.succeed({
           code: 0,
           timedOut: false,
           stdout: JSON.stringify({ decision: "block", reason }),
           stderr: "",
-        }),
+        });
+      },
     } as never),
     Layer.succeed(HookTextRecorder, {
       record: (entry) => Effect.sync(() => void recorded.push(entry)),
@@ -286,6 +330,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     yield* reactor.handle(completed("claudeAgent", "t-claude") as never);
     yield* reactor.handle(completed("codex", "t-codex") as never);
     assert.strictEqual(dispatched.length, 2);
+    assert.deepStrictEqual(targets, [null, "reader"]);
     assert.deepStrictEqual(
       recorded.map((entry) => [
         entry.threadId,
