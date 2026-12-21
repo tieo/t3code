@@ -75,6 +75,30 @@ const entry = (
   );
 
 describe("Agenda from the assistant's store", () => {
+  it.effect("uses the human source for an adopted promise without renumbering evidence", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* installAgendaSchema(sql);
+      yield* thread("thread-a");
+      yield* request("adopted", {});
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='agent promise',source_message_id='agent' WHERE item_id='adopted'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES ('adopted',2,'user requirement','thread-a','m-adopted',0,16,'open',${now},'test')`;
+      const row = (yield* assistantAgendaRows(sql, now)).find((r) => r.id === "adopted");
+      assert.equal(row?.text, "user requirement");
+      assert.deepEqual(
+        row?.lines?.map((l) => l.id),
+        [1, 2],
+      );
+      yield* sql`UPDATE agenda_assistant_shadow_items SET origin='promise', source_message_id='agent' WHERE item_id='adopted'`;
+      yield* sql`UPDATE agenda_assistant_shadow_asks SET message_id='m-adopted',relation='refines' WHERE item_id='adopted'`;
+      const legacy = (yield* assistantAgendaRows(sql, now)).find((r) => r.id === "adopted");
+      assert.equal(legacy?.text, "user requirement");
+      assert.equal(legacy?.messageId, "m-adopted");
+      assert.equal(legacy?.origin, "asked");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("puts each row in its section, ordered within it as the user decided", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

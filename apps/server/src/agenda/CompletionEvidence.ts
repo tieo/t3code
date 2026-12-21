@@ -61,7 +61,7 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
       ) AS "evidenceRef"
     FROM agenda_assistant_shadow_items AS item
     JOIN agenda_assistant_shadow_lines AS line ON line.item_id = item.item_id
-    WHERE item.state = 'open' AND item.origin != 'promise' AND line.status != 'waived'
+    WHERE item.state = 'open' AND (item.origin != 'promise' OR item.asks > 0) AND line.status != 'waived'
       AND (item.thread_id = ${threadId} OR item.owner_thread_id = ${threadId})
   `;
   const scope = sql`

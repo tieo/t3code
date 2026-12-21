@@ -649,6 +649,45 @@ describe("Agenda assistant shadow", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps a user refinement of a promise open after agent claims on every line", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const start = agentText.indexOf("ship the mobile part");
+      const itemId = `shadow:msg-agent:${start}`;
+      yield* apply({ promises: [{ messageId: "msg-agent", start, end: start + 20 }] });
+      yield* apply({
+        requests: [
+          {
+            kind: "work",
+            messageId: "msg-user",
+            lines: [{ start: 7, end: 22 }],
+            match: { itemId, relation: "refines" },
+          },
+        ],
+      });
+      yield* apply({
+        evidence: [1, 2].map((lineId) => ({
+          itemId,
+          lineId,
+          messageId: "msg-later",
+          start: 0,
+          end: 11,
+        })),
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT state, origin, source_message_id, asks FROM agenda_assistant_shadow_items WHERE item_id=${itemId}`,
+        [{ state: "open", origin: "assistant", source_message_id: "msg-user", asks: 1 }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT source_message_id,status FROM agenda_assistant_shadow_lines WHERE item_id=${itemId} ORDER BY line_id`,
+        [
+          { source_message_id: "msg-agent", status: "claimed" },
+          { source_message_id: "msg-user", status: "claimed" },
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "settles a promise by the agent's own done, never a request, and keeps unverified lines open",
     () =>

@@ -735,6 +735,7 @@ describe("Agenda assistant answers", () => {
       etaSince: null,
     };
     assert.strictEqual(itemStateText(base, at), "open");
+    assert.strictEqual(itemStateText({ ...base, origin: "promise", asks: 1 }, at), "open");
     assert.strictEqual(itemStateText({ ...base, origin: "promise" }, at), "promised, open");
     assert.strictEqual(
       itemStateText({ ...base, waitUntil: "2026-12-18T09:30:00.000Z" }, at),

@@ -94,6 +94,7 @@ const minute = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 export function itemStateText(
   item: {
     readonly origin?: string;
+    readonly asks?: number;
     readonly workState: string | null;
     readonly blockedOn: string | null;
     readonly waitUntil: string | null;
@@ -104,7 +105,7 @@ export function itemStateText(
   at: string,
 ): string {
   const text = workStateText(item, at);
-  return item.origin === "promise" ? `promised, ${text}` : text;
+  return item.origin === "promise" && !item.asks ? `promised, ${text}` : text;
 }
 
 function workStateText(item: Parameters<typeof itemStateText>[0], at: string): string {
