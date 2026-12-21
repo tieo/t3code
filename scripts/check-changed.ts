@@ -795,16 +795,35 @@ const vitestSelection = (
 export const dependentTests = Effect.fn("checkChanged.dependentTests")(function* (
   root: string,
   files: ReadonlyArray<string>,
+  base?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const importers = new Set<string>();
+  const deferred = new Set<string>();
   for (const file of files) {
     const match = /^(packages\/[^/]+)\/(.+)$/.exec(file);
     if (!match || TEST.test(file)) continue;
     const manifestPath = path.join(root, match[1]!, "package.json");
     if (!(yield* fs.exists(manifestPath))) continue;
     const manifest = yield* decodeManifest(yield* fs.readFileString(manifestPath));
+    const scope =
+      base &&
+      (file === "packages/provider-core/src/server/ProviderAdapter.ts" ||
+        file === "packages/shared/src/usageLimits.ts")
+        ? yield* Effect.promise(() => import("./lib/release-test-scope.ts"))
+        : undefined;
+    const original = scope
+      ? yield* Effect.option(git(root, ["show", `${base}:${file}`]))
+      : Option.none();
+    const boundary =
+      scope && Option.isSome(original)
+        ? scope.reviewedScope(
+            file,
+            original.value.toString(),
+            yield* fs.readFileString(path.join(root, file)),
+          )
+        : undefined;
     for (const specifier of exportSpecifiers(manifest, match[2]!)) {
       // git grep exits 1 on no match.
       const hits = yield* gitLines(root, [
@@ -819,9 +838,21 @@ export const dependentTests = Effect.fn("checkChanged.dependentTests")(function*
         "packages",
       ]).pipe(Effect.orElseSucceed(() => [] as Array<string>));
       for (const hit of hits) {
-        if (CODE.test(hit) && !hit.startsWith(`${match[1]}/`)) importers.add(hit);
+        if (!CODE.test(hit) || hit.startsWith(`${match[1]}/`)) continue;
+        if (
+          scope &&
+          boundary &&
+          !scope.criticalConsumer(boundary, hit, yield* fs.readFileString(path.join(root, hit)))
+        ) {
+          deferred.add(hit);
+        } else importers.add(hit);
       }
     }
+  }
+  if (deferred.size > 0) {
+    yield* Console.log(
+      `Prepublication scope: ${importers.size} critical importers, ${[...deferred].filter((file) => !importers.has(file)).length} left to full validation.`,
+    );
   }
   const tests = yield* adjacentTests(
     root,
@@ -954,6 +985,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     keyHash.update(
       `${process.version}\0${base}\0${ci}\0${input.skipTests}\0${input.skipReactCompiler}\0`,
     );
+    keyHash.update("scope-v1\0");
     if (reviewed !== undefined) keyHash.update(`critical:${reviewed}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
@@ -1071,7 +1103,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  const dependents = yield* dependentTests(root, code);
+  const dependents = yield* dependentTests(
+    root,
+    code,
+    reviewed === undefined && !input.skipTests ? base : undefined,
+  );
   const selected = reviewed === undefined ? dependents : reviewed.split(",");
   for (const test of selected) {
     if (!dependents.has(test)) {

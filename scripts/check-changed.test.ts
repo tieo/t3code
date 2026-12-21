@@ -185,6 +185,7 @@ function launcherFixture(files: Record<string, string> = {}) {
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
     "scripts/lib/import-graph.ts",
+    "scripts/lib/release-test-scope.ts",
     "scripts/lib/memory-gate.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
@@ -243,7 +244,7 @@ function launcherFixture(files: Record<string, string> = {}) {
       'vitePlusCommand(args, "win32")',
     ),
   );
-  for (const name of ["effect", "@effect/platform-node", "@t3tools/shared"]) {
+  for (const name of ["effect", "@effect/platform-node", "@t3tools/shared", "typescript-legacy"]) {
     const dest = NodePath.join(root, "node_modules", name);
     NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
     NodeFS.symlinkSync(
@@ -307,6 +308,39 @@ function launcherFixture(files: Record<string, string> = {}) {
     },
   };
 }
+
+it("automatically defers unrelated consumers only inside the reviewed voice boundary", () => {
+  const api = "packages/provider-core/src/server/ProviderAdapter.ts";
+  const original =
+    "export interface ProviderAdapterSessionRuntime { startVoiceSession?: (a: string) => void; stop: () => void }";
+  const importer = 'import type { ProviderAdapterSessionRuntime } from "example-core/adapter";';
+  const voice = "packages/web/call.test.ts";
+  const other = "packages/web/editor.test.ts";
+  using project = launcherFixture({
+    "packages/provider-core/package.json": JSON.stringify({
+      name: "example-core",
+      exports: { "./adapter": "./src/server/ProviderAdapter.ts" },
+    }),
+    [api]: original,
+    [voice]: importer + 'type Input = ProviderAdapterSessionRuntime["startVoiceSession"];',
+    [other]: importer + 'type Stop = ProviderAdapterSessionRuntime["stop"];',
+  });
+  const updated = original.replace("a: string", "a: string, context?: string");
+  project.write(api, updated);
+  const automatic = project.run();
+  expect(automatic.status, automatic.stdout + automatic.stderr).toBe(0);
+  const tests = () =>
+    project
+      .calls()
+      .filter((call) => call.args[0] === "test")
+      .flatMap((call) => call.args);
+  expect(tests()).toContain(voice);
+  expect(tests()).not.toContain(other);
+  project.write(api, updated.replace("stop: ()", "stop: (force: boolean)"));
+  const wider = project.run();
+  expect(wider.status, wider.stdout + wider.stderr).toBe(0);
+  expect(tests()).toContain(other);
+});
 
 it("keeps direct tests and separates reviewed importer coverage from a full check", () => {
   const critical = "packages/web/critical.test.ts";

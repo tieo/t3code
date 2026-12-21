@@ -1587,7 +1587,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           (profile === "fast"
             ? {
                 direct: true,
-                importers: reviewed?.split(",") ?? "all affected",
+                importers: reviewed?.split(",") ?? "automatic with full fallback",
                 suiteTriggers: true,
                 archiveSmoke: true,
               }
