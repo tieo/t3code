@@ -61,6 +61,29 @@ const current = (sql: SqlClient.SqlClient, requestId: OpenItemId) => sql`
   ORDER BY revision DESC LIMIT 1
 `;
 
+// Both queries bind item to the original request. A later repeat can resume
+// that work without answering an unassigned question. An action or a
+// decision linked to the request still requires the user's response.
+const noBlockingDecision = (sql: SqlClient.SqlClient) => sql`
+  NOT EXISTS (
+    SELECT 1 FROM agenda_assistant_shadow_entries entry
+    WHERE entry.thread_id=item.owner_thread_id AND entry.kind IN ('decide','act')
+      AND entry.decision_state='open'
+      AND (entry.about_item_id=item.item_id OR (entry.about_item_id IS NULL AND (
+        entry.kind='act' OR NOT EXISTS (
+          SELECT 1 FROM agenda_assistant_shadow_asks ask
+          CROSS JOIN orchestration_v2_projection_messages follow
+            ON follow.thread_id=ask.thread_id AND follow.message_id=ask.message_id
+          WHERE ask.item_id=item.item_id AND ask.thread_id=item.thread_id
+            AND ask.relation='repeat' AND ask.message_id<>item.source_message_id
+            AND follow.role='user' AND follow.streaming=0
+            AND json_extract(follow.payload_json,'$.createdBy')='user'
+            AND json_extract(follow.payload_json,'$.creationSource') IN ('web','mobile')
+            AND julianday(follow.created_at)>julianday(entry.created_at)
+        )
+      )))
+  )`;
+
 const startedRequest = (sql: SqlClient.SqlClient, id: string, owner: ThreadId) => sql`
   SELECT start.*, item.wait_until, item.waiting_on AS waiting_for,
     (SELECT count(*) FROM agenda_assistant_shadow_lines l WHERE l.item_id=item.item_id
@@ -75,9 +98,7 @@ const startedRequest = (sql: SqlClient.SqlClient, id: string, owner: ThreadId) =
     AND start.scope=(${requestScope(sql, id)})
     AND m.role='user' AND m.streaming=0 AND json_extract(m.payload_json,'$.createdBy')='user'
     AND json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
-    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_entries e
-      WHERE e.thread_id=start.owner_thread_id AND e.kind IN ('decide','act') AND e.decision_state='open'
-        AND (e.about_item_id IS NULL OR e.about_item_id=start.item_id))`;
+    AND ${noBlockingDecision(sql)}`;
 
 const directlyAssignedRequest = (
   sql: SqlClient.SqlClient,
@@ -101,10 +122,7 @@ const directlyAssignedRequest = (
     AND json_extract(source.payload_json,'$.createdBy')='user'
     AND json_extract(source.payload_json,'$.creationSource') IN ('web','mobile')
     AND NOT EXISTS (SELECT 1 FROM agenda_request_starts start WHERE start.item_id=item.item_id)
-    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_entries entry
-      WHERE entry.thread_id=${ownerThreadId} AND entry.kind IN ('decide','act')
-        AND entry.decision_state='open'
-        AND (entry.about_item_id IS NULL OR entry.about_item_id=item.item_id))`;
+    AND ${noBlockingDecision(sql)}`;
 
 const ownedRequest = (
   sql: SqlClient.SqlClient,
