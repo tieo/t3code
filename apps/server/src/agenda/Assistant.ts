@@ -163,6 +163,7 @@ export class AgendaAssistant extends Context.Service<
 
 // Diagnostics include untrusted quotes. Only fixed validation categories cross into a retry.
 function retryReason(error: string) {
+  if (/^answers\[\d+\]: unknown decision /.test(error)) return "decision source";
   if (error === "refinement only quotes existing lines") return "duplicate refinement";
   if (/^outcome\.question: m\d+ is not the user's own words/.test(error)) return "question source";
   if (error.includes("quote not in message")) return "quote source";
@@ -171,6 +172,8 @@ function retryReason(error: string) {
 
 function retryGuidance(reason: string | null) {
   switch (reason) {
+    case "decision source":
+      return "An answer cited an unknown decision. Use only a listed pending decision that the user clearly answered. If none matches, omit the answer and preserve any independent requests.";
     case "duplicate refinement":
       return "A refinement repeated existing lines. Quote the new requirement exactly. Use repeat only if the request adds nothing.";
     case "question source":
@@ -1382,7 +1385,7 @@ const make = Effect.gen(function* () {
       built,
       planned,
       modelSelection,
-      row.pass === "turn" && row.attempts > 0 ? retryGuidance(row.error) : "",
+      row.attempts > 0 ? retryGuidance(row.error) : "",
     );
     const at = yield* now;
     if (
@@ -1455,7 +1458,7 @@ const make = Effect.gen(function* () {
       yield* setRow(row.queueId, next.state, {
         attempts: next.attempts,
         nextAt: next.state === "waiting" ? next.nextAt : null,
-        error: row.pass === "turn" ? retryReason(reason) : "invalid answer",
+        error: retryReason(reason),
       });
       return next.state;
     });

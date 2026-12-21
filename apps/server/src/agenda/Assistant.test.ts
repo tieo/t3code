@@ -569,7 +569,10 @@ it.effect("a failed ask cannot complete a user action through the turn before it
       requests: [{ message: "m2", kind: "work", lines: ["fix the sidebar"], match: null }],
       answers: [{ message: "m2", decision: "d1", quote: "please", verdict: "go" }],
     });
-    const { layer, prompts } = yield* setup(["invalid", "invalid", turn, retry], yield* packOn());
+    const unknown = JSON.stringify({
+      answers: [{ message: "m2", decision: "a3", quote: "please", verdict: "go" }],
+    });
+    const { layer, prompts } = yield* setup([unknown, "invalid", turn, retry], yield* packOn());
     yield* Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-12-17T00:00:00Z"));
       yield* seed;
@@ -584,7 +587,10 @@ it.effect("a failed ask cannot complete a user action through the turn before it
       yield* TestClock.adjust("1 minute");
       yield* drain;
       yield* drain;
-      assert.include((yield* Ref.get(prompts))[2]!, "please fix the sidebar");
+      const attempts = yield* Ref.get(prompts);
+      assert.include(attempts[1]!, "An answer cited an unknown decision.");
+      assert.notInclude(attempts[1]!, 'unknown decision "a3"');
+      assert.include(attempts[2]!, "please fix the sidebar");
       assert.deepStrictEqual(
         yield* sql`SELECT pass,state FROM agenda_assistant_queue ORDER BY queue_id`,
         [
