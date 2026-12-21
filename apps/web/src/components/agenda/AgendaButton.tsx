@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { Button } from "../ui/button";
-import { BotIcon } from "lucide-react";
+import { BotIcon, ListTodoIcon } from "lucide-react";
 import { Tip } from "./Tip";
 import { toggleAssistant, toggleAgenda, useAgenda } from "./agendaStore";
 
@@ -21,12 +21,17 @@ export function AgendaButton() {
           <BotIcon />
         </Button>
       </Tip>
-      <Button
-        size="sm"
-        variant={open ? "secondary" : "ghost"}
-        aria-expanded={open}
-        onClick={(event) => toggleAgenda(event.currentTarget)}
-      >{gt`Agenda`}</Button>
+      <Tip label={gt`Agenda`}>
+        <Button
+          size="sm"
+          variant={open ? "secondary" : "ghost"}
+          aria-expanded={open}
+          onClick={(event) => toggleAgenda(event.currentTarget)}
+        >
+          <ListTodoIcon />
+          {gt`Agenda`}
+        </Button>
+      </Tip>
     </>
   );
 }
