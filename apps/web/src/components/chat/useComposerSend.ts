@@ -28,6 +28,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  CommandId,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -115,7 +116,9 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { waitForAtomValue } from "../../state/waitForAtomValue";
+import { startComposerTurn, threadEnvironment, environmentThreadShells } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -433,6 +436,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, {
     reportFailure: false,
   });
+  const launchThread = useAtomCommand(orchestrationEnvironment.launchThread, {
+    reportFailure: false,
+  });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -473,7 +479,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const onSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
-    submissionIntent: ComposerSubmissionIntent = "foreground",
+    submissionIntent: ComposerSubmissionIntent | "voice" = "foreground",
     directAnnotation?: {
       annotation: PreviewAnnotationPayload;
       image: ComposerImageAttachment | null;
@@ -486,7 +492,12 @@ export function useComposerSend(input: ComposerSendInput) {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
-    let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    let promptAtSend =
+      submissionIntent === "voice"
+        ? ""
+        : detachedOverride
+          ? detachedOverride.prompt
+          : promptRef.current;
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     const fork =
       !queuedRunEdit.isEditing &&
@@ -542,7 +553,7 @@ export function useComposerSend(input: ComposerSendInput) {
       onSideChat !== undefined && sideChatCommand !== null && sideChatDisabledReason === null;
     // An answer responds to the open request rather than starting a turn, so the new-message
     // guards below (loading, busy, provider) must not swallow it.
-    if (answeringQuestion && !startsSideChat && !directAnnotation) {
+    if (submissionIntent !== "voice" && answeringQuestion && !startsSideChat && !directAnnotation) {
       if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
         onAdvanceActivePendingUserInput();
       }
@@ -625,6 +636,118 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         id: `chat-send-environment-unavailable:${toastSlot}`,
       });
+      return;
+    }
+    const draftVoiceCommand =
+      isLocalDraftThread &&
+      !directAnnotation &&
+      parseStandaloneComposerSlashCommand(promptAtSend.trim()) === "voice" &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0;
+    const selection = sendCtx?.selectedModelSelection;
+    const supportsDraftVoice =
+      (submissionIntent === "voice" || draftVoiceCommand) &&
+      selection &&
+      providerInstanceEntries.some(
+        (entry) =>
+          entry.instanceId === selection.instanceId && entry.snapshot?.supportsVoice === true,
+      );
+    if (submissionIntent === "voice" || supportsDraftVoice) {
+      if (
+        !isLocalDraftThread ||
+        !activeProject ||
+        !draftId ||
+        !selection ||
+        !supportsDraftVoice ||
+        !sendCtx?.providerAvailable ||
+        sendCtx.multipleModelSelections !== null
+      )
+        return;
+      const threadId = activeThread.id;
+      const target = scopeThreadRef(environmentId, threadId);
+      if (voiceMode.isActiveFor(target)) {
+        voiceMode.stop();
+        return;
+      }
+      const worktreePath = activeThread.worktreePath;
+      const newWorktree = sendEnvMode === "worktree" && !worktreePath && !activeProjectIsScratch;
+      if (newWorktree && knownIsGitRepo === true && !activeThreadBranch) {
+        setThreadError(
+          threadId,
+          m(msg("Select a base branch before sending in New worktree mode.")),
+        );
+        return;
+      }
+      if (newWorktree) {
+        sendInFlightRef.current = true;
+        const approval = await ensureWorktreeLayoutApproved({
+          environmentId,
+          projectId: activeProject.id,
+          projectTitle: activeProject.title,
+        }).finally(() => {
+          sendInFlightRef.current = false;
+        });
+        if (approval.status === "blocked") setThreadError(threadId, approval.message);
+        if (approval.status !== "proceed" || !isCurrentRouteThread()) return;
+      }
+      if (draftVoiceCommand && promptRef.current === promptAtSend) {
+        setComposerDraftPrompt(composerDraftTarget, "");
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      sendInFlightRef.current = true;
+      await voiceMode
+        .start(target, async () => {
+          const branch = activeThreadBranch ?? undefined;
+          const group = draftSendGroup(draftThread?.group, environmentId);
+          const plainProjectBaseRef = readWorktreeBaseBranch(activeProject);
+          const launched = await launchThread({
+            environmentId,
+            input: {
+              commandId: CommandId.make(`launch:${threadId}`),
+              threadId,
+              projectId: activeProject.id,
+              title: m(msg("Untitled thread")),
+              modelSelection: selection,
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              ...(group ? { group } : {}),
+              workspaceStrategy: worktreePath
+                ? { type: "existing_worktree", worktreePath, ...(branch ? { branch } : {}) }
+                : newWorktree
+                  ? {
+                      type: "worktree",
+                      ...(branch ? { baseRef: branch } : {}),
+                      startFromOrigin,
+                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+                      ...(plainProjectBaseRef ? { plainProjectBaseRef } : {}),
+                    }
+                  : { type: "root", ...(branch ? { branch } : {}) },
+            },
+          });
+          if (launched._tag === "Failure") throw squashAtomCommandFailure(launched);
+          // Empty launches have no first run to trigger normal draft promotion.
+          finalizePromotedDraftThreadByRef(target);
+          if (isCurrentRouteThread()) {
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(target),
+              replace: true,
+            });
+          }
+          if (newWorktree && launched.value.projection.thread.worktreePath === null) {
+            const ready = await waitForAtomValue({
+              registry: appAtomRegistry,
+              atom: environmentThreadShells.threadShellAtom(target),
+              predicate: (shell) => shell?.worktreePath != null,
+              timeoutMs: 60_000,
+            });
+            if (!ready) throw new Error(m(msg("Could not start thread")));
+          }
+        })
+        .finally(() => {
+          sendInFlightRef.current = false;
+        });
       return;
     }
     // Where side chats are unavailable, `/side` text can still be a literal answer.
@@ -1062,7 +1185,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerHoldsOnlyText && multipleModelSelections === null
         ? parseStandaloneComposerSlashCommand(trimmed)
         : null;
-    if (parsedSlashCommand === "voice") {
+    if (parsedSlashCommand === "voice" && !isLocalDraftThread) {
       const voiceTarget = scopeThreadRef(environmentId, activeThread.id);
       // Providers without voice receive "/voice" as a normal message.
       const voiceAvailability = resolveVoiceAvailability({
