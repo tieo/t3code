@@ -56,6 +56,27 @@ export const applyShadow = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { threadId, at, by, input, result }: ShadowContext,
 ) {
+  // A deleted candidate can absorb a new request between selection and commit. Retry with fresh context.
+  const targets = [
+    ...result.requests.flatMap((request) => (request.match === null ? [] : [request.match.itemId])),
+    ...[
+      ...result.waits,
+      ...result.states,
+      ...result.etas,
+      ...result.drops,
+      ...result.waives,
+      ...result.evidence,
+    ].map((entry) => entry.itemId),
+    ...result.pending.flatMap((entry) => (entry.about === undefined ? [] : [entry.about])),
+  ];
+  if (targets.length > 0) {
+    const deleted = yield* sql`SELECT 1 FROM agenda_assistant_shadow_items s
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
+      WHERE s.item_id IN ${sql.in(targets)}
+        AND t.deleted_at IS NOT NULL LIMIT 1`;
+    if (deleted.length)
+      return yield* new InvalidCardAnswer({ reason: "request source was deleted" });
+  }
   // The card can close while inference runs. Refuse the whole pass before writing any rows.
   for (const reply of [...result.answers, ...result.done]) {
     const target = cardAnswerTarget(reply.messageId);
@@ -191,14 +212,14 @@ export const applyShadow = Effect.fnUntraced(function* (
     yield* addLines(itemId, promise.messageId, [promise]);
   }
   for (const wait of result.waits) {
-    if (!(yield* known(wait.itemId))) continue;
     yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until=${wait.until},waiting_on=${wait.on}
-      WHERE item_id=${wait.itemId}`;
+      WHERE item_id=${wait.itemId} AND (thread_id=${threadId} OR owner_thread_id=${threadId})`;
   }
 
   // Start binds a deterministic worker even when missing source evidence precludes automatic recovery.
-  const canReport = sql`(owner_thread_id IS NOT ('thread:request:' || item_id)
-    OR owner_thread_id=${threadId})`;
+  const canReport = sql`(owner_thread_id=${threadId} OR (
+    thread_id=${threadId} AND owner_thread_id IS NOT ('thread:request:' || item_id)
+  ))`;
   for (const state of result.states) {
     const blocked = state.blockedOn;
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state=${state.state},owner_thread_id=${threadId},

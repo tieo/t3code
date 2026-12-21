@@ -166,6 +166,14 @@ it.effect("replays a pack over stored messages and applies nothing", () =>
     yield* Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json)
+        SELECT 'deleted',project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,updated_at,payload_json
+        FROM orchestration_v2_projection_threads WHERE thread_id=${thread}`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,created_at)
+        VALUES ('old-probe','assistant','open','deleted','2026-12-15T00:00:00.000Z')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('old-probe',1,'fix the sidebar','open','2026-12-15T00:00:00.000Z','test')`;
       const before = yield* sql`SELECT * FROM agenda_assistant_shadow_items ORDER BY item_id`;
       const replayed = yield* (yield* AgendaAssistant.AgendaAssistant).replay({
         fromSequence: 10,

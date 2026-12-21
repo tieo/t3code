@@ -378,7 +378,7 @@ describe("Agenda assistant shadow", () => {
     Effect.gen(function* () {
       const sql = yield* setup;
       const owner = "thread:request:shadow:real";
-      yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${owner},
+      yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id='thread-a',
         work_state='in_progress' WHERE item_id='shadow:real'`;
       const report: Partial<AgendaAssistantResult> = {
         states: [{ itemId: "shadow:real", state: "needs_user", blockedOn: null }],
@@ -394,6 +394,29 @@ describe("Agenda assistant shadow", () => {
       };
       const read = sql`SELECT owner_thread_id AS owner, work_state AS state, eta_at AS eta
         FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`;
+      yield* applyShadow(sql, {
+        threadId: "deployment",
+        at: "2026-12-17T10:29:00Z",
+        by: "assistant:test",
+        input,
+        result: { ...none, ...report },
+      });
+      assert.deepStrictEqual(yield* read, [{ owner: "thread-a", state: "in_progress", eta: null }]);
+      yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${owner} WHERE item_id='shadow:real'`;
+      const waits = [
+        { itemId: "shadow:real", on: "Restart trials", until: null, messageId: "msg-later" },
+      ];
+      const wait = sql`SELECT waiting_on AS reason FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`;
+      yield* applyShadow(sql, {
+        threadId: "unrelated",
+        at: "2026-12-17T10:30:00Z",
+        by: "assistant:test",
+        input,
+        result: { ...none, waits },
+      });
+      assert.deepStrictEqual(yield* wait, [{ reason: null }]);
+      yield* apply({ waits });
+      assert.deepStrictEqual(yield* wait, [{ reason: "Restart trials" }]);
       yield* apply(report);
       assert.deepStrictEqual(yield* read, [{ owner, state: "in_progress", eta: null }]);
       assert.isEmpty(yield* sql`SELECT * FROM agenda_assistant_shadow_eta_history`);
@@ -408,6 +431,10 @@ describe("Agenda assistant shadow", () => {
         { owner, state: "needs_user", eta: "2026-12-17T12:30:00.000Z" },
       ]);
       assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_eta_history`, 1);
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json)
+        VALUES ('thread-a','project','Deleted','codex','full-access','default','2026-12-17T10:00:00Z','2026-12-17T10:32:00Z','2026-12-17T10:32:00Z','{}')`;
+      assert.equal((yield* Effect.flip(apply({ waits })))._tag, "InvalidCardAnswer");
     }).pipe(Effect.provide(layer)),
   );
 

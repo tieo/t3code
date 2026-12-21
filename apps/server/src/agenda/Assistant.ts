@@ -471,7 +471,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
             s.eta_at AS "etaAt", s.eta_status AS "etaStatus", s.eta_since AS "etaSince"
           FROM agenda_assistant_shadow_items s
           LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.thread_id
-          WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
+          WHERE t.deleted_at IS NULL AND s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
           ORDER BY s.created_at, s.item_id`
       : [];
     const storedLines = hasStore
