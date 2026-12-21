@@ -2232,6 +2232,7 @@
   ],
   "177da5784383d339": "Podsumuj swój przegląd albo dodaj komentarze do wierszy",
   "1781e62a22258800": "Nakładka",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Konwencje repozytorium",
   "178a00c897fe2d25": "Nie udało się usunąć tej gałęzi",
   "178bafafeb9d19bb": "Komfortowe (domyślnie)",
@@ -6883,6 +6884,7 @@
     },
     ". Uruchomienie trwa dalej bez ciebie."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "Nie udało się wczytać aplikacji ",
     {
@@ -20300,6 +20302,7 @@
   "c753ee848199bf13": "Pokaż pasek narzędzi urządzenia",
   "c76879f05e97c85b": "Pozycja urządzenia",
   "c769ccb88389d452": "Nie udało się włączyć backendu.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Nawigacja: Naprzód",
   "c7734d64c9da374f": "Pokaż wyrenderowany diagram",
   "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania per wątek. Zaktualizuj serwer, aby z tego korzystać.",
@@ -24583,6 +24586,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Przedmioty",
   "ef734a83cd2b189e": "Wróci do kompozytora po udzieleniu odpowiedzi na pytanie.",
   "ef7d949a7115d9aa": "przechwytywanie dane dostępności tekst struktura UI elementy prywatność pomiń kontekst agenta",
@@ -25381,6 +25385,7 @@
   ],
   "f8c163a469780599": "Skrót klawiszowy nie został usunięty.",
   "f8c4463601e2eb2e": "Szczegóły",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Ładowanie niepowodzeń...",
   "f8d861b1a30a9c26": "Mobilne",
   "f8dd92a3549f906f": "Nie udało się skopiować wątku",

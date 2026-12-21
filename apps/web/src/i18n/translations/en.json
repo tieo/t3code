@@ -2087,6 +2087,7 @@
   ],
   "177da5784383d339": "Summarize your review or add line comments",
   "1781e62a22258800": "Overlay",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Repository conventions",
   "178a00c897fe2d25": "Could not delete this branch",
   "178bafafeb9d19bb": "Comfortable (default)",
@@ -6419,6 +6420,7 @@
     },
     ". The run goes on without you."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "Unable to load the ",
     {
@@ -18729,6 +18731,7 @@
   "c753ee848199bf13": "Show device toolbar",
   "c76879f05e97c85b": "Device stance",
   "c769ccb88389d452": "Failed to switch the backend on.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Navigation: Forward",
   "c7734d64c9da374f": "Show rendered diagram",
   "c773f8ffc9995bd7": "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
@@ -22710,6 +22713,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Objects",
   "ef734a83cd2b189e": "It will be back in the composer once the question is answered.",
   "ef7d949a7115d9aa": "capture accessibility data text UI structure elements privacy omit agent context",
@@ -23444,6 +23448,7 @@
   ],
   "f8c163a469780599": "The keybinding was not removed.",
   "f8c4463601e2eb2e": "Details",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Loading failures...",
   "f8d861b1a30a9c26": "Mobile",
   "f8dd92a3549f906f": "Failed to copy thread",

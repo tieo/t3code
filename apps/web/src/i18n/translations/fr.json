@@ -2123,6 +2123,7 @@
   ],
   "177da5784383d339": "Résumez votre revue ou ajoutez des commentaires de ligne",
   "1781e62a22258800": "Superposition",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Conventions du dépôt",
   "178a00c897fe2d25": "Impossible de supprimer cette branche",
   "178bafafeb9d19bb": "Confortable (par défaut)",
@@ -6511,6 +6512,7 @@
     },
     ". L'exécution continue sans vous."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "Impossible de charger l’app ",
     {
@@ -19047,6 +19049,7 @@
   "c753ee848199bf13": "Afficher la barre d’outils des appareils",
   "c76879f05e97c85b": "Position de l’appareil",
   "c769ccb88389d452": "Échec de l’activation du backend.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Navigation : suivant",
   "c7734d64c9da374f": "Afficher le diagramme rendu",
   "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
@@ -23084,6 +23087,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Objets",
   "ef734a83cd2b189e": "Il reviendra dans la zone de saisie une fois la question répondue.",
   "ef7d949a7115d9aa": "capture données d’accessibilité texte structure interface éléments confidentialité omettre contexte agent",
@@ -23851,6 +23855,7 @@
   ],
   "f8c163a469780599": "Le raccourci clavier n’a pas été supprimé.",
   "f8c4463601e2eb2e": "Détails",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Chargement des échecs...",
   "f8d861b1a30a9c26": "Mobile",
   "f8dd92a3549f906f": "Échec de la copie du fil",

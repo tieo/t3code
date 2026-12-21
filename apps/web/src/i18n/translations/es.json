@@ -2105,6 +2105,7 @@
   ],
   "177da5784383d339": "Resume tu revisión o añade comentarios de línea",
   "1781e62a22258800": "Superposición",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Convenciones del repositorio",
   "178a00c897fe2d25": "No se pudo eliminar esta rama",
   "178bafafeb9d19bb": "Cómodo (predeterminado)",
@@ -6494,6 +6495,7 @@
     },
     ". La ejecución sigue sin ti."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "No se puede cargar la app ",
     {
@@ -18985,6 +18987,7 @@
   "c753ee848199bf13": "Mostrar la barra de dispositivos",
   "c76879f05e97c85b": "Postura del dispositivo",
   "c769ccb88389d452": "No se pudo activar el backend.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Navegación: adelante",
   "c7734d64c9da374f": "Mostrar el diagrama renderizado",
   "c773f8ffc9995bd7": "El servidor de este entorno aún no permite desactivar la resolución automática por hilo. Actualiza el servidor para usarlo.",
@@ -22980,6 +22983,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Objetos",
   "ef734a83cd2b189e": "Volverá al cuadro de mensaje cuando se responda a la pregunta.",
   "ef7d949a7115d9aa": "capturar datos de accesibilidad texto estructura de la interfaz elementos privacidad omitir contexto del agente",
@@ -23747,6 +23751,7 @@
   ],
   "f8c163a469780599": "No se quitó el atajo de teclado.",
   "f8c4463601e2eb2e": "Detalles",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Cargando fallos...",
   "f8d861b1a30a9c26": "Móvil",
   "f8dd92a3549f906f": "No se pudo copiar el hilo",

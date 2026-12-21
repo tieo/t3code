@@ -2103,6 +2103,7 @@
   ],
   "177da5784383d339": "Resuma sua revisão ou adicione comentários de linha",
   "1781e62a22258800": "Sobreposição",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Convenções do repositório",
   "178a00c897fe2d25": "Não foi possível excluir este branch",
   "178bafafeb9d19bb": "Confortável (padrão)",
@@ -6474,6 +6475,7 @@
     },
     ". A execução continua sem você."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "Não foi possível carregar o app ",
     {
@@ -18974,6 +18976,7 @@
   "c753ee848199bf13": "Mostrar a barra de dispositivos",
   "c76879f05e97c85b": "Posição do dispositivo",
   "c769ccb88389d452": "Falha ao ativar o backend.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Navegação: avançar",
   "c7734d64c9da374f": "Mostrar o diagrama renderizado",
   "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
@@ -22988,6 +22991,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Objetos",
   "ef734a83cd2b189e": "Ele volta ao editor de mensagens quando a pergunta for respondida.",
   "ef7d949a7115d9aa": "captura acessibilidade dados texto estrutura da UI elementos privacidade omitir contexto do agente",
@@ -23755,6 +23759,7 @@
   ],
   "f8c163a469780599": "O atalho de teclado não foi removido.",
   "f8c4463601e2eb2e": "Detalhes",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Carregando falhas...",
   "f8d861b1a30a9c26": "Celular",
   "f8dd92a3549f906f": "Falha ao copiar a thread",

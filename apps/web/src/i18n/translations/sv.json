@@ -2088,6 +2088,7 @@
   ],
   "177da5784383d339": "Sammanfatta din granskning eller lägg till radkommentarer",
   "1781e62a22258800": "Överlägg",
+  "178258c4fd9735de": "How can I help?",
   "1782dacf498be3dc": "Repokonventioner",
   "178a00c897fe2d25": "Kunde inte ta bort den här grenen",
   "178bafafeb9d19bb": "Bekväm (standard)",
@@ -6444,6 +6445,7 @@
     },
     ". Körningen fortsätter utan dig."
   ],
+  "45348d1fa074b83e": "Ask about this session or send work to it.",
   "453dc3b2f0e25df0": [
     "Det gick inte att läsa in appen ",
     {
@@ -18837,6 +18839,7 @@
   "c753ee848199bf13": "Visa enhetsverktygsfältet",
   "c76879f05e97c85b": "Enhetens hållning",
   "c769ccb88389d452": "Det gick inte att slå på backenden.",
+  "c76d3e21920fe9a9": "Conversation mode is active",
   "c772c85d5f2f8eea": "Navigering: framåt",
   "c7734d64c9da374f": "Visa renderat diagram",
   "c773f8ffc9995bd7": "Den här miljöns server stöder inte att stänga av automatisk markering som klar per tråd än. Uppdatera servern för att använda det.",
@@ -22830,6 +22833,7 @@
       }
     ]
   ],
+  "ef5edd2b47698b04": "Waiting for your answer",
   "ef680014dbe0b225": "Föremål",
   "ef734a83cd2b189e": "Den kommer tillbaka i inmatningsfältet när frågan har besvarats.",
   "ef7d949a7115d9aa": "fånga tillgänglighetsdata text UI-struktur element integritet utelämna agentkontext",
@@ -23582,6 +23586,7 @@
   ],
   "f8c163a469780599": "Kortkommandot togs inte bort.",
   "f8c4463601e2eb2e": "Detaljer",
+  "f8ce1bc7c37775ac": ["Current project: ", ["project"]],
   "f8d774cd63910456": "Läser in fel...",
   "f8d861b1a30a9c26": "Mobil",
   "f8dd92a3549f906f": "Det gick inte att kopiera tråden",
