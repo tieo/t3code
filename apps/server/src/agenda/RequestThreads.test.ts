@@ -329,6 +329,23 @@ it.effect(
         const input = { ownerThreadId: ThreadId.make(asker), terminalRunId: run, now: at };
         assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
 
+        yield* message("ask-other", "Another request");
+        yield* sql`UPDATE orchestration_v2_projection_messages
+          SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web')
+          WHERE message_id='ask-other'`;
+        yield* sql`UPDATE agenda_assistant_shadow_items SET source_message_id='ask-other' WHERE item_id=${itemId}`;
+        assert.isFalse(
+          yield* Owner.isOwnerContinuationAdmissible(sql, ref, input),
+          "replaced source",
+        );
+        yield* sql`UPDATE agenda_assistant_shadow_items SET source_message_id='ask-1',reopened_count=1 WHERE item_id=${itemId}`;
+        assert.isFalse(
+          yield* Owner.isOwnerContinuationAdmissible(sql, ref, input),
+          "reopened source",
+        );
+        yield* sql`UPDATE agenda_assistant_shadow_items SET reopened_count=0 WHERE item_id=${itemId}`;
+        assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+
         const later = "2026-12-17T11:00:00.000Z";
         yield* sql`DELETE FROM owner_continuation_wakes WHERE request_id=${itemId}`;
         yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until=${later}`;
