@@ -254,6 +254,120 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "keeps a second reading of a local refinement on one item and retains new clauses",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const request = {
+          kind: "work" as const,
+          messageId: "msg-user",
+          lines: [{ start: 7, end: 22 }],
+        };
+        yield* apply({
+          requests: [{ ...request, match: { itemId: "shadow:real", relation: "refines" } }],
+        });
+        yield* apply({ requests: [{ ...request, match: null }] });
+        yield* apply({
+          requests: [
+            { ...request, match: null, lines: [...request.lines, { start: 27, end: 47 }] },
+          ],
+        });
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id, asks FROM agenda_assistant_shadow_items WHERE state='open' ORDER BY item_id`,
+          [
+            { item_id: "shadow:msg-user:27", asks: 1 },
+            { item_id: "shadow:real", asks: 2 },
+          ],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT quote FROM agenda_assistant_shadow_lines ORDER BY start_offset`,
+          [{ quote: "fix the sidebar" }, { quote: "its scroll on mobile" }],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps a longer clause and a different message with the same wording", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const request = {
+        kind: "work" as const,
+        messageId: "msg-user",
+        lines: [{ start: 7, end: 22 }],
+      };
+      yield* apply({
+        requests: [{ ...request, match: { itemId: "shadow:real", relation: "refines" } }],
+      });
+      const second = { ...input.messages[0]!, id: "m4" };
+      yield* applyShadow(sql, {
+        threadId: "thread-a",
+        at: "2026-12-17T10:06:01Z",
+        by: "assistant:test",
+        input: {
+          ...input,
+          messages: [...input.messages, second],
+          labels: { ...input.labels, m4: "another" },
+        },
+        result: { ...none, requests: [{ ...request, match: null, messageId: "another" }] },
+      });
+      yield* apply({
+        requests: [{ ...request, match: null, lines: [{ start: 7, end: 47 }] }],
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT item_id, quote FROM agenda_assistant_shadow_lines ORDER BY item_id, line_id`,
+        [
+          { item_id: "shadow:another:7", quote: "fix the sidebar" },
+          { item_id: "shadow:real", quote: "fix the sidebar" },
+          { item_id: "shadow:real", quote: "fix the sidebar and its scroll on mobile" },
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("extends an existing first request without splitting off its new clause", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const request = {
+        kind: "work" as const,
+        match: null,
+        messageId: "msg-user",
+        lines: [{ start: 7, end: 22 }],
+      };
+      yield* apply({ requests: [request] });
+      yield* apply({
+        requests: [{ ...request, lines: [...request.lines, { start: 27, end: 47 }] }],
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT item_id, count(*) AS n FROM agenda_assistant_shadow_lines GROUP BY item_id`,
+        [{ item_id: "shadow:msg-user:7", n: 2 }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  for (const matchedFirst of [true, false]) {
+    it.effect(
+      `stores an exact local refinement once in the same pass (matched first: ${matchedFirst})`,
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* setup;
+          const request = {
+            kind: "work" as const,
+            messageId: "msg-user",
+            lines: [{ start: 7, end: 22 }],
+          };
+          const pair = [
+            { ...request, match: { itemId: "shadow:real", relation: "refines" as const } },
+            { ...request, match: null },
+          ];
+          yield* apply({ requests: matchedFirst ? pair : pair.reverse() });
+          assert.deepStrictEqual(
+            yield* sql`SELECT item_id, asks FROM agenda_assistant_shadow_items WHERE state='open'`,
+            [{ item_id: "shadow:real", asks: 2 }],
+          );
+        }).pipe(Effect.provide(layer)),
+    );
+  }
+
   it.effect("counts a repeat on a stored item, and a reopen writes a close miss", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
