@@ -3038,16 +3038,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const offeredContinuationItemsByTurn = yield* Ref.make(new Map<string, Set<string>>());
         const sessionScope = yield* Effect.scope;
         const voice = yield* makeCodexVoice(client, sessionScope);
-        /** The provider thread holding the voice conversation, while one runs. */
-        const voiceProviderThread = yield* Ref.make<OrchestrationV2ProviderThread | undefined>(
-          undefined,
-        );
+        interface VoiceSession {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          previousRequest?: string;
+        }
+        const voiceSession = yield* Ref.make<VoiceSession | undefined>(undefined);
         /** Native turns Codex started for a voice handoff -> the request and its thread. */
-        const voiceSession = yield* Ref.make<symbol | undefined>(undefined);
         interface CapturedVoiceHandoff {
           readonly text: string;
           readonly providerThread: OrchestrationV2ProviderThread;
-          readonly session: symbol | undefined;
+          readonly session: VoiceSession;
           readonly nativeTurnId: string;
           readonly delegationItemId: string;
           readonly nativeThreadIds: Set<string>;
@@ -6853,26 +6853,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* handleServerNotification("item/started", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "userMessage") {
-              const handoff = readRealtimeDelegationFromItem(payload.item);
-              const voiceThread = yield* Ref.get(voiceProviderThread);
+            const voiceOwner =
+              payload.item.type === "userMessage" ? yield* Ref.get(voiceSession) : undefined;
+            const handoff =
+              voiceOwner?.providerThread.nativeThreadRef?.nativeId === payload.threadId
+                ? readRealtimeDelegationFromItem(payload.item, voiceOwner.previousRequest)
+                : undefined;
+            if (handoff !== undefined && voiceOwner !== undefined) {
+              voiceOwner.previousRequest = handoff;
               // Without a continuation sink an interrupted handoff could not be resubmitted.
               if (
-                handoff !== undefined &&
                 continuationRequests !== undefined &&
-                voiceThread !== undefined &&
-                voiceThread.nativeThreadRef?.nativeId === payload.threadId &&
                 !(yield* Ref.get(activeTurns)).has(payload.turnId) &&
                 !(yield* Ref.get(pendingRootTurns)).has(payload.threadId)
               ) {
                 // Codex started this turn itself for a voice handoff. V2 runs
                 // are orchestrator-owned, so stop it and resubmit the request
                 // as an ordinary run once it settles (see turn/completed).
-                const voiceOwner = yield* Ref.get(voiceSession);
                 yield* Ref.update(voiceResubmits, (current) =>
                   new Map(current).set(payload.turnId, {
                     text: handoff,
-                    providerThread: voiceThread,
+                    providerThread: voiceOwner.providerThread,
                     session: voiceOwner,
                     nativeTurnId: payload.turnId,
                     delegationItemId: payload.item.id,
@@ -6904,13 +6905,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "userMessage") {
               context.promptPending = false;
               yield* markSteerRecorded(context, payload.item.clientId);
-              const handoff = readRealtimeDelegationFromItem(payload.item);
-              const voiceThread = yield* Ref.get(voiceProviderThread);
-              if (
-                handoff !== undefined &&
-                context.subagent === null &&
-                voiceThread?.nativeThreadRef?.nativeId === payload.threadId
-              ) {
+              if (handoff !== undefined && context.subagent === null) {
                 const { ordinal, startedAt } = yield* resolveItemPosition(
                   context,
                   payload.item.id,
@@ -9263,7 +9258,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (
                 (payload.turn.status === "interrupted" || payload.turn.status === "failed") &&
                 continuationRequests !== undefined &&
-                voiceResubmit.session !== undefined &&
                 voiceResubmit.session === (yield* Ref.get(voiceSession))
               ) {
                 yield* voice.expectSpokenTurn(messageId);
@@ -11507,7 +11501,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
           ),
           startVoiceSession: (voiceInput) => {
-            const owner = Symbol("voice-session");
+            const owner: VoiceSession = { providerThread: voiceInput.providerThread };
             return Stream.unwrap(
               Effect.gen(function* () {
                 const nativeThreadId = yield* getNativeThreadId(voiceInput.providerThread);
@@ -11521,21 +11515,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       ? { voice: adapterOptions.settings.voice }
                       : {}),
                   },
-                  Effect.gen(function* () {
-                    yield* Ref.set(voiceSession, owner);
-                    yield* Ref.set(voiceProviderThread, voiceInput.providerThread);
-                  }),
+                  Ref.set(voiceSession, owner),
                 );
               }),
             ).pipe(
               // A replaced conversation must not clear its successor's thread.
               Stream.ensuring(
-                Effect.gen(function* () {
-                  if ((yield* Ref.get(voiceSession)) === owner) {
-                    yield* Ref.set(voiceSession, undefined);
-                    yield* Ref.set(voiceProviderThread, undefined);
-                  }
-                }),
+                Ref.update(voiceSession, (current) => (current === owner ? undefined : current)),
               ),
               Stream.mapError((cause) =>
                 cause._tag === "ProviderAdapterProtocolError"

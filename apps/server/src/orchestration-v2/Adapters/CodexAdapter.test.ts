@@ -7822,8 +7822,12 @@ describe("CodexAdapter message delivery", () => {
 
 describe("CodexAdapter voice conversations", () => {
   const OFFER_SDP = "v=offer\r\n";
-  const delegation = (input: string) =>
-    `<realtime_delegation>\n  <input>${input}</input>\n</realtime_delegation>`;
+  const suffix = ".And I think we need to write that down";
+  const request =
+    "Um, I think a fundamental problem with dictation mode is that it is using a slow model. " +
+    suffix;
+  const delegation = (input: string, speech?: string) =>
+    `<realtime_delegation>\n  <input>${input}</input>\n${speech ? `  <transcript_delta>user:  ${speech}\nassistant:  Mm.\nuser: ${input}</transcript_delta>\n` : ""}</realtime_delegation>`;
 
   it.effect.each(["request", "realtime"] as const)(
     "only displays intentional voice errors from a %s failure",
@@ -7896,6 +7900,7 @@ describe("CodexAdapter voice conversations", () => {
           request: string,
           status: "completed" | "interrupted" | "failed",
           options: {
+            readonly speech?: string;
             readonly work?: Effect.Effect<void, CodexError.CodexAppServerError>;
             readonly beforeTerminal?: Effect.Effect<void, CodexError.CodexAppServerError>;
           } = {},
@@ -7909,7 +7914,9 @@ describe("CodexAdapter voice conversations", () => {
               item: {
                 type: "userMessage",
                 id: `user-${turnId}`,
-                content: [{ type: "text", text: delegation(request), text_elements: [] }],
+                content: [
+                  { type: "text", text: delegation(request, options.speech), text_elements: [] },
+                ],
               },
             });
             yield* Deferred.await(interruptFor(turnId));
@@ -8008,7 +8015,9 @@ describe("CodexAdapter voice conversations", () => {
                 work: racedWork(ctrl, threadId, "voice-raced"),
               });
               yield* Deferred.await(spoken);
-              yield* voiceTurn(ctrl, threadId, "voice-stopped", "run the tests", "interrupted");
+              yield* voiceTurn(ctrl, threadId, "voice-stopped", suffix, "interrupted", {
+                speech: `already done ${request}`,
+              });
               yield* voiceTurn(ctrl, threadId, "voice-failed", "open a pull request", "failed");
             }),
           ),
@@ -8020,7 +8029,7 @@ describe("CodexAdapter voice conversations", () => {
         for (let index = 0; index < 3; index += 1) yield* Queue.take(main.continuationSignal);
         assert.deepEqual(
           main.continuationRequests.map((entry) => entry.detail),
-          ["already done", "run the tests", "open a pull request"],
+          ["already done", request, "open a pull request"],
         );
         assert.equal(yield* Deferred.await(spoken), "All green.");
         const completed = main.continuationRequests[0]!;
@@ -8062,7 +8071,11 @@ describe("CodexAdapter voice conversations", () => {
         const resubmitted = main.continuationRequests[1]!;
         assert.equal(resubmitted.origin, "voice");
         assert.equal(resubmitted.delivery, "message_text");
-        assert.equal(resubmitted.detail, "run the tests");
+        assert.equal(resubmitted.detail, request);
+        assert.equal(
+          resubmitted.messageId,
+          `voice:${main.thread.currentProviderThread().nativeThreadRef?.nativeId}:voice-stopped`,
+        );
         assert.equal(resubmitted.providerThreadId, main.thread.currentProviderThread().id);
 
         // A handoff that completes after the call closed is still adopted.
