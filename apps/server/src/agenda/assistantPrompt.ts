@@ -1212,15 +1212,29 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
         ? (entry.question as Loose)
         : {};
     const asked = message(question.message, "outcome.question");
-    if (asked !== undefined && asked.who !== "user") {
-      errors.push(`outcome.question: ${String(question.message)} is not the user's own words`);
+    const answerSpan = cut(from, entry.quote, "outcome");
+    const questionSpan = cut(asked, question.quote, "outcome.question");
+    // A retry cannot find a human question in an entirely automated exchange.
+    // Validate both citations even when the answer belongs to the calling agent.
+    if (
+      ctx.pass === "turn" &&
+      asked?.who === "other" &&
+      !Array.from(ctx.messages.values()).some((source) => source.who === "user")
+    ) {
+      warnings.push("outcome.question: internal exchange, left out");
+    } else {
+      if (asked !== undefined && asked.who !== "user") {
+        errors.push(`outcome.question: ${String(question.message)} is not the user's own words`);
+      }
+      out.outcome = {
+        kind: "answer",
+        messageId: from?.id ?? "",
+        ...answerSpan,
+        question: { messageId: asked?.id ?? "", ...questionSpan },
+      };
     }
-    out.outcome = {
-      kind: "answer",
-      messageId: from?.id ?? "",
-      ...cut(from, entry.quote, "outcome"),
-      question: { messageId: asked?.id ?? "", ...cut(asked, question.quote, "outcome.question") },
-    };
+  }
+  if (out.outcome) {
     const answered = out.outcome.question;
     out.requests = out.requests.flatMap((request) => {
       if (
