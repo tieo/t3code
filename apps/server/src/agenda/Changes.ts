@@ -24,25 +24,59 @@ export const installAssistantChanges = Effect.fn("Agenda.installAssistantChanges
     END`);
     }
   }
-  // Delivery can settle after a client has already read the child's rows.
-  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
-    const ref = operation === "DELETE" ? "OLD" : "NEW";
-    const relevant =
-      operation === "UPDATE"
-        ? "(OLD.completion_delivery_state IS 'acknowledged' OR NEW.completion_delivery_state IS 'acknowledged')"
-        : `${ref}.completion_delivery_state IS 'acknowledged'`;
-    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_receipt_${operation}
-    AFTER ${operation} ON orchestration_v2_projection_subagents
-    WHEN ${relevant}
-    BEGIN
+  // The receipt, its observing run and a human message can arrive in any
+  // order. Invalidate the affected child rows even when the receipt is unchanged.
+  const invalidate = (threads: string) => `
       INSERT INTO agenda_changes(item_id)
       SELECT CASE kind WHEN 'decide' THEN 'shadow:'||message_id ELSE entry_id END
       FROM agenda_assistant_shadow_entries
-      WHERE thread_id=${ref}.child_thread_id AND decision_state='open'
+      WHERE thread_id IN (${threads}) AND decision_state='open'
         AND (kind='decide' OR (kind='answer' AND question_message_id IS NULL))
-      ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
-    END`);
+      ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;`;
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const refs = operation === "UPDATE" ? ["OLD", "NEW"] : [operation === "DELETE" ? "OLD" : "NEW"];
+    const update = operation === "UPDATE";
+    const receipt = refs
+      .map(
+        (ref) =>
+          `SELECT ${ref}.child_thread_id WHERE ${ref}.completion_delivery_state IS 'acknowledged'`,
+      )
+      .join(" UNION ");
+    yield* sql.unsafe(`DROP TRIGGER IF EXISTS agenda_delegate_receipt_${operation}`);
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_delivery_${operation}
+      AFTER ${operation} ON orchestration_v2_projection_subagents
+      WHEN ${refs.map((ref) => `${ref}.completion_delivery_state IS 'acknowledged'`).join(" OR ")}
+      BEGIN ${invalidate(receipt)} END`);
+    const observers = refs
+      .map(
+        (ref) => `SELECT child_thread_id FROM orchestration_v2_projection_subagents
+      WHERE thread_id=${ref}.thread_id AND status='completed' AND completion_delivery_state='acknowledged'
+        AND json_extract(payload_json,'$.completionDelivery.observedByRunId')=${ref}.run_id`,
+      )
+      .join(" UNION ");
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_observer_${operation}
+      AFTER ${operation}${update ? " OF thread_id, run_id" : ""} ON orchestration_v2_projection_runs
+      ${update ? "WHEN OLD.thread_id IS NOT NEW.thread_id OR OLD.run_id IS NOT NEW.run_id" : ""}
+      BEGIN ${invalidate(observers)} END`);
+    const human = (ref: string) =>
+      `(${ref}.role='user' AND json_extract(${ref}.payload_json,'$.createdBy')='user')`;
+    const children = refs
+      .map(
+        (ref) => `SELECT child_thread_id FROM orchestration_v2_projection_subagents
+      WHERE child_thread_id=${ref}.thread_id AND completion_delivery_state='acknowledged'`,
+      )
+      .join(" UNION ");
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_human_${operation}
+      AFTER ${operation} ON orchestration_v2_projection_messages
+      WHEN (${refs.map(human).join(" OR ")})
+      ${update ? `AND (OLD.thread_id IS NOT NEW.thread_id OR OLD.created_at IS NOT NEW.created_at OR ${human("OLD")} IS NOT ${human("NEW")})` : ""}
+      BEGIN ${invalidate(children)} END`);
   }
+  yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_lineage
+    AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
+    WHEN json_extract(OLD.payload_json,'$.lineage.parentThreadId') IS NOT json_extract(NEW.payload_json,'$.lineage.parentThreadId')
+      OR json_extract(OLD.payload_json,'$.lineage.relationshipToParent') IS NOT json_extract(NEW.payload_json,'$.lineage.relationshipToParent')
+    BEGIN ${invalidate("SELECT NEW.thread_id")} END`);
   // Decisions share a message row. Each action can be completed independently.
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
