@@ -136,6 +136,7 @@ it.layer(layer)("Notices", (it) => {
         for (const [id, kind] of [
           ["visit-answer", "answer"],
           ["visit-decide", "decide"],
+          ["visit-action", "act"],
         ] as const) {
           yield* sql`INSERT INTO agenda_assistant_shadow_entries (entry_id,kind,thread_id,message_id,start_offset,
             end_offset,quote,decision_state,created_at)
@@ -152,6 +153,8 @@ it.layer(layer)("Notices", (it) => {
           ),
         );
         yield* Deferred.await(ready);
+        yield* sql`UPDATE agenda_assistant_shadow_entries SET decision_state='acted'
+          WHERE entry_id='visit-action'`;
         yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json='{"lastVisitedAt":"2026-12-17T11:00:00.000Z"}' WHERE thread_id='thread-visit'`;
         yield* infos.notifyAgenda();
@@ -159,8 +162,8 @@ it.layer(layer)("Notices", (it) => {
         const firstLoad = pages.slice(0, pages.findIndex((page) => page.complete) + 1);
         const ids = firstLoad.flatMap((page) => page.items.map((row) => row.id));
         assert.isFalse(ids.some((id) => id.startsWith("info:job:")));
-        assert.includeMembers(ids, ["visit-answer", "shadow:m-visit-decide"]);
-        assert.deepStrictEqual(pages.at(-1)!.removed, ["visit-answer"]);
+        assert.includeMembers(ids, ["visit-answer", "shadow:m-visit-decide", "act:visit-action"]);
+        assert.sameMembers([...pages.at(-1)!.removed], ["visit-answer", "act:visit-action"]);
         yield* sql`DELETE FROM agenda_assistant_shadow_entries WHERE thread_id='thread-visit'`;
         yield* sql`DELETE FROM agenda_jobs WHERE thread_id='thread-visit'`;
       }),

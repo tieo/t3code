@@ -24,14 +24,17 @@ export const installAssistantChanges = Effect.fn("Agenda.installAssistantChanges
     END`);
     }
   }
-  // One Agenda row holds every question a deciding message asked.
+  // Decisions share a message row. Each action can be completed independently.
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
     yield* sql.unsafe(`DROP TRIGGER IF EXISTS agenda_agenda_assistant_shadow_entries_${operation}`);
-    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_shadow_entries_${operation}
+    yield* sql.unsafe(`DROP TRIGGER IF EXISTS agenda_shadow_entries_${operation}`);
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_shadow_rows_${operation}
     AFTER ${operation} ON agenda_assistant_shadow_entries BEGIN
-     INSERT INTO agenda_changes(item_id) VALUES(CASE WHEN ${ref}.kind IN ('decide','act')
-       THEN 'shadow:'||${ref}.message_id ELSE ${ref}.entry_id END)
+     INSERT INTO agenda_changes(item_id) VALUES(CASE ${ref}.kind
+       WHEN 'decide' THEN 'shadow:'||${ref}.message_id
+       WHEN 'act' THEN 'act:'||${ref}.entry_id
+       ELSE ${ref}.entry_id END)
        ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
     END`);
   }
