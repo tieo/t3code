@@ -22,6 +22,9 @@ const CompletionEvidenceJson = Schema.fromJsonString(
     blocked: Schema.Int,
     declined: Schema.Int,
     lines: Schema.Array(CompletionLine),
+    unmatchedRequestSpans: Schema.optionalKey(
+      Schema.Array(Schema.Struct({ messageId: Schema.String, start: Schema.Int, end: Schema.Int })),
+    ),
     unlinkedUserMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
     unlinkedRequestMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
@@ -122,9 +125,39 @@ export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletion
           WHERE i.thread_id=${input.threadId} AND i.source_message_id=recent.message_id)
         AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_entries e
           WHERE e.thread_id=${input.threadId} AND e.question_message_id=recent.message_id)`;
+    // A linked clause can share a message with an unrelated request. Keep the uncovered
+    // offsets for review without granting a wake or changing the tracked goal count.
+    const unmatched = yield* sql<{
+      readonly messageId: string;
+      readonly start: number;
+      readonly end: number;
+    }>`
+      WITH recent AS (
+        SELECT message_id,extraction_json,sequence FROM agenda_intake
+        WHERE thread_id=${input.threadId} AND role='user' AND sequence<=${input.sequence}
+          AND sequence>=(SELECT first_sequence FROM agenda_checkpoint WHERE source='assistant')
+        ORDER BY sequence DESC LIMIT ${MAX_LINES}
+      ), spans AS (
+        SELECT message_id,sequence,span.value->>'start' AS lo,span.value->>'end' AS hi
+        FROM recent CROSS JOIN json_each(recent.extraction_json,'$.spans') span
+        WHERE span.value->>'kind'='request'
+      )
+      SELECT DISTINCT message_id AS "messageId",lo AS start,hi AS "end" FROM spans
+      WHERE typeof(lo)='integer' AND typeof(hi)='integer' AND lo>=0 AND hi>lo
+        AND EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
+          WHERE l.source_thread_id=${input.threadId} AND l.source_message_id=spans.message_id
+            AND l.start_offset IS NOT NULL AND l.end_offset IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
+          WHERE l.source_thread_id=${input.threadId} AND l.source_message_id=spans.message_id
+            AND l.start_offset<hi AND l.end_offset>lo)
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_asks a
+          WHERE a.thread_id=${input.threadId} AND a.message_id=spans.message_id
+            AND a.start_offset<hi AND a.end_offset>lo)
+      ORDER BY sequence DESC,lo,hi LIMIT ${MAX_LINES}`;
     const hinted = unlinked.filter((row) => row.hinted === 1);
     const encoded = yield* encodeEvidence({
       ...evidence,
+      ...(unmatched.length ? { unmatchedRequestSpans: unmatched } : {}),
       ...(unlinked.length ? { unlinkedUserMessageIds: unlinked.map((row) => row.id) } : {}),
       ...(hinted.length ? { unlinkedRequestMessageIds: hinted.map((row) => row.id) } : {}),
     });

@@ -92,6 +92,24 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
       partial.lines.map((line) => line.evidenceRef),
       [null, "archive-receipt"],
     );
+    yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id=${threadId},
+      start_offset=0,end_offset=12 WHERE line_id=1`;
+    yield* sql`UPDATE agenda_intake SET extraction_json='{"spans":[
+      {"kind":"request","start":0,"end":12},{"kind":"request","start":12,"end":40}
+    ]}' WHERE message_id='message:user'`;
+    yield* apply();
+    const mixed = yield* read();
+    if (mixed.state !== "outstanding") return yield* Effect.die("Missing mixed request");
+    assert.deepEqual(mixed.unmatchedRequestSpans, [
+      { messageId: "message:user", start: 12, end: 40 },
+    ]);
+    assert.equal(mixed.outstanding, 1);
+    yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id=${threadId},
+      start_offset=12,end_offset=40 WHERE line_id=2`;
+    yield* apply();
+    const linked = yield* read();
+    if (linked.state !== "outstanding") return yield* Effect.die("Missing linked request");
+    assert.isUndefined(linked.unmatchedRequestSpans);
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='blocked', blocked_on_kind='user'`;
     yield* apply();
     const blocked = yield* read();
