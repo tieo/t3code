@@ -6,7 +6,12 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { answeredDecisions, assistantAgendaRows, dismissAnswer } from "./assistantAgenda.ts";
+import {
+  answeredDecisions,
+  assistantAgendaRows,
+  dismissAnswer,
+  setActionDone,
+} from "./assistantAgenda.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const layer = Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer);
@@ -120,7 +125,7 @@ describe("Agenda from the assistant's store", () => {
           .map((row) => row.id);
       assert.deepStrictEqual(bySection("needs_you"), [
         "shadow:m-pick",
-        "shadow:m-step",
+        "act:step",
         "on-user",
         "question-for-him",
       ]);
@@ -253,6 +258,19 @@ describe("Agenda from the assistant's store", () => {
       assert.deepStrictEqual(yield* dismiss("answer", false), { updated: false });
       yield* entry("pick", "decide", "thread-a", "2026-12-17T11:00:00.000Z");
       assert.deepStrictEqual(yield* dismiss("pick", true), { updated: false });
+      yield* entry("step", "act", "thread-a", now);
+      yield* sql`UPDATE agenda_assistant_shadow_entries SET message_id='m-pick' WHERE entry_id='step'`;
+      const done = (id: string, value: boolean) => setActionDone(sql, { id, done: value }, now);
+      const cards = () =>
+        assistantAgendaRows(sql, now).pipe(Effect.map((items) => items.map((item) => item.id)));
+      assert.ok((yield* cards()).includes("act:step"));
+      assert.deepStrictEqual(yield* done("pick", true), { updated: false });
+      assert.deepStrictEqual(yield* done("step", true), { updated: true });
+      assert.deepStrictEqual(yield* done("step", true), { updated: false });
+      assert.ok(!(yield* cards()).includes("act:step"));
+      assert.ok((yield* cards()).includes("shadow:m-pick"));
+      assert.deepStrictEqual(yield* done("step", false), { updated: true });
+      assert.ok((yield* cards()).includes("act:step"));
     }).pipe(Effect.provide(layer)),
   );
 

@@ -4,6 +4,7 @@ import type { AgendaAssistantInput } from "@t3tools/contracts";
 import {
   applyMatch,
   confirmsCandidate,
+  checkRequestOwnership,
   finishReplayAsk,
   locate,
   matchInputFor,
@@ -1121,6 +1122,68 @@ describe("Agenda assistant match step", () => {
     ]);
     assert.deepStrictEqual(resolve(text, { answers: [] }).result?.requests, []);
     assert.deepStrictEqual(resolve("give me a link if it works", {}).result?.requests, []);
+  });
+
+  it("keeps unrelated work local, including an omitted task, without duplicating a turn question", () => {
+    const audit =
+      "look through everything in the agenda, like every concrete card and every UI and fix everything";
+    const extra = "Deploy the result.";
+    const text = audit + ". " + extra + " When is the new agenda?";
+    const built: AgendaAssistantInput = {
+      ...input,
+      items: [
+        {
+          ...input.items[0]!,
+          likely: true,
+          lines: [
+            "Do we have a proper UI for analyzing everything?",
+            "I want a concrete value from the Codeguard UI.",
+          ],
+        },
+      ],
+      messages: [{ ...message, id: "m1", who: "user", context: false, text }],
+      labels: { ...input.labels, m1: message.id },
+    };
+    const request = {
+      kind: "work" as const,
+      messageId: message.id,
+      lines: [{ start: 0, end: audit.length }],
+      match: { itemId: "open-item:sweep", relation: "refines" as const },
+    };
+    const result = { ...empty, requests: [request] };
+    const answer = { result, errors: [], warnings: [], normalized: 0, deferred: 0 };
+    const checked = checkRequestOwnership(built, answer);
+    assert.deepStrictEqual(checked.result?.requests, [
+      { ...request, match: null },
+      {
+        ...request,
+        match: null,
+        lines: [{ start: text.indexOf(extra), end: text.indexOf(extra) + extra.length }],
+      },
+    ]);
+    assert.isNull(matchInputFor(built, pool, checked.result, { ...message, text }));
+    assert.isNull(
+      checkRequestOwnership(
+        { ...built, pass: "turn" },
+        {
+          ...answer,
+          result: {
+            ...result,
+            evidence: [{ itemId: request.match.itemId, lineId: 1, factRef: "job:deploy" }],
+          },
+        },
+      ).result,
+    );
+    const related = {
+      ...built,
+      items: built.items.map((item) => ({
+        ...item,
+        lines: ["Audit each concrete Agenda card before release."],
+      })),
+    };
+    assert.deepStrictEqual(checkRequestOwnership(related, answer).result?.requests[0], request);
+    const handoff = { ...built, items: built.items.map((item) => ({ ...item, here: true })) };
+    assert.deepStrictEqual(checkRequestOwnership(handoff, answer).result?.requests[0], request);
   });
 
   it("retains both quotes when a grouped match is rejected without dependent claims", () => {
