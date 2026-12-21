@@ -284,7 +284,9 @@ export const applyShadow = Effect.fnUntraced(function* (
       VALUES(${shadowId(pending.messageId, pending.start)},${pending.kind},${threadId},${pending.messageId},
         ${pending.start},${pending.end},${cut(pending.messageId, pending.start, pending.end)},
         ${pending.summary ?? null},${pending.context ?? null},
-        ${pending.options === undefined ? null : encodeOptions(pending.options)},${pending.about ?? null},'open',${at})
+        ${pending.options === undefined ? null : encodeOptions(pending.options)},(SELECT item_id
+          FROM agenda_assistant_shadow_items WHERE item_id=${pending.about ?? null}
+            AND (thread_id=${threadId} OR owner_thread_id=${threadId})),'open',${at})
       ON CONFLICT(entry_id) DO NOTHING`;
   }
   // The ask and turn passes can interpret the same assent as a grant and then as completion.
