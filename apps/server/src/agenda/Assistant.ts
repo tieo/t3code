@@ -173,7 +173,7 @@ function retryReason(error: string) {
   if (/^answers\[\d+\]: unknown decision /.test(error)) return "decision source";
   if (error === "refinement only quotes existing lines") return "duplicate refinement";
   if (/^outcome\.question: m\d+ is not the user's own words/.test(error)) return "question source";
-  if (error.includes("quote not in message")) return "quote source";
+  if (/^[a-zA-Z]+(?:\[\d+\]|\.[a-zA-Z]+)*: quote not in /.test(error)) return "quote source";
   return "invalid answer";
 }
 
