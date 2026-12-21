@@ -313,14 +313,14 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
           auth: { status: "authenticated" },
           models: [{ slug: "gpt-6-luna" }],
           usageLimits: {
-            checkedAt: new Date(0).toISOString(),
+            checkedAt: "1970-01-01T00:00:00.000Z",
             windows: [
               {
                 id: "weekly",
                 kind: "weekly",
                 label: "Weekly",
                 usedPercent: 20,
-                resetsAt: new Date(86400000).toISOString(),
+                resetsAt: "1970-01-02T00:00:00.000Z",
               },
             ],
           },

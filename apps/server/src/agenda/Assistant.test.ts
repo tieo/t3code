@@ -413,8 +413,9 @@ const unavailable = new TextGenerationError({
   detail: "The selected model is not available. Choose another model.",
 });
 
-for (const input of ["current", "older", "automated", "superseded"] as const) {
-  it.effect(`checks a ${input} direct repeat when the turn omits unchanged state`, () =>
+it.effect.each(["current", "older", "automated", "superseded"] as const)(
+  "checks a %s direct repeat when the turn omits unchanged state",
+  (input) =>
     Effect.gen(function* () {
       const { layer } = yield* setup(["{}"], yield* packOn());
       yield* Effect.gen(function* () {
@@ -445,8 +446,7 @@ for (const input of ["current", "older", "automated", "superseded"] as const) {
         );
       }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
     }),
-  );
-}
+);
 
 it.effect("applies a turn pass and moves the thread's offset with it", () =>
   Effect.gen(function* () {
