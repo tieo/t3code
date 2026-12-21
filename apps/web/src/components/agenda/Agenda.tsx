@@ -10,6 +10,7 @@ import {
 import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
 import {
   agendaListV3,
+  agendaProjectOptions,
   agendaThreadStates,
   type AgendaBlockedOn,
   type AgendaRowV3,
@@ -136,19 +137,11 @@ function AgendaPanel({ current, draft }: AgendaProps) {
   >({});
   const hosts = agendaHosts(environments);
   const host = hosts.find((h) => h.id === store.host)?.id ?? null;
-  const projectOptions = projects
-    .filter((p) => !host || p.environmentId === host)
-    .map((p) => ({
-      id: JSON.stringify([p.environmentId, p.id]),
-      title:
-        !host && hosts.length > 1
-          ? (agendaRowSource(hosts.find((h) => h.id === p.environmentId)?.title ?? "", p.title)
-              ?.full ?? p.title)
-          : p.title,
-      environmentId: p.environmentId,
-      projectId: p.id,
-    }))
-    .sort((a, b) => a.title.localeCompare(b.title));
+  const projectOptions = agendaProjectOptions(
+    projects,
+    new Map(hosts.map((h) => [h.id, h.title])),
+    host,
+  );
   const project = projectOptions.find((p) => p.id === store.project);
   const filter = project?.environmentId ?? host;
   const selectedEnvironment =

@@ -1105,7 +1105,6 @@
   "15cff37c4f70a6d9": ["Favicon de ", ["projectTitle"]],
   "15da9a3405ce9a26": "Transcrit",
   "15dd6ee655517763": "Impossible de reprendre la lecture.",
-  "15e5e6b2fdf63f01": "This chat has no open items",
   "15fbf832826c8bb5": ["Passer en ", ["mode"]],
   "1606ea78606fccb5": "Jamais",
   "1650099f658e2d29": "Répondre sur une pull request",
@@ -1714,7 +1713,6 @@
     ]
   ],
   "1fa5fc7da32a345d": "Open VSX a renvoyé des détails de thème mal formés.",
-  "1fb09646b75dcf28": "Afficher tous les projets",
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "1fbb9b3b758e0d32": "Guide",
   "1fc10612259e5bb7": [
@@ -2040,7 +2038,6 @@
   "2538540e3b2f58ed": "Activer la barre latérale classique",
   "255cee0e782b345c": "Nouveau fil dans…",
   "256409632e6de6bb": "Aucune donnée en cache",
-  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "Impossible de dissocier le compte T3 Chat.",
   "2578105ff78ad9ec": "Les données en cache restent disponibles. L’aperçu se chargera au retour de votre connexion.",
   "257edec5a125ff6e": "Erreur du fournisseur",
@@ -2050,7 +2047,6 @@
   "25acf871e04fd9e1": ["Déplacement vers ", ["machine"], " à la fin de ce tour"],
   "25bccb6a4e3571f5": "Ce fil n'a pas été chargé. Vérifiez que son environnement est connecté.",
   "25c7d7571a5d3ccf": "Ne pas autoriser",
-  "25d4455656910848": "Afficher seulement ce projet",
   "25d449961765212f": "Impossible de lire les autorisations de notification.",
   "25d6c1f546c3d157": "Modèle de document",
   "25d88defe97b83fd": "Activez-le pour ouvrir ce fil.",
@@ -6927,7 +6923,6 @@
   "7a821793d52b4864": ["Libellés ", ["count"]],
   "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "7a871f89631f987e": "Créer un jeton",
-  "7a94b9df115fc804": "Hôte",
   "7a9aecbb0df4bf6b": ["Déplacer ", ["item"], " vers ", ["line"]],
   "7a9cc9da672fd662": "Cet environnement n’est pas connecté, ou cette connexion ne peut pas utiliser ses modèles vocaux.",
   "7aa6115c615934c6": [
@@ -7804,7 +7799,6 @@
   "8a1f9bbe21d7c3c8": "Précédent",
   "8a23ffa6c47b6760": "Plus de relecteurs correspondent que ceux renvoyés par le fournisseur. Continuez à taper pour affiner.",
   "8a24ec2ea7eeb8de": "Impossible de se connecter à l’environnement du relais :",
-  "8a29434179934718": "Aucun chat ouvert",
   "8a4854e7c82b6069": "Affiche l’objectif et l’utilisation",
   "8a51da6d48b38844": "Écriture du cache",
   "8a7223f16f4cb7a3": [
@@ -8786,7 +8780,6 @@
     ["timeLeft"],
     " % de la fenêtre restant"
   ],
-  "97b07fbb4def7162": "Afficher seulement les éléments de ce chat",
   "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
   "97bbd19475dc182c": [
     "Le prompt peut utiliser ",
@@ -12211,7 +12204,6 @@
   "d27ed5407327d529": "Récupérer le statut du worktree du fil",
   "d284f7d1d22fd454": "This app's direct dependencies, bundled native libraries, and fonts. Select any package to read its license notice.",
   "d289eb0bd431a35a": "Reconnectez-vous pour charger les pull requests qui ne sont pas enregistrées sur cet appareil.",
-  "d290cf921347d28d": "Portée",
   "d2979ed0d123c217": "Traiter les questions en attente",
   "d29aa6295b2ed960": "se connecter",
   "d29e9f753448b92b": "Récupère la branche de base et démarre le worktree depuis son remote.",

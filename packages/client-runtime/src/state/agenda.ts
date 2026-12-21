@@ -1,5 +1,5 @@
-import type { createZenReadingStore, ZenOverviewThread, ZenRowItem } from "./zenOverview.ts";
-import { msg, type M } from "gt-i18n";
+import type { ZenOverviewThread, ZenRowItem } from "./zenOverview.ts";
+import { msg } from "gt-i18n";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { sessionDeniesScope, type createEnvironmentSessionAtoms } from "./session.ts";
 import type { AgendaItem, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -248,36 +248,6 @@ export const agendaScopes = {
   project: msg("Current project"),
   thread: msg("Current thread"),
 };
-export function agendaMenu(
-  m: M,
-  storage: ReturnType<typeof createZenReadingStore>,
-  environments: readonly Host[],
-  reset: () => void,
-) {
-  const { agendaHost: host = null } = storage.snapshot();
-  const hosts = agendaHosts(environments);
-  const hostLabel = hosts.find((h) => h.id === host)?.title;
-  const unavailable = m(msg("Unavailable"));
-  const items =
-    hosts.length > 1 || host
-      ? [{ id: null, title: m(msg("All environments")) }, ...hosts].map((h) => ({
-          id: JSON.stringify(["host", h.id]),
-          title: h.title,
-          icon: "desktopcomputer",
-          selected: h.id === host,
-          onPress: () => {
-            reset();
-            storage.setAgendaHost(h.id);
-          },
-        }))
-      : [];
-  return {
-    items,
-    host,
-    known: !host || !!hostLabel,
-    subtitle: host ? (hostLabel ?? unavailable) : "",
-  };
-}
 
 function agendaSection(row: AgendaRow) {
   if (row.deliveryFailures !== null)

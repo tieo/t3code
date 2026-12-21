@@ -1090,7 +1090,6 @@
   "15cff37c4f70a6d9": ["Favicon för ", ["projectTitle"]],
   "15da9a3405ce9a26": "Skriver ner",
   "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
-  "15e5e6b2fdf63f01": "This chat has no open items",
   "15fbf832826c8bb5": ["Byt till ", ["mode"]],
   "1606ea78606fccb5": "Aldrig",
   "1650099f658e2d29": "Svara på en pull request",
@@ -1688,7 +1687,6 @@
     ]
   ],
   "1fa5fc7da32a345d": "Open VSX returnerade felformaterad temainformation.",
-  "1fb09646b75dcf28": "Visa alla projekt",
   "1fb72ef67210fc7b": "Ange ett namn för kontot.",
   "1fbb9b3b758e0d32": "Guide",
   "1fc10612259e5bb7": [
@@ -2014,7 +2012,6 @@
   "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "255cee0e782b345c": "Ny tråd i…",
   "256409632e6de6bb": "Inga cachade data",
-  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "Kunde inte ta bort länken till T3 Chat-kontot.",
   "2578105ff78ad9ec": "Cachad data är fortfarande tillgänglig. Förhandsvisningen läses in när anslutningen är tillbaka.",
   "257edec5a125ff6e": "Leverantörsfel",
@@ -2024,7 +2021,6 @@
   "25acf871e04fd9e1": ["Flyttas till ", ["machine"], " när den här omgången är klar"],
   "25bccb6a4e3571f5": "Tråden lästes inte in. Kontrollera att dess miljö är ansluten.",
   "25c7d7571a5d3ccf": "Tillåt inte",
-  "25d4455656910848": "Visa bara det här projektet",
   "25d449961765212f": "Kunde inte läsa aviseringsbehörigheter.",
   "25d6c1f546c3d157": "Dokumentmall",
   "25d88defe97b83fd": "Slå på den för att öppna tråden.",
@@ -6826,7 +6822,6 @@
   "7a821793d52b4864": ["Etiketter ", ["count"]],
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "7a871f89631f987e": "Skapa en token",
-  "7a94b9df115fc804": "Värd",
   "7a9aecbb0df4bf6b": ["Flytta ", ["item"], " till ", ["line"]],
   "7a9cc9da672fd662": "Miljön är inte ansluten, eller så kan den här anslutningen inte använda dess röstmodeller.",
   "7aa6115c615934c6": [
@@ -7699,7 +7694,6 @@
   "8a1f9bbe21d7c3c8": "Föregående",
   "8a23ffa6c47b6760": "Fler granskare matchar än leverantören returnerade. Fortsätt skriva för att begränsa.",
   "8a24ec2ea7eeb8de": "Kunde inte ansluta relämiljön:",
-  "8a29434179934718": "Ingen chatt är öppen",
   "8a4854e7c82b6069": "Visar målbeskrivning och användning",
   "8a51da6d48b38844": "Cacheskrivning",
   "8a7223f16f4cb7a3": [
@@ -8678,7 +8672,6 @@
     ["timeLeft"],
     " % av fönstret kvar"
   ],
-  "97b07fbb4def7162": "Visa bara objekten i den här chatten",
   "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
   "97bbd19475dc182c": [
     "Prompten kan använda ",
@@ -12066,7 +12059,6 @@
   "d27ed5407327d529": "Hämta trådens worktree-status",
   "d284f7d1d22fd454": "This app's direct dependencies, bundled native libraries, and fonts. Select any package to read its license notice.",
   "d289eb0bd431a35a": "Återanslut för att läsa in pull requests som inte är sparade på den här enheten.",
-  "d290cf921347d28d": "Omfång",
   "d2979ed0d123c217": "Hantera väntande frågor",
   "d29aa6295b2ed960": "logga in",
   "d29e9f753448b92b": "Hämtar basgrenen och startar worktree från dess fjärrversion.",

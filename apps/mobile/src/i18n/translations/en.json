@@ -1076,7 +1076,6 @@
   "15cff37c4f70a6d9": [["projectTitle"], " favicon"],
   "15da9a3405ce9a26": "Writing it down",
   "15dd6ee655517763": "Could not resume speech.",
-  "15e5e6b2fdf63f01": "This chat has no open items",
   "15fbf832826c8bb5": ["Switch to ", ["mode"]],
   "1606ea78606fccb5": "Never",
   "1650099f658e2d29": "Respond on a pull request",
@@ -1673,7 +1672,6 @@
     ]
   ],
   "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
-  "1fb09646b75dcf28": "Show every project",
   "1fb72ef67210fc7b": "Enter a name for this account.",
   "1fbb9b3b758e0d32": "Guide",
   "1fc10612259e5bb7": [
@@ -2000,7 +1998,6 @@
   "2538540e3b2f58ed": "Turn on boring sidebar",
   "255cee0e782b345c": "New thread in…",
   "256409632e6de6bb": "No cached data",
-  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "Could not unlink T3 Chat account.",
   "2578105ff78ad9ec": "Cached data remains available. The preview will load when your connection returns.",
   "257edec5a125ff6e": "Provider error",
@@ -2010,7 +2007,6 @@
   "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
   "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
   "25c7d7571a5d3ccf": "Don't allow",
-  "25d4455656910848": "Show only this project",
   "25d449961765212f": "Failed to read notification permissions.",
   "25d6c1f546c3d157": "Document template",
   "25d88defe97b83fd": "Turn it on to open this thread.",
@@ -6791,7 +6787,6 @@
   "7a821793d52b4864": ["Labels ", ["count"]],
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "7a871f89631f987e": "Create a token",
-  "7a94b9df115fc804": "Host",
   "7a9aecbb0df4bf6b": ["Move ", ["item"], " to ", ["line"]],
   "7a9cc9da672fd662": "This environment is not connected, or this connection can't use its voice models.",
   "7aa6115c615934c6": [
@@ -7653,7 +7648,6 @@
   "8a1f9bbe21d7c3c8": "Previous",
   "8a23ffa6c47b6760": "More reviewers match than the provider returned. Keep typing to narrow it down.",
   "8a24ec2ea7eeb8de": "Could not connect relay environment:",
-  "8a29434179934718": "No chat is open",
   "8a4854e7c82b6069": "Shows the goal objective and usage",
   "8a51da6d48b38844": "Cache write",
   "8a7223f16f4cb7a3": [
@@ -8629,7 +8623,6 @@
     ["timeLeft"],
     "% of the window left"
   ],
-  "97b07fbb4def7162": "Show only the items of this chat",
   "97b1c933652c3404": "The connection dropped before the tasks loaded.",
   "97bbd19475dc182c": [
     "The prompt can use ",
@@ -12000,7 +11993,6 @@
   "d27ed5407327d529": "Get thread worktree status",
   "d284f7d1d22fd454": "This app's direct dependencies, bundled native libraries, and fonts. Select any package to read its license notice.",
   "d289eb0bd431a35a": "Reconnect to load pull requests that aren't saved on this device.",
-  "d290cf921347d28d": "Scope",
   "d2979ed0d123c217": "Handle pending questions",
   "d29aa6295b2ed960": "sign in",
   "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",

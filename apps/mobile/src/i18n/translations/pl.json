@@ -1113,7 +1113,6 @@
   "15cff37c4f70a6d9": ["Favicon projektu ", ["projectTitle"]],
   "15da9a3405ce9a26": "Zapisuje",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
-  "15e5e6b2fdf63f01": "This chat has no open items",
   "15fbf832826c8bb5": ["Przełącz na ", ["mode"]],
   "1606ea78606fccb5": "Nigdy",
   "1650099f658e2d29": "Odpowiedz w pull requeście",
@@ -1747,7 +1746,6 @@
     ]
   ],
   "1fa5fc7da32a345d": "Open VSX zwróciło nieprawidłowe szczegóły motywu.",
-  "1fb09646b75dcf28": "Pokaż wszystkie projekty",
   "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
   "1fbb9b3b758e0d32": "Przewodnik",
   "1fc10612259e5bb7": [
@@ -2089,7 +2087,6 @@
   "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "255cee0e782b345c": "Nowy wątek w…",
   "256409632e6de6bb": "Brak danych w pamięci podręcznej",
-  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "Nie udało się odłączyć konta T3 Chat.",
   "2578105ff78ad9ec": "Zapisane w pamięci podręcznej dane pozostają dostępne. Podgląd wczyta się, gdy połączenie wróci.",
   "257edec5a125ff6e": "Błąd dostawcy",
@@ -2099,7 +2096,6 @@
   "25acf871e04fd9e1": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury"],
   "25bccb6a4e3571f5": "Nie udało się wczytać tego wątku. Sprawdź, czy jego środowisko jest połączone.",
   "25c7d7571a5d3ccf": "Nie zezwalaj",
-  "25d4455656910848": "Pokaż tylko ten projekt",
   "25d449961765212f": "Nie udało się odczytać uprawnień do powiadomień.",
   "25d6c1f546c3d157": "Szablon dokumentu",
   "25d88defe97b83fd": "Włącz je, aby otworzyć ten wątek.",
@@ -7276,7 +7272,6 @@
   "7a821793d52b4864": ["Etykiety ", ["count"]],
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "7a871f89631f987e": "Utwórz token",
-  "7a94b9df115fc804": "Host",
   "7a9aecbb0df4bf6b": ["Przenieś ", ["item"], " do: ", ["line"]],
   "7a9cc9da672fd662": "This environment is not connected, or this connection can't use its voice models.",
   "7aa6115c615934c6": [
@@ -8229,7 +8224,6 @@
   "8a1f9bbe21d7c3c8": "Poprzednie",
   "8a23ffa6c47b6760": "Dopasowało się więcej recenzentów, niż zwrócił dostawca. Pisz dalej, aby zawęzić.",
   "8a24ec2ea7eeb8de": "Nie udało się połączyć ze środowiskiem relaya:",
-  "8a29434179934718": "Brak otwartego czatu",
   "8a4854e7c82b6069": "Pokazuje cel i zużycie",
   "8a51da6d48b38844": "Zapis cache",
   "8a7223f16f4cb7a3": [
@@ -9366,7 +9360,6 @@
     ["timeLeft"],
     "% okna"
   ],
-  "97b07fbb4def7162": "Pokaż tylko pozycje tego czatu",
   "97b1c933652c3404": "The connection dropped before the tasks loaded.",
   "97bbd19475dc182c": [
     "Prompt może używać ",
@@ -13068,7 +13061,6 @@
   "d27ed5407327d529": "Pobierz status worktree wątku",
   "d284f7d1d22fd454": "This app's direct dependencies, bundled native libraries, and fonts. Select any package to read its license notice.",
   "d289eb0bd431a35a": "Połącz ponownie, aby wczytać pull requesty, które nie są zapisane na tym urządzeniu.",
-  "d290cf921347d28d": "Zakres",
   "d2979ed0d123c217": "Obsłuż oczekujące pytania",
   "d29aa6295b2ed960": "zaloguj się",
   "d29e9f753448b92b": "Fetches the base branch and starts the worktree from its remote.",

@@ -9,6 +9,7 @@ import {
   agendaEffectiveScope,
   agendaInitialScope,
   agendaListV3,
+  agendaProjectOptions,
   agendaReviewQueueV3,
   agendaScopeCounts,
   agendaScopeRows,
@@ -568,6 +569,21 @@ describe("filters, backlog and review", () => {
     const b = row({ kind: "decide", text: "Beta plan?", environmentId: other, threadId: null });
     expect(flat(list([a, b], { query: "alpha" }))).toEqual([a.key]);
     expect(flat(list([a, b], { host: other }))).toEqual([b.key]);
+    const hosts = new Map([
+      [env, "East"],
+      [other, "West"],
+    ]);
+    const projects = [env, other].map((environmentId) => ({
+      environmentId,
+      id: proj,
+      title: "Editor",
+    }));
+    const options = agendaProjectOptions(projects, hosts, null);
+    expect(options.map((p) => p.title)).toEqual(["East/Editor", "West/Editor"]);
+    expect(agendaProjectOptions(projects, hosts, other).map((p) => p.title)).toEqual(["Editor"]);
+    const selected = list([a, b, row({ kind: "act", projectId: projB })], { project: options[1]! });
+    expect(flat(selected)).toEqual([b.key]);
+    expect(selected.review.keys).toEqual([b.key]);
   });
 
   it("reviews by importance across pages and puts deferred decisions last", () => {

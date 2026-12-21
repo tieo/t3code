@@ -83,9 +83,10 @@ export function HeaderOrb(props: {
   return (
     <Orb
       size={40}
-      dimmed={view.kind === "failed"}
+      dimmed={view.kind === "failed" || (view.kind === "idle" && props.host === null)}
       onPress={() => {
-        if (view.kind === "idle") agendaCall.begin(props.host);
+        if (view.kind === "idle" && props.host === null) props.onTip(m(msg("Unavailable")));
+        else if (view.kind === "idle") agendaCall.begin(props.host);
         else agendaOrb.setMinimised(false);
       }}
       onLongPress={() =>

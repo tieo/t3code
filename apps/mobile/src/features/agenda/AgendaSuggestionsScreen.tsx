@@ -67,8 +67,12 @@ export function AgendaSuggestionsScreen({ route }: StaticScreenProps<AgendaSugge
   }, [session, feeds, data.hosts, detailPage]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native pop releases the excerpt and cancels pending reads
   useEffect(() => (detailPage ? session.close : undefined), [detailPage, session]);
+  const { scope } = params;
   const subtitle = [
-    m(agendaScopes[params.scope === "all" ? "all" : "project"]),
+    typeof scope === "object"
+      ? projects.find((p) => p.environmentId === scope.environmentId && p.id === scope.projectId)
+          ?.title
+      : m(agendaScopes[scope === "all" ? "all" : "project"]),
     params.host ? agendaHosts(environments).find((h) => h.id === params.host)?.title : null,
   ]
     .filter(Boolean)

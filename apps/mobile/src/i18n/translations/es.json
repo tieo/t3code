@@ -1087,7 +1087,6 @@
   "15cff37c4f70a6d9": ["Favicon de ", ["projectTitle"]],
   "15da9a3405ce9a26": "Transcribiendo",
   "15dd6ee655517763": "No se pudo reanudar la lectura.",
-  "15e5e6b2fdf63f01": "This chat has no open items",
   "15fbf832826c8bb5": ["Cambiar a ", ["mode"]],
   "1606ea78606fccb5": "Nunca",
   "1650099f658e2d29": "Responder en una pull request",
@@ -1698,7 +1697,6 @@
     ]
   ],
   "1fa5fc7da32a345d": "Open VSX devolvió detalles del tema con formato incorrecto.",
-  "1fb09646b75dcf28": "Mostrar todos los proyectos",
   "1fb72ef67210fc7b": "Introduce un nombre para esta cuenta.",
   "1fbb9b3b758e0d32": "Guía",
   "1fc10612259e5bb7": [
@@ -2030,7 +2028,6 @@
   "2538540e3b2f58ed": "Activar la barra lateral simple",
   "255cee0e782b345c": "Nuevo hilo en…",
   "256409632e6de6bb": "No hay datos en caché",
-  "256c13ce072cd267": "This chat",
   "2574c185a04794cc": "No se pudo desvincular la cuenta de T3 Chat.",
   "2578105ff78ad9ec": "Los datos en caché siguen disponibles. La vista previa se cargará cuando vuelva la conexión.",
   "257edec5a125ff6e": "Error del proveedor",
@@ -2040,7 +2037,6 @@
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
   "25bccb6a4e3571f5": "Ese hilo no se cargó. Comprueba que su entorno esté conectado.",
   "25c7d7571a5d3ccf": "No permitir",
-  "25d4455656910848": "Mostrar solo este proyecto",
   "25d449961765212f": "No se pudieron leer los permisos de notificaciones.",
   "25d6c1f546c3d157": "Plantilla de documento",
   "25d88defe97b83fd": "Actívalo para abrir este hilo.",
@@ -6899,7 +6895,6 @@
   "7a821793d52b4864": ["Etiquetas ", ["count"]],
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "7a871f89631f987e": "Crear un token",
-  "7a94b9df115fc804": "Host",
   "7a9aecbb0df4bf6b": ["Mover ", ["item"], " a ", ["line"]],
   "7a9cc9da672fd662": "Este entorno no está conectado o esta conexión no puede usar sus modelos de voz.",
   "7aa6115c615934c6": [
@@ -7775,7 +7770,6 @@
   "8a1f9bbe21d7c3c8": "Anterior",
   "8a23ffa6c47b6760": "Coinciden más revisores de los que devolvió el proveedor. Sigue escribiendo para acotar.",
   "8a24ec2ea7eeb8de": "No se pudo conectar el entorno del relay:",
-  "8a29434179934718": "No hay ningún chat abierto",
   "8a4854e7c82b6069": "Muestra el objetivo y el uso",
   "8a51da6d48b38844": "Escritura de caché",
   "8a7223f16f4cb7a3": [
@@ -8757,7 +8751,6 @@
     ["timeLeft"],
     "% de la ventana"
   ],
-  "97b07fbb4def7162": "Mostrar solo los elementos de este chat",
   "97b1c933652c3404": "La conexión se cortó antes de que se cargaran las tareas.",
   "97bbd19475dc182c": [
     "El prompt puede usar ",
@@ -12192,7 +12185,6 @@
   "d27ed5407327d529": "Obtener el estado del worktree del hilo",
   "d284f7d1d22fd454": "Dependencias directas, bibliotecas nativas incluidas y tipografías de esta app. Selecciona cualquier paquete para leer su aviso de licencia.",
   "d289eb0bd431a35a": "Vuelve a conectarte para cargar las pull requests que no están guardadas en este dispositivo.",
-  "d290cf921347d28d": "Ámbito",
   "d2979ed0d123c217": "Gestionar preguntas pendientes",
   "d29aa6295b2ed960": "iniciar sesión",
   "d29e9f753448b92b": "Hace fetch de la rama base e inicia el worktree desde su remoto.",

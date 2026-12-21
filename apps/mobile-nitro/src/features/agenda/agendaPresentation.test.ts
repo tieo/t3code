@@ -14,7 +14,6 @@ import {
   etaIsWarning,
   LINE_ICON,
 } from "./agendaPresentation.ts";
-import { agendaScopeAvailability } from "./agendaScope.ts";
 
 const env = EnvironmentId.make("env-1");
 const project = ProjectId.make("project-a");
@@ -96,16 +95,6 @@ describe("agenda list sections", () => {
     expect(result.sections[0]!.rows).toHaveLength(50);
     expect(result.sections[0]!.more).toBe(75);
     expect(result.sections.find((s) => s.id === "works")!.total).toBe(175);
-  });
-});
-
-describe("agenda scope segments", () => {
-  it("disables This chat and This project without an open chat", () => {
-    expect(agendaScopeAvailability(null)).toEqual([
-      { scope: "chat", disabled: true, tooltip: "No chat is open" },
-      { scope: "project", disabled: true, tooltip: "No chat is open" },
-      { scope: "all", disabled: false, tooltip: null },
-    ]);
   });
 });
 

@@ -8,12 +8,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, View, useWindowDimensions } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useHardwareBack } from "../../lib/backHandler";
-import { useProjects } from "../../state/entities";
 import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaCall, useAgendaCall } from "./agendaCall";
@@ -25,14 +24,11 @@ import { AgendaScan } from "./AgendaScan";
 import { serverEnvironment } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { AgendaCallFailureRow, AgendaMiniBar, AgendaOrbButton } from "./AgendaOrb";
-import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import "./agendaServerActionsLive";
+import { AgendaFilter } from "./AgendaFilter";
 import { useAgendaV3 } from "./useAgendaV3";
 import { useAnswerDismiss } from "./useAnswerDismiss";
 import { SymbolView } from "../../components/ui/AppSymbol";
-
-// Back, orb, search and more take ~224 dp in the AppBar; keep the 3-segment pill below it on phones so "All projects" never clips.
-const INLINE_SCOPE_MIN_WIDTH = 560;
 
 /** The current chat is the Thread route this screen was pushed from, if there is one. */
 function useCurrentChat(): ScopedThreadRef | null {
@@ -52,16 +48,26 @@ export function AgendaScreen() {
   const colors = useZenColors();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const age = useCompactAge();
   const current = useCurrentChat();
   const call = useAgendaCall();
   const openThread = useOpenAgendaThread();
-  const projects = useProjects();
   const [query, setQuery] = useState("");
-  const [answeredOpen, setAnsweredOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const { data, list, rows, now, select, selectHost, host, loadMore } = useAgendaV3({
+  const [answeredHost, setAnsweredHost] = useState<EnvironmentId | null>(null);
+  const [scanHost, setScanHost] = useState<EnvironmentId | null>(null);
+  const {
+    data,
+    list,
+    rows,
+    now,
+    selectFilter,
+    filter,
+    host,
+    project,
+    projectOptions,
+    projectNames,
+    loadMore,
+  } = useAgendaV3({
     current,
     query,
   });
@@ -70,19 +76,15 @@ export function AgendaScreen() {
   const open = (key: string) =>
     navigation.dispatch(StackActions.push("AgendaItem", { key, current, query }));
   const environmentOf = (key: string) => rows.get(key)?.environmentId ?? null;
-  const projectNames = new Map(
-    projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]),
-  );
-  const hosts = [...data.hosts];
 
   const callHost = agendaCallHost({
-    filter: host,
+    filter,
     chat: current?.environmentId ?? null,
     connected: [...data.hosts.keys()],
   });
   const focused = call.subject
     ? agendaSpokenRow(
-        data.rows.filter((row) => row.environmentId === callHost),
+        data.rows.filter((row) => row.environmentId === agendaCall.host()),
         call.subject,
       )
     : null;
@@ -90,21 +92,12 @@ export function AgendaScreen() {
   const view = agendaCallView(call);
   const callEnvironment = callHost === null ? null : EnvironmentId.make(callHost);
   const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callEnvironment));
-  const inline = width >= INLINE_SCOPE_MIN_WIDTH;
-  const scopeControl = (
-    <AgendaScopeSegments
-      selected={list.scope}
-      segments={list.segments}
-      iconOnly={false}
-      onSelect={select}
-    />
-  );
   useHardwareBack(query !== "", () => {
     setQuery("");
     return true;
   });
   const toggleCall = () => agendaCall.toggle(callHost);
-  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, host);
+  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, filter);
   const { unavailableHost, known, loading } = scopeStatus;
 
   return (
@@ -112,7 +105,6 @@ export function AgendaScreen() {
       <AppBar
         title={gt`Agenda`}
         leading={<AgendaOrbButton call={call} onPress={toggleCall} />}
-        titleContent={inline ? scopeControl : null}
         search={{
           value: query,
           onChangeText: setQuery,
@@ -131,9 +123,11 @@ export function AgendaScreen() {
                 onPress: () =>
                   navigation.dispatch(
                     StackActions.push("AgendaSuggestions", {
-                      scope: list.scope === "chat" ? "thread" : list.scope,
+                      scope: project
+                        ? { environmentId: project.environmentId, projectId: project.projectId }
+                        : "all",
                       current,
-                      host,
+                      host: filter,
                     }),
                   ),
               },
@@ -142,35 +136,21 @@ export function AgendaScreen() {
                 icon: "checkmark.circle",
                 title: gt`Answered`,
                 disabled: callEnvironment === null,
-                onPress: () => setAnsweredOpen(true),
+                onPress: () => setAnsweredHost(callEnvironment),
               },
               {
                 id: "scan",
                 icon: "arrow.clockwise",
                 title: gt`Scan sessions`,
-                disabled: callEnvironment === null || !canScan || scanning,
-                onPress: () => setScanning(true),
+                disabled: callEnvironment === null || !canScan || scanHost !== null,
+                onPress: () => setScanHost(callEnvironment),
               },
-              ...(hosts.length > 1
+              ...(unavailableHost
                 ? [
                     {
-                      id: "hosts",
-                      title: gt`Host`,
-                      inline: true,
-                      items: [
-                        {
-                          id: "host:all",
-                          title: gt`All hosts`,
-                          selected: host === null,
-                          onPress: () => selectHost(null),
-                        },
-                        ...hosts.map(([id, label]) => ({
-                          id: `host:${id}`,
-                          title: label,
-                          selected: host === id,
-                          onPress: () => selectHost(id),
-                        })),
-                      ],
+                      id: "connections",
+                      title: gt`Unavailable: ${{ host: unavailableHost }}`,
+                      onPress: () => navigation.navigate("Connections"),
                     },
                   ]
                 : []),
@@ -179,28 +159,30 @@ export function AgendaScreen() {
         ]}
         onBack={() => navigation.goBack()}
       />
-      {inline ? null : <View className="px-4 py-1">{scopeControl}</View>}
-      {scanning && callEnvironment ? (
-        <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
-      ) : null}
+      <View className="flex-row gap-2 px-4 py-1">
+        <AgendaFilter
+          label={gt`All hosts`}
+          value={host}
+          options={data.hostStates.map((entry) => ({
+            id: entry.environmentId,
+            title: entry.host,
+            unavailable: entry.status === "unavailable",
+          }))}
+          onSelect={(id) => selectFilter(id, null)}
+        />
+        <AgendaFilter
+          label={gt`All projects`}
+          value={project?.id ?? null}
+          options={projectOptions}
+          onSelect={(id) => selectFilter(host, id)}
+        />
+      </View>
+      {scanHost ? <AgendaScan environmentId={scanHost} onClose={() => setScanHost(null)} /> : null}
       {loading ? (
         <HostStatusStrip
           hosts={scopeStatus.hosts}
           onOpen={() => navigation.navigate("Connections")}
         />
-      ) : unavailableHost ? (
-        <Pressable
-          accessibilityRole="button"
-          className="mx-4 mt-1.5 mb-0.5 flex-row items-center gap-2 rounded-xl border px-3 py-2"
-          style={{ backgroundColor: colors.panel, borderColor: colors.line }}
-          onPress={() => navigation.navigate("Connections")}
-        >
-          <SymbolView name="wifi.slash" size={16} tintColor={colors.gold} />
-          <Text numberOfLines={1} className="flex-1" style={{ color: colors.ink, fontSize: 13 }}>
-            {gt`Unavailable: ${{ host: unavailableHost }}`}
-          </Text>
-          <SymbolView name="chevron.right" size={14} tintColor={colors.muted} />
-        </Pressable>
       ) : null}
       {list.review.count > 0 ? (
         <View className="items-center border-b py-1.5" style={{ borderColor: colors.line }}>
@@ -218,11 +200,12 @@ export function AgendaScreen() {
         </View>
       ) : null}
       <AgendaListView
+        key={JSON.stringify([host, project?.id])}
         sections={list.sections}
         scope={list.scope}
         now={now}
         footerSpace={insets.bottom + (view !== "idle" || call.failure ? 168 : 96)}
-        emptyLabel={list.scope === "chat" ? gt`This chat has no open items` : gt`Nothing needs you`}
+        emptyLabel={gt`Nothing needs you`}
         known={known}
         loading={loading}
         projectName={(row) =>
@@ -288,13 +271,13 @@ export function AgendaScreen() {
           />
         ) : null}
       </View>
-      {answeredOpen && callEnvironment ? (
+      {answeredHost ? (
         <AgendaAnswered
-          environmentId={callEnvironment}
-          back={() => setAnsweredOpen(false)}
+          environmentId={answeredHost}
+          back={() => setAnsweredHost(null)}
           openThread={(threadId) => {
-            setAnsweredOpen(false);
-            openThread(callEnvironment, threadId);
+            setAnsweredHost(null);
+            openThread(answeredHost, threadId);
           }}
         />
       ) : null}
@@ -365,16 +348,7 @@ function HostStatusStrip({
             </View>
           );
         }
-        return (
-          <View
-            key={entry.environmentId}
-            accessibilityLabel={gt`Unavailable: ${{ host: entry.host }}`}
-            className="flex-row items-center gap-1"
-          >
-            <SymbolView name="wifi.slash" size={13} tintColor={colors.gold} />
-            <Text style={{ color: colors.muted, fontSize: 12 }}>{entry.host}</Text>
-          </View>
-        );
+        return null;
       })}
     </Pressable>
   );
