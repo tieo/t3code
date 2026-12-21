@@ -35,6 +35,7 @@ import {
   ArrowLeftIcon,
   ChevronUpIcon,
   EllipsisIcon,
+  FolderIcon,
   SearchIcon,
   WifiOffIcon,
   XIcon,
@@ -62,7 +63,7 @@ import { AgendaItemView, type DecisionAnswer, type ItemActions } from "./AgendaI
 import { AgendaAnswered } from "./AgendaAnswered";
 import { AgendaScan } from "./AgendaScan";
 import { AgendaListView } from "./AgendaList";
-import { CallOrb, CallRow, MiniBar, AgendaFilter, isCallLive, useCallState } from "./AgendaChrome";
+import { CallOrb, CallRow, MiniBar, isCallLive, useCallState } from "./AgendaChrome";
 import { WorkspaceAssistantPanel } from "./WorkspaceAssistantPanel";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import type { RowActions } from "./AgendaRows";
@@ -143,6 +144,27 @@ function AgendaPanel({ current, draft }: AgendaProps) {
     host,
   );
   const project = projectOptions.find((p) => p.id === store.project);
+  const currentShell = current
+    ? shells.find(
+        (shell) => shell.environmentId === current.environmentId && shell.id === current.threadId,
+      )
+    : null;
+  const currentProjectRef = currentShell
+    ? { environmentId: currentShell.environmentId, projectId: currentShell.projectId }
+    : draft && typeof draft.projectId === "string"
+      ? { environmentId: draft.environmentId, projectId: draft.projectId }
+      : null;
+  const currentProject = currentProjectRef
+    ? projects.find(
+        (entry) =>
+          entry.environmentId === currentProjectRef.environmentId &&
+          entry.id === currentProjectRef.projectId,
+      )
+    : null;
+  const currentProjectKey = currentProjectRef
+    ? JSON.stringify([currentProjectRef.environmentId, currentProjectRef.projectId])
+    : null;
+  const currentProjectSelected = currentProjectKey !== null && store.project === currentProjectKey;
   const filter = project?.environmentId ?? host;
   const selectedEnvironment =
     filter ??
@@ -607,24 +629,27 @@ function AgendaPanel({ current, draft }: AgendaProps) {
           />
         </div>
       ) : !opened ? (
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
-          <AgendaFilter
-            label={gt`All environments`}
-            value={host}
-            options={hosts.map((entry) => ({
-              ...entry,
-              unavailable: data.hostStates.some(
-                (state) => state.environmentId === entry.id && state.status === "unavailable",
-              ),
-            }))}
-            onChange={(id) => selectFilter(id, null)}
-          />
-          <AgendaFilter
-            label={gt`All projects`}
-            value={project?.id ?? null}
-            options={projectOptions}
-            onChange={(id) => selectFilter(host, id)}
-          />
+        <div className="flex h-12 shrink-0 items-center border-b px-2">
+          <Button
+            size="sm"
+            variant={currentProjectSelected ? "default" : "outline"}
+            disabled={currentProject === null}
+            aria-pressed={currentProjectSelected}
+            aria-label={gt`Current project`}
+            onClick={() =>
+              selectFilter(
+                currentProjectSelected ? null : currentProjectRef!.environmentId,
+                currentProjectSelected ? null : currentProjectKey,
+              )
+            }
+          >
+            <FolderIcon />
+            <span className="truncate">
+              {currentProject
+                ? gt`Current project: ${{ project: currentProject.title }}`
+                : gt`Current project`}
+            </span>
+          </Button>
         </div>
       ) : null}
       {scanHost ? <AgendaScan environmentId={scanHost} onClose={() => setScanHost(null)} /> : null}

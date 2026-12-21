@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 import { AudioLinesIcon, BotIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAgendaCall } from "~/speech/useAgendaCall";
+import type { CallPhase } from "@t3tools/client-runtime/conversation/callMachine";
 import { environmentSummaries } from "~/state/presentation";
 import { useEnvironmentScope } from "~/state/session";
 import ChatMarkdown from "../ChatMarkdown";
@@ -37,6 +38,26 @@ export const assistantConversationDisabled = ({
   environmentId: EnvironmentId | null;
 }) => !environmentId || (!live && !canSend);
 
+export const assistantStateKey = (phase: CallPhase, unavailable: boolean) => {
+  if (unavailable) return "unavailable" as const;
+  if (phase === "failed") return "failed" as const;
+  return (
+    {
+      idle: "ready",
+      starting: "starting",
+      listening: "listening",
+      hearing: "listening",
+      transcribing: "transcribing",
+      thinking: "thinking",
+      speaking: "speaking",
+      paused: "paused",
+      typing: "typing",
+      ended: "ready",
+      failed: "failed",
+    } satisfies Record<CallPhase, string>
+  )[phase];
+};
+
 function AssistantSession({
   environmentId,
   title,
@@ -60,6 +81,19 @@ function AssistantSession({
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const live = isCallLive(state);
+  const stateKey = assistantStateKey(state.phase, !environmentId);
+  const stateLabel = {
+    unavailable: gt`Unavailable`,
+    failed: gt`Failed`,
+    ready: gt`Ready`,
+    starting: gt`Starting`,
+    listening: gt`Listening`,
+    transcribing: gt`Transcribing`,
+    thinking: gt`Thinking`,
+    speaking: gt`Speaking`,
+    paused: gt`Paused`,
+    typing: gt`Waiting for your answer`,
+  }[stateKey];
   const toggle = useAgenda((s) => s.pendingCallToggle);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the existing workspace conversation without creating a thread
   useEffect(() => {
@@ -106,7 +140,12 @@ function AssistantSession({
         <BotIcon className="size-4 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{gt`Assistant`}</div>
-          <div className="truncate text-xs text-muted-foreground">{title}</div>
+          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <span className="truncate">{title}</span>
+            <span className="shrink-0" data-assistant-state="">
+              {stateLabel}
+            </span>
+          </div>
         </div>
         <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={closeAgenda}>
           <XIcon />
@@ -155,7 +194,7 @@ function AssistantSession({
           }}
         >
           <Textarea
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 resize-none"
             disabled={!environmentId || !canSend}
             autoFocus
             rows={1}
