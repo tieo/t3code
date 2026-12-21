@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   type DecisionMock,
+  type EnvironmentId,
   MessageId,
   ThreadId,
   type AgendaQuote,
@@ -113,7 +114,7 @@ const readFile = (file: File) =>
     reader.readAsDataURL(file);
   });
 
-function AgendaPanel({ current }: AgendaProps) {
+function AgendaPanel({ current, draft }: AgendaProps) {
   const gt = useGT();
   const navigate = useNavigate();
   const now = Date.parse(useAgendaNow());
@@ -150,23 +151,40 @@ function AgendaPanel({ current }: AgendaProps) {
     .sort((a, b) => a.title.localeCompare(b.title));
   const project = projectOptions.find((p) => p.id === store.project);
   const filter = project?.environmentId ?? host;
-  const callEnvironment = filter ?? current?.environmentId ?? hosts[0]?.id ?? null;
-  const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callEnvironment));
-  const { driver, unavailable } = useAgendaCall({
-    environmentId: callEnvironment,
-    projectId: project?.projectId ?? null,
+  const selectedEnvironment =
+    filter ??
+    current?.environmentId ??
+    (draft ? hosts.find((h) => h.id === draft.environmentId)?.id : hosts[0]?.id) ??
+    null;
+  const selectedProject = project?.projectId ?? null;
+  const canScan = useAtomValue(
+    serverEnvironment.agendaAssistantScanPermission(selectedEnvironment),
+  );
+  // A filter or route change must never redirect an active microphone.
+  const [callTarget, setCallTarget] = useState({
+    environmentId: selectedEnvironment,
+    projectId: selectedProject,
   });
+  const { driver, unavailable } = useAgendaCall(callTarget);
   const call = useCallState(driver);
+  if (
+    !isCallLive(call) &&
+    (selectedEnvironment !== callTarget.environmentId || selectedProject !== callTarget.projectId)
+  ) {
+    setCallTarget({ environmentId: selectedEnvironment, projectId: selectedProject });
+  }
+  const canCall = useEnvironmentScope(callTarget.environmentId, AuthOrchestrationOperateScope);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches global conversation-mode shortcut requests to the mounted Agenda call driver
   useEffect(() => {
+    if (!canCall && isCallLive(driver.getState())) driver.end();
     if (!store.pendingCallToggle) return;
     consumeAgendaCallToggle();
     if (isCallLive(driver.getState())) {
       driver.end();
-    } else if (callEnvironment !== null) {
+    } else if (canCall) {
       void driver.start();
     }
-  }, [callEnvironment, driver, store.pendingCallToggle]);
+  }, [canCall, driver, store.pendingCallToggle]);
   const desktop = useMediaQuery("md");
   const [started, setStarted] = useState<
     Readonly<
@@ -182,8 +200,8 @@ function AgendaPanel({ current }: AgendaProps) {
     >
   >({});
   const [suggestions, setSuggestions] = useState(false);
-  const [answeredOpen, setAnsweredOpen] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const [answeredHost, setAnsweredHost] = useState<EnvironmentId | null>(null);
+  const [scanHost, setScanHost] = useState<EnvironmentId | null>(null);
   const search = useRef<HTMLButtonElement>(null);
   const listPosition = useRef(0);
 
@@ -374,10 +392,7 @@ function AgendaPanel({ current }: AgendaProps) {
       });
       return result._tag === "Success" ? result.value : null;
     },
-    sendFollowUp: (text) => {
-      const source = raw.get(row.key);
-      if (source) void sendMessage(source, text);
-    },
+    sendFollowUp: canOperate ? (text) => sendMessage(raw.get(row.key)!, text) : null,
   });
 
   const answerFor = (row: AgendaStageView): DecisionAnswer => {
@@ -511,9 +526,7 @@ function AgendaPanel({ current }: AgendaProps) {
           </>
         ) : (
           <>
-            {!isCallLive(call) ? (
-              <CallOrb driver={driver} disabled={callEnvironment === null} />
-            ) : null}
+            {!isCallLive(call) ? <CallOrb driver={driver} disabled={!canCall} /> : null}
             {!desktop && (
               <h2 className="min-w-0 truncate px-1 text-sm font-medium">{gt`Agenda`}</h2>
             )}
@@ -546,15 +559,18 @@ function AgendaPanel({ current }: AgendaProps) {
             </MenuTrigger>
             <MenuPopup align="end">
               <MenuItem onClick={() => setSuggestions(true)}>{gt`Suggestions`}</MenuItem>
-              <MenuItem disabled={callEnvironment === null} onClick={() => setAnsweredOpen(true)}>
+              <MenuItem
+                disabled={selectedEnvironment === null}
+                onClick={() => setAnsweredHost(selectedEnvironment)}
+              >
                 {gt`Answered`}
               </MenuItem>
               <MenuItem
-                disabled={callEnvironment === null || !canScan || scanning}
-                onClick={() => setScanning(true)}
+                disabled={!selectedEnvironment || !canScan || scanHost !== null}
+                onClick={() => setScanHost(selectedEnvironment)}
               >{gt`Scan sessions`}</MenuItem>
               <MenuItem
-                disabled={callEnvironment === null || isCallLive(call)}
+                disabled={!canCall || isCallLive(call)}
                 onClick={() => void driver.start()}
               >{gt`Conversation mode`}</MenuItem>
               {unavailableHost ? (
@@ -618,9 +634,7 @@ function AgendaPanel({ current }: AgendaProps) {
           />
         </div>
       ) : null}
-      {scanning && callEnvironment ? (
-        <AgendaScan environmentId={callEnvironment} onClose={() => setScanning(false)} />
-      ) : null}
+      {scanHost ? <AgendaScan environmentId={scanHost} onClose={() => setScanHost(null)} /> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {opened ? (
           <AgendaItemView
@@ -699,20 +713,20 @@ function AgendaPanel({ current }: AgendaProps) {
                 queue.find(
                   (key) =>
                     raw.get(key)?.id === call.subject!.itemId &&
-                    raw.get(key)?.environmentId === callEnvironment,
+                    raw.get(key)?.environmentId === callTarget.environmentId,
                 );
               if (item) openAgendaItem(item);
             }}
           />
         )
       ) : null}
-      {answeredOpen && callEnvironment ? (
+      {answeredHost ? (
         <AgendaAnswered
-          environmentId={callEnvironment}
-          back={() => setAnsweredOpen(false)}
+          environmentId={answeredHost}
+          back={() => setAnsweredHost(null)}
           openThread={(threadId) => {
-            setAnsweredOpen(false);
-            go(scopeThreadRef(callEnvironment, threadId));
+            setAnsweredHost(null);
+            go(scopeThreadRef(answeredHost, threadId));
           }}
         />
       ) : null}
