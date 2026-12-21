@@ -1200,3 +1200,33 @@ it.effect("runs one scan at a time and reports it until every pass is read", () 
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("writes evidence to the stored line represented by a prompt position after gaps", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(
+      [
+        JSON.stringify({
+          evidence: [{ item: "i1", line: 2, message: "m1", quote: "Fixed and pushed." }],
+        }),
+      ],
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET line_id=2 WHERE item_id='shadow:open'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,status,status_at,status_by)
+        VALUES ('shadow:open',7,'publish the change','open','2026-12-15T00:00:00.000Z','test')`;
+      yield* queueTurn;
+      yield* drain;
+      assert.include((yield* Ref.get(prompts))[0], 'i1.2 · "publish the change"');
+      assert.deepStrictEqual(yield* sql`SELECT line_id FROM agenda_assistant_shadow_evidence`, [
+        { line_id: 7 },
+      ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT line_id FROM agenda_assistant_shadow_lines WHERE status='claimed'`,
+        [{ line_id: 7 }],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);

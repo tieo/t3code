@@ -222,6 +222,34 @@ describe("Agenda assistant answers", () => {
     closed: new Set(),
   });
 
+  it("maps a prompt position for waivers and facts and refuses an absent position", () => {
+    const context = {
+      ...ctx(),
+      facts: new Map([["f1", "job:verified"]]),
+      pool: [
+        {
+          ref: "open-item:1",
+          lines: ["first", "second"],
+          lineIds: [2, 7],
+          thread: "work",
+          firstAt: "",
+          state: "open",
+        },
+      ],
+    };
+    const resolve = (line: string | number) =>
+      resolveAnswer(
+        {
+          waives: [{ item: "i1", line, message: "m1", quote: "ok" }],
+          evidence: [{ item: "i1", line, fact: "f1" }],
+        },
+        context,
+      );
+    assert.strictEqual(resolve("2").result?.waives[0]?.lineId, 7);
+    assert.strictEqual(resolve(1).result?.evidence[0]?.lineId, 2);
+    for (const bad of [0, -1, 1.5, 7, "2.0", ""]) assert.isNull(resolve(bad).result);
+  });
+
   it("only treats a verbatim restatement of the entire open group as a repeat", () => {
     const lines = ["Add coverage", "verify the archive"];
     const exact = lines.join(" and ");

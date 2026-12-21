@@ -478,22 +478,31 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
           ORDER BY s.created_at, s.item_id`
       : [];
     const storedLines = hasStore
-      ? yield* sql<{ readonly id: string; readonly quote: string; readonly status: string }>`
-          SELECT l.item_id AS id, l.quote, l.status FROM agenda_assistant_shadow_lines l
+      ? yield* sql<{
+          readonly id: string;
+          readonly lineId: number;
+          readonly quote: string;
+          readonly status: string;
+        }>`
+          SELECT l.item_id AS id, l.line_id AS "lineId", l.quote, l.status FROM agenda_assistant_shadow_lines l
           JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
           WHERE s.created_at<=${at} AND (s.closed_at IS NULL OR s.closed_at>${since})
           ORDER BY l.item_id, l.line_id`
       : [];
-    const linesOf = new Map<string, Array<string>>();
+    const linesOf = new Map<string, { lines: string[]; lineIds: number[] }>();
     // What the session last said of a line, so a later "verified" or "fixed" can move it on.
     for (const line of storedLines) {
       const said = OPEN_VERDICTS.has(line.status) ? ` [${line.status}]` : "";
-      linesOf.set(line.id, [...(linesOf.get(line.id) ?? []), `${line.quote}${said}`]);
+      const group = linesOf.get(line.id) ?? { lines: [], lineIds: [] };
+      group.lines.push(`${line.quote}${said}`);
+      group.lineIds.push(line.lineId);
+      linesOf.set(line.id, group);
     }
     const withLines = stored.map((item) => ({
       ...item,
-      lines: linesOf.get(item.id) ?? [],
-      text: linesOf.get(item.id)?.[0] ?? "",
+      lines: linesOf.get(item.id)?.lines ?? [],
+      lineIds: linesOf.get(item.id)?.lineIds ?? [],
+      text: linesOf.get(item.id)?.lines[0] ?? "",
     }));
     const all = withLines.filter((item) => item.closedAt === null || item.closedAt > at);
     // Paired histories append newly extracted requests after the legacy snapshot.
@@ -633,6 +642,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         ref: item.id,
         sourceMessageId: item.sourceMessageId,
         lines: item.lines,
+        lineIds: item.lineIds,
         thread: item.askerTitle ?? "",
         firstAt: item.createdAt,
         state: "open",
@@ -640,6 +650,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
       ...closed.map((item) => ({
         ref: item.id,
         lines: item.lines,
+        lineIds: item.lineIds,
         thread: item.askerTitle ?? "",
         firstAt: item.createdAt,
         state: `closed ${item.resolution ?? "done"}`,
