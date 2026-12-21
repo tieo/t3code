@@ -24,6 +24,25 @@ export const installAssistantChanges = Effect.fn("Agenda.installAssistantChanges
     END`);
     }
   }
+  // Delivery can settle after a client has already read the child's rows.
+  for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
+    const ref = operation === "DELETE" ? "OLD" : "NEW";
+    const relevant =
+      operation === "UPDATE"
+        ? "(OLD.completion_delivery_state IS 'acknowledged' OR NEW.completion_delivery_state IS 'acknowledged')"
+        : `${ref}.completion_delivery_state IS 'acknowledged'`;
+    yield* sql.unsafe(`CREATE TRIGGER IF NOT EXISTS agenda_delegate_receipt_${operation}
+    AFTER ${operation} ON orchestration_v2_projection_subagents
+    WHEN ${relevant}
+    BEGIN
+      INSERT INTO agenda_changes(item_id)
+      SELECT CASE kind WHEN 'decide' THEN 'shadow:'||message_id ELSE entry_id END
+      FROM agenda_assistant_shadow_entries
+      WHERE thread_id=${ref}.child_thread_id AND decision_state='open'
+        AND (kind='decide' OR (kind='answer' AND question_message_id IS NULL))
+      ON CONFLICT(item_id) DO UPDATE SET sequence=excluded.sequence;
+    END`);
+  }
   // Decisions share a message row. Each action can be completed independently.
   for (const operation of ["INSERT", "UPDATE", "DELETE"]) {
     const ref = operation === "DELETE" ? "OLD" : "NEW";
