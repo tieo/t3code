@@ -1212,6 +1212,44 @@ describe("Agenda assistant match step", () => {
     );
   });
 
+  it("does not route a distinct report to an item through broad repeat wording", () => {
+    const built: AgendaAssistantInput = {
+      ...input,
+      pass: "turn",
+      items: [
+        {
+          ...input.items[0]!,
+          here: false,
+          lines: ["Publish the deployment release after the browser check."],
+        },
+      ],
+      messages: [
+        {
+          ...message,
+          id: "m-report",
+          who: "user",
+          context: false,
+          text: "The 123 test files still run before deployment.",
+        },
+      ],
+      labels: { "m-report": "m-report", i1: "deployment" },
+    };
+    const request = {
+      kind: "work" as const,
+      messageId: "m-report",
+      lines: [{ start: 0, end: built.messages[0]!.text.length }],
+      match: { itemId: "deployment", relation: "repeat" as const },
+    };
+    const checked = checkRequestOwnership(built, {
+      result: { ...empty, requests: [request] },
+      errors: [],
+      warnings: [],
+      normalized: 0,
+      deferred: 0,
+    });
+    assert.deepStrictEqual(checked.result?.requests, [{ ...request, match: null }]);
+  });
+
   it("retains both quotes when a grouped match is rejected without dependent claims", () => {
     const built = { ...input, items: input.items.map((item) => ({ ...item, likely: true })) };
     const request = {

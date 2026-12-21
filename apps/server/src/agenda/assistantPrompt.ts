@@ -1578,6 +1578,17 @@ function supportsLink(source: string, prior: readonly string[]) {
   });
 }
 
+// A repeat must name the retained wording itself. Broad word overlap is useful for refinements,
+// but it can merge separate reports that happen to share words like release, test, or deploy.
+function supportsRepeatLink(source: string, prior: readonly string[]) {
+  const normalize = (text: string) => text.trim().replace(/\s+/g, " ").replace(/[.]$/, "");
+  const current = normalize(source);
+  return prior.some((line) => {
+    const original = normalize(line.replace(/ \[(?:unverified|failing|deferred)\]$/, ""));
+    return original === current || original.includes(current) || current.includes(original);
+  });
+}
+
 export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resolved): Resolved {
   const result = answer.result;
   if (!result?.requests.length) return answer;
@@ -1598,7 +1609,9 @@ export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resol
         return false;
       // Grouped repeats retain only the new deadline or platform.
       const source = deadline.test(quote) || platform.test(quote) ? message.text : quote;
-      return supportsLink(source, target.lines);
+      return match.relation === "repeat"
+        ? supportsRepeatLink(source, target.lines)
+        : supportsLink(source, target.lines);
     });
     if (supported) {
       requests.push(request);
