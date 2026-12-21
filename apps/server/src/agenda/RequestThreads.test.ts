@@ -244,15 +244,35 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='needs_user'`;
       assert.isFalse(yield* recover());
       yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='in_progress'`;
-      assert.isTrue(yield* recover());
+      const later = "2026-12-17T11:00:00.000Z";
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.snoozedUntil',${later}) WHERE thread_id=${threadId}`;
       assert.isFalse(yield* recover());
+      yield* Owner.retryStartedRequests(sql, at);
+      assert.isEmpty(yield* sql`SELECT * FROM owner_continuation_wakes`);
+      yield* sql`UPDATE agenda_assistant_shadow_items SET waiting_on='job'`;
+      yield* Owner.retryStartedRequests(sql, later);
+      assert.isEmpty(yield* sql`SELECT * FROM owner_continuation_wakes`);
+      yield* sql`UPDATE agenda_assistant_shadow_items SET waiting_on=NULL`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.settledAt',${later}) WHERE thread_id=${threadId}`;
+      yield* Owner.retryStartedRequests(sql, later);
+      assert.isEmpty(yield* sql`SELECT * FROM owner_continuation_wakes`);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{}' WHERE thread_id=${threadId}`;
+      yield* Owner.retryStartedRequests(sql, later);
+      yield* Owner.retryStartedRequests(sql, later);
+      assert.isFalse(yield* recover());
+      assert.lengthOf(yield* sql`SELECT * FROM owner_continuation_wakes`, 1);
       const valid = () =>
         Owner.isOwnerContinuationAdmissible(
           sql,
           { requestId: itemId, revision: 1 },
-          { ownerThreadId: threadId, terminalRunId: run, now: at },
+          { ownerThreadId: threadId, terminalRunId: run, now: later },
         );
       assert.isTrue(yield* valid());
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('run:stopped',${threadId},2,'codex','interrupted',${later},${later},'{}')`;
+      assert.isFalse(yield* valid());
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='run:stopped'`;
       yield* sql`UPDATE agenda_assistant_shadow_lines SET quote='Changed scope' WHERE line_id=1`;
       assert.isFalse(yield* valid());
     }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
