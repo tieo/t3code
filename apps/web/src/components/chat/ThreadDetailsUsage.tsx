@@ -352,8 +352,16 @@ function OpenRouterUsageRow({
     currency: "USD",
     maximumFractionDigits: 4,
   });
-  const money = (value: number | null) => (value === null ? gt`Unavailable` : detail.format(value));
-  const row = (label: string, value: string, heading = false) => (
+  const money = (value: number | null) =>
+    value === null
+      ? gt`Unavailable`
+      : value !== 0 && Math.abs(value) < 0.01
+        ? detail.format(value)
+        : formatUsd(value, locale);
+  const amount = (value: number | null) => (
+    <span title={value === null ? undefined : detail.format(value)}>{money(value)}</span>
+  );
+  const row = (label: string, value: React.ReactNode, heading = false) => (
     <div
       className={cn(
         "flex items-baseline justify-between gap-2",
@@ -368,24 +376,30 @@ function OpenRouterUsageRow({
     <Collapsible className="col-span-3 min-w-0">
       <CollapsibleTrigger render={<ThreadDetailsControl multiline />} className="group/credits">
         <span className="flex w-full min-w-0 items-center gap-2 text-xs tabular-nums">
-          <span className="min-w-0 whitespace-normal wrap-anywhere">
-            {gt`Thread`} {total === null ? gt`Unavailable` : formatUsd(total, locale)}
+          <span
+            title={total === null ? undefined : gt`Thread total` + " · " + detail.format(total)}
+            className="min-w-0 whitespace-normal wrap-anywhere"
+          >
+            {gt`Thread`} {money(total)}
           </span>
           {percent !== null && (
             <span
               aria-hidden
-              className="h-[3px] min-w-6 flex-1 overflow-hidden rounded-full bg-muted-foreground/30 group-aria-expanded/credits:hidden"
+              className="h-[3px] min-w-6 flex-1 overflow-hidden rounded-full bg-muted-foreground/30"
             >
               <span
                 className="block h-full rounded-full bg-warning-foreground"
-                style={{ width: `${percent}%` }}
+                style={{ width: `${Math.min(100, percent)}%` }}
               />
             </span>
           )}
-          <span className="ms-auto text-end whitespace-normal text-warning-foreground">
+          <span
+            title={balance === null ? undefined : detail.format(balance)}
+            className="ms-auto text-end whitespace-normal text-warning-foreground"
+          >
             {balance === null
               ? gt`OpenRouter credits` + " · " + gt`Unavailable`
-              : gt`${{ amount: formatUsd(balance, locale) }} left`}
+              : gt`${{ amount: money(balance) }} left`}
           </span>
           <ChevronDownIcon
             aria-hidden
@@ -398,47 +412,60 @@ function OpenRouterUsageRow({
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <div className="mx-2.5 divide-y divide-border/65 text-muted-foreground tabular-nums [&>dl]:space-y-1 [&>dl]:py-2">
-          <dl>
-            {row(gt`Thread total`, total === null ? gt`Unavailable` : detail.format(total), true)}
-            {threadSpend && row(gt`This session`, detail.format(threadSpend.directUsd))}
-            {threadSpend &&
-              threadSpend.childCount > 0 &&
-              row(
+          {threadSpend && threadSpend.childCount > 0 && (
+            <dl>
+              {row(gt`This session`, amount(threadSpend.directUsd))}
+              {row(
                 gt`Child sessions (${{ count: threadSpend.childCount }})`,
-                detail.format(threadSpend.childrenUsd),
+                amount(threadSpend.childrenUsd),
               )}
-          </dl>
-          <dl>
-            {row(
-              gt`OpenRouter credits`,
-              balance === null ? gt`Unavailable` : gt`${{ amount: detail.format(balance) }} left`,
-              true,
-            )}
-            {row(gt`Total credits`, money(usage.totalCredits))}
-            {row(gt`Account spend`, money(usage.totalUsage))}
-          </dl>
-          <dl>
-            {row(gt`API key spend`, money(usage.keyUsage), true)}
-            {usage.keyUsage !== null && (
-              <>
-                {row(gt`Today`, money(usage.usageDaily))}
-                {row(gt`This week`, money(usage.usageWeekly))}
-                {row(gt`This month`, money(usage.usageMonthly))}
-                {row(
-                  usage.limitReset === "daily"
-                    ? gt`Daily key budget`
-                    : usage.limitReset === "weekly"
-                      ? gt`Weekly key budget`
-                      : usage.limitReset === "monthly"
-                        ? gt`Monthly key budget`
-                        : gt`Key budget`,
-                  usage.limit === undefined ? gt`No key budget` : money(usage.limit),
-                )}
-                {usage.limitRemaining !== undefined &&
-                  row(gt({ context: "remaining usage" })`Left`, money(usage.limitRemaining))}
-              </>
-            )}
-          </dl>
+            </dl>
+          )}
+          <div className="space-y-1 py-2">
+            <div className="font-medium text-foreground">{gt`OpenRouter credits`}</div>
+            <dl className="space-y-1">
+              {row(gt`Total credits`, amount(usage.totalCredits))}
+              {row(gt`Account spend`, amount(usage.totalUsage))}
+            </dl>
+          </div>
+          {usage.keyUsage === null ? (
+            <dl>{row(gt`API key spend`, money(null), true)}</dl>
+          ) : (
+            <Collapsible>
+              <CollapsibleTrigger render={<ThreadDetailsControl multiline />} className="group/key">
+                <span className="flex w-full min-w-0 items-center gap-2 text-xs tabular-nums">
+                  <span className="min-w-0 whitespace-normal wrap-anywhere">{gt`API key spend`}</span>
+                  <span className="ms-auto">{amount(usage.keyUsage)}</span>
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn(
+                      THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+                      "-rotate-90 group-aria-expanded/key:rotate-0 rtl:group-aria-[expanded=false]/key:rotate-90",
+                    )}
+                  />
+                </span>
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <dl className="space-y-1 pb-2">
+                  {row(gt`Today`, amount(usage.usageDaily))}
+                  {row(gt`This week`, amount(usage.usageWeekly))}
+                  {row(gt`This month`, amount(usage.usageMonthly))}
+                  {row(
+                    usage.limitReset === "daily"
+                      ? gt`Daily key budget`
+                      : usage.limitReset === "weekly"
+                        ? gt`Weekly key budget`
+                        : usage.limitReset === "monthly"
+                          ? gt`Monthly key budget`
+                          : gt`Key budget`,
+                    usage.limit === undefined ? gt`No key budget` : amount(usage.limit),
+                  )}
+                  {usage.limitRemaining !== undefined &&
+                    row(gt({ context: "remaining usage" })`Left`, amount(usage.limitRemaining))}
+                </dl>
+              </CollapsiblePanel>
+            </Collapsible>
+          )}
           {free && (
             <dl>
               {row(

@@ -536,9 +536,10 @@ it("keeps OpenRouter account credit separate from key usage and missing thread s
   });
   const summary = screen.getByRole("button", { name: /Thread \$0.90.*\$2.23 left/ });
   await summary.click();
-  await expect.element(screen.getByText("$0.9041")).toBeVisible();
-  await expect.element(screen.getByText("$0.0717")).toBeVisible();
-  await expect.element(screen.getByText("$7.6948")).toBeVisible();
+  await expect.element(screen.getByText("$0.9041")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("$0.07")).toBeVisible();
+  await screen.getByRole("button", { name: /API key spend/ }).click();
+  await expect.element(screen.getByText("$7.69")).toBeVisible();
   await expect.element(screen.getByText("999 of 1,000 left")).toBeVisible();
   await summary.click();
   await expect.element(summary).toHaveAttribute("aria-expanded", "false");
@@ -565,5 +566,6 @@ it("keeps OpenRouter account credit separate from key usage and missing thread s
   await screen
     .getByRole("button", { name: /Thread \$0.90.*OpenRouter credits.*Unavailable/ })
     .click();
-  await expect.element(screen.getByText("$7.6948")).toBeVisible();
+  await screen.getByRole("button", { name: /API key spend/ }).click();
+  await expect.element(screen.getByText("$7.69")).toBeVisible();
 });
