@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { agendaUi } from "./agendaStore.ts";
 
 import {
   backStep,
@@ -57,10 +58,14 @@ describe("Android Back order", () => {
   });
 });
 
-import { agendaStreamOrder } from "./agendaStore.ts";
-describe("stream order", () => {
-  it("returns a Later item to the end of the queue", () => {
-    expect(agendaStreamOrder(["a", "b", "c"], ["a"])).toEqual(["b", "c", "a"]);
-    expect(agendaStreamOrder(["a", "b"], ["x", "a"])).toEqual(["b", "a"]);
+describe("review", () => {
+  it("keeps a deferred card across page changes until restored", () => {
+    agendaUi.reset();
+    agendaUi.toggleLater("a");
+    agendaUi.loadMore("needs", 50);
+    expect(agendaUi.get().later).toEqual(["a"]);
+    agendaUi.toggleLater("a");
+    expect(agendaUi.get().later).toEqual([]);
+    agendaUi.reset();
   });
 });

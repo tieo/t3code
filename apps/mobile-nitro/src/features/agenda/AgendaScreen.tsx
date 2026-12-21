@@ -117,14 +117,7 @@ function RowView(props: {
         >
           <Pressable
             onPress={() => {
-              if (!row.available) return;
-              if (row.kind === "answer" && row.message) {
-                openThread({
-                  environmentId: row.environmentId,
-                  threadId: row.message.threadId,
-                  title: row.title ?? "",
-                });
-              } else props.onOpen();
+              if (row.available) props.onOpen();
             }}
             onLongPress={() => props.onTip(row.subject)}
             layout={{ gap: 2 }}
@@ -141,14 +134,7 @@ function RowView(props: {
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Pressable
               onPress={() => {
-                if (!row.available) return;
-                if (row.kind === "answer" && row.message) {
-                  openThread({
-                    environmentId: row.environmentId,
-                    threadId: row.message.threadId,
-                    title: row.title ?? "",
-                  });
-                } else props.onOpen();
+                if (row.available) props.onOpen();
               }}
               onLongPress={props.source ? () => props.onTip(props.source!.full) : undefined}
               layout={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}
@@ -334,7 +320,7 @@ export function AgendaScreen() {
   const menu = agendaMenu(m, zenReading, environments, () =>
     agendaUi.setQuery(agendaUi.get().query),
   );
-  const { data, list, raw, order, scope, now, projectNames } = useAgendaList(
+  const { data, list, raw, scope, now, projectNames } = useAgendaList(
     current as ScopedThreadRef | null,
     menu.host,
   );
@@ -373,7 +359,7 @@ export function AgendaScreen() {
       }
     />
   );
-  const empty = order.length === 0 && slot === null;
+  const empty = !list.sections.some(shown);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

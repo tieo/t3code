@@ -52,8 +52,3 @@ export function agendaFlatItems(
   }
   return items;
 }
-
-/** Every loaded row in list order: the stream an opened item steps through. */
-export function agendaStreamKeys(sections: readonly AgendaSectionV3[]) {
-  return sections.flatMap((section) => section.rows.map((row) => row.key));
-}

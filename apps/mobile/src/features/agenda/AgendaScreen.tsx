@@ -68,20 +68,25 @@ export function AgendaScreen() {
   const answerDismiss = useAnswerDismiss();
 
   const open = (key: string) =>
-    navigation.dispatch(StackActions.push("AgendaItem", { key, current }));
+    navigation.dispatch(StackActions.push("AgendaItem", { key, current, query }));
   const environmentOf = (key: string) => rows.get(key)?.environmentId ?? null;
   const projectNames = new Map(
     projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]),
   );
   const hosts = [...data.hosts];
 
-  const allRows = list.sections.flatMap((section) => section.rows);
-  const spoken = agendaSpokenRow(allRows, call.subject);
   const callHost = agendaCallHost({
     filter: host,
     chat: current?.environmentId ?? null,
     connected: [...data.hosts.keys()],
   });
+  const focused = call.subject
+    ? agendaSpokenRow(
+        data.rows.filter((row) => row.environmentId === callHost),
+        call.subject,
+      )
+    : null;
+  const spoken = focused && list.review.keys.includes(focused.key) ? focused : null;
   const view = agendaCallView(call);
   const callEnvironment = callHost === null ? null : EnvironmentId.make(callHost);
   const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callEnvironment));
@@ -235,13 +240,7 @@ export function AgendaScreen() {
         age={(at) => age((now - Date.parse(at)) / 60000)}
         onLoadMore={loadMore}
         dismiss={answerDismiss}
-        onOpenRow={(key) => {
-          const row = rows.get(key);
-          const message = row?.kind === "answer" ? row.answer?.message : null;
-          if (row && message) {
-            openThread(EnvironmentId.make(row.environmentId), message.threadId, message.messageId);
-          } else open(key);
-        }}
+        onOpenRow={open}
         onOpenThread={(key, threadId) => {
           const environmentId = environmentOf(key);
           if (environmentId) openThread(EnvironmentId.make(environmentId), threadId);
@@ -279,7 +278,7 @@ export function AgendaScreen() {
           </View>
         ) : view !== "idle" ? (
           <AgendaMiniBar
-            subject={spoken?.subject ?? ""}
+            subject={spoken?.text ?? ""}
             position={
               call.subject ? { index: call.subject.index, total: call.subject.total } : null
             }

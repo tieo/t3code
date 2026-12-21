@@ -24,6 +24,7 @@ export const agendaAtom = createAgendaAtom(
 export function useAgendaV3(input: {
   readonly current: ScopedThreadRef | null;
   readonly query: string;
+  readonly opened?: string;
 }) {
   const data = useAtomValue(agendaAtom);
   const shells = useVisibleThreadShells();
@@ -55,6 +56,7 @@ export function useAgendaV3(input: {
     query: input.query,
     threadStates,
     loaded: view.loaded,
+    reviewAll: { later: view.later, opened: input.opened ?? null },
   });
   const rows = new Map<string, AgendaRow>(data.rows.map((row) => [row.key, row]));
   return {
@@ -64,6 +66,8 @@ export function useAgendaV3(input: {
     now,
     shells,
     host: view.host,
+    later: view.later,
+    toggleLater: agendaViewState.toggleLater,
     select: agendaViewState.select,
     selectHost: agendaViewState.selectHost,
     loadMore: agendaViewState.loadMore,
