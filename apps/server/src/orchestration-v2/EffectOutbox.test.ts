@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import { Admission, makeAdmission } from "../updateAdmission.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -207,6 +210,71 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       assert.equal(yield* Ref.get(executionCount), 0);
       assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "cancelled");
     }),
+  );
+
+  it.effect("keeps a new turn pending across the idle check and a committed server switch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      let time = 100;
+      const currentSha = "a".repeat(40),
+        targetSha = "b".repeat(40),
+        ownerToken = "1".repeat(64);
+      const gate = makeAdmission(
+        dir,
+        currentSha,
+        () => 0,
+        () => time,
+      );
+      const prepare = JSON.stringify({
+        op: "prepare",
+        currentSha,
+        targetSha,
+        ownerToken,
+        ttlMs: 1000,
+      });
+      const { leaseId } = gate.handle(prepare);
+      assert.equal(gate.handle(prepare).leaseId, leaseId);
+      const commit = JSON.stringify({ op: "commit", ownerToken, leaseId });
+      gate.enterClaim();
+      assert.throws(() => gate.handle(commit));
+      gate.leaveClaim();
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const id = "effect:switch";
+        yield* outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make("command:switch"),
+            threadId: ThreadId.make("thread:switch"),
+            request: { type: "provider-turn.start", runId: RunId.make("run:switch") },
+          },
+        ]);
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "first", lane: "turns" })));
+        assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
+        assert.equal(gate.handle(commit).state, "committed");
+        time += 2000;
+        assert.isTrue(
+          makeAdmission(
+            dir,
+            targetSha,
+            () => 0,
+            () => time,
+          ).held(),
+        );
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "second" })));
+        const cancel = JSON.stringify({
+          op: "cancel",
+          ownerToken,
+          leaseId,
+          servingSha: currentSha,
+        });
+        assert.equal(gate.handle(cancel).state, "cancelled");
+        assert.equal(gate.handle(cancel).state, "cancelled");
+        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId: "last" })).id, id);
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "duplicate" })));
+      }).pipe(Effect.provide(layerIsolatedOutbox), Effect.provideService(Admission, gate));
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
 
   it.effect("allows only one worker to claim an available effect and wakes settle waiters", () =>

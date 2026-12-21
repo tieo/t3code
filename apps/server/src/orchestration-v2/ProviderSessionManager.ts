@@ -1,3 +1,4 @@
+import { Admission } from "../updateAdmission.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -614,6 +615,7 @@ export const layerWithOptions = (
       >(new Map());
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const admission = yield* Admission;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const runtimePolicy = yield* RuntimePolicyV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -3991,6 +3993,20 @@ export const layerWithOptions = (
         startVoiceSession: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
+              if (admission) {
+                const entered = yield* Effect.acquireRelease(
+                  Effect.sync(admission.enterVoice),
+                  (ok) =>
+                    Effect.sync(() => {
+                      if (ok) admission.leaveVoice();
+                    }),
+                );
+                if (!entered)
+                  return yield* new ProviderVoiceSessionError({
+                    threadId: input.threadId,
+                    detail: "Server update in progress.",
+                  });
+              }
               const projection = yield* projectionStore.getThreadRecords(input.threadId, [
                 "providerThreads",
                 "providerSessions",

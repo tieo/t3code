@@ -1,3 +1,4 @@
+import { Admission, openAdmission } from "./updateAdmission.ts";
 import * as PullHttp from "./peer/handoff/PullHttp.ts";
 import * as ThreadPull from "./peer/handoff/ThreadPull.ts";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
@@ -1155,6 +1156,11 @@ const layerMakeServer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const admission = yield* openAdmission(
+      config.stateDir,
+      config.dbPath,
+      (yield* HostProcess.Environment).T3CODE_RELEASE_SHA,
+    );
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -1219,6 +1225,16 @@ const layerMakeServer = Layer.unwrap(
           ),
         );
         yield* publish(state);
+        if (admission) {
+          const control = yield* Effect.acquireRelease(
+            Effect.sync(() => admission.listen()),
+            (listener) => Effect.sync(listener.close),
+          );
+          yield* Effect.callback<void>((resume) => {
+            control.server.once("error", (error) => resume(Effect.die(error)));
+            control.server.once("listening", () => resume(Effect.void));
+          });
+        }
 
         // The CLI can read this machine's public address without creating a client session.
         const reachability = yield* ConnectReachability.ConnectReachability;
@@ -1533,6 +1549,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
+      Layer.provide(Layer.succeed(Admission, admission)),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),

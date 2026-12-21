@@ -1,3 +1,4 @@
+import { Admission } from "../updateAdmission.ts";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -421,6 +422,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const admission = yield* Admission;
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
@@ -463,6 +465,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        ${admission?.held() ? sql`AND candidate.effect_type NOT IN ('provider-turn.start','provider-turn.restart','provider-runtime.continue')` : sql``}
         AND ${
           delegateFilter
             ? sql`NOT EXISTS (
@@ -801,6 +804,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ workerId, lane, excludeRestartContinuations = false, delegateFilter }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
+          const held = admission?.held();
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
@@ -851,7 +855,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             RETURNING *
           `;
           while (true) {
-            const rows = yield* claimStatement.pipe(Effect.withTracerEnabled(false));
+            const query = claimStatement.pipe(Effect.withTracerEnabled(false));
+            // An uncommitted claim is invisible to the idle reader until SQLite returns.
+            const rows = yield* admission && (lane === undefined || lane === "turns")
+              ? Effect.acquireUseRelease(
+                  Effect.sync(() => admission.enterClaim()),
+                  () => (!held && admission.held() ? Effect.succeed([]) : query),
+                  () => Effect.sync(() => admission.leaveClaim()),
+                )
+              : query;
             const row = rows[0];
             if (row === undefined) return Option.none();
             const decoded = yield* Effect.result(rowToEffect(row));
