@@ -50,6 +50,7 @@ function AssistantSession({
   const toggle = useAgenda((s) => s.pendingCallToggle);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the existing workspace conversation without creating a thread
   useEffect(() => {
+    if (!environmentId) return;
     const controller = new AbortController();
     void restore(controller.signal).catch((error: unknown) => {
       if (!controller.signal.aborted) setFailure(String(error));
@@ -73,14 +74,14 @@ function AssistantSession({
     setPending(true);
     setFailure(null);
     follow.current = true;
-    try {
-      await sendText(draft);
-      if (useAgenda.getState().drafts.get(environmentId) === draft) setDraft("");
-    } catch (error) {
-      setFailure(String(error));
-    } finally {
-      setPending(false);
-    }
+    await sendText(draft)
+      .then(() => {
+        if (useAgenda.getState().drafts.get(environmentId) === draft) setDraft("");
+      })
+      .catch((error: unknown) => {
+        setFailure(String(error));
+      })
+      .finally(() => setPending(false));
   };
   return (
     <aside

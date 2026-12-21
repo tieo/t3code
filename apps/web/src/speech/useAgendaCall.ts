@@ -19,6 +19,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { getLocale, getMessages, msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { useOpenThreadFamily } from "~/components/ThreadRouteView";
 import { CONVERSATION_PLAYBACK_PREFIX } from "~/speech/readAloud";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -88,9 +89,11 @@ export function useAgendaCall(input: {
   });
   const create = useAtomCommand(orchestrationEnvironment.launchThread, { reportFailure: false });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn);
-  const [threadId, setThreadId] = useState<ThreadId | null>(null);
-  const ref = environmentId && threadId ? scopeThreadRef(environmentId, threadId) : null;
+  const [owner, setOwner] = useState<ReturnType<typeof scopeThreadRef> | null>(null);
+  const ref = owner?.environmentId === environmentId ? owner : null;
+  const threadId = ref?.threadId ?? null;
   const shell = useThreadShell(ref);
+  useOpenThreadFamily(ref, shell === null);
   const items = useThreadVisibleTurnItems(ref);
   const runs = useQuietThreadProjection(ref)?.projection?.runs;
 
@@ -178,7 +181,7 @@ export function useAgendaCall(input: {
         }
       }
     }
-    setThreadId(id);
+    setOwner(scopeThreadRef(environmentId, id));
     return id;
   });
 
@@ -221,7 +224,9 @@ export function useAgendaCall(input: {
     };
   });
 
-  const readShell = useStableCallback(() => shell);
+  const readShell = useStableCallback((host: EnvironmentId, id: ThreadId) =>
+    environmentId === host && shell?.id === id ? shell : null,
+  );
 
   const restore = useStableCallback(async (signal: AbortSignal) => {
     if (!environmentId) return;
@@ -232,14 +237,14 @@ export function useAgendaCall(input: {
         kind: "unreachable",
         message: m(msg("Cannot reach the assistant")),
       });
-    if (found.value.exists) setThreadId(found.value.threadId);
+    if (found.value.exists) setOwner(scopeThreadRef(environmentId, found.value.threadId));
   });
 
   const sendTurn = useStableCallback(async (turn: number | null, text: string) => {
     const id = await ensureThread();
     const thread = scopeThreadRef(environmentId!, id);
     // The thread's own modes decide how it runs: wait for its shell, never assume them.
-    const loaded = await awaitValue(readShell, {
+    const loaded = await awaitValue(() => readShell(thread.environmentId, id), {
       every: (ms, tick) => {
         const handle = window.setInterval(tick, ms);
         return () => window.clearInterval(handle);
