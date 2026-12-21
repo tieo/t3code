@@ -60,7 +60,6 @@ export function useActionDone(
     if (completed === key && focus !== key) advance(focus);
     setSubmitted(null);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe completion even when the last card leaves the live subscription
   useEffect(() => {
     let previous = controller.get();
     return controller.subscribe(() => {
