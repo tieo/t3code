@@ -278,11 +278,33 @@ describe("Agenda from the assistant's store", () => {
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
         VALUES ('owner-run','another',1,'codex','completed',${now},${now},'{}')`;
       assert.strictEqual((yield* ids()).length, 4);
+      const changes = () =>
+        Effect.map(sql`SELECT item_id FROM agenda_changes ORDER BY item_id`, (rows) =>
+          rows.map((row) => row.item_id),
+        );
+      yield* sql`DELETE FROM agenda_changes`;
       yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id='parent' WHERE run_id='owner-run'`;
       assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
+      assert.deepStrictEqual(yield* changes(), ["progress", "shadow:m-choice", "shadow:m-trial"]);
+      yield* sql`DELETE FROM agenda_changes`;
       yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
         VALUES ('ask','child',NULL,'user',0,${now},${now},'{"createdBy":"user"}')`;
+      assert.deepStrictEqual(yield* changes(), ["progress", "shadow:m-choice", "shadow:m-trial"]);
       assert.strictEqual((yield* ids()).length, 4);
+      yield* sql`DELETE FROM agenda_changes`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET updated_at=${now} WHERE message_id='ask'`;
+      yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id=thread_id WHERE run_id='owner-run'`;
+      assert.deepStrictEqual(yield* changes(), []);
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='ask'`;
+      assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
+      assert.lengthOf(yield* changes(), 3);
+      yield* sql`DELETE FROM agenda_changes`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{}' WHERE thread_id='child'`;
+      assert.strictEqual((yield* ids()).length, 4);
+      assert.lengthOf(yield* changes(), 3);
+      yield* sql`DELETE FROM agenda_changes`;
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='owner-run'`;
+      assert.lengthOf(yield* changes(), 3);
     }).pipe(Effect.provide(layer)),
   );
 
