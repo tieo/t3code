@@ -992,7 +992,9 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       const ProbeToolkit = Toolkit.make(
         Tool.make("t3_queue", {
           description: "Reads the queue.",
-          success: Schema.Struct({ ok: Schema.Boolean }),
+          success: Schema.Struct({
+            items: Schema.Array(Schema.Struct({ queuedRunId: RunId })),
+          }),
           failure: OrchestratorMcpFailure,
           failureMode: "return",
           dependencies: [McpInvocationContext.McpInvocationContext],
@@ -1005,12 +1007,14 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           dependencies: [McpInvocationContext.McpInvocationContext],
         }),
       );
-      let intakeReads = 0;
+      let pendingIntake = [RunId.make("queued-correction"), RunId.make("queued-new")];
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           ProbeToolkit,
           McpToolAccess.toLayer(ProbeToolkit, {
-            t3_queue: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+            t3_queue: McpToolAccess.reads(() =>
+              Effect.succeed({ items: [{ queuedRunId: RunId.make("queued-correction") }] }),
+            ),
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
                 Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
@@ -1022,10 +1026,18 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       ).pipe(
         Layer.provide(
           Layer.mock(EventSink.EventSinkV2)({
-            takeQueuedMessageIntake: (threadId) =>
+            takeQueuedMessageIntake: (threadId, acknowledged) =>
               Effect.sync(() => {
-                if (threadId !== providerScope.thread?.threadId || intakeReads++ > 0) return [];
-                return [RunId.make("queued-correction")];
+                if (threadId !== providerScope.thread?.threadId) return [];
+                if (acknowledged === undefined) {
+                  const taken = pendingIntake;
+                  pendingIntake = [];
+                  return taken;
+                }
+                const acknowledgedSet = new Set(acknowledged);
+                const taken = pendingIntake.filter((id) => acknowledgedSet.has(id));
+                pendingIntake = pendingIntake.filter((id) => !acknowledgedSet.has(id));
+                return taken;
               }),
           }),
         ),
@@ -1090,16 +1102,10 @@ it.effect("admits provider and OAuth client credentials and points only clients 
 
       const queueRead = yield* call(providerToken, "t3_queue");
       expect(queueRead.status).toBe(200);
-      expect(yield* queueRead.text).not.toContain("queued-correction");
       const providerResult = yield* call(providerToken);
       expect(providerResult.status).toBe(200);
+      expect(yield* providerResult.text).toContain("queuedRunIds with t3_queue read: queued-new");
       expect(yield* providerResult.text).not.toContain("queued-correction");
-      intakeReads = 0;
-      const providerNotice = yield* call(providerToken);
-      expect(providerNotice.status).toBe(200);
-      expect(yield* providerNotice.text).toContain(
-        "queuedRunIds with t3_queue read: queued-correction",
-      );
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
       const toolSpan = traced.spans.find((span) => span.name === "mcp.tool.probe");
       expect(Object.fromEntries(toolSpan?.attributes ?? [])).toEqual({
@@ -1119,7 +1125,6 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(clientResult.status).toBe(200);
       expect(yield* clientResult.text).not.toContain("queued-correction");
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
-        "provider-session",
         "provider-session",
         "client:session-1",
       ]);

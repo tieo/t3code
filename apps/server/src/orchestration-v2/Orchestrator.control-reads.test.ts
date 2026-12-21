@@ -3404,6 +3404,24 @@ it.effect("recovers queued job receipts without crossing holds or changed settin
     const group = (runs: readonly OrchestrationV2Run[]) =>
       queuedJobBatch({ runs, messages: records.messages }, head, message);
     assert.isUndefined(group([head]));
+    const mcpHeadMessage = { ...message, id: MessageId.make("message:mcp:receipt-1") };
+    const mcpNextMessage = {
+      ...records.messages.find((m) => m.id === next.userMessageId)!,
+      id: MessageId.make("message:mcp:receipt-2"),
+    };
+    assert.isDefined(
+      queuedJobBatch(
+        {
+          runs: [
+            { ...head, userMessageId: mcpHeadMessage.id },
+            { ...next, userMessageId: mcpNextMessage.id },
+          ],
+          messages: [mcpHeadMessage, mcpNextMessage],
+        },
+        { ...head, userMessageId: mcpHeadMessage.id },
+        mcpHeadMessage,
+      ),
+    );
     for (const change of [
       { queueHeld: true },
       { explicitQueue: true as const },

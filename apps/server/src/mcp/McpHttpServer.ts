@@ -1501,6 +1501,16 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+const queuedRunIdsFromQueueResult = (value: unknown): ReadonlyArray<RunId> => {
+  if (value === null || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  const direct = record.queuedRunId;
+  if (typeof direct === "string") return [direct as RunId];
+  const items = record.items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => queuedRunIdsFromQueueResult(item));
+};
+
 const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake")(function* <
   A,
   E,
@@ -1527,7 +1537,10 @@ const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake
                   yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
                 );
                 if (scope?.thread === undefined || scope.client !== undefined) return result;
-                const queued = yield* takeIntake(scope.thread.threadId);
+                const acknowledged = isQueueRead
+                  ? queuedRunIdsFromQueueResult(result.structuredContent)
+                  : undefined;
+                const queued = yield* takeIntake(scope.thread.threadId, acknowledged);
                 if (queued.length === 0 || isQueueRead) return result;
                 return new McpSchema.CallToolResult({
                   ...result,

@@ -92,3 +92,12 @@ it("limits checkpoint intake and drops a queued message when it is held", () => 
   ]);
   assert.deepEqual(intake.take(threadId), [entries[1]!.id, entries[3]!.id]);
 });
+
+it("only consumes queue entries confirmed by a partial queue read", () => {
+  const intake = makeQueuedMessageIntake();
+  const first = queued("partial-first");
+  const second = queued("partial-second");
+  intake.observe([...first.events, ...second.events]);
+  assert.deepEqual(intake.take(threadId, [first.id]), [first.id]);
+  assert.deepEqual(intake.take(threadId), [second.id]);
+});

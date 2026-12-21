@@ -12,7 +12,7 @@ const MAX_INTAKE_IDS = 3;
 export const isUnheldQueuedRun = (run: OrchestrationV2Run): boolean =>
   run.status === "queued" && run.queueHeld !== true && run.queueHoldReason === undefined;
 
-const isIntakeMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+export const isIntakeMessage = (message: OrchestrationV2ConversationMessage): boolean =>
   message.role === "user" &&
   message.notification === undefined &&
   message.delegatedCompletion === undefined &&
@@ -62,10 +62,18 @@ export function makeQueuedMessageIntake() {
         }
       }
     },
-    take(threadId: ThreadId): ReadonlyArray<RunId> {
+    take(threadId: ThreadId, acknowledged?: ReadonlyArray<RunId>): ReadonlyArray<RunId> {
       const ids = pending.get(threadId) ?? [];
-      pending.delete(threadId);
-      return ids;
+      if (acknowledged === undefined) {
+        pending.delete(threadId);
+        return ids;
+      }
+      const acknowledgedSet = new Set(acknowledged);
+      const taken = ids.filter((id) => acknowledgedSet.has(id));
+      const remaining = ids.filter((id) => !acknowledgedSet.has(id));
+      if (remaining.length === 0) pending.delete(threadId);
+      else pending.set(threadId, remaining);
+      return taken;
     },
   };
 }

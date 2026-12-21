@@ -134,7 +134,10 @@ export function isJobResultMessage(
   },
 ): boolean {
   return (
-    /^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id ?? message.messageId ?? "") &&
+    (() => {
+      const id = message.id ?? message.messageId ?? "";
+      return /^message:t3-job:t3job-[a-f0-9]{12}$/.test(id) || /^message:mcp(?::|$)/.test(id);
+    })() &&
     message.creationSource === "server" &&
     message.createdBy === "agent" &&
     message.notification?.source.kind === "command" &&

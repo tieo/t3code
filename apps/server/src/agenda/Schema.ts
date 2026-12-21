@@ -16,6 +16,12 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     extraction_json TEXT, extractor_version INTEGER, run_id TEXT,
     PRIMARY KEY(thread_id,message_id)
   ) WITHOUT ROWID`;
+      // Queue notices survive an interrupted server. A read acknowledges a run explicitly,
+      // while the projection remains the source of truth for notices created before restart.
+      yield* sql`CREATE TABLE IF NOT EXISTS orchestration_queue_intake_ack (
+    thread_id TEXT NOT NULL, run_id TEXT NOT NULL, acknowledged_at TEXT NOT NULL,
+    PRIMARY KEY(thread_id,run_id)
+  ) WITHOUT ROWID`;
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_intake_sequence ON agenda_intake(sequence)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_checkpoint (
     source TEXT PRIMARY KEY, first_sequence INTEGER NOT NULL
