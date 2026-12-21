@@ -1077,13 +1077,18 @@ const NO_INTENT_PREFETCH = {
 
 function VoiceMarker({ label }: { label: string }) {
   return (
-    <span
-      className="me-1 inline-flex rounded-full bg-success-foreground/10 p-0.5 align-middle text-success-foreground"
-      title={label}
-      aria-hidden
-    >
-      <AudioLinesIcon className="size-3.5" />
-    </span>
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <span
+          className="me-1 inline-flex rounded-full bg-success-foreground/10 p-0.5 align-middle text-success-foreground"
+
+          aria-hidden
+        >
+          <AudioLinesIcon className="size-3.5" />
+        </span>
+      }
+    />
   );
 }
 
