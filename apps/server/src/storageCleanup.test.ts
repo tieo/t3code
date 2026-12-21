@@ -2580,10 +2580,10 @@ describe("deleted thread worktrees", () => {
   );
 
   // Releases one stopped-session event after the startup sweep and returns the snapshot reads it caused.
-  const stopSessionAfterStartupSweep = (
+  const stopSessionAfterStartupSweep = <E = never>(
     fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
     threadId: ThreadId,
-    beforeStop: Effect.Effect<void> = Effect.void,
+    beforeStop: Effect.Effect<void, E> = Effect.void,
     cwd = fixture.worktree,
   ) =>
     Effect.gen(function* () {
