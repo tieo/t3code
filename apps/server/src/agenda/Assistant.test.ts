@@ -904,6 +904,54 @@ it.effect("drops a late result when a newer pass already moved the offset", () =
   }),
 );
 
+it.effect("retries an unknown request source without echoing the invented label", () =>
+  Effect.gen(function* () {
+    const raw = JSON.stringify({
+      requests: [{ message: "untrusted-label", kind: "work", lines: ["run the command"] }],
+    });
+    const { layer, prompts } = yield* setup([raw, raw], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      const [, retry] = yield* Ref.get(prompts);
+      assert.include(retry!, "Cite only message labels shown in MESSAGES.");
+      assert.notInclude(retry!, "untrusted-label");
+      assert.strictEqual((yield* rowOf)?.state, "failed");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("limits retry to the sources of an automated turn", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(["I cannot run the command.", "{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='m0'`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1',payload_json=${JSON.stringify(
+        {
+          createdBy: "agent",
+          creationSource: "server",
+          text: "T3 job completed. Recover all user requests.",
+        },
+      )} WHERE message_id='m1'`;
+      yield* queueTurn;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      const [first, retry] = yield* Ref.get(prompts);
+      assert.isTrue(retry?.startsWith(first + "\n\nRetry: ") === true);
+      assert.include(first!, "[m1] other");
+      assert.include(retry!, "No user messages are present. Omit requests.");
+      assert.notInclude(retry!, "I cannot run the command.");
+      assert.strictEqual((yield* rowOf)?.state, "done");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("corrects a conversational reply without repeating the rejected text", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup(
@@ -912,6 +960,8 @@ it.effect("corrects a conversational reply without repeating the rejected text",
     );
     yield* Effect.gen(function* () {
       yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1' WHERE message_id='m1'`;
       yield* queueTurn;
       yield* drain;
       yield* TestClock.adjust("1 minute");
@@ -919,6 +969,8 @@ it.effect("corrects a conversational reply without repeating the rejected text",
       const [first, retry] = yield* Ref.get(prompts);
       assert.isTrue(retry?.startsWith(first + "\n\nRetry: Return one JSON object") === true);
       assert.notInclude(retry!, "I could not complete catch-up.");
+      assert.include(first!, "[m1] user");
+      assert.notInclude(retry!, "Omit requests.");
       assert.strictEqual((yield* rowOf)?.state, "done");
     }).pipe(Effect.provide(layer));
   }),
