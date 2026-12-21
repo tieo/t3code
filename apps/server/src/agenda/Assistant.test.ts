@@ -836,6 +836,26 @@ it.effect("drops a late result when a newer pass already moved the offset", () =
   }),
 );
 
+it.effect("corrects a conversational reply without repeating the rejected text", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(
+      ["I could not complete catch-up.", "{}"],
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      const [first, retry] = yield* Ref.get(prompts);
+      assert.isTrue(retry?.startsWith(first + "\n\nRetry: Return one JSON object") === true);
+      assert.notInclude(retry!, "I could not complete catch-up.");
+      assert.strictEqual((yield* rowOf)?.state, "done");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("refuses an invalid answer, keeps raw output, retries once and then fails", () =>
   Effect.gen(function* () {
     const rawFirst = '{"evidence":[{"item":"i9","line":1,"message":"m2","quote":"hi"}]}';
