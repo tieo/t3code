@@ -17,6 +17,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { installOwnerContinuations } from "./OwnerContinuations.ts";
+import * as Requests from "./Requests.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -388,6 +390,41 @@ const unavailable = new TextGenerationError({
   operation: "generateAgendaText",
   detail: "The selected model is not available. Choose another model.",
 });
+
+for (const input of ["current", "older", "automated", "superseded"] as const) {
+  it.effect(`checks a ${input} direct repeat when the turn omits unchanged state`, () =>
+    Effect.gen(function* () {
+      const { layer } = yield* setup(["{}"], yield* packOn());
+      yield* Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* installOwnerContinuations(sql);
+        yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${thread}, work_state='in_progress', source_message_id='m0' WHERE item_id='shadow:open'`;
+        yield* sql`UPDATE agenda_assistant_shadow_lines SET source_thread_id=${thread}, source_message_id='m0', quote='also deploy staging', start_offset=0, end_offset=19 WHERE item_id='shadow:open'`;
+        yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1',payload_json=json_set(payload_json,'$.text','please keep deploying staging') WHERE message_id='m1'`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_asks (item_id,thread_id,message_id,start_offset,at,relation,matched_by)
+        VALUES ('shadow:open',${thread},'m1',0,'2026-12-16T00:01:00.000Z','repeat','test')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('run-1',${thread},1,'codex','completed','2026-12-16T00:01:00.000Z','2026-12-16T00:02:00.000Z','{"userMessageId":"m1"}')`;
+        if (input === "older")
+          yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='previous' WHERE message_id='m1'`;
+        if (input === "automated")
+          yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','agent','$.creationSource','server') WHERE message_id='m1'`;
+        if (input === "superseded")
+          yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES ('stop',${thread},'run-1','user',0,'2026-12-16T00:01:10.000Z','2026-12-16T00:01:10.000Z','{"text":"Stop now","createdBy":"user","creationSource":"web"}')`;
+        yield* queueTurn;
+        yield* drain;
+        assert.strictEqual((yield* rowOf)?.state, "done");
+        assert.deepStrictEqual(
+          yield* sql`SELECT request_id,terminal_run_id FROM owner_continuation_wakes`,
+          input === "current" ? [{ request_id: "shadow:open", terminal_run_id: "run-1" }] : [],
+        );
+      }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
+    }),
+  );
+}
 
 it.effect("applies a turn pass and moves the thread's offset with it", () =>
   Effect.gen(function* () {

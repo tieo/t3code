@@ -1546,15 +1546,42 @@ const make = Effect.gen(function* () {
             return "more" as const;
           }
           if (row.pass === "turn") {
+            // The ask pass records repeats even when the turn pass has no state change.
+            // Only the human input that launched this run can supply an omitted request.
+            const repeats = yield* sql<{ readonly itemId: string }>`
+              SELECT DISTINCT ask.item_id AS itemId
+              FROM orchestration_v2_projection_runs run
+              JOIN orchestration_v2_projection_messages message
+                ON message.message_id=json_extract(run.payload_json,'$.userMessageId')
+                AND message.thread_id=run.thread_id AND message.run_id=run.run_id
+              JOIN agenda_assistant_shadow_asks ask
+                ON ask.message_id=message.message_id AND ask.thread_id=message.thread_id
+              WHERE run.run_id=${row.key} AND run.thread_id=${row.threadId}
+                AND ask.relation='repeat' AND message.role='user' AND message.streaming=0
+                AND json_extract(message.payload_json,'$.createdBy')='user'
+                AND json_extract(message.payload_json,'$.creationSource') IN ('web','mobile')
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages later
+                  WHERE later.thread_id=message.thread_id AND later.role='user'
+                    AND later.created_at>=message.created_at AND later.message_id<>message.message_id
+                    AND json_extract(later.payload_json,'$.createdBy') IS NOT 'agent'
+                )`;
+            const direct = new Set(repeats.map((ask) => ask.itemId));
+            for (const state of result.states) {
+              if (state.state === "in_progress") direct.add(state.itemId);
+              else direct.delete(state.itemId);
+            }
+            for (const id of direct) {
+              yield* reconcileDirectAssignment(
+                sql,
+                id,
+                ThreadId.make(row.threadId),
+                RunId.make(row.key),
+                planned.at,
+              );
+            }
             for (const state of result.states) {
               if (state.state === "in_progress") {
-                yield* reconcileDirectAssignment(
-                  sql,
-                  state.itemId,
-                  ThreadId.make(row.threadId),
-                  RunId.make(row.key),
-                  planned.at,
-                );
                 yield* reconcileStartedRequest(
                   sql,
                   state.itemId,

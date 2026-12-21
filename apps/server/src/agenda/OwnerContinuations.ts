@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { countsAsOwnerRun } from "./OwnerContinuationEvents.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 export const requestScope = (sql: SqlClient.SqlClient, id: string) => sql`
@@ -232,8 +233,9 @@ const eligible = (
       WHERE run.run_id = ${input.terminalRunId} AND run.thread_id = revision.owner_thread_id
         AND run.status = 'completed'
         AND run.ordinal = (
-          SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
-          WHERE thread_id = run.thread_id AND run_id IS NOT ${input.wakeRunId ?? null}
+          SELECT MAX(latest.ordinal) FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = run.thread_id AND latest.run_id IS NOT ${input.wakeRunId ?? null}
+            AND ${countsAsOwnerRun(sql)}
         )
     )
     AND NOT EXISTS (
@@ -287,8 +289,8 @@ export const retryStartedRequests = Effect.fn("OwnerContinuations.retryStarts")(
     WHERE revision.milestone='request' AND revision.state='ready'
       AND NOT EXISTS (SELECT 1 FROM owner_continuation_wakes wake
         WHERE wake.request_id=start.item_id AND wake.revision=revision.revision)
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs newer
-        WHERE newer.thread_id=run.thread_id AND newer.ordinal>run.ordinal)`;
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs latest
+        WHERE latest.thread_id=run.thread_id AND latest.ordinal>run.ordinal AND ${countsAsOwnerRun(sql)})`;
   for (const candidate of pending) {
     yield* queueOwnerContinuation(sql, candidate, { ...candidate, now });
   }
@@ -304,8 +306,8 @@ export const retryDirectAssignments = Effect.fn("OwnerContinuations.retryDirectA
     FROM owner_continuation_revisions revision
     JOIN orchestration_v2_projection_runs run
       ON run.thread_id=revision.owner_thread_id AND run.status='completed'
-      AND run.ordinal=(SELECT max(ordinal) FROM orchestration_v2_projection_runs
-        WHERE thread_id=revision.owner_thread_id)
+      AND run.ordinal=(SELECT max(latest.ordinal) FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id=revision.owner_thread_id AND ${countsAsOwnerRun(sql)})
     WHERE revision.milestone='request' AND revision.state='ready'
       AND NOT EXISTS (SELECT 1 FROM agenda_request_starts start
         WHERE start.item_id=revision.request_id)
@@ -373,8 +375,8 @@ export const reconcileDirectAssignment = Effect.fn("OwnerContinuations.reconcile
       AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs run
         WHERE run.thread_id=${ownerThreadId} AND run.run_id=${terminalRunId}
           AND run.status='completed'
-          AND run.ordinal=(SELECT max(ordinal) FROM orchestration_v2_projection_runs
-            WHERE thread_id=${ownerThreadId}))`;
+          AND run.ordinal=(SELECT max(latest.ordinal) FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id=${ownerThreadId} AND ${countsAsOwnerRun(sql)}))`;
   if (!request) return false;
 
   const [prior] = yield* sql<{
@@ -420,7 +422,8 @@ export const reconcileStartedRequest = Effect.fn("OwnerContinuations.reconcileSt
       AND waiting_for IS NULL AND (wait_until IS NULL OR julianday(wait_until)<=julianday(${now}))
       AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
         WHERE r.thread_id=${ownerThreadId} AND r.run_id=${terminalRunId} AND r.status='completed'
-          AND r.ordinal=(SELECT max(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=${ownerThreadId}))`;
+          AND r.ordinal=(SELECT max(latest.ordinal) FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id=${ownerThreadId} AND ${countsAsOwnerRun(sql)}))`;
   if (!start) return false;
   const requestId = OpenItemId.make(id);
   const [prior] = yield* sql<{ readonly revision: number; readonly milestone: string }>`
