@@ -117,7 +117,8 @@ export const applyShadow = Effect.fnUntraced(function* (
         SELECT ${itemId},${next},${cut(messageId, line.start, line.end)},${threadId},${messageId},${line.start},${line.end},
           'open',${at},${by}
         WHERE NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
-          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})`;
+          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start}
+            AND (end_offset IS NULL OR end_offset>=${line.end}))`;
       next += 1;
     }
   });
@@ -139,15 +140,49 @@ export const applyShadow = Effect.fnUntraced(function* (
     }
   });
 
-  for (const request of result.requests) {
+  // A pass can contain both a refinement and a new request for the same source span.
+  const requests = result.requests.toSorted(
+    (a, b) => Number(a.match === null) - Number(b.match === null),
+  );
+  for (const request of requests) {
     const start = request.lines[0]?.start ?? 0;
     const end = request.lines[0]?.end ?? null;
     if (request.match === null) {
-      const itemId = shadowId(request.messageId, start);
+      // Ask and turn readers can group the same clauses differently. The ask key
+      // is unique across items, so a second item for its anchor would have zero asks.
+      const retained = yield* sql<{
+        readonly itemId: string;
+        readonly start: number;
+        readonly end: number;
+        readonly quote: string;
+      }>`SELECT l.item_id AS itemId, l.start_offset AS start, l.end_offset AS end, l.quote
+        FROM agenda_assistant_shadow_lines l JOIN agenda_assistant_shadow_items i USING(item_id)
+        WHERE l.source_thread_id=${threadId} AND l.source_message_id=${request.messageId}
+          AND i.thread_id=${threadId} AND i.state='open' AND i.item_id<>${shadowId(request.messageId, start)}`;
+      const lines = [];
+      for (const line of request.lines) {
+        const previous = retained.filter(
+          (prior) =>
+            prior.start === line.start &&
+            prior.quote === cut(request.messageId, prior.start, prior.end),
+        );
+        if (previous.some((prior) => prior.end >= line.end)) continue;
+        const owners = new Set(previous.map((prior) => prior.itemId));
+        const [owner] = owners;
+        if (owner && owners.size === 1) {
+          // A longer reading needs a fresh line. Evidence for the shorter span stays there.
+          yield* addLines(owner, request.messageId, [line]);
+        } else {
+          lines.push(line);
+        }
+      }
+      const first = lines[0];
+      if (!first) continue;
+      const itemId = shadowId(request.messageId, first.start);
       yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at)
         VALUES(${itemId},'assistant','open',${threadId},${request.messageId},${at}) ON CONFLICT(item_id) DO NOTHING`;
-      yield* addLines(itemId, request.messageId, request.lines);
-      yield* ask(itemId, request.messageId, start, end, "first");
+      yield* addLines(itemId, request.messageId, lines);
+      yield* ask(itemId, request.messageId, first.start, first.end, "first");
       continue;
     }
     const { itemId, relation } = request.match;
