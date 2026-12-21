@@ -36,12 +36,13 @@ export function announcedWork(text: string): string | null {
     .map((sentence) => sentence.replace(/[*_]+/g, "").trim())
     .filter((sentence) => sentence.length > 0)
     .slice(-6);
-  for (const sentence of sentences) {
+  for (const source of sentences) {
+    const sentence = source.replaceAll("’", "'");
     if (!ANNOUNCE.some((pattern) => pattern.test(sentence))) continue;
     if (NEGATED.test(sentence)) continue;
     if (NEEDS_YES.test(sentence) || WAITS.test(sentence) || ON_REPLY.test(sentence)) continue;
     if (sentence.endsWith("?") && CHOICE_BETWEEN.test(sentence)) continue;
-    return sentence;
+    return source;
   }
   return null;
 }
