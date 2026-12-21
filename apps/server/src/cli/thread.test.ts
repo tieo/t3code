@@ -382,6 +382,19 @@ it.effect("send queues an out-of-band message while the thread waits for an answ
     assert.deepStrictEqual(calls, [
       { tool: "t3_thread_send", args: { threadId, message: alert, mode: "queue" } },
     ]);
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      alert,
+      "--base-dir",
+      baseDir,
+      "--request-id",
+      "incident-55",
+    ]).pipe(withSession);
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_send",
+      args: { threadId, message: alert, mode: "queue", clientRequestId: "incident-55" },
+    });
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Queued at position 2 of 2.");
   }).pipe(
     Effect.scoped,
@@ -1270,6 +1283,10 @@ it.effect("show lists a thread's queued messages after the delivered ones, in qu
     } as never;
 
     const messages = yield* shownMessages(tools, threadId, [delivered]);
+    assert.deepStrictEqual(
+      messages.map((entry) => entry.role),
+      ["user", "agent", "agent", "agent"],
+    );
 
     assert.deepStrictEqual(
       messages.map((entry) => [entry.state, entry.messageId, entry.text]),
