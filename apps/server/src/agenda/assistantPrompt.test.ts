@@ -284,6 +284,15 @@ describe("Agenda assistant answers", () => {
     assert.isNull(resolved.result?.outcome);
     assert.lengthOf(resolved.warnings, 1);
     assert.lengthOf(resolved.result!.findings, 1);
+    const paraphrase = {
+      ...outcome,
+      question: { ...outcome.question, quote: "Check everything outstanding" },
+    };
+    const retried = resolveAnswer({ outcome: paraphrase, findings }, { ...turn, messages });
+    assert.isNull(retried.result?.outcome);
+    assert.lengthOf(retried.result!.findings, 1);
+    assert.match(retried.warnings[0]!, /uncited/);
+    assert.isNull(resolveAnswer({ outcome: paraphrase, findings }, turn).result);
     assert.isNull(resolveAnswer({ outcome }, turn).result);
     assert.isNull(
       resolveAnswer({ outcome: { ...outcome, quote: "invented" } }, { ...turn, messages }).result,
