@@ -238,6 +238,13 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
       providerInstanceId: provider,
     },
   });
+  const promise = "Next I’ll verify how to silence it specifically on MC61 during automated tests";
+  const ending = (thread: string) =>
+    thread === "t-promise"
+      ? promise
+      : thread === "t-wait"
+        ? "Next I’ll verify the build when the bench is ready."
+        : "Done.";
   const records = (provider: string, thread: string) => ({
     thread: {
       id: thread,
@@ -251,7 +258,13 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     },
     runs: [],
     messages: [
-      { id: "answer", text: "Done.", streaming: false, createdBy: "user", role: "assistant" },
+      {
+        id: "answer",
+        text: ending(thread),
+        streaming: false,
+        createdBy: "user",
+        role: "assistant",
+      },
     ],
     turnItems: [
       {
@@ -261,7 +274,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         createdBy: "user",
         text: "go",
       },
-      { ordinal: 1, type: "assistant_message", messageId: "answer", text: "Done." },
+      { ordinal: 1, type: "assistant_message", messageId: "answer", text: ending(thread) },
     ],
   });
   const layers = Layer.mergeAll(
@@ -316,7 +329,10 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         return Effect.succeed({
           code: 0,
           timedOut: false,
-          stdout: JSON.stringify({ decision: "block", reason }),
+          stdout:
+            JSON.parse(stdin).last_assistant_message === "Done."
+              ? JSON.stringify({ decision: "block", reason })
+              : "",
           stderr: "",
         });
       },
@@ -356,7 +372,20 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         (entry) => entry.userMessageId?.startsWith("message:turn-end-check:1:") === true,
       ),
     );
+
+    // A passing external hook leaves continuation to the built-in check.
+    const event = completed("codex", "t-promise");
+    yield* reactor.handle(event as never);
+    yield* reactor.handle(event as never);
+    yield* reactor.handle(completed("codex", "t-wait") as never);
+    assert.strictEqual(dispatched.length, 3);
+    const continuation = dispatched[2] as { threadId: string; messageId: string; text: string };
+    assert.strictEqual(continuation.threadId, "t-promise");
+    assert.include(continuation.messageId, "c=announced-work:");
+    assert.include(continuation.text, promise);
+    assert.strictEqual(recorded.length, 2);
   }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true }))),
     Effect.provide(
       turnEndCheckLayer.pipe(
         Layer.provide(layers),
