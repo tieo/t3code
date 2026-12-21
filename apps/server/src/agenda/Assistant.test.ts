@@ -680,6 +680,32 @@ it.effect(
     }),
 );
 
+it.effect(
+  "retries quote errors independently of the source id and never repeats rejected text",
+  () =>
+    Effect.gen(function* () {
+      const invalid = JSON.stringify({
+        requests: [
+          { message: "m1", kind: "work", match: null, lines: ["invented request for retry"] },
+        ],
+      });
+      const { layer, prompts } = yield* setup([invalid, "{}"], yield* packOn());
+      yield* Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='run-1' WHERE message_id='m1'`;
+        yield* queueTurn;
+        yield* drain;
+        yield* TestClock.adjust("1 minute");
+        yield* drain;
+        const attempts = yield* Ref.get(prompts);
+        assert.include(attempts[1]!, "A quote did not occur in its cited message.");
+        assert.notInclude(attempts[1]!, "invented request for retry");
+        assert.strictEqual((yield* rowOf)?.state, "done");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("a failed ask cannot complete a user action through the turn before its retry", () =>
   Effect.gen(function* () {
     const turn = JSON.stringify({ done: [{ decision: "d1", message: "m1" }] });
