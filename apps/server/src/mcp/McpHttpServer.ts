@@ -1501,14 +1501,21 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
-const queuedRunIdsFromQueueResult = (value: unknown): ReadonlyArray<RunId> => {
+const queuedRunIdsFromQueueResult = (payload: unknown, value: unknown): ReadonlyArray<RunId> => {
+  if (
+    payload === null ||
+    typeof payload !== "object" ||
+    (payload as Record<string, unknown>).action !== "read"
+  )
+    return [];
   if (value === null || typeof value !== "object") return [];
   const record = value as Record<string, unknown>;
+  if (record.truncated === true) return [];
   const direct = record.queuedRunId;
   if (typeof direct === "string") return [direct as RunId];
   const items = record.items;
   if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => queuedRunIdsFromQueueResult(item));
+  return items.flatMap((item) => queuedRunIdsFromQueueResult({ action: "read" }, item));
 };
 
 const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake")(function* <
@@ -1538,7 +1545,7 @@ const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake
                 );
                 if (scope?.thread === undefined || scope.client !== undefined) return result;
                 const acknowledged = isQueueRead
-                  ? queuedRunIdsFromQueueResult(result.structuredContent)
+                  ? queuedRunIdsFromQueueResult(payload, result.structuredContent)
                   : undefined;
                 const queued = yield* takeIntake(scope.thread.threadId, acknowledged);
                 if (queued.length === 0 || isQueueRead) return result;

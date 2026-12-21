@@ -992,8 +992,12 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       const ProbeToolkit = Toolkit.make(
         Tool.make("t3_queue", {
           description: "Reads the queue.",
+          parameters: Schema.Struct({
+            action: Schema.Literals(["list", "read"]),
+            queuedRunId: Schema.optional(RunId),
+          }),
           success: Schema.Struct({
-            items: Schema.Array(Schema.Struct({ queuedRunId: RunId })),
+            items: Schema.Array(Schema.Struct({ queuedRunId: RunId, truncated: Schema.Boolean })),
           }),
           failure: OrchestratorMcpFailure,
           failureMode: "return",
@@ -1007,13 +1011,26 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           dependencies: [McpInvocationContext.McpInvocationContext],
         }),
       );
-      let pendingIntake = [RunId.make("queued-correction"), RunId.make("queued-new")];
+      let pendingIntake = [
+        RunId.make("queued-correction"),
+        RunId.make("queued-new"),
+        RunId.make("queued-partial"),
+      ];
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           ProbeToolkit,
           McpToolAccess.toLayer(ProbeToolkit, {
-            t3_queue: McpToolAccess.reads(() =>
-              Effect.succeed({ items: [{ queuedRunId: RunId.make("queued-correction") }] }),
+            t3_queue: McpToolAccess.reads((input) =>
+              Effect.succeed({
+                items: [
+                  {
+                    queuedRunId: RunId.make(
+                      input.action === "list" ? "queued-partial" : "queued-correction",
+                    ),
+                    truncated: input.action === "list",
+                  },
+                ],
+              }),
             ),
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
@@ -1073,7 +1090,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Effect.withTracer(traced.tracer),
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const call = (token: string | undefined, tool = "probe") =>
+      const call = (token: string | undefined, tool = "probe", arguments_: object = {}) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
@@ -1094,18 +1111,29 @@ it.effect("admits provider and OAuth client credentials and points only clients 
               "mcp-protocol-version": "2025-06-18",
             },
             body: HttpBody.text(
-              `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"${tool}","arguments":{}}}`,
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 2,
+                method: "tools/call",
+                params: { name: tool, arguments: arguments_ },
+              }),
               "application/json",
             ),
           });
         });
 
-      const queueRead = yield* call(providerToken, "t3_queue");
+      const queueRead = yield* call(providerToken, "t3_queue", {
+        action: "read",
+        queuedRunId: "queued-correction",
+      });
       expect(queueRead.status).toBe(200);
+      const partialQueueRead = yield* call(providerToken, "t3_queue", { action: "list" });
+      expect(partialQueueRead.status).toBe(200);
       const providerResult = yield* call(providerToken);
       expect(providerResult.status).toBe(200);
       expect(yield* providerResult.text).toContain("queuedRunIds with t3_queue read: queued-new");
       expect(yield* providerResult.text).not.toContain("queued-correction");
+      expect(yield* providerResult.text).toContain("queued-partial");
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
       const toolSpan = traced.spans.find((span) => span.name === "mcp.tool.probe");
       expect(Object.fromEntries(toolSpan?.attributes ?? [])).toEqual({
