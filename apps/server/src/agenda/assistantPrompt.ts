@@ -773,9 +773,9 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     from: { readonly id: string; readonly text: string } | undefined,
     wanted: unknown,
     where: string,
+    hit = from && locate(from.text, wanted),
   ) => {
-    if (from === undefined) return { start: 0, end: 0 };
-    const hit = locate(from.text, wanted);
+    if (from === undefined || hit === undefined) return { start: 0, end: 0 };
     if (hit === null) {
       errors.push(
         `${where}: quote not in ${from.id}: ${JSON.stringify(String(wanted).slice(0, 80))}`,
@@ -1189,6 +1189,12 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     if (from === undefined) return;
     out.promises.push({ messageId: from.id, ...cut(from, entry.quote, where) });
   });
+  const sources = [...ctx.messages.values()];
+  const internalTurn =
+    ctx.pass === "turn" &&
+    sources.some((source) => source.who === "other") &&
+    !sources.some((source) => source.who === "user");
+  const uncited: { id: string; where: string }[] = [];
   entries(body.findings).forEach((entry, index) => {
     const where = `findings[${index}]`;
     if (ctx.pass === "ask") {
@@ -1197,8 +1203,21 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     }
     const from = agentMessage(entry.message, where);
     if (from === undefined) return;
-    out.findings.push({ messageId: from.id, ...cut(from, entry.quote, where) });
+    const hit = locate(from.text, entry.quote);
+    if (internalTurn && typeof entry.quote === "string" && entry.quote.trim() && !hit) {
+      uncited.push({ id: from.id, where });
+      return;
+    }
+    out.findings.push({ messageId: from.id, ...cut(from, entry.quote, where, hit) });
   });
+  // Findings are independent excerpts. Keep a retry when a source would disappear entirely.
+  for (const { id, where } of uncited) {
+    if (out.findings.some((finding) => finding.messageId === id)) {
+      warnings.push(`${where}: internal quote absent, left out`);
+    } else {
+      errors.push(`${where}: quote not in ${id}`);
+    }
+  }
   const outcome = body.outcome;
   if (typeof outcome === "object" && outcome !== null) {
     const entry = outcome as Loose;
@@ -1216,11 +1235,7 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
     const questionSpan = cut(asked, question.quote, "outcome.question");
     // A retry cannot find a human question in an entirely automated exchange.
     // Validate both citations even when the answer belongs to the calling agent.
-    if (
-      ctx.pass === "turn" &&
-      asked?.who === "other" &&
-      !Array.from(ctx.messages.values()).some((source) => source.who === "user")
-    ) {
+    if (internalTurn && asked?.who === "other") {
       warnings.push("outcome.question: internal exchange, left out");
     } else {
       if (asked !== undefined && asked.who !== "user") {

@@ -249,6 +249,22 @@ describe("Agenda assistant answers", () => {
     );
   });
 
+  it("preserves cited internal findings beside a paraphrase without weakening user-facing checks", () => {
+    const turn = ctx();
+    const messages = new Map(turn.messages);
+    messages.delete("m1");
+    const cited = { message: "m4", quote: "blocked until the shop opens" };
+    const paraphrase = { message: "m4", quote: "waiting for opening time" };
+    const findings = [paraphrase, cited];
+    const resolved = resolveAnswer({ findings }, { ...turn, messages });
+    assert.lengthOf(resolved.result!.findings, 1);
+    assert.match(resolved.warnings[0]!, /findings\[0\].*quote/);
+    assert.isNull(resolveAnswer({ findings }, turn).result);
+    for (const invalid of [[paraphrase], [{ ...cited, message: "unknown" }, cited]]) {
+      assert.isNull(resolveAnswer({ findings: invalid }, { ...turn, messages }).result);
+    }
+  });
+
   it("maps a prompt position for waivers and facts and refuses an absent position", () => {
     const context = {
       ...ctx(),
