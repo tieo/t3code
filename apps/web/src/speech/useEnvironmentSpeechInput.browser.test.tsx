@@ -90,8 +90,34 @@ vi.mock("../state/session", async (importOriginal) => ({
   },
 }));
 vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+function environmentPresentation(environmentId: string) {
+  return {
+    entry: { target: { label: environmentId } },
+    connection: {
+      phase:
+        mocks.phases.get(environmentId) ??
+        (mocks.connected.has(environmentId) ? "connected" : "disconnected"),
+    },
+    serverConfig: {
+      environment: {
+        capabilities: {
+          voiceTranscription: mocks.voiceCapable.has(environmentId),
+          cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+        },
+      },
+    },
+  };
+}
+
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
+  useEnvironments: () => ({
+    environments: [...mocks.connected].map((environmentId) => ({
+      ...environmentPresentation(environmentId),
+      environmentId,
+      label: environmentId,
+    })),
+  }),
 }));
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -100,18 +126,7 @@ vi.mock("../state/presentation", async () => {
       presentationAtom: (environmentId: string) =>
         Atom.make(
           mocks.connected.has(environmentId) || mocks.phases.has(environmentId)
-            ? {
-                entry: { target: { label: environmentId } },
-                connection: { phase: mocks.phases.get(environmentId) ?? "connected" },
-                serverConfig: {
-                  environment: {
-                    capabilities: {
-                      voiceTranscription: mocks.voiceCapable.has(environmentId),
-                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-                    },
-                  },
-                },
-              }
+            ? environmentPresentation(environmentId)
             : null,
         ),
     },
