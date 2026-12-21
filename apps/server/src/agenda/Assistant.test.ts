@@ -548,6 +548,27 @@ it.effect("includes a delayed ask in the turn that answered it", () =>
   }),
 );
 
+it.effect(
+  "recovers an ask when projection repair moves its timestamp past the queue snapshot",
+  () =>
+    Effect.gen(function* () {
+      const { layer, prompts } = yield* setup(["{}"], yield* packOn());
+      yield* Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:01:00.000Z','waiting','2026-12-16T00:01:00.000Z','2026-12-16T00:01:00.000Z')`;
+        const repaired = "2026-12-16T00:10:00.000Z";
+        yield* sql`UPDATE orchestration_v2_projection_messages
+        SET created_at=${repaired},updated_at=${repaired} WHERE message_id='m1'`;
+        yield* sql`UPDATE agenda_intake SET created_at=${repaired},revision=${repaired} WHERE message_id='m1'`;
+        yield* drain;
+        assert.strictEqual((yield* rowOf)?.state, "done");
+        assert.include((yield* Ref.get(prompts))[0] ?? "", "please fix the sidebar");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("a failed ask cannot complete a user action through the turn before its retry", () =>
   Effect.gen(function* () {
     const turn = JSON.stringify({ done: [{ decision: "d1", message: "m1" }] });

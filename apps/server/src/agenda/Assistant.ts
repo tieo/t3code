@@ -1245,13 +1245,21 @@ const make = Effect.gen(function* () {
     },
   ) {
     if (row.pass === "ask") {
+      // Queue timestamps are a snapshot. Projection repair can move the source message forward
+      // after the row was written, so locate the keyed message first and bound by its current
+      // timestamp while retaining the commit sequence as the durable upper bound.
+      const ownRow = yield* sql<{ readonly at: string }>`
+        SELECT created_at AS at FROM orchestration_v2_projection_messages
+        WHERE thread_id=${row.threadId} AND message_id=${row.key} AND streaming=0 LIMIT 1`;
+      if (ownRow[0] === undefined) return null;
       const since = yield* sql<{ readonly at: string }>`
         SELECT created_at AS at FROM orchestration_v2_projection_messages
-        WHERE thread_id=${row.threadId} AND streaming=0 AND created_at<=${row.uptoAt}
+        WHERE thread_id=${row.threadId} AND streaming=0 AND created_at<=${ownRow[0].at}
         ORDER BY created_at DESC, message_id DESC LIMIT 1 OFFSET ${2}`;
       const messages = (yield* threadMessages(row.threadId, {
         since: since[0]?.at ?? "",
-        until: row.uptoAt,
+        until: ownRow[0].at,
+        uptoSequence: row.uptoSequence,
       })).filter((message, index, all) => {
         const own = all.findIndex((entry) => entry.id === row.key);
         return own >= 0 && index <= own && index >= own - 2;
