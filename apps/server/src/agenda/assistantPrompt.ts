@@ -1593,6 +1593,9 @@ export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resol
     }
     const supported = lines.every(({ start, end }) => {
       const quote = message.text.slice(start, end);
+      // Identical session and project commands have different targets across threads.
+      if (/^\$(?:catch-up(?:\s+(?:continue|all))?|doner(?:\s+(?:on|off))?)$/i.test(quote.trim()))
+        return false;
       // Grouped repeats retain only the new deadline or platform.
       const source = deadline.test(quote) || platform.test(quote) ? message.text : quote;
       return supportsLink(source, target.lines);
