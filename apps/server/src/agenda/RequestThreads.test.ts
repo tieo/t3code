@@ -247,6 +247,9 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='needs_user'`;
       assert.isFalse(yield* recover());
       yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='in_progress'`;
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE source_thread_id=${asker}`;
+      assert.isFalse(yield* recover());
+      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='open' WHERE source_thread_id=${asker}`;
       const later = "2026-12-17T11:00:00.000Z";
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.snoozedUntil',${later}) WHERE thread_id=${threadId}`;
       assert.isFalse(yield* recover());
@@ -270,10 +273,6 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
           { requestId: itemId, revision: 1 },
           { ownerThreadId: threadId, terminalRunId: run, now: later },
         );
-      assert.isTrue(yield* valid());
-      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE source_thread_id=${asker}`;
-      assert.isFalse(yield* valid());
-      yield* sql`UPDATE agenda_assistant_shadow_lines SET status='open' WHERE source_thread_id=${asker}`;
       assert.isTrue(yield* valid());
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
