@@ -74,6 +74,7 @@ import {
   threadStartState,
   useAgendaActions,
 } from "./agendaServerActions.ts";
+import { useActionDone } from "./useAnswerDismiss.ts";
 import { useAgendaList } from "./useAgenda.ts";
 
 const STAGE_FIT = 64;
@@ -725,6 +726,17 @@ export function AgendaItemScreen() {
   } = useAgendaList((current as ScopedThreadRef | null) ?? null, host, openKey);
   const { keys: order, opened: live } = list.review;
   const deferred = deferredKeys.includes(openKey);
+  const index = order.indexOf(openKey);
+  const { control: done, held: completing } = useActionDone(
+    openKey,
+    live,
+    raw.get(openKey),
+    order[index + 1] ?? null,
+    (target) => {
+      if (target && order.includes(target)) setOpenKey(target);
+      else navigation.goBack();
+    },
+  );
   // An item that leaves the list while open stays on screen until the user moves on.
   const [held, setHeld] = useState<AgendaRowViewV3 | null>(null);
   if (live && live !== held) setHeld(live);
@@ -733,7 +745,6 @@ export function AgendaItemScreen() {
     if (row === null && order.length === 0) navigation.goBack();
   }, [row, order.length, navigation]);
 
-  const index = order.indexOf(openKey);
   const step = (direction: 1 | -1) => {
     const next = order[index + direction];
     if (next !== undefined) setOpenKey(next);
@@ -812,7 +823,7 @@ export function AgendaItemScreen() {
               disabled: index < 0 || index >= order.length - 1,
               onPress: () => step(1),
             },
-            ...(live?.kind === "decide" || live?.kind === "act"
+            ...(!completing && (live?.kind === "decide" || live?.kind === "act")
               ? [
                   {
                     id: "later",
@@ -904,14 +915,31 @@ export function AgendaItemScreen() {
               </Text>
             </ScrollPage>
           </View>
-          {row.url && isWebUrl(row.url) && (
-            <View layout={{ padding: 12, paddingBottom: 12 + insets.bottom }}>
-              <Button
-                label={m(msg("Open"))}
-                tone="primary"
-                fullWidth
-                onPress={() => openUrl(row.url!)}
-              />
+          {(done || (row.url && isWebUrl(row.url))) && (
+            <View layout={{ padding: 12, paddingBottom: 12 + insets.bottom, gap: 8 }}>
+              {done?.error && <Text color={theme.danger}>{done.error}</Text>}
+              <View
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  gap: 8,
+                }}
+              >
+                {row.url && isWebUrl(row.url) && (
+                  <Button label={m(msg("Open"))} onPress={() => openUrl(row.url!)} />
+                )}
+                {done && (
+                  <Button
+                    label={
+                      done.error ? m(msg("Retry")) : done.undo ? m(msg("Undo")) : m(msg("Done"))
+                    }
+                    tone="primary"
+                    disabled={done.pending}
+                    onPress={done.press}
+                  />
+                )}
+              </View>
             </View>
           )}
         </>
