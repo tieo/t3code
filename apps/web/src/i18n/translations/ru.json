@@ -4526,22 +4526,6 @@
   "1ee0928d28ec4af2": "Provider sign-in terminal",
   "1ee723c0197d6afc": "Loading span names...",
   "1ef62094cb3f667b": "Could not switch backend off",
-  "1ef62b9636671aea": [
-    "Context compacted ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "1ef799371d37970d": "Recording preview",
   "1f04bb13e0cc55da": "Tool",
   "1f05d83c5885d069": "Choose file",
@@ -6811,7 +6795,6 @@
   "2e281fa90f45f417": "The state could not be changed",
   "2e2d1910c9859536": "No repositories match",
   "2e2db5059c528f47": "Browse",
-  "2e31de228d8d4aa6": "Environment-wide setting. Select an environment to change it.",
   "2e3383ea80b314bd": "Bot comments",
   "2e34de0062311a6e": "Submit answer",
   "2e3539a242bc0579": "subagent",
@@ -21857,7 +21840,6 @@
     ]
   ],
   "883dcb0264d65bf1": "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
-  "88466f5a03be2419": "Environment-wide setting. Select an environment to change it.",
   "8848060105e09176": [
     "This deletes the API key stored on ",
     {
@@ -22492,26 +22474,6 @@
     ]
   ],
   "8c1ea46356f640a8": "Decrease provider health check interval",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "8c3407d306fdf4f0": "Alerts to push",
   "8c390d604223f58f": [
     [
@@ -28504,7 +28466,6 @@
     ]
   ],
   "b0f02ddec2025ee5": "Opens over SSH. Needs your key on this machine",
-  "b0f0eb1ac68d5dc8": "Clipboard API unavailable.",
   "b0f535667fb1e651": "Reconnect ChatGPT",
   "b0ffaf688e9721b9": "Shared secret",
   "b10c32722fb81062": [
