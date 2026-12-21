@@ -7,7 +7,7 @@ import {
   type AnswerDismissController,
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import { useMessages } from "gt-react-native";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentScope } from "../../state/session";
@@ -36,7 +36,7 @@ export function useAnswerDismiss(kind: "answer" | "act" = "answer") {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the undo window timer when the screen closes
   useEffect(() => () => controller.dispose(), [controller]);
   const state = useSyncExternalStore(controller.subscribe, controller.get);
-  return { state, dispatch: controller.dispatch };
+  return { state, dispatch: controller.dispatch, controller };
 }
 
 /** Keep the action on screen while the subscription removes it so the last card can still be undone. */
@@ -47,7 +47,7 @@ export function useActionDone(
   next: string | null,
   advance: (target: string | null) => void,
 ) {
-  const { state, dispatch } = useAnswerDismiss("act");
+  const { state, dispatch, controller } = useAnswerDismiss("act");
   const [submitted, setSubmitted] = useState<{
     view: Extract<AgendaRowViewV3, { kind: "act" }>;
     raw: AgendaRow;
@@ -58,13 +58,23 @@ export function useActionDone(
     row?.kind === "act" ? row.environmentId : null,
     AuthOrchestrationOperateScope,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the server's acknowledgement or the shared Undo timer only while still on the submitted card
-  useEffect(() => {
-    if (!submitted || state.phase !== "idle") return;
-    if (held && state.focus !== key) advance(state.focus);
+  const finish = useEffectEvent((completed: string, focus: string | null) => {
+    if (completed === key && focus !== key) advance(focus);
     setSubmitted(null);
-    dispatch({ type: "settle" });
-  }, [state, submitted, held, key, advance, dispatch]);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe completion even when the last card leaves the live subscription
+  useEffect(() => {
+    let previous = controller.get();
+    return controller.subscribe(() => {
+      const current = controller.get();
+      const prior = previous;
+      previous = current;
+      if (current.phase === "idle" && prior.phase !== "idle") {
+        finish(prior.target.key, current.focus);
+        controller.dispatch({ type: "settle" });
+      }
+    });
+  }, [controller]);
   const active = state.phase !== "idle" && state.target.key === key ? state : null;
   const press = () => {
     if (!allowed) return;
