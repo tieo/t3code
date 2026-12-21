@@ -1,13 +1,13 @@
 import { useGT } from "gt-react";
-import { Button } from "../ui/button";
 import { BotIcon, ListTodoIcon } from "lucide-react";
+import { Button } from "../ui/button";
+import { toggleAgenda, toggleAssistant, useAgenda } from "./agendaStore";
 import { Tip } from "./Tip";
-import { toggleAssistant, toggleAgenda, useAgenda } from "./agendaStore";
 
 export function AgendaButton() {
   const gt = useGT();
   const open = useAgenda((s) => s.open && !s.assistant);
-  const assistant = useAgenda((s) => s.assistant);
+  const assistant = useAgenda((s) => s.open && s.assistant);
   return (
     <>
       <Tip label={gt`Assistant`}>
@@ -15,6 +15,7 @@ export function AgendaButton() {
           size="icon-sm"
           variant={assistant ? "secondary" : "ghost"}
           aria-label={gt`Assistant`}
+          aria-pressed={assistant}
           aria-expanded={assistant}
           onClick={(event) => toggleAssistant(event.currentTarget)}
         >
@@ -23,13 +24,14 @@ export function AgendaButton() {
       </Tip>
       <Tip label={gt`Agenda`}>
         <Button
-          size="sm"
+          size="icon-sm"
           variant={open ? "secondary" : "ghost"}
+          aria-label={gt`Agenda`}
+          aria-pressed={open}
           aria-expanded={open}
           onClick={(event) => toggleAgenda(event.currentTarget)}
         >
           <ListTodoIcon />
-          {gt`Agenda`}
         </Button>
       </Tip>
     </>
