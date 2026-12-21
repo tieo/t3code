@@ -84,6 +84,37 @@ const request = (
     }
   });
 
+const checkDecisionScope = <E>(
+  itemId: string,
+  owner: string,
+  valid: () => Effect.Effect<boolean, E>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO agenda_assistant_shadow_entries(entry_id,kind,thread_id,decision_state,message_id,created_at)
+      VALUES ('pending','decide',${owner},'open','question',${at})`;
+    assert.isFalse(yield* valid(), "unscoped question still pending");
+    yield* message("again", "Keep working on the other task");
+    yield* sql`INSERT INTO agenda_assistant_shadow_asks(item_id,thread_id,message_id,start_offset,at,relation,matched_by)
+      VALUES (${itemId},${asker},'again',0,'2026-12-17T10:01:00.000Z','repeat','test')`;
+    yield* sql`UPDATE orchestration_v2_projection_messages SET created_at='2026-12-17T10:01:00.000Z',
+      payload_json=json_set(payload_json,'$.createdBy','agent','$.creationSource','mobile') WHERE message_id='again'`;
+    assert.isFalse(yield* valid(), "automated input");
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','user')
+      WHERE message_id='again'`;
+    yield* sql`UPDATE agenda_assistant_shadow_entries SET kind='act' WHERE entry_id='pending'`;
+    assert.isFalse(yield* valid(), "an action still needs the user");
+    yield* sql`UPDATE agenda_assistant_shadow_entries SET kind='decide' WHERE entry_id='pending'`;
+    assert.isTrue(yield* valid(), "later human repeat of this outstanding request");
+    yield* sql`UPDATE agenda_assistant_shadow_entries SET about_item_id=${itemId} WHERE entry_id='pending'`;
+    assert.isFalse(yield* valid(), "the request itself requires a decision");
+    yield* sql`UPDATE agenda_assistant_shadow_entries SET about_item_id=NULL,created_at='2026-12-17T10:02:00.000Z'
+      WHERE entry_id='pending'`;
+    assert.isFalse(yield* valid(), "a newer question still blocks");
+    yield* sql`DELETE FROM agenda_assistant_shadow_entries WHERE entry_id='pending'`;
+    yield* sql`DELETE FROM agenda_assistant_shadow_asks WHERE message_id='again'`;
+  });
+
 const prepare = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* installAgendaSchema(sql);
@@ -280,6 +311,7 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
           { ownerThreadId: threadId, terminalRunId: run, now: later },
         );
       assert.isTrue(yield* valid());
+      yield* checkDecisionScope(itemId, threadId, valid);
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=${later} WHERE thread_id=${asker}`;
       assert.isFalse(yield* valid());
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id=${asker}`;
@@ -328,6 +360,9 @@ it.effect(
         const ref = { requestId: itemId, revision: 1 };
         const input = { ownerThreadId: ThreadId.make(asker), terminalRunId: run, now: at };
         assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* checkDecisionScope(itemId, asker, () =>
+          Owner.isOwnerContinuationAdmissible(sql, ref, input),
+        );
 
         yield* message("ask-other", "Another request");
         yield* sql`UPDATE orchestration_v2_projection_messages
