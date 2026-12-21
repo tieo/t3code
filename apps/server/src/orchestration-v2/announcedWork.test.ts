@@ -48,3 +48,14 @@ it("finds announced work an agent could start itself", () => {
 it("lets through a required yes, a choice, a wait and a plain result", () => {
   for (const text of LEGITIMATE_ENDINGS) assert.isNull(announcedWork(text), text);
 });
+
+it("recognizes typographic contractions without changing the source excerpt", () => {
+  const reported = "Next I’ll verify how to silence it specifically on MC61 during automated tests";
+  assert.strictEqual(announcedWork(reported), reported);
+  for (const text of [...STALLS, ...LEGITIMATE_ENDINGS]) {
+    assert.strictEqual(
+      announcedWork(text.replaceAll("'", "’")) !== null,
+      announcedWork(text) !== null,
+    );
+  }
+});
