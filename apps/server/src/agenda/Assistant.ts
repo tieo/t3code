@@ -49,7 +49,7 @@ import {
 import { humanSource, readMatchSource, type MatchHistory } from "./assistantHistory.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
-import { reconcileStartedRequest } from "./OwnerContinuations.ts";
+import { reconcileDirectAssignment, reconcileStartedRequest } from "./OwnerContinuations.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
 import { answeredDecisions, dismissAnswer, setActionDone } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
@@ -1511,6 +1511,13 @@ const make = Effect.gen(function* () {
           if (row.pass === "turn") {
             for (const state of result.states) {
               if (state.state === "in_progress") {
+                yield* reconcileDirectAssignment(
+                  sql,
+                  state.itemId,
+                  ThreadId.make(row.threadId),
+                  RunId.make(row.key),
+                  planned.at,
+                );
                 yield* reconcileStartedRequest(
                   sql,
                   state.itemId,

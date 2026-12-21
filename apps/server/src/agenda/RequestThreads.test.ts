@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { OpenItemId, RunId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { OpenItemId, RunId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -293,6 +293,64 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
       assert.isFalse(yield* valid());
     }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
   }),
+);
+
+it.effect(
+  "recovers direct in-thread work once and respects wait, stop, supersession and completion",
+  () =>
+    Effect.gen(function* () {
+      const { layer } = yield* setup;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* prepare;
+        yield* Owner.installOwnerContinuations(sql);
+        yield* sql`CREATE TABLE t3_jobs(job_id TEXT PRIMARY KEY,state TEXT)`;
+        const itemId = OpenItemId.make("shadow:direct:0");
+        yield* message("ask-1", "Please finish the direct task");
+        yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web')
+        WHERE message_id='ask-1'`;
+        yield* request(itemId, "Please finish the direct task", [["ask-1", 0, 29]]);
+        yield* sql`UPDATE agenda_assistant_shadow_items
+        SET owner_thread_id=${asker}, work_state='in_progress' WHERE item_id=${itemId}`;
+        const run = RunId.make("run:direct");
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES (${run},${asker},1,'codex','completed',${at},${at},'{}')`;
+
+        assert.isTrue(
+          yield* Owner.reconcileDirectAssignment(sql, itemId, ThreadId.make(asker), run, at),
+        );
+        assert.isFalse(
+          yield* Owner.reconcileDirectAssignment(sql, itemId, ThreadId.make(asker), run, at),
+        );
+        assert.lengthOf(yield* sql`SELECT * FROM owner_continuation_wakes`, 1);
+        const ref = { requestId: itemId, revision: 1 };
+        const input = { ownerThreadId: ThreadId.make(asker), terminalRunId: run, now: at };
+        assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+
+        const later = "2026-12-17T11:00:00.000Z";
+        yield* sql`DELETE FROM owner_continuation_wakes WHERE request_id=${itemId}`;
+        yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until=${later}`;
+        yield* Owner.retryDirectAssignments(sql, at);
+        assert.lengthOf(yield* sql`SELECT * FROM owner_continuation_wakes`, 0);
+        yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until=NULL`;
+        yield* Owner.retryDirectAssignments(sql, at);
+        assert.lengthOf(yield* sql`SELECT * FROM owner_continuation_wakes`, 1);
+        assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json=json_set(payload_json,'$.settledAt',${later}) WHERE thread_id=${asker}`;
+        assert.isFalse(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{}' WHERE thread_id=${asker}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+        VALUES ('run:direct:new',${asker},2,'codex','completed',${later},${later},'{}')`;
+        assert.isFalse(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='run:direct:new'`;
+        yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE item_id=${itemId}`;
+        assert.isFalse(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+      }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
+    }),
 );
 
 it.effect("starts only the remaining local instruction on a mixed card", () =>
