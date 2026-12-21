@@ -1,19 +1,16 @@
 import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import type {
-  AgendaAnswerView,
   AgendaBlockedOn,
   AgendaEta,
   AgendaRowViewV3,
   AgendaThreadChip,
 } from "@t3tools/client-runtime/state/agenda-v3";
-import { AGENDA_PROMISED_LABEL } from "@t3tools/client-runtime/state/agenda-v3";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import {
   ClockAlertIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
   HandIcon,
-  HandshakeIcon,
   HourglassIcon,
   MessageCirclePlusIcon,
   MessagesSquareIcon,
@@ -46,20 +43,6 @@ export function SourceChip({ source }: { source: AgendaRowSource }) {
   );
 }
 
-/** Marks a row the agent promised on its own. */
-export function PromisedTag() {
-  const m = useMessages();
-  return (
-    <span
-      data-agenda-promised=""
-      className="inline-flex items-center gap-1 text-xs text-muted-foreground"
-    >
-      <HandshakeIcon className="size-3.5" />
-      {m(AGENDA_PROMISED_LABEL)}
-    </span>
-  );
-}
-
 const BLOCKED_ICON = {
   user: UserIcon,
   session: MessagesSquareIcon,
@@ -76,6 +59,7 @@ export function EtaLabel({ eta, onOpen }: { eta: AgendaEta; onOpen?: (() => void
   const locale = useLocale();
   const time = (iso: string) => clock(iso, locale);
   const late = eta.status === "overdue";
+  if (!late && !eta.at) return null;
   const text =
     eta.status === "stated" && eta.at
       ? time(eta.at)
@@ -196,7 +180,6 @@ export function ThreadChip({
 
 export type RowActions = {
   open: (key: string) => void;
-  openAnswer: (row: AgendaAnswerView) => void;
   openThread: (row: AgendaRowViewV3, threadId: string) => void;
   openBlocked: (row: AgendaRowViewV3, blocked: AgendaBlockedOn) => void;
   openEta: (row: AgendaRowViewV3, eta: AgendaEta) => void;
@@ -214,6 +197,7 @@ export function AgendaRow({
   source,
   actions,
   current,
+  deferred,
   dismiss,
 }: {
   row: AgendaRowViewV3;
@@ -221,6 +205,7 @@ export function AgendaRow({
   source: AgendaRowSource | null;
   actions: RowActions;
   current: boolean;
+  deferred: boolean;
   dismiss?: RowDismiss | undefined;
 }) {
   const gt = useGT();
@@ -255,14 +240,14 @@ export function AgendaRow({
       ].filter(Boolean)
     : [];
   const context = [row.kind === "answer" ? row.questionText : null, titleText].filter(Boolean);
-  const hasInlineMeta = status.length > 0 || row.promised;
+  const hasInlineMeta = status.length > 0;
   return (
     <li
       data-agenda-row={row.key}
       data-agenda-kind={row.kind}
       aria-current={current ? "true" : undefined}
       className={cn(
-        "relative min-h-11 border-b border-border/60 px-3 py-1.5",
+        "relative min-h-11 border-b border-border/60 px-3 py-1.5 hover:bg-accent/40 focus-within:bg-accent/60",
         !row.available && "opacity-60",
         current && "bg-accent/40",
       )}
@@ -274,9 +259,7 @@ export function AgendaRow({
             data-agenda-open=""
             disabled={!row.available}
             className="flex min-w-0 flex-col gap-0.5 rounded text-left after:absolute after:inset-0"
-            onClick={() =>
-              row.kind === "answer" ? actions.openAnswer(row) : actions.open(row.key)
-            }
+            onClick={() => actions.open(row.key)}
             onKeyDown={(event) => {
               if (!dismiss || (event.key !== "Delete" && event.key !== "Backspace")) return;
               event.preventDefault();
@@ -285,6 +268,9 @@ export function AgendaRow({
           >
             <span className="flex min-w-0 items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.subject}</span>
+              {deferred ? (
+                <span className="shrink-0 text-xs text-muted-foreground">{gt`Later`}</span>
+              ) : null}
               <time dateTime={row.at} className="shrink-0 text-xs text-muted-foreground">
                 {formatRelativeTimeLabel(row.at)}
               </time>
@@ -304,7 +290,6 @@ export function AgendaRow({
               {hasInlineMeta ? (
                 <span className="relative z-10 inline-flex min-w-0 shrink items-center gap-x-2 overflow-hidden">
                   {status}
-                  {row.promised ? <PromisedTag /> : null}
                 </span>
               ) : null}
             </div>

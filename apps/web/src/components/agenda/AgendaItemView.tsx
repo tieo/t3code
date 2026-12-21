@@ -42,23 +42,17 @@ import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat"
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
-import { AgendaDock, SentBar, type DockImage } from "./AgendaDock";
+import { AgendaDock, LaterButton, SentBar, type AgendaLater, type DockImage } from "./AgendaDock";
 import { AgendaMockViewer } from "./AgendaMockViewer";
 import { Tip } from "./Tip";
-import {
-  BlockedChip,
-  EtaLabel,
-  PromisedTag,
-  SourceChip,
-  StartThreadButton,
-  ThreadChip,
-} from "./AgendaRows";
+import { BlockedChip, EtaLabel, SourceChip, StartThreadButton, ThreadChip } from "./AgendaRows";
 
 export type ItemActions = {
   openThread: (threadId: string) => void;
   openQuote: (quote: AgendaQuote, text: string | null) => void;
   openBlocked: (blocked: AgendaBlockedOn) => void;
   openUrl: (url: string) => void;
+  later?: AgendaLater | undefined;
   startThread: () => void;
   sendFollowUp: (text: string) => void;
   /** The text of the message that answers an answer row. */
@@ -116,7 +110,6 @@ function Line({
         </Button>
       ) : null}
       <Age at={row.at} />
-      {row.promised ? <PromisedTag /> : null}
     </div>
   );
 }
@@ -163,9 +156,15 @@ function Fold({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div>
-      <Button size="sm" variant="ghost-muted" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button
+        size="sm"
+        variant="ghost-muted"
+        className="max-w-full"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         <ChevronDownIcon className={open ? "" : "-rotate-90"} />
-        {title}
+        <span className="truncate">{title}</span>
       </Button>
       {open ? (
         <p className="px-2 pt-1 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
@@ -229,8 +228,10 @@ function Decision({
   const hasMock = row.options.some((o) => o.mock.state !== "none");
   const recommended = row.options.find((o) => o.recommendation)?.id ?? null;
   const shownId = shown ?? recommended ?? row.options[0]?.id ?? null;
+  const questionText =
+    raw.decisionQuestions?.find((question) => question.id === row.questionId)?.text ?? raw.text;
   const sent = flow.phase !== "draft" && flow.phase !== "failed";
-  const dock = sent ? (
+  const dock = !row.answerable ? null : sent ? (
     <SentBar
       flow={flow}
       answerLabel={sentLabel(row, flow, gt`Answered`)}
@@ -240,6 +241,7 @@ function Decision({
     />
   ) : (
     <AgendaDock
+      later={actions.later}
       dictation={{ environmentId, projectId: projectId as never, ownerKey: row.flowKey }}
       options={row.options}
       flow={flow}
@@ -261,11 +263,13 @@ function Decision({
           <Line row={row} source={source} actions={actions} />
           <PartialAnswer row={row} actions={actions} />
           {raw.context ? <p className="text-sm text-muted-foreground">{raw.context}</p> : null}
-          <Fold
-            title={gt`Full message from ${{ thread: row.title ?? "" }}`}
-            text={raw.text}
-            defaultOpen={!raw.context && !hasMock}
-          />
+          {questionText !== row.subject ? (
+            <Fold
+              title={gt`Full message from ${{ thread: row.title ?? "" }}`}
+              text={questionText}
+              defaultOpen={!raw.context && !hasMock}
+            />
+          ) : null}
         </div>
         {hasMock && shownId !== null && threadRef && (!desktop || stageOpen) ? (
           <AgendaMockViewer
@@ -385,7 +389,6 @@ function Request({
           onOpen={() => row.thread.threadId && actions.openThread(row.thread.threadId)}
         />
         <Age at={row.at} />
-        {row.promised ? <PromisedTag /> : null}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         {row.state === "in_progress" ? (
@@ -527,6 +530,7 @@ function FollowUp({ onSend }: { onSend: (text: string) => void }) {
 }
 
 function ItemBody({
+  done,
   row,
   raw,
   source,
@@ -540,6 +544,7 @@ function ItemBody({
   retrying,
   onRetryMock,
 }: {
+  done?: { pending: boolean; failed: boolean; onClick: () => void } | undefined;
   desktop: boolean;
   retrying: string | null;
   row: AgendaRowViewV3;
@@ -583,7 +588,8 @@ function ItemBody({
       />
     );
   }
-  const quote = row.kind === "answer" ? (raw.original ?? raw.text) : raw.original;
+  if (row.kind === "answer") return <AnswerPanel row={row} source={source} actions={actions} />;
+  const quote = raw.original;
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
@@ -594,19 +600,33 @@ function ItemBody({
             {quote}
           </blockquote>
         ) : null}
-        {row.kind === "answer" ? null : raw.context ? (
-          <p className="text-sm whitespace-pre-wrap">{raw.context}</p>
+        {raw.context ? <p className="text-sm whitespace-pre-wrap">{raw.context}</p> : null}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-t p-2">
+        {done?.failed ? (
+          <span
+            role="alert"
+            className="text-xs text-destructive-foreground"
+          >{gt`Could not mark as done`}</span>
+        ) : null}
+        {row.url && isWebUrl(row.url) ? (
+          <div className="mr-auto min-w-0 flex-1">
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-w-full"
+              onClick={() => actions.openUrl(row.url!)}
+            >
+              <ExternalLinkIcon />
+              <span className="truncate">{gt`Open ${{ host: new URL(row.url, "https://x.invalid").hostname || row.host }}`}</span>
+            </Button>
+          </div>
+        ) : null}
+        {actions.later ? <LaterButton later={actions.later} /> : null}
+        {done ? (
+          <Button size="sm" disabled={done.pending} onClick={done.onClick}>{gt`Done`}</Button>
         ) : null}
       </div>
-      {row.kind === "act" && row.url && isWebUrl(row.url) ? (
-        <div className="border-t p-2">
-          <Button className="w-full" onClick={() => actions.openUrl(row.url!)}>
-            <ExternalLinkIcon />
-            {gt`Open ${{ host: new URL(row.url, "https://x.invalid").hostname || row.host }}`}
-          </Button>
-        </div>
-      ) : null}
-      {row.kind === "answer" ? <AnswerPanel row={row} actions={actions} /> : null}
     </>
   );
 }
@@ -614,8 +634,10 @@ function ItemBody({
 /** The message that answers, read whole from the server, with its loading and failure states. */
 function AnswerPanel({
   row,
+  source,
   actions,
 }: {
+  source?: AgendaRowSource | null | undefined;
   row: Extract<AgendaRowViewV3, { kind: "answer" }>;
   actions: ItemActions;
 }) {
@@ -639,7 +661,14 @@ function AnswerPanel({
   const text = loaded.phase === "ready" ? loaded.text : null;
   return (
     <>
-      <div className="min-h-0 overflow-y-auto px-3 pb-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <Line row={row} source={source} actions={actions} />
+        {row.questionText ? (
+          <h2 className="text-base font-medium [overflow-wrap:anywhere]">{row.questionText}</h2>
+        ) : null}
+        {text === null && row.subject ? (
+          <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{row.subject}</p>
+        ) : null}
         {loaded.phase === "loading" && message ? (
           <div
             role="status"

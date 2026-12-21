@@ -565,6 +565,8 @@ export type AgendaListParams = {
   /** Rows loaded per section after "n more" presses. */
   readonly loaded?: Partial<Record<AgendaSectionIdV3, number>>;
   readonly assistantBacklog?: number;
+  /** Review across sections, including rows beyond the loaded pages. */
+  readonly reviewAll?: { readonly later: readonly string[]; readonly opened: string | null };
 };
 
 export function agendaListV3(params: AgendaListParams) {
@@ -588,7 +590,16 @@ export function agendaListV3(params: AgendaListParams) {
     works: [],
     blocked: [],
   };
-  for (const row of [...rows].sort(compareRows)) filed[sectionOf(row)].push(row);
+  const later = new Set(params.reviewAll?.later);
+  const orderedRows = rows.sort(
+    (a, b) => Number(later.has(a.key)) - Number(later.has(b.key)) || compareRows(a, b),
+  );
+  for (const row of orderedRows) {
+    const section = sectionOf(row);
+    filed[
+      params.reviewAll && section === "needs" && row.kind === "request" ? "works" : section
+    ].push(row);
+  }
 
   const states = params.threadStates ?? new Map();
   const section = (id: AgendaSectionIdV3, ordered: readonly AgendaRowV3[]): AgendaSectionV3 => {
@@ -602,15 +613,21 @@ export function agendaListV3(params: AgendaListParams) {
     };
   };
   const sections = SECTION_ORDER.map((id) => section(id, filed[id]));
-  const needs = filed.needs;
-  const reviewKeys = needs.filter((r) => r.available).map((r) => r.key);
+  const reviewRows = (params.reviewAll ? orderedRows : filed.needs).filter((row) => row.available);
+  const reviewKeys = reviewRows.map((row) => row.key);
+  const selected = params.reviewAll?.opened;
+  const opened = selected ? reviewRows.find((row) => row.key === selected) : null;
   const backlog = params.assistantBacklog ?? 0;
   return {
     scope,
     segments: agendaScopeSegments(current),
     counts,
     sections,
-    review: { keys: reviewKeys, count: reviewKeys.length },
+    review: {
+      keys: reviewKeys,
+      count: reviewKeys.length,
+      opened: opened ? viewOf(opened, now, states) : null,
+    },
     backlog: { count: backlog, shown: backlog > 0 },
   };
 }
