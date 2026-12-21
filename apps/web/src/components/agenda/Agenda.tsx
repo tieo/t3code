@@ -61,6 +61,7 @@ import { AgendaAnswered } from "./AgendaAnswered";
 import { AgendaScan } from "./AgendaScan";
 import { AgendaListView } from "./AgendaList";
 import { CallOrb, CallRow, MiniBar, AgendaFilter, isCallLive, useCallState } from "./AgendaChrome";
+import { WorkspaceAssistantPanel } from "./WorkspaceAssistantPanel";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import type { RowActions } from "./AgendaRows";
 import { useAnswerDismiss } from "./useAnswerDismiss";
@@ -94,6 +95,13 @@ type AgendaProps = {
 };
 export function Agenda({ current, draft }: AgendaProps) {
   const open = useAgenda((s) => s.open);
+  const assistant = useAgenda((s) => s.assistant);
+  if (assistant)
+    return (
+      <WorkspaceAssistantPanel
+        initialHost={current?.environmentId ?? draft?.environmentId ?? null}
+      />
+    );
   return open ? <AgendaPanel current={current} draft={draft} /> : null;
 }
 

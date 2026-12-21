@@ -7,6 +7,8 @@ import {
 } from "@t3tools/client-runtime/conversation/callDriver";
 import { expect, it } from "vite-plus/test";
 
+import { AgendaButton } from "./AgendaButton";
+import { closeAgenda, useAgenda } from "./agendaStore";
 import { act, render } from "../../../test/render";
 import { CallOrb, CallRow, isCallLive, useCallState } from "./AgendaChrome";
 
@@ -143,4 +145,23 @@ it("shows a refused microphone from the capture port as that failure", async () 
   await using screen = await render(<AgendaCallView driver={call.driver as CallDriver} />);
   await act(async () => call.driver.start());
   await expect.element(screen.getByRole("status")).toHaveTextContent("Microphone access is off");
+});
+
+it("opens the assistant directly and switches to Agenda without starting a call", async () => {
+  await using view = await render(<AgendaButton />);
+  try {
+    const assistant = view.getByRole("button", { name: "Assistant" });
+    const agenda = view.getByRole("button", { name: "Agenda" });
+    await assistant.click();
+    await expect.element(assistant).toHaveAttribute("aria-expanded", "true");
+    await expect.element(agenda).toHaveAttribute("aria-expanded", "false");
+    expect(useAgenda.getState().pendingCallToggle).toBe(false);
+    await agenda.click();
+    await expect.element(assistant).toHaveAttribute("aria-expanded", "false");
+    await expect.element(agenda).toHaveAttribute("aria-expanded", "true");
+    await agenda.click();
+    expect(useAgenda.getState().open).toBe(false);
+  } finally {
+    closeAgenda();
+  }
 });
