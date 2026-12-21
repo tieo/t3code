@@ -71,7 +71,11 @@ export function turnCheckOf(
 
 /** The run's commands and file edits in order, as a Stop hook reads them for any provider. */
 type HookToolCall =
-  | { readonly type: "command_execution"; readonly command: string }
+  | {
+      readonly type: "command_execution";
+      readonly command: string;
+      readonly filing_receipt?: string;
+    }
   | {
       readonly type: "file_change";
       readonly file: string;
@@ -142,7 +146,24 @@ export function toolCallsWithin(
 
 export function toolCallsOf(items: ReadonlyArray<OrchestrationV2TurnItem>): Array<HookToolCall> {
   return items.flatMap((item): Array<HookToolCall> => {
-    if (item.type === "command_execution") return [{ type: item.type, command: item.input }];
+    if (item.type === "command_execution") {
+      const call = { type: item.type, command: item.input } as const;
+      // The hook can verify the incident on disk without receiving the rest of stdout.
+      if (
+        item.status === "completed" &&
+        (item.exitCode ?? 0) === 0 &&
+        !item.outputIndicatesFailure &&
+        item.input.includes("bug-report") &&
+        item.output
+      ) {
+        const receipt =
+          /^(?:filed|updated) ([A-Za-z0-9._-]{1,100}): (?:\/|[A-Za-z]:\\)[^\r\n]{0,1024}[\\/]incidents[\\/]\1\.json$/gm;
+        for (const [line] of item.output.matchAll(receipt)) {
+          if (!item.input.includes(line)) return [{ ...call, filing_receipt: line }];
+        }
+      }
+      return [call];
+    }
     if (item.type === "file_change") {
       return [
         {
