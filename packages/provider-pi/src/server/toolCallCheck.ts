@@ -41,6 +41,7 @@ export function piToolCallCheck(
   const base = {
     hook_event_name: "PreToolUse",
     thread_id: thread.threadId,
+    driver: "pi",
     provider: thread.provider,
     session_id: thread.sessionId,
     cwd: thread.cwd,

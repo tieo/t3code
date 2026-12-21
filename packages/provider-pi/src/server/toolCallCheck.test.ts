@@ -33,6 +33,18 @@ it("maps every replacement of a multi edit into the new text the edit guards rea
   assert.deepInclude(check.tool_input as object, { file_path: "/repo/a.md", new_string: "b\nd" });
 });
 
+it("identifies Pi on a custom instance without guessing a named agent's model", () => {
+  const input = { agent: "main-reviewer", async: false, task: "Reply with the word ready." };
+  const check = piToolCallCheck(
+    { toolName: "subagent", input },
+    { ...thread, provider: "custom-review" },
+  );
+  assert.strictEqual(check.driver, "pi");
+  assert.strictEqual(check.provider, "custom-review");
+  assert.strictEqual(check.tool_name, "subagent");
+  assert.deepStrictEqual(check.tool_input, input);
+});
+
 it("keeps Pi's own name for a tool Claude has no counterpart for", () => {
   const check = piToolCallCheck({ toolName: "grep", input: { pattern: "x" } }, thread);
   assert.strictEqual(check.tool_name, "grep");
