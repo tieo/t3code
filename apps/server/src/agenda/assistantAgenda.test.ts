@@ -284,7 +284,8 @@ describe("Agenda from the assistant's store", () => {
         );
       yield* sql`DELETE FROM agenda_changes`;
       yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id='parent' WHERE run_id='owner-run'`;
-      assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
+      const visibleToUser = [MessageId.make("m-choice"), MessageId.make("m-login")];
+      assert.deepStrictEqual(yield* ids(), visibleToUser);
       assert.deepStrictEqual(yield* changes(), ["progress", "shadow:m-choice", "shadow:m-trial"]);
       yield* sql`DELETE FROM agenda_changes`;
       yield* sql`INSERT INTO orchestration_v2_projection_messages (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
@@ -296,7 +297,7 @@ describe("Agenda from the assistant's store", () => {
       yield* sql`UPDATE orchestration_v2_projection_runs SET thread_id=thread_id WHERE run_id='owner-run'`;
       assert.deepStrictEqual(yield* changes(), []);
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='ask'`;
-      assert.deepStrictEqual(yield* ids(), ["m-choice", "m-login"]);
+      assert.deepStrictEqual(yield* ids(), visibleToUser);
       assert.lengthOf(yield* changes(), 3);
       yield* sql`DELETE FROM agenda_changes`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='{}' WHERE thread_id='child'`;
