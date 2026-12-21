@@ -1491,6 +1491,13 @@ const make = Effect.gen(function* () {
       return next.state;
     });
     if (resolved.result === null) return yield* invalid(resolved.errors.join("; ").slice(0, 2_000));
+    const omissions = resolved.warnings.filter((warning) => warning.includes(": internal "));
+    if (omissions.length) {
+      yield* Effect.logWarning("Agenda omitted unsupported internal citations", {
+        queueId: row.queueId,
+        omissions,
+      });
+    }
     const result = resolved.result;
     const outcome = yield* sql
       .withTransaction(
