@@ -1243,6 +1243,58 @@ describe("Agenda assistant match step", () => {
     assert.deepStrictEqual(resolve("give me a link if it works", {}).result?.requests, []);
   });
 
+  it("rejects incidental word overlap and prior foreign refinements as ownership evidence", () => {
+    const source =
+      "Where could we optimize what I'm doing? Where could we maybe use existing software that's online and could improve our workflows? Same for stuff like my rules, my agent configuration, my everything I'm doing.";
+    const anchor = "actually do online research on what other people are doing";
+    const foreign =
+      "thoroughly search online here how to manage not only rules but all the agent configuration.";
+    const check = (text: string, ownerLine: string, delegated = false) => {
+      const built = {
+        ...input,
+        items: [{ ...input.items[0]!, here: false, lines: [ownerLine, foreign] }],
+        messages: [{ ...message, id: "m1", who: "user" as const, context: false, text }],
+        labels: { ...input.labels, m1: message.id },
+      };
+      const request = {
+        kind: "work" as const,
+        messageId: message.id,
+        lines: [{ start: 0, end: text.length }],
+        match: { itemId: "open-item:sweep", relation: "refines" as const },
+      };
+      return checkRequestOwnership(
+        built,
+        {
+          result: { ...empty, requests: [request] },
+          errors: [],
+          warnings: [],
+          normalized: 0,
+          deferred: 0,
+        },
+        new Map([["open-item:sweep", { lines: [ownerLine], delegated }]]),
+      ).result?.requests[0]?.match;
+    };
+    assert.isNull(
+      check(
+        "Research thoroughly on what other people are doing and saying about the rules",
+        anchor,
+        true,
+      ),
+    );
+    assert.isNotNull(check(anchor, anchor, true));
+    assert.isNull(check(source, anchor));
+    assert.isNull(check(source, "Track the next milestone"));
+    assert.isNull(
+      check(
+        "Run the security review before a hardware release",
+        "Review the agenda after the next release",
+      ),
+    );
+    assert.isNotNull(
+      check("Include rollback coverage in the installer report", "Check rollback coverage"),
+    );
+  });
+
   it("keeps unrelated work local, including an omitted task, without duplicating a turn question", () => {
     const audit =
       "look through everything in the agenda, like every concrete card and every UI and fix everything";

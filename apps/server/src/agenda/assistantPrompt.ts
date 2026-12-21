@@ -1667,7 +1667,22 @@ function supportsLink(source: string, prior: readonly string[]) {
           word,
         ),
     );
-    return shared.length >= 2;
+    if (shared.length !== 2) return shared.length > 2;
+    // Two scattered words often describe how to work rather than the shared subject.
+    const adjacent = (text: string) => {
+      const tokens = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      return new Set(
+        tokens.flatMap((token, index) => {
+          const next = tokens[index + 1];
+          if (!next) return [];
+          if (shared.includes(token) && next.length >= 4) return [next];
+          if (shared.includes(next) && token.length >= 4) return [token];
+          return [];
+        }),
+      );
+    };
+    const nearby = adjacent(original);
+    return [...adjacent(source)].some((word) => nearby.has(word));
   });
 }
 
@@ -1682,7 +1697,11 @@ function supportsRepeatLink(source: string, prior: readonly string[]) {
   });
 }
 
-export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resolved): Resolved {
+export function checkRequestOwnership(
+  input: AgendaAssistantInput,
+  answer: Resolved,
+  anchors?: ReadonlyMap<string, { readonly lines: readonly string[]; readonly delegated: boolean }>,
+): Resolved {
   const result = answer.result;
   if (!result?.requests.length) return answer;
   const requests: AgendaRequest[] = [];
@@ -1695,6 +1714,9 @@ export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resol
       requests.push(request);
       continue;
     }
+    // A previous foreign match cannot independently confirm a new one.
+    const anchor = anchors?.get(match.itemId);
+    const prior = anchor?.lines ?? target.lines;
     const supported = lines.every(({ start, end }) => {
       const quote = message.text.slice(start, end);
       // Identical session and project commands have different targets across threads.
@@ -1702,9 +1724,11 @@ export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resol
         return false;
       // Grouped repeats retain only the new deadline or platform.
       const source = deadline.test(quote) || platform.test(quote) ? message.text : quote;
+      // A third conversation cannot redirect delegated work based only on vocabulary.
+      if (anchor?.delegated) return prior.some((line) => line.trim() === quote.trim());
       return match.relation === "repeat"
-        ? supportsRepeatLink(source, target.lines)
-        : supportsLink(source, target.lines);
+        ? supportsRepeatLink(source, prior)
+        : supportsLink(source, prior);
     });
     if (supported) {
       requests.push(request);
