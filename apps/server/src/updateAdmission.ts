@@ -217,37 +217,40 @@ export function makeAdmission(
   };
 }
 
-export const openAdmission = (stateDir: string, dbPath: string, revision: string | undefined) =>
-  Effect.gen(function* () {
-    const clock = yield* Clock.Clock;
-    const now = () => clock.currentTimeMillisUnsafe();
-    if (revision === undefined) {
-      const file = NodePath.join(stateDir, "admission", "lease.json");
-      const lease = NodeFS.existsSync(file)
-        ? decodeLease(NodeFS.readFileSync(file, "utf8"))
-        : undefined;
-      if (lease?.phase === "committed" || (lease?.phase === "holding" && now() < lease.expiresAt))
-        throw new Error("A managed release requires its full revision");
-      return null;
-    }
-    return makeAdmission(
-      stateDir,
-      revision,
-      () => {
-        const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
-        try {
-          const row = db
-            .prepare(`SELECT
+export const openAdmission = Effect.fn("UpdateAdmission.open")(function* (
+  stateDir: string,
+  dbPath: string,
+  revision: string | undefined,
+) {
+  const clock = yield* Clock.Clock;
+  const now = () => clock.currentTimeMillisUnsafe();
+  if (revision === undefined) {
+    const file = NodePath.join(stateDir, "admission", "lease.json");
+    const lease = NodeFS.existsSync(file)
+      ? decodeLease(NodeFS.readFileSync(file, "utf8"))
+      : undefined;
+    if (lease?.phase === "committed" || (lease?.phase === "holding" && now() < lease.expiresAt))
+      throw new Error("A managed release requires its full revision");
+    return null;
+  }
+  return makeAdmission(
+    stateDir,
+    revision,
+    () => {
+      const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = db
+          .prepare(`SELECT
        (SELECT count(*) FROM orchestration_v2_projection_runs r WHERE r.status IN ('running','waiting','preparing','starting')
         AND NOT (r.status='starting' AND EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e WHERE e.thread_id=r.thread_id AND e.effect_type='provider-turn.start' AND e.status='pending' AND json_extract(e.payload_json,'$.runId')=r.run_id))) +
        (SELECT count(*) FROM orchestration_v2_effect_outbox WHERE status='running' AND effect_type IN ('provider-turn.start','provider-turn.restart','provider-runtime.continue')) AS active`)
-            .get();
-          if (typeof row?.active !== "number") throw new Error("Unknown active count");
-          return row.active;
-        } finally {
-          db.close();
-        }
-      },
-      now,
-    );
-  });
+          .get();
+        if (typeof row?.active !== "number") throw new Error("Unknown active count");
+        return row.active;
+      } finally {
+        db.close();
+      }
+    },
+    now,
+  );
+});
