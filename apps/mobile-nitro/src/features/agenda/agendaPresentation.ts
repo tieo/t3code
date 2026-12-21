@@ -17,7 +17,7 @@ export type AgendaEtaDisplay =
 
 /**
  * `stated` with a `since` is an estimate given after the first one lapsed ("late, now 18:30");
- * `overdue` is a lapsed estimate with no new one.
+ * Older servers can repeat the lapsed deadline in both fields.
  */
 export function agendaEtaDisplay(eta: EtaState | undefined): AgendaEtaDisplay {
   if (!eta) return { kind: "none" };
@@ -26,6 +26,7 @@ export function agendaEtaDisplay(eta: EtaState | undefined): AgendaEtaDisplay {
       if (eta.at === null) return { kind: "none" };
       return eta.since === null ? { kind: "time", at: eta.at } : { kind: "late", at: eta.at };
     case "overdue":
+      if (eta.at !== null && eta.at !== eta.since) return { kind: "late", at: eta.at };
       return eta.since === null ? { kind: "none" } : { kind: "overdue", since: eta.since };
     case "asked":
       return { kind: "asked" };

@@ -243,10 +243,9 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
           }
         : undefined;
     const moved = item.linesMovedAt ?? item.lastAskAt ?? item.createdAt;
-    const etaStatus =
-      item.etaStatus === "stated" && item.etaAt !== null && item.etaAt <= now
-        ? "overdue"
-        : item.etaStatus;
+    const expired = item.etaAt !== null && item.etaAt <= now;
+    const since = expired ? item.etaAt : item.etaSince;
+    const etaStatus = since !== null ? "overdue" : item.etaStatus;
     rows.push({
       ...blank,
       id: item.id,
@@ -301,9 +300,9 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
       ...(blockedOn === undefined ? {} : { blockedOn }),
       ...(item.ownerThreadId === null ? {} : { ownerThreadId: ThreadId.make(item.ownerThreadId) }),
       etaState: {
-        at: item.etaAt,
+        at: expired ? null : item.etaAt,
         status: etaStatus as "stated" | "overdue" | "asked" | "none",
-        since: etaStatus === "overdue" ? (item.etaSince ?? item.etaAt) : null,
+        since,
         quote: quoteOf(
           item.ownerThreadId ?? item.threadId,
           item.etaMessageId,

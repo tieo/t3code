@@ -211,7 +211,8 @@ export const applyShadow = Effect.fnUntraced(function* (
   }
   for (const eta of result.etas) {
     if (!(yield* known(eta.itemId))) continue;
-    yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at=${eta.at},eta_status='stated',eta_since=NULL,
+    yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at=${eta.at},eta_status='stated',
+        eta_since=CASE WHEN eta_at<=${at} THEN eta_at ELSE eta_since END,
         eta_message_id=${eta.messageId},eta_start=${eta.start},eta_end=${eta.end},owner_thread_id=${threadId}
       WHERE item_id=${eta.itemId}`;
     yield* sql`INSERT INTO agenda_assistant_shadow_eta_history(item_id,at,eta_at,status,why,message_id,start_offset,end_offset)

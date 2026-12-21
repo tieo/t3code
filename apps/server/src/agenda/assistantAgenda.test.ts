@@ -142,6 +142,18 @@ describe("Agenda from the assistant's store", () => {
       const late = rows.find((row) => row.id === "late");
       assert.deepStrictEqual(late?.etaState?.status, "overdue");
       assert.deepStrictEqual(late?.etaState?.since, "2026-12-17T19:30:00.000Z");
+      assert.strictEqual(late?.etaState?.at, null);
+      yield* sql`UPDATE agenda_assistant_shadow_items SET eta_since=eta_at,eta_status='overdue' WHERE item_id='late'`;
+      const expired = (yield* assistantAgendaRows(sql, now)).find((row) => row.id === "late");
+      assert.deepStrictEqual(expired?.etaState, late?.etaState);
+      yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at='2026-12-17T22:00:00.000Z',eta_status='stated' WHERE item_id='late'`;
+      const revised = (yield* assistantAgendaRows(sql, now)).find((row) => row.id === "late");
+      assert.deepStrictEqual(revised?.etaState, {
+        status: "overdue",
+        since: "2026-12-17T19:30:00.000Z",
+        quote: null,
+        at: "2026-12-17T22:00:00.000Z",
+      });
       assert.strictEqual(rows.find((row) => row.id === "asked-thrice")?.asks?.length, 3);
       assert.deepStrictEqual(
         rows.find((row) => row.id === "shadow:m-pick")?.decisionQuestions?.[0]?.options,
