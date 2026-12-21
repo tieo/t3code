@@ -800,6 +800,16 @@ function ensureImage(values: Map<string, string | true>): void {
   ]);
 }
 
+// A queued release may outlive edits to its checkout. Stage the same bytes for every worker and retry.
+const releaseFiles = new Map<string, Buffer>();
+function releaseFile(name: string) {
+  const saved = releaseFiles.get(name);
+  if (saved) return saved;
+  const bytes = NodeFS.readFileSync(NodePath.join(HERE, name));
+  releaseFiles.set(name, bytes);
+  return bytes;
+}
+
 function releaseImage(packageJson: string, webPackageJson: string) {
   const pkg = JSON.parse(packageJson);
   const webPkg = JSON.parse(webPackageJson);
@@ -809,7 +819,7 @@ function releaseImage(packageJson: string, webPackageJson: string) {
     PLAYWRIGHT_VERSION: String(webPkg.devDependencies.playwright),
   };
   const imageHash = NodeCrypto.createHash("sha256")
-    .update(NodeFS.readFileSync(NodePath.join(HERE, "Containerfile")))
+    .update(releaseFile("Containerfile"))
     .update(JSON.stringify(buildArgs))
     .digest("hex")
     .slice(0, 16);
@@ -1572,6 +1582,7 @@ async function release(
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
+  for (const name of [...TOOL_FILES, "../connect-config.cjs"]) releaseFile(name);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   const checkBase =
     preflight || values.has("validate-only")
@@ -1677,7 +1688,7 @@ async function release(
     return await (async () => {
       NodeFS.mkdirSync(NodePath.join(stage, "tool"));
       for (const name of [...TOOL_FILES, "../connect-config.cjs"]) {
-        NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(stage, "tool", name));
+        NodeFS.writeFileSync(NodePath.join(stage, "tool", name), releaseFile(name));
       }
       const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
       if (dryRun) delete env.REMOTE_RUN_PRIORITY;
