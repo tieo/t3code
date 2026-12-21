@@ -188,6 +188,19 @@ export const memoryNeed = (
   return Math.max(sideBySide, ...alone) + RUN_OVERHEAD_BYTES;
 };
 
+const encodePlan = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      base: Schema.String,
+      direct: Schema.Number,
+      selected: Schema.Number,
+      scope: Schema.String,
+      phase: Schema.String,
+      wholeSuites: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+);
+
 const PeakHistory = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Array(Schema.Number)),
 );
@@ -792,7 +805,7 @@ const vitestSelection = (
 // Tests import the code that imports a shared package (ChatView.logic.test.ts
 // -> ChatView.logic.ts -> @t3tools/shared/...), so this selects the importing
 // files' own tests, one hop: vitest's `related` would pull in most of a package.
-export const dependentTests = Effect.fn("checkChanged.dependentTests")(function* (
+const dependentSelection = Effect.fn("checkChanged.dependentSelection")(function* (
   root: string,
   files: ReadonlyArray<string>,
   base?: string,
@@ -859,7 +872,15 @@ export const dependentTests = Effect.fn("checkChanged.dependentTests")(function*
     [...importers].filter((file) => !TEST.test(file)),
   );
   for (const importer of importers) if (TEST.test(importer)) tests.add(importer);
-  return tests;
+  return { tests, reviewed: [...deferred].some((file) => !importers.has(file)) };
+});
+
+export const dependentTests = Effect.fn("checkChanged.dependentTests")(function* (
+  root: string,
+  files: ReadonlyArray<string>,
+  base?: string,
+) {
+  return (yield* dependentSelection(root, files, base)).tests;
 });
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
@@ -941,7 +962,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return hash.digest("hex");
   });
+  const phaseInput = yield* Config.option(Config.String("T3_CHECK_PHASE"));
+  const phase = Option.getOrUndefined(phaseInput);
   const reviewed = Option.getOrUndefined(input.criticalDependents);
+  if (phase === "postpublication" && reviewed !== undefined) {
+    return yield* Effect.fail("Postpublication checks require full importer coverage.");
+  }
   if (reviewed !== undefined && (input.skipTests || input.format)) {
     return yield* Effect.fail("A reviewed gate requires tests and a read-only checkout.");
   }
@@ -986,6 +1012,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       `${process.version}\0${base}\0${ci}\0${input.skipTests}\0${input.skipReactCompiler}\0`,
     );
     keyHash.update("scope-v1\0");
+    if (phase === "postpublication") keyHash.update("postpublication\0");
     if (reviewed !== undefined) keyHash.update(`critical:${reviewed}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
@@ -1103,10 +1130,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  const dependents = yield* dependentTests(
+  for (const test of docReaderTests(files)) tests.add(test);
+  // It reads files other than the ones beside it, so no changed file selects it.
+  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  const direct = tests.size;
+  const { tests: dependents, reviewed: automatic } = yield* dependentSelection(
     root,
     code,
-    reviewed === undefined && !input.skipTests ? base : undefined,
+    reviewed === undefined && !input.skipTests && phase !== "postpublication" ? base : undefined,
   );
   const selected = reviewed === undefined ? dependents : reviewed.split(",");
   for (const test of selected) {
@@ -1115,9 +1146,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     tests.add(test);
   }
-  for (const test of docReaderTests(files)) tests.add(test);
-  // It reads files other than the ones beside it, so no changed file selects it.
-  if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   if (reviewed !== undefined) {
     yield* Console.log(
       `Prepublication tests: ${tests.size} selected, ${[...dependents].filter((file) => !tests.has(file)).length} importer tests left to full validation.`,
@@ -1132,6 +1160,25 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       packages.map((pkg) => pkg.dir),
     ),
   );
+  if (!input.skipTests && !input.printMemory) {
+    const scope =
+      reviewed !== undefined || automatic
+        ? "reviewed"
+        : tests.size === direct && vitest.suites.size === 0
+          ? "mandatory"
+          : "unreviewed";
+    yield* Console.log(
+      "CHECK_CHANGED_PLAN " +
+        (yield* encodePlan({
+          base: base.slice(0, 12),
+          direct,
+          selected: vitestTests.length + nodeTests.length,
+          scope,
+          phase: phase === "postpublication" || phase === "prepublication" ? phase : "unknown",
+          ...(vitest.suites.size ? { wholeSuites: [...vitest.suites.keys()].sort() } : {}),
+        })),
+    );
+  }
   const vitestName = vitest.every
     ? "test (every suite)"
     : vitest.suites.size > 0

@@ -327,7 +327,10 @@ it("automatically defers unrelated consumers only inside the reviewed voice boun
   });
   const updated = original.replace("a: string", "a: string, context?: string");
   project.write(api, updated);
-  const automatic = project.run();
+  const automatic = project.run("", ["--compact"], { T3_CHECK_PHASE: "prepublication" });
+  expect(automatic.stdout).toMatch(
+    /CHECK_CHANGED_PLAN .*"direct":0,"selected":1,"scope":"reviewed","phase":"prepublication"/,
+  );
   expect(automatic.status, automatic.stdout + automatic.stderr).toBe(0);
   const tests = () =>
     project
@@ -336,8 +339,16 @@ it("automatically defers unrelated consumers only inside the reviewed voice boun
       .flatMap((call) => call.args);
   expect(tests()).toContain(voice);
   expect(tests()).not.toContain(other);
+  const post = project.run("", ["--compact"], { T3_CHECK_PHASE: "postpublication" });
+  expect(post.status, post.stdout + post.stderr).toBe(0);
+  expect(post.stdout).toMatch(
+    /CHECK_CHANGED_PLAN .*"selected":2,"scope":"unreviewed","phase":"postpublication"/,
+  );
   project.write(api, updated.replace("stop: ()", "stop: (force: boolean)"));
   const wider = project.run();
+  expect(wider.stdout).toMatch(
+    /CHECK_CHANGED_PLAN .*"selected":2,"scope":"unreviewed","phase":"unknown"/,
+  );
   expect(wider.status, wider.stdout + wider.stderr).toBe(0);
   expect(tests()).toContain(other);
 });
@@ -359,6 +370,9 @@ it("keeps direct tests and separates reviewed importer coverage from a full chec
   });
   project.write("packages/example/api.ts", "export const value = 2;");
   const reviewed = project.run("", ["--critical-dependents", critical]);
+  expect(reviewed.stdout).toMatch(
+    /CHECK_CHANGED_PLAN .*"direct":1,"selected":2,"scope":"reviewed"/,
+  );
   expect(reviewed.status, reviewed.stdout + reviewed.stderr).toBe(0);
   const tests = () =>
     project
