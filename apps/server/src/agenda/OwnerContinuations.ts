@@ -167,6 +167,7 @@ const eligible = (
         AND (request.wait_until IS NULL OR julianday(request.wait_until) <= julianday(${input.now}))
     )
     AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+    AND json_extract(thread.payload_json, '$.settledAt') IS NULL
     AND (
       json_extract(thread.payload_json, '$.snoozedUntil') IS NULL OR
       julianday(json_extract(thread.payload_json, '$.snoozedUntil')) <= julianday(${input.now})
@@ -209,6 +210,33 @@ export const queueOwnerContinuation = Effect.fn("OwnerContinuations.queue")(func
     FROM (${eligible(sql, ref, input)})
     RETURNING request_id`;
   return inserted.length === 1;
+});
+
+// A Start receipt can be recorded after the run trigger fires, while a snooze
+// or runtime request still prevents queuing. Retry only that exact run and revision.
+export const retryStartedRequests = Effect.fn("OwnerContinuations.retryStarts")(function* (
+  sql: SqlClient.SqlClient,
+  now: string,
+) {
+  const pending = yield* sql<
+    ContinuationRef & { readonly ownerThreadId: ThreadId; readonly terminalRunId: RunId }
+  >`
+    SELECT start.item_id AS "requestId", revision.revision,
+      start.owner_thread_id AS "ownerThreadId", start.last_run_id AS "terminalRunId"
+    FROM agenda_request_starts start
+    JOIN owner_continuation_revisions revision ON revision.request_id=start.item_id
+      AND revision.owner_thread_id=start.owner_thread_id
+      AND revision.revision=(SELECT max(revision) FROM owner_continuation_revisions WHERE request_id=start.item_id)
+    JOIN orchestration_v2_projection_runs run ON run.run_id=start.last_run_id
+      AND run.thread_id=start.owner_thread_id AND run.status='completed'
+    WHERE revision.milestone='request' AND revision.state='ready'
+      AND NOT EXISTS (SELECT 1 FROM owner_continuation_wakes wake
+        WHERE wake.request_id=start.item_id AND wake.revision=revision.revision)
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs newer
+        WHERE newer.thread_id=run.thread_id AND newer.ordinal>run.ordinal)`;
+  for (const candidate of pending) {
+    yield* queueOwnerContinuation(sql, candidate, { ...candidate, now });
+  }
 });
 
 export const isOwnerContinuationAdmissible = Effect.fn("OwnerContinuations.isAdmissible")(
