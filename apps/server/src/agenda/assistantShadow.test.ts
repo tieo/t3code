@@ -374,6 +374,43 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps the worker assigned by Start when the asker reports a state and estimate", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const owner = "thread:request:shadow:real";
+      yield* sql`UPDATE agenda_assistant_shadow_items SET owner_thread_id=${owner},
+        work_state='in_progress' WHERE item_id='shadow:real'`;
+      const report: Partial<AgendaAssistantResult> = {
+        states: [{ itemId: "shadow:real", state: "needs_user", blockedOn: null }],
+        etas: [
+          {
+            itemId: "shadow:real",
+            at: "2026-12-17T12:30:00.000Z",
+            messageId: "msg-later",
+            start: laterText.indexOf("about 2 h"),
+            end: laterText.indexOf("about 2 h") + 9,
+          },
+        ],
+      };
+      const read = sql`SELECT owner_thread_id AS owner, work_state AS state, eta_at AS eta
+        FROM agenda_assistant_shadow_items WHERE item_id='shadow:real'`;
+      yield* apply(report);
+      assert.deepStrictEqual(yield* read, [{ owner, state: "in_progress", eta: null }]);
+      assert.isEmpty(yield* sql`SELECT * FROM agenda_assistant_shadow_eta_history`);
+      yield* applyShadow(sql, {
+        threadId: owner,
+        at: "2026-12-17T10:31:00Z",
+        by: "assistant:test",
+        input,
+        result: { ...none, ...report },
+      });
+      assert.deepStrictEqual(yield* read, [
+        { owner, state: "needs_user", eta: "2026-12-17T12:30:00.000Z" },
+      ]);
+      assert.lengthOf(yield* sql`SELECT * FROM agenda_assistant_shadow_eta_history`, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps what the owning session says of an item: state, on whom it waits, owner and estimate",
     () =>

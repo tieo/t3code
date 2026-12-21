@@ -1,5 +1,3 @@
-// Phase 1: the assistant's result written into shadow tables of the request store's shape, read by
-// nothing the user sees. The store holds only what the assistant itself read in messages.
 import {
   AgendaAssistantDecisionOption,
   type AgendaAssistantInput,
@@ -198,23 +196,25 @@ export const applyShadow = Effect.fnUntraced(function* (
       WHERE item_id=${wait.itemId}`;
   }
 
-  // What the owning session says of an item it works on; the thread of this pass owns it.
+  // Start binds a deterministic worker even when missing source evidence precludes automatic recovery.
+  const canReport = sql`(owner_thread_id IS NOT ('thread:request:' || item_id)
+    OR owner_thread_id=${threadId})`;
   for (const state of result.states) {
-    if (!(yield* known(state.itemId))) continue;
     const blocked = state.blockedOn;
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state=${state.state},owner_thread_id=${threadId},
         blocked_on_kind=${blocked?.kind ?? null},blocked_on_ref=${blocked?.ref ?? null},
         blocked_on_message_id=${blocked?.messageId ?? null},blocked_on_start=${blocked?.start ?? null},
         blocked_on_end=${blocked?.end ?? null},
         blocked_on_label=${blocked === null ? null : cut(blocked.messageId, blocked.start, blocked.end)}
-      WHERE item_id=${state.itemId}`;
+      WHERE item_id=${state.itemId} AND ${canReport}`;
   }
   for (const eta of result.etas) {
-    if (!(yield* known(eta.itemId))) continue;
-    yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at=${eta.at},eta_status='stated',
+    const updated =
+      yield* sql`UPDATE agenda_assistant_shadow_items SET eta_at=${eta.at},eta_status='stated',
         eta_since=CASE WHEN eta_at<=${at} THEN eta_at ELSE eta_since END,
         eta_message_id=${eta.messageId},eta_start=${eta.start},eta_end=${eta.end},owner_thread_id=${threadId}
-      WHERE item_id=${eta.itemId}`;
+      WHERE item_id=${eta.itemId} AND ${canReport} RETURNING item_id`;
+    if (!updated.length) continue;
     yield* sql`INSERT INTO agenda_assistant_shadow_eta_history(item_id,at,eta_at,status,why,message_id,start_offset,end_offset)
       VALUES(${eta.itemId},${at},${eta.at},'stated','stated',${eta.messageId},${eta.start},${eta.end})`;
   }
