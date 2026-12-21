@@ -24,7 +24,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as AgendaAssistant from "./Assistant.ts";
 import * as DecisionMocks from "./DecisionMocks.ts";
-import { queueAssistantPass } from "./Intake.ts";
+import { captureAgendaSource, queueAssistantPass } from "./Intake.ts";
 import { installAgendaSchema } from "./Schema.ts";
 
 const thread = ThreadId.make("thread-a");
@@ -910,7 +910,13 @@ it.effect(
         const sql = yield* SqlClient.SqlClient;
         yield* installAgendaSchema(sql);
         const at = DateTime.makeUnsafe("2026-12-17T10:00:00.000Z");
-        const typed = (sequence: number, id: string, createdBy: string, creationSource: string) =>
+        const typed = (
+          sequence: number,
+          id: string,
+          createdBy: string,
+          creationSource: string,
+          voiceHandoff?: true,
+        ) =>
           ({
             sequence,
             event: {
@@ -922,6 +928,9 @@ it.effect(
                 role: "user",
                 createdBy,
                 creationSource,
+                voiceHandoff,
+                updatedAt: at,
+                runId: "run-9",
                 streaming: false,
                 createdAt: at,
                 text: "go",
@@ -947,12 +956,32 @@ it.effect(
         yield* queueAssistantPass(sql, settled(16, "completed"));
         // An edited message puts its ask back with the newer revision.
         yield* queueAssistantPass(sql, typed(17, "m-web", "user", "web"));
+        for (const event of [
+          typed(18, "voice:t:1", "user", "server"),
+          typed(19, "voice-completed:t:2", "user", "provider"),
+          typed(20, "steer", "user", "provider", true),
+          typed(21, "history", "user", "provider"),
+          typed(22, "voice:t:3", "agent", "server"),
+          typed(23, "generated", "user", "server"),
+        ]) {
+          yield* captureAgendaSource(sql, event);
+          yield* queueAssistantPass(sql, event);
+        }
+        assert.deepStrictEqual(
+          (yield* sql<{
+            id: string;
+          }>`SELECT message_id AS id FROM agenda_intake ORDER BY sequence`).map((row) => row.id),
+          ["voice:t:1", "voice-completed:t:2", "steer"],
+        );
         assert.deepStrictEqual(
           yield* sql`SELECT pass, key, upto_sequence AS upto FROM agenda_assistant_queue ORDER BY queue_id`,
           [
             { pass: "ask", key: "m-web", upto: 17 },
             { pass: "ask", key: "message:info-answer:x", upto: 12 },
             { pass: "turn", key: "run-9", upto: 15 },
+            { pass: "ask", key: "voice:t:1", upto: 18 },
+            { pass: "ask", key: "voice-completed:t:2", upto: 19 },
+            { pass: "ask", key: "steer", upto: 20 },
           ],
         );
       }).pipe(Effect.provide(layer));

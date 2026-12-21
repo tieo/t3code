@@ -6937,6 +6937,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...artifacts.message,
                     runId: context.projectionRunId,
                     createdBy: "user",
+                    voiceHandoff: true,
                   },
                 });
                 if (artifacts.turnItem.type === "user_message")

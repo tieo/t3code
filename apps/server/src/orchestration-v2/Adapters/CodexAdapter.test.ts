@@ -8147,6 +8147,7 @@ describe("CodexAdapter voice conversations", () => {
           .find((event) => event.message.text === "also check types");
         assert.equal(steered?.message.runId, activeTurn.runId);
         assert.equal(steered?.message.createdBy, "user");
+        assert.isTrue(steered?.message.voiceHandoff);
         assert.lengthOf(active.continuationRequests, 0);
         const missingHistory = yield* Effect.flip(
           active.thread.startTurn(completed.detail!, {

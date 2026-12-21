@@ -46,7 +46,7 @@ import {
   isExtractorDown,
   isoPlus,
 } from "./assistantQueue.ts";
-import { readMatchSource, type MatchHistory } from "./assistantHistory.ts";
+import { humanSource, readMatchSource, type MatchHistory } from "./assistantHistory.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { reconcileStartedRequest } from "./OwnerContinuations.ts";
@@ -394,9 +394,7 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         json_extract(m.payload_json,'$.senderThreadId') AS sender,
         CASE
           WHEN m.role='assistant' THEN 'agent'
-          WHEN json_extract(m.payload_json,'$.createdBy')='user'
-            AND (json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
-              OR m.message_id LIKE ${`${CARD_ANSWER_PREFIX}%`}) THEN 'user'
+          WHEN ${humanSource(sql)} THEN 'user'
           ELSE 'other'
         END AS who
       FROM orchestration_v2_projection_messages m

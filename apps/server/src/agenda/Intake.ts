@@ -1,6 +1,9 @@
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { extractAgenda, extractionLimit, extractionVersion } from "./Extraction.ts";
-import type { OrchestrationV2StoredEvent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts";
 import { compactDynamicToolOutput, htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -8,6 +11,17 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+
+// Only delegated speech is request input. Ordinary provider history remains context.
+function directInput(message: OrchestrationV2ConversationMessage) {
+  return (
+    message.creationSource === "web" ||
+    message.creationSource === "mobile" ||
+    (message.creationSource === "server" && message.id.startsWith("voice:")) ||
+    (message.creationSource === "provider" &&
+      (message.voiceHandoff === true || message.id.startsWith("voice-completed:")))
+  );
+}
 
 const encodeManifest = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -73,10 +87,7 @@ export const captureAgendaSource = Effect.fnUntraced(function* (
     !message.notification &&
     !message.delegatedCompletion;
   const human =
-    eligible &&
-    message.role === "user" &&
-    message.createdBy === "user" &&
-    (message.creationSource === "web" || message.creationSource === "mobile");
+    eligible && message.role === "user" && message.createdBy === "user" && directInput(message);
   const assistant = eligible && message.role === "assistant" && message.createdBy === "agent";
   if (
     !(yield* advance(
@@ -120,7 +131,7 @@ const SETTLED = new Set(["completed", "interrupted", "failed", "cancelled"]);
 
 /**
  * Queues the Agenda assistant's passes in the commit that makes them due: an ask pass when the
- * user's own words commit (typed on web or mobile, or a card answer), a turn pass when a run
+ * user's own words commit (typed, delegated by voice, or a card answer), a turn pass when a run
  * settles. Nothing is queued while the assistant is off (no 'assistant' checkpoint).
  */
 export const queueAssistantPass = Effect.fnUntraced(function* (
@@ -144,9 +155,7 @@ export const queueAssistantPass = Effect.fnUntraced(function* (
     message.threadId === event.threadId &&
     message.role === "user" &&
     message.createdBy === "user" &&
-    (message.creationSource === "web" ||
-      message.creationSource === "mobile" ||
-      message.id.startsWith(CARD_ANSWER_PREFIX));
+    (directInput(message) || message.id.startsWith(CARD_ANSWER_PREFIX));
   if (!own) return;
   // An edited message supersedes its earlier pass.
   yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)

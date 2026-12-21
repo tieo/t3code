@@ -4,6 +4,15 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { wordsOf } from "./assistantPrompt.ts";
 import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 
+export const humanSource = (
+  sql: SqlClient.SqlClient,
+) => sql`json_extract(m.payload_json,'$.createdBy')='user'
+    AND (json_extract(m.payload_json,'$.creationSource') IN ('web','mobile')
+      OR (json_extract(m.payload_json,'$.creationSource')='server' AND m.message_id GLOB 'voice:*')
+      OR (json_extract(m.payload_json,'$.creationSource')='provider' AND
+          (m.message_id GLOB 'voice-completed:*' OR json_extract(m.payload_json,'$.voiceHandoff')=1))
+      OR m.message_id LIKE ${`${CARD_ANSWER_PREFIX}%`})`;
+
 export interface MatchHistory {
   readonly id: string;
   readonly original: string;
@@ -19,16 +28,14 @@ export const readMatchSource = Effect.fn("AgendaAssistant.readMatchSource")(func
   sourceId: string,
   at: string,
 ) {
-  const human = sql`json_extract(payload_json,'$.createdBy')='user'
-    AND (json_extract(payload_json,'$.creationSource') IN ('web','mobile')
-      OR message_id LIKE ${`${CARD_ANSWER_PREFIX}%`})`;
+  const human = humanSource(sql);
   const [source] = yield* sql<{
     readonly thread: string;
     readonly text: string | null;
     readonly at: string;
   }>`
     SELECT thread_id AS thread, json_extract(payload_json,'$.text') AS text, created_at AS at
-    FROM orchestration_v2_projection_messages WHERE message_id=${sourceId} AND created_at<${at}
+    FROM orchestration_v2_projection_messages m WHERE message_id=${sourceId} AND created_at<${at}
       AND role='user' AND streaming=0 AND ${human}`;
   if (!source?.text) return null;
   const original = source.text.slice(0, 4000);
@@ -44,7 +51,7 @@ export const readMatchSource = Effect.fn("AgendaAssistant.readMatchSource")(func
         SELECT message_id,payload_json FROM orchestration_v2_projection_messages
         WHERE thread_id=c.thread_id AND created_at<c.created_at
         ORDER BY created_at DESC,message_id DESC LIMIT 20
-      ) WHERE ${human} LIMIT 1)=${sourceId}`;
+      ) m WHERE ${human} LIMIT 1)=${sourceId}`;
   const words = wordsOf(source.text);
   const matching = cards.filter(
     (card) => [...wordsOf(card.text)].filter((word) => words.has(word)).length >= 2,
