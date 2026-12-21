@@ -406,3 +406,30 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     ),
   );
 });
+
+it("passes only completed filing receipts to Stop hooks without surrounding command output", () => {
+  const receipt = "filed case: /state/incidents/case.json";
+  const command = {
+    type: "command_execution" as const,
+    status: "completed",
+    input: "bug-report case.json",
+    output: ["private line", receipt, "private tail"].join("\n"),
+  };
+  const calls = toolCallsOf([
+    command,
+    { ...command, status: "failed" },
+    { ...command, exitCode: 1 },
+    { ...command, input: "echo bug-report " + receipt },
+    { ...command, input: "cat log" },
+    { ...command, output: "filed case: /state/incidents/other.json" },
+  ] as unknown as Parameters<typeof toolCallsOf>[0]);
+  const plain = { type: command.type, command: command.input };
+  assert.deepStrictEqual(calls, [
+    { ...plain, filing_receipt: receipt },
+    plain,
+    plain,
+    { ...plain, command: "echo bug-report " + receipt },
+    { ...plain, command: "cat log" },
+    plain,
+  ]);
+});
