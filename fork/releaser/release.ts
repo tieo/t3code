@@ -47,6 +47,7 @@ const BUILD_CPUS = 8;
 // stuck queue shows well before a caller's two hour wait runs out.
 const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
+class WorkerUnavailable extends Error {}
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
 const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire(import.meta.url)(
@@ -1761,11 +1762,9 @@ async function release(
           code === 0
             ? resolve(text)
             : reject(
-                new Error(
-                  code === QUEUE_GAVE_UP
-                    ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                    : `Build on ${workerHost} exited with ${code}`,
-                ),
+                code === QUEUE_GAVE_UP
+                  ? new WorkerUnavailable(`No capacity on ${workerHost}. The worker did not start.`)
+                  : new Error(`Build on ${workerHost} exited with ${code}`),
               ),
         );
       });
@@ -1934,7 +1933,21 @@ async function release(
     ? "--skip-android"
     : findAndroidSkipReason(sha);
   if (androidSkipReason) log(`Skipping Android APKs (${androidSkipReason}).`);
-  const checks = worker("checks");
+  const checkHost = stringFlag(values, "check-host", host);
+  const checkImage =
+    profile === "fast" && checkHost !== host
+      ? await alternateWorkerImage(host, checkHost, sha)
+      : undefined;
+  if (checkHost !== host && !checkImage) {
+    log(`No verified matching fast check image on ${checkHost}. Keeping checks on ${host}.`);
+  }
+  const checks = checkImage
+    ? worker("checks", checkHost, checkImage).catch((error: unknown) => {
+        if (!(error instanceof WorkerUnavailable)) throw error;
+        log(`${error.message} Running checks on ${host}.`);
+        return worker("checks");
+      })
+    : worker("checks");
   const androidPromise = androidSkipReason ? undefined : androidApps();
   // Suppress unhandled rejection if Android fails while the CLI gate is still running.
   androidPromise?.catch(() => undefined);
