@@ -3,7 +3,14 @@ import type {
   OrchestratorMcpApprovedReaderResult,
   ServerProvider,
 } from "@t3tools/contracts";
-import { modelUsageState } from "@t3tools/shared/usageLimits";
+import {
+  isProviderAvailable,
+  resolveProjectProviderInstanceEnabled,
+  type ProjectId,
+  type RuntimeMode,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import { modelUsageState, seatRunsRuntimeMode } from "@t3tools/shared/usageLimits";
 
 const APPROVED_FAMILIES = [
   /^(?:claude-)?(?:haiku(?:[-.]\d+)*|\d+(?:[-.]\d+)*-haiku)$/i,
@@ -68,5 +75,48 @@ export function selectApprovedReader(input: {
           ? "fixed_target_unavailable"
           : "no_eligible_approved_model",
     }
+  );
+}
+
+export function providerConstraints(
+  provider: ServerProvider | undefined,
+  supportsOrchestrationV2: boolean,
+): ReadonlyArray<string> {
+  const constraints: Array<string> = [];
+  if (!supportsOrchestrationV2) {
+    constraints.push("No V2 provider adapter is registered.");
+  }
+  if (provider === undefined) return constraints;
+  if (!isProviderAvailable(provider)) {
+    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
+  }
+  if (!provider.enabled) {
+    constraints.push("Provider instance is disabled.");
+    // Disabled snapshots contain placeholders for installation, health, and auth.
+    return constraints;
+  }
+  if (!provider.installed) constraints.push("Provider executable is not installed.");
+  if (provider.status === "error" || provider.status === "disabled") {
+    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
+  }
+  if (provider.auth.status === "unauthenticated") {
+    constraints.push("Provider is not authenticated.");
+  }
+  return constraints;
+}
+
+export function readerEligible(
+  provider: ServerProvider,
+  settings: ServerSettings,
+  projectId: ProjectId,
+  group: ServerSettings["providerInstances"][ServerProvider["instanceId"]]["seatGroup"],
+  runtimeMode: RuntimeMode,
+  adapters: ReadonlySet<ServerProvider["instanceId"]>,
+) {
+  return (
+    resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId) &&
+    settings.providerInstances[provider.instanceId]?.seatGroup === group &&
+    seatRunsRuntimeMode(provider, runtimeMode) &&
+    providerConstraints(provider, adapters.has(provider.instanceId)).length === 0
   );
 }

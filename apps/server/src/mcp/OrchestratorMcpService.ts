@@ -5,7 +5,6 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
-  isProviderAvailable,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -108,8 +107,8 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import { selectApprovedReader } from "./approvedReader.ts";
-import { modelUsageState, seatRunsRuntimeMode } from "@t3tools/shared/usageLimits";
+import { selectApprovedReader, providerConstraints, readerEligible } from "./approvedReader.ts";
+import { modelUsageState } from "@t3tools/shared/usageLimits";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
@@ -580,32 +579,7 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
   );
 };
 
-export function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
+export { providerConstraints } from "./approvedReader.ts";
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -3519,13 +3493,14 @@ const make = Effect.gen(function* () {
                 providers,
                 nowMs,
                 eligible: (provider) =>
-                  enabledForCaller(provider) &&
-                  settings.providerInstances[provider.instanceId]?.seatGroup === readerGroup &&
-                  seatRunsRuntimeMode(provider, limits.runtimeMode) &&
-                  providerConstraints(
+                  readerEligible(
                     provider,
-                    orchestrationCapableInstanceIds.has(provider.instanceId),
-                  ).length === 0,
+                    settings,
+                    projectId,
+                    readerGroup,
+                    limits.runtimeMode,
+                    orchestrationCapableInstanceIds,
+                  ),
                 hidden: (provider, slug) =>
                   settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
                     slug,

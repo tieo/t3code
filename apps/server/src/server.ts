@@ -841,6 +841,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(TurnEndCheckReactor.layer),
+    Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(layerHookTextRecorder),
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provide(ProjectStore.layer),
