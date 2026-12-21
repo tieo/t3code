@@ -6,7 +6,6 @@ type AgendaUi = {
   readonly scope: AgendaScopeV3 | null;
   readonly query: string;
   readonly loaded: Readonly<Partial<Record<AgendaSectionIdV3, number>>>;
-  /** Items sent to the end of the queue with Later, oldest first. */
   readonly later: readonly string[];
 };
 let state: AgendaUi = { scope: null, query: "", loaded: {}, later: [] };
@@ -29,14 +28,14 @@ export const agendaUi = {
       ...state,
       loaded: { ...state.loaded, [section]: (state.loaded[section] ?? size) + size },
     }),
-  later: (key: string) => set({ ...state, later: [...state.later.filter((k) => k !== key), key] }),
+  toggleLater: (key: string) =>
+    set({
+      ...state,
+      later: state.later.includes(key)
+        ? state.later.filter((item) => item !== key)
+        : [...state.later, key],
+    }),
   reset: () => set({ scope: null, query: "", loaded: {}, later: [] }),
 };
 
 export const useAgendaUi = () => useSyncExternalStore(agendaUi.subscribe, agendaUi.get);
-
-/** The stream order: the list's own order with Later items moved to the end, in the order they were sent. */
-export function agendaStreamOrder(keys: readonly string[], later: readonly string[]) {
-  const sent = new Set(later);
-  return [...keys.filter((key) => !sent.has(key)), ...later.filter((key) => keys.includes(key))];
-}

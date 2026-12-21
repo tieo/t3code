@@ -7,9 +7,10 @@ type View = {
   readonly loaded: Readonly<Partial<Record<AgendaSectionIdV3, number>>>;
   /** The host the Agenda is filtered to, shared by the list and the items. */
   readonly host: string | null;
+  readonly later: readonly string[];
 };
 
-let view: View = { scope: null, loaded: {}, host: null };
+let view: View = { scope: null, loaded: {}, host: null, later: [] };
 const listeners = new Set<() => void>();
 const set = (next: View) => {
   view = next;
@@ -27,6 +28,13 @@ export const agendaViewState = {
   /** Selecting a scope resets what "n more" had loaded, so the list starts at the top. */
   select: (scope: AgendaScopeV3) => set({ ...view, scope, loaded: {} }),
   selectHost: (host: string | null) => set({ ...view, host, loaded: {} }),
+  toggleLater: (key: string) =>
+    set({
+      ...view,
+      later: view.later.includes(key)
+        ? view.later.filter((item) => item !== key)
+        : [...view.later, key],
+    }),
   loadMore: (section: AgendaSectionIdV3, count: number) =>
     set({ ...view, loaded: { ...view.loaded, [section]: count } }),
 };

@@ -15,7 +15,7 @@ import { serverEnvironment, environmentSession } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { agendaThreadStateOf } from "./agendaPresentation.ts";
-import { agendaStreamOrder, useAgendaUi } from "./agendaStore.ts";
+import { useAgendaUi } from "./agendaStore.ts";
 
 export const agendaAtom = createAgendaAtom(
   workspaceConnections.environmentsAtom,
@@ -26,7 +26,11 @@ export const agendaAtom = createAgendaAtom(
 export const PAGE = 50;
 
 /** The live list for the open chat and the Agenda's kept scope, search and paging. */
-export function useAgendaList(current: ScopedThreadRef | null, host: string | null) {
+export function useAgendaList(
+  current: ScopedThreadRef | null,
+  host: string | null,
+  opened: string | null = null,
+) {
   const data = useAtomValue(agendaAtom);
   const shells = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -57,6 +61,7 @@ export function useAgendaList(current: ScopedThreadRef | null, host: string | nu
         threadStates,
         pageSize: PAGE,
         loaded: ui.loaded,
+        reviewAll: { later: ui.later, opened },
         assistantBacklog: data.assistantBacklog,
       }),
     [
@@ -69,21 +74,15 @@ export function useAgendaList(current: ScopedThreadRef | null, host: string | nu
       ui.query,
       threadStates,
       ui.loaded,
+      ui.later,
+      opened,
       data.assistantBacklog,
     ],
   );
   const raw = useMemo(() => new Map<string, AgendaRow>(rows.map((row) => [row.key, row])), [rows]);
-  const order = useMemo(
-    () =>
-      agendaStreamOrder(
-        list.sections.flatMap((section) => section.rows.map((row) => row.key)),
-        ui.later,
-      ),
-    [list, ui.later],
-  );
   const projectNames = useMemo(
     () => new Map(projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title])),
     [projects],
   );
-  return { data, list, raw, order, scope: selected, query: ui.query, now, projectNames };
+  return { data, list, raw, later: ui.later, scope: selected, query: ui.query, now, projectNames };
 }

@@ -1,6 +1,6 @@
 import { agendaListV3, type AgendaRowV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { describe, expect, it } from "vite-plus/test";
-import { agendaFlatItems, agendaStreamKeys } from "./agendaFlatItems";
+import { agendaFlatItems } from "./agendaFlatItems";
 
 const row = (index: number, over: Record<string, unknown> = {}) =>
   ({
@@ -85,9 +85,16 @@ describe("agenda list sections", () => {
     expect(result.scope).toBe("all");
   });
 
-  it("pages a 300 row section with an n more entry and streams the loaded rows", () => {
+  it("pages a 300 row section with an n more entry while review reaches the last card", () => {
     const rows = Array.from({ length: 300 }, (_, index) => row(index));
-    const first = list(rows);
+    const first = agendaListV3({
+      rows,
+      scope: "all",
+      current: null,
+      shells: [],
+      now: 0,
+      reviewAll: { later: [], opened: "k299" },
+    });
     const items = agendaFlatItems(first.sections);
     expect(items.filter((i) => i.type === "row")).toHaveLength(50);
     expect(items.at(-1)).toMatchObject({ type: "more", more: 250, loaded: 50 });
@@ -101,7 +108,8 @@ describe("agenda list sections", () => {
       loaded: { works: 300 },
     });
     expect(agendaFlatItems(all.sections).at(-1)?.type).toBe("row");
-    expect(agendaStreamKeys(all.sections)).toHaveLength(300);
+    expect(first.review.keys).toHaveLength(300);
+    expect(first.review.opened?.key).toBe("k299");
   });
 
   it("keeps eta, blocked and thread state from the row, never computing a time", () => {

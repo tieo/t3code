@@ -3,7 +3,6 @@ import { agendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaBlockedTarget,
   agendaEtaDisplay,
-  agendaQueueLater,
   agendaQueuePosition,
   agendaQueueStep,
 } from "@t3tools/client-runtime/state/agenda-stage-v3";
@@ -30,7 +29,6 @@ import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useProjects } from "../../state/entities";
 import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
-import { agendaStreamKeys } from "./agendaFlatItems";
 import { agendaCall, useAgendaCall } from "./agendaCall";
 import { agendaCallHost, agendaCallView } from "./agendaModel";
 import { useCallLevels } from "./useCallLevels";
@@ -47,6 +45,7 @@ import { useAgendaV3 } from "./useAgendaV3";
 export type AgendaItemParams = {
   readonly key: string;
   readonly current: ScopedThreadRef | null;
+  readonly query?: string;
 };
 
 /**
@@ -70,19 +69,19 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   );
   const { current } = route.params;
   const [activeKey, setActiveKey] = useState(route.params.key);
-  const [later, setLater] = useState<readonly string[]>([]);
-  const { list, rows, now, select, data, host } = useAgendaV3({ current, query: "" });
+  const { list, rows, now, select, data, host, later, toggleLater } = useAgendaV3({
+    current,
+    query: route.params.query ?? "",
+    opened: activeKey,
+  });
   const callHost = agendaCallHost({
     filter: host,
     chat: current?.environmentId ?? null,
     connected: [...data.hosts.keys()],
   });
 
-  const streamKeys = agendaStreamKeys(list.sections);
-  const keys = later.reduce(agendaQueueLater, streamKeys);
-  const view: AgendaRowViewV3 | undefined = list.sections
-    .flatMap((section) => section.rows)
-    .find((row) => row.key === activeKey);
+  const { keys, opened: view } = list.review;
+  const deferred = later.includes(activeKey);
   const raw = rows.get(activeKey);
   const position = agendaQueuePosition(keys, activeKey);
   const next = agendaQueueStep(keys, activeKey, 1);
@@ -106,10 +105,10 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
       : null,
   });
   const goLater = () => {
-    if (!view) return;
-    const target = next ?? keys.find((key) => key !== activeKey) ?? null;
-    setLater([...later.filter((key) => key !== activeKey), activeKey]);
-    if (target) setActiveKey(target);
+    toggleLater(activeKey);
+    if (deferred) return;
+    if (next) setActiveKey(next);
+    else navigation.goBack();
   };
 
   let body = (
@@ -257,11 +256,11 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
                 disabled: next === null,
                 onPress: () => next && setActiveKey(next),
               },
-              ...(view
+              ...(view?.kind === "decide" || view?.kind === "act"
                 ? [
                     {
                       id: "later",
-                      title: gt`Later`,
+                      title: deferred ? gt`Undo` : gt`Later`,
                       icon: "clock" as const,
                       onPress: goLater,
                     },

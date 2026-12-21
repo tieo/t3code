@@ -714,13 +714,17 @@ export function AgendaItemScreen() {
   const { tip, show } = useTip();
   const host =
     useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost) ?? null;
-  const { list, raw, order, scope, now, projectNames } = useAgendaList(
-    (current as ScopedThreadRef | null) ?? null,
-    host,
-  );
   const [openKey, setOpenKey] = useState(key);
-  const live =
-    list.sections.flatMap((section) => section.rows).find((row) => row.key === openKey) ?? null;
+  const {
+    list,
+    raw,
+    later: deferredKeys,
+    scope,
+    now,
+    projectNames,
+  } = useAgendaList((current as ScopedThreadRef | null) ?? null, host, openKey);
+  const { keys: order, opened: live } = list.review;
+  const deferred = deferredKeys.includes(openKey);
   // An item that leaves the list while open stays on screen until the user moves on.
   const [held, setHeld] = useState<AgendaRowViewV3 | null>(null);
   if (live && live !== held) setHeld(live);
@@ -735,9 +739,11 @@ export function AgendaItemScreen() {
     if (next !== undefined) setOpenKey(next);
   };
   const later = () => {
-    agendaUi.later(openKey);
-    const next = order[index + 1] ?? order.find((k) => k !== openKey);
+    agendaUi.toggleLater(openKey);
+    if (deferred) return;
+    const next = order[index + 1];
     if (next !== undefined) setOpenKey(next);
+    else navigation.goBack();
   };
   const advance = () => {
     const next = order[index + 1] ?? order[index - 1];
@@ -806,7 +812,16 @@ export function AgendaItemScreen() {
               disabled: index < 0 || index >= order.length - 1,
               onPress: () => step(1),
             },
-            { id: "later", title: m(msg("Later")), icon: "clock", onPress: later },
+            ...(live?.kind === "decide" || live?.kind === "act"
+              ? [
+                  {
+                    id: "later",
+                    title: deferred ? m(msg("Undo")) : m(msg("Later")),
+                    icon: "clock" as const,
+                    onPress: later,
+                  },
+                ]
+              : []),
             {
               id: "list",
               title: m(msg("Agenda")),
