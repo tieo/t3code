@@ -48,6 +48,9 @@ import {
   resolveSessionCookieName,
 } from "./utils.ts";
 
+// Only local issuance sets this marker. OAuth clients can choose the same display label.
+export const LOCAL_THREAD_CLI_PREFIX = "local-thread-cli:";
+
 export interface IssuedSession {
   readonly sessionId: AuthSessionId;
   readonly token: string;
@@ -422,6 +425,7 @@ export class SessionStore extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly agentAccess?: AuthMcpClientAccess;
+      readonly localThreadCli?: true;
       readonly peerLink?: boolean;
       readonly peerEnvironmentId?: string;
       readonly verifiedPeer?: true;
@@ -800,10 +804,11 @@ const make = Effect.gen(function* () {
   });
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
+      const uuid = yield* random
+        .uuidV4()
+        .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })));
       const sessionId = AuthSessionId.make(
-        yield* random
-          .uuidV4()
-          .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
+        input?.localThreadCli ? LOCAL_THREAD_CLI_PREFIX + uuid : uuid,
       );
       const issuedAt = yield* DateTime.now;
       const expiresAt = DateTime.add(issuedAt, {

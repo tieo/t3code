@@ -17,6 +17,7 @@ export const issueThreadCliToken = Effect.fn("cli.thread.issueToken")(
     readonly config: ServerConfig.ServerConfig["Service"];
     readonly key: string;
     readonly label: string;
+    readonly keyedDelivery: boolean;
     readonly minimumLogLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
   }) {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -29,6 +30,7 @@ export const issueThreadCliToken = Effect.fn("cli.thread.issueToken")(
         session.client.label === input.label,
       issue: environmentAuth.issueMcpClientSession({
         label: input.label,
+        ...(input.keyedDelivery ? { localThreadCli: true as const } : {}),
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",

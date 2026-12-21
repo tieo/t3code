@@ -757,6 +757,36 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+
+        const deliver = (sessionId: string, message = "Check the worker") =>
+          invoke(
+            "t3_thread_send",
+            { threadId: parentThreadId, message, mode: "queue", clientRequestId: "incident-55" },
+            {
+              ...invocation,
+              thread: undefined,
+              requestNamespace: "client:" + sessionId,
+              client: { sessionId, label: "t3 thread cli delivery", access: "full-access" },
+            },
+          );
+        const first = yield* deliver("local-thread-cli:first");
+        expect(first.isError, JSON.stringify(first.content)).not.toBe(true);
+        const receipt = yield* decodeThreadSendResult(first.structuredContent);
+        const retry = yield* deliver("local-thread-cli:renewed");
+        expect(retry.structuredContent).toMatchObject({
+          messageId: receipt.messageId,
+          runId: receipt.runId,
+        });
+        const changed = yield* deliver("local-thread-cli:renewed", "Different alert");
+        expect(changed.isError).toBe(true);
+        const stored = yield* orchestrator.getThreadProjection(parentThreadId);
+        expect(stored.messages.filter((m) => m.text === "Check the worker")).toMatchObject([
+          { id: receipt.messageId, createdBy: "agent", runId: receipt.runId },
+        ]);
+        const external = yield* deliver("outside");
+        expect((yield* decodeThreadSendResult(external.structuredContent)).messageId).not.toBe(
+          receipt.messageId,
+        );
       }).pipe(Effect.provide(layerTest));
     }),
   );

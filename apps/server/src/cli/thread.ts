@@ -4,6 +4,7 @@ import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpQueueList,
   OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadListResult,
@@ -328,6 +329,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly keyedDelivery?: true;
     /** Names this command's answers in place of `clientLabel`, without a session of its own. */
     readonly answerName?: string;
     readonly environment?: Option.Option<string>;
@@ -370,7 +372,13 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         : new ThreadServerUnreachableError({ origin, cause });
     const signIn = Effect.gen(function* () {
       const { issueThreadCliToken } = yield* Effect.promise(() => import("./threadSession.ts"));
-      const token = yield* issueThreadCliToken({ config, key, label, minimumLogLevel });
+      const token = yield* issueThreadCliToken({
+        config,
+        key,
+        label,
+        minimumLogLevel,
+        keyedDelivery: flags.keyedDelivery === true,
+      });
       return yield* connect(token).pipe(Effect.mapError(unreachable));
     });
     const kept = yield* readKeptCliToken(key).pipe(
@@ -1389,12 +1397,8 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
   const delivered = yield* Effect.forEach(latest, (item) =>
     readFullText(tools, threadId, item).pipe(
       Effect.map((text) => ({
-        role:
-          item.type === "assistant_message"
-            ? "assistant"
-            : item.createdBy === "system"
-              ? "system"
-              : "user",
+        role: item.type === "assistant_message" ? "assistant" : (item.createdBy ?? "unknown"),
+        createdBy: item.createdBy,
         state: "delivered" as const,
         runId: item.runId,
         messageId: item.messageId,
@@ -1403,7 +1407,8 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
     ),
   );
   const queued = (yield* readQueue(tools, threadId)).map((entry) => ({
-    role: entry.createdBy === "system" ? ("system" as const) : ("user" as const),
+    role: entry.createdBy ?? "unknown",
+    createdBy: entry.createdBy ?? null,
     state: "queued" as const,
     position: entry.position ?? null,
     runId: entry.queuedRunId,
@@ -1416,6 +1421,13 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
 });
 
 const threadSendCommand = Command.make("send", {
+  requestId: Flag.String("request-id").pipe(
+    Flag.withSchema(OrchestratorMcpClientRequestId),
+    Flag.withDescription(
+      "Retry the same local message with this key, scoped to the destination thread. Reuse the exact text.",
+    ),
+    Flag.optional,
+  ),
   monitorFailedRun: Flag.String("monitor-failed-run").pipe(
     Flag.withSchema(Schema.fromJsonString(MonitorFailedRun)),
     Flag.withDescription(
@@ -1439,8 +1451,19 @@ const threadSendCommand = Command.make("send", {
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
+      const keyed = Option.isSome(flags.requestId);
+      if (
+        keyed &&
+        (Option.isSome(flags.environment) ||
+          Option.isSome(flags.monitorFailedRun) ||
+          Option.isSome(flags.outputSchema))
+      ) {
+        return yield* new ThreadUsageError({
+          detail: "--request-id requires a local plain message.",
+        });
+      }
       yield* withThreadTools(
-        flags,
+        keyed ? { ...flags, clientLabel: "t3 thread cli delivery", keyedDelivery: true } : flags,
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
@@ -1451,6 +1474,7 @@ const threadSendCommand = Command.make("send", {
               message,
               mode: "queue",
               ...output,
+              ...(Option.isSome(flags.requestId) ? { clientRequestId: flags.requestId.value } : {}),
               ...Option.match(flags.monitorFailedRun, {
                 onNone: () => ({}),
                 onSome: (monitorFailedRun) => ({ monitorFailedRun }),

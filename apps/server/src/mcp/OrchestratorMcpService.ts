@@ -162,6 +162,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import { LOCAL_THREAD_CLI_PREFIX } from "../auth/SessionStore.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -4666,8 +4667,16 @@ const make = Effect.gen(function* () {
       }
       const mode = subject === undefined ? (input.mode ?? "auto") : "queue";
       const key = yield* requestKey(input.clientRequestId);
+      const localDelivery =
+        input.clientRequestId !== undefined &&
+        scope.thread === undefined &&
+        scope.client?.sessionId.startsWith(LOCAL_THREAD_CLI_PREFIX) &&
+        !scope.client.linked;
+      const sender = localDelivery
+        ? { ...scope, requestNamespace: LOCAL_THREAD_CLI_PREFIX + input.threadId }
+        : scope;
       const messageId = stableOperationMessageId({
-        scope,
+        scope: sender,
         requestKey: key,
         operation: "thread-send",
       });
@@ -4675,7 +4684,7 @@ const make = Effect.gen(function* () {
         .sendToThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
-            scope,
+            scope: sender,
             requestKey: key,
             operation: "thread-send",
           }),
@@ -4716,6 +4725,19 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      if (
+        localDelivery &&
+        (result.message.id !== messageId ||
+          result.message.threadId !== input.threadId ||
+          result.message.createdBy !== "agent" ||
+          result.message.text !== input.message ||
+          result.message.runId !== result.run.id)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "The stored delivery does not match this request key and message.",
+        );
+      }
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
