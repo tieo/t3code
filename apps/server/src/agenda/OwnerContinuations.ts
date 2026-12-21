@@ -95,6 +95,7 @@ const directlyAssignedRequest = (
     ON source.thread_id=item.thread_id AND source.message_id=item.source_message_id
   WHERE item.item_id=${requestId} AND item.origin='assistant' AND item.state='open'
     AND item.owner_thread_id=${ownerThreadId} AND item.work_state='in_progress'
+    AND item.thread_id=item.owner_thread_id AND item.reopened_count=0
     AND item.blocked_on_kind IS NULL
     AND source.role='user' AND source.streaming=0
     AND json_extract(source.payload_json,'$.createdBy')='user'
@@ -193,7 +194,9 @@ const eligible = (
       WHERE last_run_id=${input.terminalRunId} AND remaining=outstanding AND outstanding>0
     ) OR EXISTS (
       SELECT 1 FROM (${directlyAssignedRequest(sql, ref.requestId, input.ownerThreadId)})
-      WHERE outstanding > 0
+      WHERE outstanding > 0 AND asker_thread_id=revision.approval_thread_id
+        AND message_id=revision.approval_message_id
+        AND revision.artifact_ref='direct-thread:' || revision.request_id
     ))
     AND EXISTS (
       SELECT 1 FROM (${ownedRequest(sql, ref.requestId, input.ownerThreadId)}) AS request
