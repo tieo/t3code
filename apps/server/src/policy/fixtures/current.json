@@ -4,7 +4,20 @@
   "supportUrl": "https://it.example/t3",
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
+    "agendaAssistant": {
+      "value": {
+        "modelSelection": null,
+        "packPath": "",
+        "matchPackPath": "",
+        "backfillSince": "",
+        "budgetUsdPerDay": 2,
+        "concurrency": 3,
+        "askForEtas": false
+      },
+      "locked": true
+    },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
+    "agentInstructionFiles": { "value": [], "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
@@ -22,18 +35,21 @@
       "locked": true
     },
     "codexMcpToolApprovals": { "value": [], "locked": true },
+    "continueLimitedThreadsDownModelChain": { "value": false, "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
     "defaultAppearance": { "value": "", "locked": true },
     "defaultAppearanceSetAt": { "value": "", "locked": true },
     "defaultAutoPull": { "value": false, "locked": true },
     "defaultModelSelection": { "value": null, "locked": true },
     "defaultProjectScripts": { "value": [], "locked": true },
+    "defaultReasoningLevel": { "value": "medium", "locked": true },
     "defaultRuntimeMode": { "value": "approval-required", "locked": true },
     "defaultSidebarRowLayout": { "value": {}, "locked": true },
     "defaultSidebarRowLayoutSetAt": { "value": "", "locked": true },
     "defaultTheme": { "value": "", "locked": true },
     "defaultThemeSetAt": { "value": "", "locked": true },
     "defaultThreadEnvMode": { "value": "worktree", "locked": true },
+    "delegateCompactWindowTokens": { "value": null, "locked": true },
     "deviceHosts": {
       "value": [{ "kind": "ssh", "id": "mac-1", "label": "Mac 1", "target": "ci@mac-1" }],
       "locked": true
@@ -60,10 +76,16 @@
     "hideTaggedThreads": { "value": false, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },
     "keepAwakeWhileAgentsWork": { "value": true, "locked": true },
+    "limitWaitForResetMinutes": { "value": 60, "locked": true },
+    "linkedViews": { "value": [], "locked": true },
     "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
+    "modelChain": { "value": [], "locked": true },
+    "modelChainMigrated": { "value": false, "locked": true },
+    "moveLimitedThreads": { "value": false, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
+    "personalSettingsSeedEnvironmentId": { "value": null, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
@@ -71,6 +93,7 @@
     "providerHealthRefreshInterval": { "value": 300000, "locked": true },
     "providerInstances": { "value": {}, "locked": true },
     "providerModelPreferences": { "value": null, "locked": true },
+    "providerRecoveryOwner": { "value": "t3", "locked": true },
     "pullRequestMergeMethod": { "value": "squash", "locked": true },
     "removeAgentCreditsOnMerge": { "value": false, "locked": true },
     "requireConnectDeviceApproval": { "value": true, "locked": true },
@@ -95,6 +118,7 @@
       ],
       "locked": true
     },
+    "snoozeWakeOnRequest": { "value": true, "locked": true },
     "sourceControlHosts": { "value": {}, "locked": true },
     "sourceControlWriterModelSelection": { "value": null, "locked": true },
     "sourceControlWritingStyle": {
@@ -106,6 +130,7 @@
       "locked": true
     },
     "speechAcceleration": { "value": "auto", "locked": true },
+    "speechHost": { "value": null, "locked": true },
     "speechModelId": { "value": "handy-computer/parakeet-unified-en-0.6b-gguf", "locked": true },
     "speechModelUnloadTimeout": { "value": "min_15", "locked": true },
     "speechPostProcessingModelSelection": { "value": null, "locked": true },
