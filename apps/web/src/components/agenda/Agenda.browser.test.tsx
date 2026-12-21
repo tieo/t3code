@@ -2,7 +2,6 @@ import "~/index.css";
 import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   agendaListV3,
-  agendaScopeSegments,
   type AgendaRowV3,
   type AgendaRowViewV3,
 } from "@t3tools/client-runtime/state/agenda-v3";
@@ -16,7 +15,7 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AgendaItemView, type ItemActions } from "./AgendaItemView";
 import { AgendaListView } from "./AgendaList";
-import { ScopeSegments } from "./AgendaChrome";
+import { AgendaFilter } from "./AgendaChrome";
 import { AgendaDock, SentBar } from "./AgendaDock";
 import type { RowActions } from "./AgendaRows";
 import { answerFlowStart } from "@t3tools/client-runtime/state/agenda-answer-flow";
@@ -74,7 +73,6 @@ const listOf = (rows: readonly AgendaRowV3[], extra = {}) =>
 
 const rowActions = (): RowActions => ({
   open: vi.fn(),
-  openAnswer: vi.fn(),
   openThread: vi.fn(),
   openBlocked: vi.fn(),
   openEta: vi.fn(),
@@ -152,7 +150,7 @@ it("dismisses an answer row with Delete and offers Undo in its place, Ctrl+Z und
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
-it("files rows into Needs you, New answers, In progress and Waiting with their counts", async () => {
+it("files rows into Needs you, New answers, Agent work and Waiting with their counts", async () => {
   const rows = [
     row({ kind: "decide", id: "d", text: "Which plan?", section: "needs_you" }),
     row({
@@ -172,7 +170,7 @@ it("files rows into Needs you, New answers, In progress and Waiting with their c
     row({ kind: "answer", id: "a", text: "Did it deploy?", section: "answers" }),
   ];
   await using screen = await render(<ListHarness list={listOf(rows)} actions={rowActions()} />);
-  for (const name of ["Needs you", "New answers", "In progress", "Waiting"]) {
+  for (const name of ["Needs you", "New answers", "Agent work", "Waiting"]) {
     await expect.element(screen.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   }
   await expect.element(screen.getByText("Which plan?")).toBeVisible();
@@ -195,10 +193,7 @@ it("shows an answer row as the answer quoted over its question and opens the ans
   await using screen = await render(<ListHarness list={listOf([answer])} actions={actions} />);
   await expect.element(screen.getByText("Did it deploy?", { exact: false })).toBeVisible();
   await screen.getByText("It shipped at noon.").click();
-  expect(actions.openAnswer).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.objectContaining({ messageId: "m-9" }) }),
-  );
-  expect(actions.open).not.toHaveBeenCalled();
+  expect(actions.open).toHaveBeenCalledWith(answer.key);
 });
 
 it("shows an empty-state element under the header when nothing is held", async () => {
@@ -206,31 +201,19 @@ it("shows an empty-state element under the header when nothing is held", async (
   await expect.element(screen.getByText("Nothing needs you")).toBeVisible();
 });
 
-it("scope segments select one scope and disable This chat without a chat", async () => {
-  const onScope = vi.fn();
+it("chooses a named project without an active chat", async () => {
+  const onChange = vi.fn();
   await using screen = await render(
-    <ScopeSegments
-      scope="all"
-      segments={agendaScopeSegments(null)}
-      iconOnly={false}
-      onScope={onScope}
+    <AgendaFilter
+      label="All projects"
+      value={null}
+      options={[{ id: "p1", title: "Neuland" }]}
+      onChange={onChange}
     />,
   );
-  await expect.element(screen.getByRole("button", { name: "This chat" })).toBeDisabled();
   await screen.getByRole("button", { name: "All projects" }).click();
-  expect(onScope).not.toHaveBeenCalledWith("chat");
-});
-
-it("icon-only scope segments keep their full label as the accessible name", async () => {
-  await using screen = await render(
-    <ScopeSegments
-      scope="project"
-      segments={agendaScopeSegments(current)}
-      iconOnly
-      onScope={() => undefined}
-    />,
-  );
-  await expect.element(screen.getByRole("button", { name: "This project" })).toBeVisible();
+  await screen.getByText("Neuland").click();
+  expect(onChange).toHaveBeenCalledWith("p1");
 });
 
 it("shows the ETA as the server stated it and opens the blocked reference", async () => {
@@ -282,8 +265,8 @@ it("shows the ETA as the server stated it and opens the blocked reference", asyn
   await using screen = await render(<ListHarness list={listOf(rows)} actions={actions} />);
   await expect.element(screen.getByText(/^late, now /)).toBeVisible();
   await expect.element(screen.getByText(/^overdue since /)).toBeVisible();
-  await expect.element(screen.getByText("ETA asked")).toBeVisible();
-  await expect.element(screen.getByText("No ETA")).toBeVisible();
+  await expect.element(screen.getByText("ETA asked")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("No ETA")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Codeguard" }).click();
   expect(actions.openBlocked).toHaveBeenCalledOnce();
   await screen.getByRole("button", { name: /Waits on a session/ }).click();

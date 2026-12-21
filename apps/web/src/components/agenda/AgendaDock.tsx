@@ -113,7 +113,18 @@ export function SentBar({
   );
 }
 
+export type AgendaLater = { deferred: boolean; toggle: () => void };
+export function LaterButton({ later }: { later: AgendaLater }) {
+  const gt = useGT();
+  return (
+    <Button size="sm" variant="ghost-muted" onClick={later.toggle}>
+      {later.deferred ? gt`Restore` : gt`Later`}
+    </Button>
+  );
+}
+
 export function AgendaDock({
+  later,
   dictation,
   options,
   flow,
@@ -123,6 +134,7 @@ export function AgendaDock({
   onFiles,
   recommendedId,
 }: {
+  later?: AgendaLater | undefined;
   options: readonly AgendaOptionV3[];
   flow: AnswerFlowState;
   /** Rows with numbers, or one segmented switch beside a mock stage. */
@@ -149,7 +161,7 @@ export function AgendaDock({
   return (
     <div
       data-agenda-dock=""
-      className="flex flex-col gap-2 border-t bg-background p-2"
+      className="flex max-h-[55%] min-h-0 flex-col gap-2 border-t bg-background p-2"
       onDragOver={(event) => {
         if (desktop && event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
@@ -159,7 +171,15 @@ export function AgendaDock({
         files(event.dataTransfer.files);
       }}
       onKeyDown={(event) => {
-        if (!desktop || event.target instanceof HTMLTextAreaElement || !editable) return;
+        if (
+          !desktop ||
+          event.target instanceof HTMLTextAreaElement ||
+          !editable ||
+          (event.key === "Enter" &&
+            event.target instanceof Element &&
+            event.target.closest("button"))
+        )
+          return;
         const index = Number(event.key) - 1;
         if (index >= 0 && index < Math.min(6, options.length)) {
           event.preventDefault();
@@ -176,7 +196,11 @@ export function AgendaDock({
     >
       {options.length > 0 ? (
         mode === "rows" ? (
-          <div role="group" aria-label={gt`Options`} className="flex flex-col">
+          <div
+            role="group"
+            aria-label={gt`Options`}
+            className="flex min-h-0 flex-col overflow-y-auto"
+          >
             {options.slice(0, 6).map((option, index) => {
               const picked = flow.pick === option.id;
               return (
@@ -188,7 +212,7 @@ export function AgendaDock({
                   data-agenda-option={option.id}
                   onClick={() => onEvent({ type: "pick", optionId: option.id })}
                   className={cn(
-                    "flex min-h-12 items-center gap-3 rounded-lg px-2 py-1.5 text-left",
+                    "flex shrink-0 min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 text-left",
                     picked ? "bg-accent" : "hover:bg-accent/50",
                   )}
                 >
@@ -270,7 +294,7 @@ export function AgendaDock({
         </ul>
       ) : null}
       <div
-        className="flex items-end gap-1"
+        className="flex shrink-0 items-center gap-1"
         onPaste={(event) => {
           if (event.clipboardData.files.length === 0) return;
           event.preventDefault();
@@ -299,25 +323,33 @@ export function AgendaDock({
             <PaperclipIcon />
           </Button>
         </label>
-        <Textarea
-          ref={field}
-          size="sm"
-          rows={1}
-          disabled={!editable}
-          aria-label={gt`Note`}
-          placeholder={gt`Add a note`}
-          value={flow.note}
-          onChange={(event) => onEvent({ type: "note", text: event.currentTarget.value })}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              event.currentTarget.blur();
-            } else if (event.key === "Enter" && desktop && !event.shiftKey) {
-              event.preventDefault();
-              send();
-            }
-          }}
-        />
+        <div className="min-w-0 flex-1">
+          <Textarea
+            ref={field}
+            size="sm"
+            rows={1}
+            disabled={!editable}
+            aria-label={gt`Note`}
+            maxLength={4000}
+            placeholder={gt`Your answer`}
+            value={flow.note}
+            onChange={(event) => onEvent({ type: "note", text: event.currentTarget.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                event.currentTarget.blur();
+              } else if (
+                event.key === "Enter" &&
+                desktop &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                send();
+              }
+            }}
+          />
+        </div>
         {dictation ? (
           <DockMic
             {...dictation}
@@ -327,6 +359,7 @@ export function AgendaDock({
             onText={(text) => onEvent({ type: "note", text })}
           />
         ) : null}
+        {later ? <LaterButton later={later} /> : null}
         <Button
           size="icon"
           variant={ready ? "default" : "ghost-muted"}

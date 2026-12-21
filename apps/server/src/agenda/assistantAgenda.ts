@@ -107,7 +107,7 @@ function rank(items: ReadonlyArray<AgendaItem>): AgendaItem[] {
     .map((item) => ({
       ...item,
       section: sectionOf(item),
-      priority: item.kind === "answer" ? 0 : priorityOf(item),
+      priority: item.kind === "answer" ? 1.5e8 : priorityOf(item),
     }))
     .sort(
       (a, b) =>

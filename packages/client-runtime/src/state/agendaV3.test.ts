@@ -570,6 +570,22 @@ describe("filters, backlog and review", () => {
     expect(flat(list([a, b], { host: other }))).toEqual([b.key]);
   });
 
+  it("reviews by importance across pages and puts deferred decisions last", () => {
+    const later = row({ kind: "decide", priority: 1 });
+    const answer = row({ kind: "answer", priority: 3 });
+    const request = row({ kind: "request", section: "needs_you", priority: 2 });
+    const step = row({ kind: "act", priority: 4 });
+    const offline = row({ kind: "act", priority: 0, available: false });
+    const view = list([answer, later, request, step, offline], {
+      pageSize: 1,
+      reviewAll: { later: [later.key], opened: step.key },
+    });
+    expect(view.review.keys).toEqual([request.key, answer.key, step.key, later.key]);
+    expect(view.review.opened?.key).toBe(step.key);
+    expect(sec(view, "works").rows[0]?.key).toBe(request.key);
+    expect(sec(view, "needs").more).toBe(2);
+  });
+
   it("queues only decisions and steps that can be answered, rotated from a start row", () => {
     const d1 = row({ kind: "decide", at: at(1) });
     const d2 = row({ kind: "decide", at: at(2) });

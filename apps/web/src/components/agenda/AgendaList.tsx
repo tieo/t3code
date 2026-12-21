@@ -12,7 +12,7 @@ import {
   type AnswerDismissState,
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { useGT, useMessages } from "gt-react";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { InboxIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { AgendaRow, AnswerUndoRow, type RowActions } from "./AgendaRows";
@@ -21,22 +21,24 @@ type List = ReturnType<typeof agendaListV3>;
 
 export function AgendaListView({
   list,
+  listPosition,
+  later,
   currentKey,
   projects,
   actions,
   onMore,
-  onUnreadMessages,
   empty,
   loading = false,
   dismiss,
 }: {
   list: List;
+  listPosition?: RefObject<number>;
+  later?: readonly string[];
   currentKey: string | null;
   /** Project names by project id, shown on rows in All projects only. */
   projects: ReadonlyMap<string, string> | null;
   actions: RowActions;
   onMore: (section: AgendaSectionIdV3, shown: number) => void;
-  onUnreadMessages?: (() => void) | undefined;
   /** False while the rows are not known yet. */
   empty: boolean;
   /** True while at least one host the scope reads has not answered yet. */
@@ -49,6 +51,15 @@ export function AgendaListView({
   const gt = useGT();
   const m = useMessages();
   const scroller = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the list scroll position when a card replaces its DOM
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box || !listPosition) return;
+    box.scrollTop = listPosition.current;
+    return () => {
+      listPosition.current = box.scrollTop;
+    };
+  }, [listPosition]);
   const answers = list.sections.find((section) => section.id === "answers")?.rows ?? [];
   const slot = answerUndoSlot(
     dismiss.state,
@@ -85,16 +96,6 @@ export function AgendaListView({
         }}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        {list.backlog.shown ? (
-          <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
-            <span>{gt`${{ count: list.backlog.count }} messages not read yet`}</span>
-            {onUnreadMessages ? (
-              <Button size="xs" variant="ghost" onClick={onUnreadMessages}>
-                {gt`Retry`}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
         {!holding && empty ? (
           <div
             data-agenda-empty=""
@@ -109,14 +110,21 @@ export function AgendaListView({
           return (
             <section key={section.id} data-agenda-section={section.id}>
               <h3 className="sticky top-0 z-10 flex items-center gap-2 bg-muted/80 px-3 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur">
-                <span>{m(agendaSectionLabelsV3[section.id])}</span>
+                <span>
+                  {section.id === "works" ? gt`Agent work` : m(agendaSectionLabelsV3[section.id])}
+                </span>
                 <span className="tabular-nums">{section.total}</span>
               </h3>
               <ul>
                 {section.id === "answers" && slot && slot.after === null ? (
                   <UndoSlot slot={slot} onUndo={undo} />
                 ) : null}
-                {section.rows.map((row) => {
+                {section.rows.map((row, index) => {
+                  const previous = section.rows[index - 1];
+                  const sameSource =
+                    previous &&
+                    previous.environmentId === row.environmentId &&
+                    previous.projectId === row.projectId;
                   const own =
                     section.id === "answers" && row.kind === "answer"
                       ? answerRowDismiss(dismiss.state, row.key)
@@ -125,8 +133,9 @@ export function AgendaListView({
                     <Fragment key={row.key}>
                       <AgendaRow
                         row={row}
+                        deferred={later?.includes(row.key) ?? false}
                         source={
-                          projects
+                          projects && !sameSource
                             ? agendaRowSource(
                                 row.host,
                                 row.projectId
