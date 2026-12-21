@@ -778,6 +778,7 @@ const make = Effect.gen(function* () {
       );
     }
     yield* OwnerContinuations.retryStartedRequests(sql, checkedAt);
+    yield* OwnerContinuations.retryDirectAssignments(sql, checkedAt);
     const deliveries = yield* OwnerContinuationEvents.pendingOwnerContinuationDeliveries(
       sql,
       checkedAt,
