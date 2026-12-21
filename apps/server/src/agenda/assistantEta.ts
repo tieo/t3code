@@ -41,7 +41,8 @@ export const dueEtaAsks = Effect.fnUntraced(function* (sql: SqlClient.SqlClient,
     FROM agenda_assistant_shadow_items s
     JOIN agenda_assistant_shadow_lines l ON l.item_id=s.item_id AND l.line_id=(
       SELECT MIN(line_id) FROM agenda_assistant_shadow_lines
-      WHERE item_id=s.item_id AND status='open' AND length(trim(quote))>0)
+      WHERE item_id=s.item_id AND status='open' AND length(trim(quote))>0
+        AND source_thread_id IN (s.thread_id,s.owner_thread_id))
     WHERE s.state='open' AND s.work_state='in_progress' AND s.owner_thread_id IS NOT NULL
       AND s.blocked_on_kind IS NULL AND s.waiting_on IS NULL
       AND (s.wait_until IS NULL OR julianday(s.wait_until)<=julianday(${now}))
@@ -62,7 +63,8 @@ export const markEtaAsked = Effect.fnUntraced(function* (
         AND eta_asked_at IS ${ask.previousAsk} AND state='open' AND work_state='in_progress'
         AND eta_status IN ('none','overdue','asked')
         AND EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines WHERE item_id=${ask.itemId}
-          AND line_id=${ask.lineId} AND status='open' AND quote=${ask.quote})`;
+          AND line_id=${ask.lineId} AND status='open' AND quote=${ask.quote}
+          AND source_thread_id IN (agenda_assistant_shadow_items.thread_id,${ask.ownerThreadId}))`;
 });
 
 /** What the owning thread reads: the item in the user's words and what answer the Agenda needs. */
