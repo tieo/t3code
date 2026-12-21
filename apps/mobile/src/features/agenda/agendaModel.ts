@@ -203,5 +203,6 @@ export function agendaCallHost(input: {
   readonly chat: string | null;
   readonly connected: readonly string[];
 }) {
-  return input.filter ?? input.chat ?? input.connected[0] ?? null;
+  const host = input.filter ?? input.chat ?? input.connected[0];
+  return host && input.connected.includes(host) ? host : null;
 }

@@ -34,7 +34,6 @@ import {
 import { AgendaListView, type AgendaListViewProps } from "./AgendaListView";
 import { AgendaMockStage } from "./AgendaMockViewer";
 import { StartThreadButton } from "./AgendaRowView";
-import { AgendaScopeSegments } from "./AgendaScopeSegments";
 
 const NOW = Date.parse("2026-12-17T12:00:00.000Z");
 
@@ -312,72 +311,6 @@ describe("agenda list", () => {
     expect(text).toContain("h/l3code");
     press(button(container, /open l3code$/i));
     expect(onOpenThread).toHaveBeenCalledWith("k2", "t2");
-    unmount();
-  });
-});
-
-describe("scope segments", () => {
-  const segments = (chat: boolean) =>
-    [
-      { scope: "chat", disabled: !chat },
-      { scope: "project", disabled: !chat },
-      { scope: "all", disabled: false },
-    ] as const;
-
-  it("disables This chat without an open chat", () => {
-    const onSelect = vi.fn();
-    const { container, unmount } = mount(
-      <AgendaScopeSegments
-        selected="all"
-        segments={segments(false)}
-        iconOnly={false}
-        onSelect={onSelect}
-      />,
-    );
-    const chat = button(container, "This chat");
-    expect(chat.disabled).toBe(true);
-    press(chat);
-    press(button(container, "All projects"));
-    expect(onSelect).not.toHaveBeenCalled();
-    unmount();
-  });
-
-  it("shows icons only in an item header, with the full label as the name", () => {
-    const onSelect = vi.fn();
-    const { container, unmount } = mount(
-      <AgendaScopeSegments
-        selected="project"
-        segments={segments(true)}
-        iconOnly
-        onSelect={onSelect}
-      />,
-    );
-    expect(container.textContent).toBe("");
-    press(button(container, "All projects"));
-    expect(onSelect).toHaveBeenCalledWith("all");
-    unmount();
-  });
-
-  it("Left and Right move the selection, Enter selects the focused segment", () => {
-    const onSelect = vi.fn();
-    const { container, unmount } = mount(
-      <AgendaScopeSegments
-        selected="all"
-        segments={segments(true)}
-        iconOnly={false}
-        onSelect={onSelect}
-      />,
-    );
-    const key = (label: string, name: string) =>
-      act(() => {
-        button(container, label).dispatchEvent(
-          new KeyboardEvent("keydown", { key: name, bubbles: true }),
-        );
-      });
-    key("All projects", "ArrowLeft");
-    expect(onSelect).toHaveBeenLastCalledWith("project");
-    key("This project", "Enter");
-    expect(onSelect).toHaveBeenLastCalledWith("project");
     unmount();
   });
 });

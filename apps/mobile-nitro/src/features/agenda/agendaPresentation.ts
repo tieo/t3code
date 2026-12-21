@@ -116,7 +116,3 @@ export function agendaThreadStateOf(shell: ShellStatus): AgendaThreadState {
     (shell.settledOverride === null && shell.settledAt !== null);
   return settled ? "done" : "idle";
 }
-
-/** Scope segments wrap below the header at 320 dp; at 411 dp the list shows labels and an item shows icons. */
-export const AGENDA_COMPACT_WIDTH = 360;
-export const SCOPE_ICONS = { chat: "bubble.left", project: "folder", all: "globe" } as const;

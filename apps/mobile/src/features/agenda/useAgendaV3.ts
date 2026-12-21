@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createAgendaAtom, type AgendaRow } from "@t3tools/client-runtime/state/agenda";
 import {
-  agendaInitialScope,
+  agendaProjectOptions,
   agendaListV3,
   type AgendaRowV3,
   type AgendaThreadState,
@@ -9,7 +9,7 @@ import {
 import { agendaThreadStateOf } from "@t3tools/client-runtime/state/agenda-stage-v3";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNowMinuteMs } from "../../lib/clock";
-import { useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { workspaceConnections } from "../../state/workspace";
@@ -30,6 +30,13 @@ export function useAgendaV3(input: {
   const shells = useVisibleThreadShells();
   const now = useNowMinuteMs();
   const view = useAgendaViewState();
+  const projects = useProjects();
+  const hosts = new Map(data.hostStates.map((entry) => [entry.environmentId, entry.host]));
+  const host =
+    data.hostStates.find((entry) => entry.environmentId === view.host)?.environmentId ?? null;
+  const projectOptions = agendaProjectOptions(projects, hosts, host);
+  const project = projectOptions.find((entry) => entry.id === view.project) ?? null;
+  const filter = project?.environmentId ?? host;
   const threadStates = new Map<string, AgendaThreadState>();
   for (const shell of shells) {
     const state = agendaThreadStateOf(
@@ -48,11 +55,12 @@ export function useAgendaV3(input: {
   }
   const list = agendaListV3({
     rows: data.rows as readonly AgendaRowV3[],
-    scope: view.scope ?? agendaInitialScope(input.current),
+    scope: "all",
+    project,
     current: input.current,
     shells,
     now,
-    host: view.host,
+    host: filter,
     query: input.query,
     threadStates,
     loaded: view.loaded,
@@ -65,11 +73,14 @@ export function useAgendaV3(input: {
     rows,
     now,
     shells,
-    host: view.host,
+    host,
+    filter,
+    project,
+    projectOptions,
+    projectNames: new Map(projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title])),
     later: view.later,
     toggleLater: agendaViewState.toggleLater,
-    select: agendaViewState.select,
-    selectHost: agendaViewState.selectHost,
+    selectFilter: agendaViewState.selectFilter,
     loadMore: agendaViewState.loadMore,
   };
 }

@@ -27,6 +27,7 @@ AppState.addEventListener("change", (next) => {
 /** The one spoken conversation, shared by the list's orb and every item's call row. */
 export const agendaCall = {
   driver,
+  host: () => environmentId,
   /** Starts a call with the assistant on `host`, or ends the running one. */
   toggle(host: string | null) {
     const { phase } = driver.getState();
@@ -38,7 +39,7 @@ export const agendaCall = {
     }
   },
   retry(host: string | null) {
-    environmentId = host ?? environmentId;
+    environmentId = host;
     void driver.start();
   },
 };

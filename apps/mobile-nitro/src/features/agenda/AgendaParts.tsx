@@ -1,11 +1,8 @@
 import type { AgendaRowSource } from "@t3tools/client-runtime/state/agenda";
 import {
   AGENDA_PROMISED_LABEL,
-  agendaScopeLabelsV3,
-  type AgendaScopeV3,
   type AgendaThreadChip,
 } from "@t3tools/client-runtime/state/agenda-v3";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -21,9 +18,7 @@ import {
   agendaBlockedChip,
   agendaThreadChipView,
   etaIsWarning,
-  SCOPE_ICONS,
 } from "./agendaPresentation.ts";
-import { agendaScopeAvailability } from "./agendaScope.ts";
 
 /** Host/project label: muted host and slash, normal-colour project, single-line truncated. */
 export function SourceChip(props: {
@@ -114,79 +109,52 @@ export function formatClock(iso: string, locale: string) {
     : date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
 }
 
-/** The scope switch: three equal siblings under the label Scope, icon only in item headers. */
-export function ScopeSegments(props: {
-  readonly current: ScopedThreadRef | null;
-  readonly selected: AgendaScopeV3;
-  readonly onSelect: (scope: AgendaScopeV3) => void;
-  readonly iconOnly: boolean;
-  readonly onTip: (text: string) => void;
+export function AgendaFilter<Id extends string>(props: {
+  readonly label: string;
+  readonly value: string | null;
+  readonly options: readonly { id: Id; title: string; unavailable?: boolean }[];
+  readonly onChange: (id: Id | null) => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const segments = agendaScopeAvailability(props.current);
+  const selected = props.options.find((item) => item.id === props.value);
+  const title = props.value === null ? props.label : (selected?.title ?? m(msg("Unavailable")));
   return (
     <View
-      layout={{ flexDirection: "row", padding: 2, gap: 2, flexShrink: 1 }}
-      style={{ background: theme.subtle, cornerRadius: 18 }}
+      layout={{
+        flex: 1,
+        minHeight: 44,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingHorizontal: 8,
+      }}
+      style={{ background: theme.subtle, cornerRadius: 16 }}
     >
-      {segments.map(({ scope, disabled }) => {
-        const label = m(agendaScopeLabelsV3[scope]);
-        const on = props.selected === scope;
-        const color = disabled ? theme.muted : on ? theme.foreground : theme.secondary;
-        const select = () => {
-          if (!disabled && !on) props.onSelect(scope);
-        };
-        const tipText = disabled ? m(msg("No chat is open")) : label;
-        const frame = {
-          minHeight: 44,
-          minWidth: 44,
-          flexDirection: "row" as const,
-          alignItems: "center" as const,
-          justifyContent: "center" as const,
-          gap: 6,
-          paddingHorizontal: props.iconOnly ? 8 : 10,
-          flexShrink: 1,
-        };
-        const look = {
-          background: on ? theme.card : theme.screenClear,
-          cornerRadius: 16,
-          opacity: disabled ? 0.45 : 1,
-        };
-        const content = (
-          <>
-            <Icon name={SCOPE_ICONS[scope]} size={16} color={color} />
-            {!props.iconOnly && (
-              <Text fontSize={13} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
-                {label}
-              </Text>
-            )}
-          </>
-        );
-        // An icon-only segment carries its full label as the accessible name of a native overlay,
-        // whose long press lists the same label.
-        return props.iconOnly ? (
-          <View key={scope} layout={frame} style={look}>
-            {content}
-            <MenuOverlay
-              accessibilityTitle={tipText}
-              items={[{ id: scope, title: tipText, group: "", on: false }]}
-              onSelect={() => {}}
-              onPress={select}
-            />
-          </View>
-        ) : (
-          <Pressable
-            key={scope}
-            onPress={select}
-            onLongPress={() => props.onTip(tipText)}
-            layout={frame}
-            style={look}
-          >
-            {content}
-          </Pressable>
-        );
-      })}
+      <Text fontSize={13} color={theme.foreground} numberOfLines={1} layout={{ flexShrink: 1 }}>
+        {title}
+      </Text>
+      <Icon name="chevron.down" size={12} color={theme.secondary} />
+      <MenuOverlay
+        accessibilityTitle={title}
+        items={[
+          { id: "", title: props.label, group: "", on: props.value === null },
+          ...props.options.map((item) => ({
+            id: item.id,
+            title: item.unavailable ? m(msg`Unavailable: ${{ host: item.title }}`) : item.title,
+            group: "",
+            on: item.id === props.value,
+          })),
+        ]}
+        onSelect={(id) => {
+          if (id === "") props.onChange(null);
+          else {
+            const item = props.options.find((option) => option.id === id);
+            if (item) props.onChange(item.id);
+          }
+        }}
+      />
     </View>
   );
 }

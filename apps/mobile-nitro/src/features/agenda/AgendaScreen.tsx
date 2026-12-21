@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  agendaMenu,
   agendaRowSource,
   agendaScopeStatus,
   suggestionsTitle,
@@ -18,7 +17,7 @@ import {
   answerUndoSlot,
   type AnswerDismissState,
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
-import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -29,7 +28,6 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { workspaceConnections } from "../../state/threadList.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -45,7 +43,7 @@ import {
   BlockedChipView,
   EtaText,
   PromisedTag,
-  ScopeSegments,
+  AgendaFilter,
   SourceChip,
   ThreadChipView,
   TipBar,
@@ -315,19 +313,20 @@ export function AgendaScreen() {
   const current = (useRoute().params as DetailRoutes["Agenda"]) ?? null;
   const insets = useSafeArea("bottom");
   const { tip, show } = useTip();
-  const environments = useAtomValue(workspaceConnections.environmentsAtom);
-  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
-  const menu = agendaMenu(m, zenReading, environments, () =>
-    agendaUi.setQuery(agendaUi.get().query),
+  const host =
+    useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost) ?? null;
+  const { data, list, raw, projectOptions, project, filter, now, projectNames } = useAgendaList(
+    current,
+    host,
   );
-  const { data, list, raw, scope, now, projectNames } = useAgendaList(
-    current as ScopedThreadRef | null,
-    menu.host,
-  );
-  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, menu.host);
-  const { unavailableHost, known, loading } = scopeStatus;
-  const [scanning, setScanning] = useState(false);
-  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
+  const scopeStatus = agendaScopeStatus(data, list.scope, current?.environmentId, filter);
+  const { known, loading, unavailableHost } = scopeStatus;
+  const openConnections = () => openAppLink({ kind: "settings", screen: { name: "Environments" } });
+  const [scanHost, setScanHost] = useState<EnvironmentId | null>(null);
+  const target = filter ?? current?.environmentId ?? data.hosts.keys().next().value;
+  const callHost =
+    scopeStatus.hosts.find((entry) => entry.environmentId === target && entry.status === "answered")
+      ?.environmentId ?? null;
   const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callHost));
   const open = (key: string) => navigation.push("AgendaItem", { key, current });
   const reviewKey = list.review.keys[0];
@@ -364,7 +363,7 @@ export function AgendaScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: m(msg("Agenda")), subtitle: menu.subtitle }}
+        title={{ text: m(msg("Agenda")) }}
         search={{ placeholder: m(msg("Search")), onChange: agendaUi.setQuery }}
         menu={{
           title: m(msg("More")),
@@ -375,9 +374,11 @@ export function AgendaScreen() {
               title: m(suggestionsTitle),
               onPress: () =>
                 navigation.push("AgendaSuggestions", {
-                  scope: scope === "all" ? "all" : "project",
+                  scope: project
+                    ? { environmentId: project.environmentId, projectId: project.projectId }
+                    : "all",
                   current,
-                  host: menu.host,
+                  host: filter,
                 }),
             },
             {
@@ -394,27 +395,46 @@ export function AgendaScreen() {
               id: "scan",
               icon: "arrow.clockwise",
               title: m(msg("Scan sessions")),
-              disabled: callHost === null || !canScan || scanning,
-              onPress: () => setScanning(true),
+              disabled: callHost === null || !canScan || scanHost !== null,
+              onPress: () => setScanHost(callHost),
             },
-            ...menu.items,
+            ...(unavailableHost
+              ? [
+                  {
+                    id: "connections",
+                    title: m(msg`Unavailable: ${{ host: unavailableHost }}`),
+                    icon: "wifi.slash",
+                    onPress: openConnections,
+                  },
+                ]
+              : []),
           ],
         }}
       />
-      {scanning && callHost !== null && (
-        <AgendaScan environmentId={callHost} onClose={() => setScanning(false)} />
+      {scanHost !== null && (
+        <AgendaScan environmentId={scanHost} onClose={() => setScanHost(null)} />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
-        <HeaderOrb
-          host={current?.environmentId ?? [...data.hosts.keys()][0] ?? null}
-          onTip={show}
+        <HeaderOrb host={callHost} onTip={show} />
+        <AgendaFilter
+          label={m(msg("All hosts"))}
+          value={host}
+          options={data.hostStates.map((entry) => ({
+            id: entry.environmentId,
+            title: entry.host,
+            unavailable: entry.status === "unavailable",
+          }))}
+          onChange={(id) => {
+            if (id === host) return;
+            agendaUi.setProject(null);
+            zenReading.setAgendaHost(id);
+          }}
         />
-        <ScopeSegments
-          current={current}
-          selected={scope}
-          iconOnly={false}
-          onSelect={agendaUi.setScope}
-          onTip={show}
+        <AgendaFilter
+          label={m(msg("All projects"))}
+          value={project?.id ?? null}
+          options={projectOptions}
+          onChange={agendaUi.setProject}
         />
       </View>
       {list.backlog.shown && (
@@ -439,49 +459,10 @@ export function AgendaScreen() {
       <View layout={{ flex: 1, flexDirection: "row" }}>
         <View layout={{ flex: 1 }}>
           <ScrollPage paddingBottom={insets.bottom + 96} paddingHorizontal={12}>
-            {loading ? (
-              <HostStatusStrip
-                hosts={scopeStatus.hosts}
-                onOpen={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
-              />
-            ) : (
-              unavailableHost && (
-                <Pressable
-                  onPress={() =>
-                    openAppLink({ kind: "settings", screen: { name: "Environments" } })
-                  }
-                  layout={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    paddingHorizontal: 12,
-                    paddingVertical: 8,
-                    marginTop: 6,
-                    marginBottom: 4,
-                    borderWidth: 1,
-                  }}
-                  style={{
-                    background: theme.card,
-                    borderColor: theme.border,
-                    cornerRadius: 12,
-                  }}
-                >
-                  <Icon name="wifi.slash" size={16} color={theme.warningForeground} />
-                  <Text
-                    fontSize={13}
-                    color={theme.foreground}
-                    numberOfLines={1}
-                    layout={{ flex: 1 }}
-                  >
-                    {m(msg`Unavailable: ${{ host: unavailableHost }}`)}
-                  </Text>
-                  <Icon name="chevron.right" size={14} color={theme.muted} />
-                </Pressable>
-              )
-            )}
+            {loading && <HostStatusStrip hosts={scopeStatus.hosts} onOpen={openConnections} />}
             {empty && !loading && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
-                {known && menu.known ? (
+                {known ? (
                   <>
                     <Icon name="checkmark.circle" size={40} color={theme.muted} />
                     <Text color={theme.muted} layout={{ marginTop: 8 }}>
@@ -489,7 +470,7 @@ export function AgendaScreen() {
                     </Text>
                   </>
                 ) : (
-                  <Text color={theme.secondary}>{m(msg("Unavailable"))}</Text>
+                  <Button label={m(msg("Unavailable"))} onPress={openConnections} />
                 )}
               </View>
             )}
@@ -503,18 +484,13 @@ export function AgendaScreen() {
                       row={row}
                       raw={raw}
                       now={now}
-                      source={
-                        scope === "all"
-                          ? agendaRowSource(
-                              row.host,
-                              row.projectId
-                                ? (projectNames.get(
-                                    JSON.stringify([row.environmentId, row.projectId]),
-                                  ) ?? null)
-                                : null,
-                            )
-                          : null
-                      }
+                      source={agendaRowSource(
+                        row.host,
+                        row.projectId
+                          ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ??
+                              null)
+                          : null,
+                      )}
                       onTip={show}
                       onOpen={() => open(row.key)}
                       dismiss={section.id === "answers" ? dismissOf(row) : undefined}

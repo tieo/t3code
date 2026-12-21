@@ -17,16 +17,14 @@ import {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Linking, Platform, View } from "react-native";
+import { Linking, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { uuidv4 } from "../../lib/uuid";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { useProjects } from "../../state/entities";
 import { useCompactAge } from "./useCompactAge";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { agendaCall, useAgendaCall } from "./agendaCall";
@@ -37,7 +35,6 @@ import { AgendaActDetail, AgendaAnswerDetail } from "./AgendaAnswerActDetail";
 import { AgendaDecisionView } from "./AgendaDecisionView";
 import { AgendaCallFailureRow, AgendaCallRow, AgendaCallTypeRow } from "./AgendaOrb";
 import { AgendaRequestDetail } from "./AgendaRequestDetail";
-import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { formatClock } from "./agendaModel";
 import "./agendaServerActionsLive";
 import { useActionDone } from "./useAnswerDismiss";
@@ -64,19 +61,15 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
   const levels = useCallLevels(call.phase === "listening" || call.phase === "hearing");
   const [typed, setTyped] = useState("");
   const openThread = useOpenAgendaThread();
-  const projects = useProjects();
-  const projectNames = new Map(
-    projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]),
-  );
   const { current } = route.params;
   const [activeKey, setActiveKey] = useState(route.params.key);
-  const { list, rows, now, select, data, host, later, toggleLater } = useAgendaV3({
+  const { list, rows, now, projectNames, data, filter, later, toggleLater } = useAgendaV3({
     current,
     query: route.params.query ?? "",
     opened: activeKey,
   });
   const callHost = agendaCallHost({
-    filter: host,
+    filter,
     chat: current?.environmentId ?? null,
     connected: [...data.hosts.keys()],
   });
@@ -227,29 +220,13 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
     }
   }
 
-  const isAndroid = Platform.OS === "android";
   const titleText = position ? `${position.index} / ${position.total}` : gt`Agenda`;
 
   return (
     <View className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
         title={titleText}
-        titleContent={
-          isAndroid ? (
-            <View className="min-w-0 flex-row items-center gap-2">
-              <Text textRole="title" numberOfLines={1} className="shrink-0 text-header-foreground">
-                {titleText}
-              </Text>
-              <AgendaScopeSegments
-                selected={list.scope}
-                segments={list.segments}
-                iconOnly
-                onSelect={select}
-              />
-            </View>
-          ) : undefined
-        }
-        onBack={isAndroid ? undefined : () => navigation.goBack()}
+        onBack={() => navigation.goBack()}
         menus={[
           {
             title: gt`More`,
@@ -289,16 +266,6 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
           },
         ]}
       />
-      {!isAndroid ? (
-        <View className="px-4 pt-1 pb-0.5">
-          <AgendaScopeSegments
-            selected={list.scope}
-            segments={list.segments}
-            iconOnly={false}
-            onSelect={select}
-          />
-        </View>
-      ) : null}
       <KeyboardAvoidingView behavior="padding" className="flex-1">
         <View className="flex-1">{body}</View>
         {call.failure ? (

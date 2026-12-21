@@ -48,7 +48,6 @@ import { CallRow } from "./AgendaOrb.tsx";
 import {
   BlockedChipView,
   EtaText,
-  ScopeSegments,
   SourceChip,
   StartThreadButton,
   ThreadChipView,
@@ -720,7 +719,6 @@ export function AgendaItemScreen() {
     list,
     raw,
     later: deferredKeys,
-    scope,
     now,
     projectNames,
   } = useAgendaList((current as ScopedThreadRef | null) ?? null, host, openKey);
@@ -762,15 +760,14 @@ export function AgendaItemScreen() {
     else setOpenKey(next);
   };
   const rawRow = row ? raw.get(row.key) : undefined;
-  const source =
-    row && scope === "all"
-      ? agendaRowSource(
-          row.host,
-          row.projectId
-            ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)
-            : null,
-        )
-      : null;
+  const source = row
+    ? agendaRowSource(
+        row.host,
+        row.projectId
+          ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)
+          : null,
+      )
+    : null;
   // A vertical swipe on the item's header region steps the stream: up for next, down for previous.
   const stepperRef = useRef({ step });
   useEffect(() => {
@@ -844,18 +841,16 @@ export function AgendaItemScreen() {
       />
       <View
         gestureRecognizers={swipe}
-        layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}
+        layout={{
+          minHeight: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: 12,
+        }}
       >
         <View layout={{ flex: 1, flexShrink: 1 }}>
           {source && <SourceChip source={source} onTip={show} />}
         </View>
-        <ScopeSegments
-          current={(current as ScopedThreadRef | null) ?? null}
-          selected={scope}
-          iconOnly
-          onSelect={agendaUi.setScope}
-          onTip={show}
-        />
       </View>
       {row?.kind === "decide" && (
         <DecisionBody

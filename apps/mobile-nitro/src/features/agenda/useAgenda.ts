@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createAgendaAtom, type AgendaRow } from "@t3tools/client-runtime/state/agenda";
 import {
-  agendaEffectiveScope,
-  agendaInitialScope,
+  agendaProjectOptions,
   agendaListV3,
   type AgendaRowV3,
   type AgendaThreadState,
@@ -36,7 +35,17 @@ export function useAgendaList(
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const ui = useAgendaUi();
   const now = useSecondClock(true, (ms) => Math.floor(ms / 60000) * 60000);
-  const selected = agendaEffectiveScope(ui.scope ?? agendaInitialScope(current), current);
+  const projectOptions = useMemo(
+    () =>
+      agendaProjectOptions(
+        projects,
+        new Map(data.hostStates.map((entry) => [entry.environmentId, entry.host])),
+        host,
+      ),
+    [projects, data.hostStates, host],
+  );
+  const project = projectOptions.find((option) => option.id === ui.project) ?? null;
+  const filter = project?.environmentId ?? host;
   const threadStates = useMemo(
     () =>
       new Map<string, AgendaThreadState>(
@@ -52,11 +61,12 @@ export function useAgendaList(
     () =>
       agendaListV3({
         rows,
-        scope: selected,
+        scope: "all",
+        project,
         current,
         shells,
         now,
-        host,
+        host: filter,
         query: ui.query,
         threadStates,
         pageSize: PAGE,
@@ -66,11 +76,11 @@ export function useAgendaList(
       }),
     [
       rows,
-      selected,
+      project,
       current,
       shells,
       now,
-      host,
+      filter,
       ui.query,
       threadStates,
       ui.loaded,
@@ -84,5 +94,5 @@ export function useAgendaList(
     () => new Map(projects.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title])),
     [projects],
   );
-  return { data, list, raw, later: ui.later, scope: selected, query: ui.query, now, projectNames };
+  return { data, list, raw, later: ui.later, projectOptions, project, filter, now, projectNames };
 }

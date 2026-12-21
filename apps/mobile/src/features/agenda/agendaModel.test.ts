@@ -273,5 +273,6 @@ describe("call host", () => {
     expect(agendaCallHost({ filter: null, chat: "env-b", connected })).toBe("env-b");
     expect(agendaCallHost({ filter: null, chat: null, connected })).toBe("env-a");
     expect(agendaCallHost({ filter: null, chat: null, connected: [] })).toBeNull();
+    expect(agendaCallHost({ filter: "offline", chat: "env-a", connected })).toBeNull();
   });
 });

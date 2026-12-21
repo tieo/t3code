@@ -55,8 +55,14 @@ export function AgendaSuggestionsScreen() {
     if (!detailPage) session.sync(feeds, data.hosts);
   }, [session, feeds, data.hosts, detailPage]);
   useEffect(() => (detailPage ? session.close : undefined), [detailPage, session]);
+  const { scope } = params;
   const subtitle = [
-    m(agendaScopes[params.scope === "all" ? "all" : "project"]),
+    typeof scope === "object"
+      ? projects.find(
+          (project) =>
+            project.environmentId === scope.environmentId && project.id === scope.projectId,
+        )?.title
+      : m(agendaScopes[scope]),
     params.host ? agendaHosts(environments).find((h) => h.id === params.host)?.title : null,
   ]
     .filter(Boolean)

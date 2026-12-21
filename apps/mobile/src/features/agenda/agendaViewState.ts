@@ -1,16 +1,15 @@
-import type { AgendaScopeV3, AgendaSectionIdV3 } from "@t3tools/client-runtime/state/agenda-v3";
+import type { AgendaSectionIdV3 } from "@t3tools/client-runtime/state/agenda-v3";
 import { useSyncExternalStore } from "react";
 
 type View = {
-  /** Null until the user picks; the open chat then decides, This project with a chat open. */
-  readonly scope: AgendaScopeV3 | null;
+  readonly project: string | null;
   readonly loaded: Readonly<Partial<Record<AgendaSectionIdV3, number>>>;
   /** The host the Agenda is filtered to, shared by the list and the items. */
   readonly host: string | null;
   readonly later: readonly string[];
 };
 
-let view: View = { scope: null, loaded: {}, host: null, later: [] };
+let view: View = { project: null, loaded: {}, host: null, later: [] };
 const listeners = new Set<() => void>();
 const set = (next: View) => {
   view = next;
@@ -25,9 +24,8 @@ export const agendaViewState = {
     };
   },
   snapshot: () => view,
-  /** Selecting a scope resets what "n more" had loaded, so the list starts at the top. */
-  select: (scope: AgendaScopeV3) => set({ ...view, scope, loaded: {} }),
-  selectHost: (host: string | null) => set({ ...view, host, loaded: {} }),
+  selectFilter: (host: string | null, project: string | null) =>
+    set({ ...view, host, project, loaded: {} }),
   toggleLater: (key: string) =>
     set({
       ...view,
@@ -39,7 +37,6 @@ export const agendaViewState = {
     set({ ...view, loaded: { ...view.loaded, [section]: count } }),
 };
 
-/** The scope and loaded pages both Agenda screens share, so a scope picked in an item shows in the list. */
 export function useAgendaViewState() {
   return useSyncExternalStore(agendaViewState.subscribe, agendaViewState.snapshot);
 }

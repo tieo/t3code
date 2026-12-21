@@ -7,7 +7,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { AgendaRow } from "./agenda.ts";
+import { agendaRowSource, type AgendaRow } from "./agenda.ts";
 
 /**
  * The Agenda's view model: pure functions over the rows the live subscription
@@ -15,12 +15,26 @@ import type { AgendaRow } from "./agenda.ts";
  * every other kind is retired and never shown.
  */
 
+export function agendaProjectOptions<E extends string, P extends string>(
+  projects: readonly { readonly environmentId: E; readonly id: P; readonly title: string }[],
+  hosts: ReadonlyMap<string, string>,
+  host: string | null,
+) {
+  return projects
+    .filter((p) => hosts.has(p.environmentId) && (host === null || p.environmentId === host))
+    .map((p) => ({
+      id: JSON.stringify([p.environmentId, p.id]),
+      title:
+        host === null && hosts.size > 1
+          ? (agendaRowSource(hosts.get(p.environmentId) ?? "", p.title)?.full ?? p.title)
+          : p.title,
+      environmentId: p.environmentId,
+      projectId: p.id,
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+}
+
 export type AgendaScopeV3 = "chat" | "project" | "all";
-export const agendaScopeLabelsV3 = {
-  chat: msg("This chat"),
-  project: msg("This project"),
-  all: msg("All projects"),
-};
 
 /** How a line shows: the tone every client colours it with, and its words for assistive tech. */
 export type AgendaLineTone = "success" | "info" | "error" | "muted" | "neutral";
@@ -559,6 +573,7 @@ export type AgendaListParams = {
   readonly shells: readonly ShellRef[];
   readonly now: number;
   readonly host?: string | null;
+  readonly project?: { readonly environmentId: string; readonly projectId: string } | null;
   readonly query?: string | null;
   readonly threadStates?: AgendaThreadStates;
   readonly pageSize?: number;
@@ -576,6 +591,9 @@ export function agendaListV3(params: AgendaListParams) {
   const held = shown(params.rows).filter(
     (row) =>
       (!host || row.environmentId === host) &&
+      (!params.project ||
+        (row.environmentId === params.project.environmentId &&
+          row.projectId === params.project.projectId)) &&
       (!needle ||
         [row.text, row.title, row.context, row.original, row.waitingFor, row.progress].some(
           (value) => value?.toLocaleLowerCase().includes(needle),
