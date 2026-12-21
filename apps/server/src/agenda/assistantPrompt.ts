@@ -1275,12 +1275,15 @@ export function resolveAnswer(answer: unknown, ctx: ResolveContext): Resolved {
         : {};
     const asked = message(question.message, "outcome.question");
     const answerSpan = cut(from, entry.quote, "outcome");
-    const questionSpan = cut(asked, question.quote, "outcome.question");
-    // A retry cannot find a human question in an entirely automated exchange.
-    // Validate both citations even when the answer belongs to the calling agent.
+    // A retry cannot supply a human question in an automated exchange. Keep
+    // the citation diagnostic without discarding independently verified findings.
     if (internalTurn && asked?.who === "other") {
-      warnings.push("outcome.question: internal exchange, left out");
+      const reason = locate(asked.text, question.quote)
+        ? "internal exchange"
+        : "uncited internal question";
+      warnings.push(`outcome.question: ${reason}, left out`);
     } else {
+      const questionSpan = cut(asked, question.quote, "outcome.question");
       if (asked !== undefined && asked.who !== "user") {
         errors.push(`outcome.question: ${String(question.message)} is not the user's own words`);
       }
