@@ -172,6 +172,12 @@ it.effect("refuses an unknown or closed request and a start with no model to use
       assert.strictEqual(closed._tag, "InfoItemsError");
       const unset = yield* Effect.flip(startRequestThread({ itemId: "shadow:open:0" }));
       assert.strictEqual(unset._tag, "InfoItemsError");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=${at} WHERE thread_id=${asker}`;
+      const deleted = yield* Effect.flip(
+        startRequestThread({ itemId: "shadow:open:0", projectId: project, provider, model: "m" }),
+      );
+      assert.strictEqual(deleted._tag, "InfoItemsError");
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -273,6 +279,10 @@ it.effect("only recovers the open scope explicitly started by the user", () =>
           { requestId: itemId, revision: 1 },
           { ownerThreadId: threadId, terminalRunId: run, now: later },
         );
+      assert.isTrue(yield* valid());
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=${later} WHERE thread_id=${asker}`;
+      assert.isFalse(yield* valid());
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id=${asker}`;
       assert.isTrue(yield* valid());
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
