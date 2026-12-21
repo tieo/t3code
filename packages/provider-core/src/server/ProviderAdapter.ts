@@ -883,6 +883,11 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export interface VoiceHistoryItem {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -1100,6 +1105,7 @@ export interface ProviderAdapterSessionRuntime {
   readonly startVoiceSession?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly offerSdp: string;
+    readonly initialItems?: ReadonlyArray<VoiceHistoryItem>;
   }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderAdapterError>;
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
