@@ -66,6 +66,26 @@ const apply = (result: Partial<AgendaAssistantResult>, at = "2026-12-17T10:06:00
   );
 
 describe("Agenda assistant shadow", () => {
+  it.effect("retains a decision without attaching it to an unrelated thread's request", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      yield* sql`UPDATE agenda_assistant_shadow_items SET thread_id='other',owner_thread_id='other' WHERE item_id='shadow:done'`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,owner_thread_id,created_at)
+        VALUES ('assigned','assistant','open','other','thread-a','2026-12-15T00:00:00Z')`;
+      yield* apply({
+        pending: [
+          { kind: "decide", messageId: "msg-agent", start: 0, end: 5, about: "shadow:done" },
+          { kind: "act", messageId: "msg-agent", start: 10, end: 15, about: "shadow:real" },
+          { kind: "decide", messageId: "msg-agent", start: 28, end: 63, about: "assigned" },
+        ],
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT about_item_id AS ref FROM agenda_assistant_shadow_entries ORDER BY start_offset`,
+        [{ ref: null }, { ref: "shadow:real" }, { ref: "assigned" }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("refuses a stale or redirected card reply before applying any sibling change", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
