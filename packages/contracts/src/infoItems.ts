@@ -382,7 +382,12 @@ export const AgendaAnswerDismissInput = Schema.Struct({
   id: Schema.String,
   dismissed: Schema.Boolean,
 });
+export const AgendaDoneInput = Schema.Struct({
+  id: Schema.String,
+  done: Schema.Boolean,
+});
 export type AgendaAnswerDismissInput = typeof AgendaAnswerDismissInput.Type;
+export type AgendaDoneInput = typeof AgendaDoneInput.Type;
 
 const AGENDA_ANSWERED_MAX_PAGE = 100;
 export const AgendaAnsweredCursor = Schema.Struct({ at: IsoDateTime, id: Schema.String });

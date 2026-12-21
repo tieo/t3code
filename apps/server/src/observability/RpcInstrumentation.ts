@@ -157,6 +157,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.agendaAssistantScan]: "infoItems",
   [WS_METHODS.agendaAnswered]: "infoItems",
   [WS_METHODS.agendaAnswerDismiss]: "infoItems",
+  [WS_METHODS.agendaDone]: "infoItems",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.homeWidgetsSubscribe]: "homeWidgets",
   [WS_METHODS.homeWidgetsDelete]: "homeWidgets",

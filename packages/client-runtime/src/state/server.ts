@@ -2264,6 +2264,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agenda:answer-dismiss",
       tag: WS_METHODS.agendaAnswerDismiss,
     }),
+    agendaDone: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:done",
+      tag: WS_METHODS.agendaDone,
+    }),
     agendaSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agenda:source",
       tag: WS_METHODS.agendaSource,

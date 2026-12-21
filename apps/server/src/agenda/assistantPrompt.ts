@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { extractAgenda } from "./Extraction.ts";
 import type { MatchHistory } from "./assistantHistory.ts";
 import { cardAnswerTarget } from "./cardAnswer.ts";
 
@@ -1432,11 +1433,12 @@ export function matchInputFor(
   if (result === null || input.pass !== "ask") return null;
   if (input.items.length === 0 && input.closed.length === 0 && pool.length === 0) return null;
   const mine = result.requests.filter((request) => request.messageId === message.id);
+  if (mine.length > 1) return null;
   let review: string | undefined;
   let groupedTarget: string | undefined;
   if (mine.some((request) => request.match !== null)) {
     const [request] = mine;
-    if (mine.length !== 1 || request?.kind !== "work") return null;
+    if (request?.kind !== "work") return null;
     const chosen = input.items.find((item) => input.labels[item.id] === request.match?.itemId);
     if (!chosen || chosen.here) return null;
     if (chosen.likely) {
@@ -1552,6 +1554,106 @@ export function confirmsCandidate(
   const rejected = input.candidates.find((candidate) => candidate !== selected)!;
   const ref = labels[rejected.id];
   return !!ref && !hasClaimsFor(result, ref);
+}
+
+// Retrieval scores the whole item. Ownership needs evidence within one retained
+// clause, even when the match pass independently picked the same item.
+function supportsLink(source: string, prior: readonly string[]) {
+  const words = (text: string) => contentWords(text.toLowerCase());
+  const current = words(source);
+  return prior.some((line) => {
+    const original = line.replace(/ \[(?:unverified|failing|deferred)\]$/, "");
+    if (original === source && current.size) return true;
+    if (original.length >= 12 && source.includes(original)) return true;
+    if (source.length >= 12 && original.includes(source)) return true;
+    const shared = [...words(original)].filter(
+      (word) =>
+        current.has(word) &&
+        word.length >= 5 &&
+        !/^(?:please|should|would|could|these|which|about|their|there|through|every|everything|something|other|really|still|again|before|after)$/.test(
+          word,
+        ),
+    );
+    return shared.length >= 2;
+  });
+}
+
+export function checkRequestOwnership(input: AgendaAssistantInput, answer: Resolved): Resolved {
+  const result = answer.result;
+  if (!result?.requests.length) return answer;
+  const requests: AgendaRequest[] = [];
+  let deferred = answer.deferred;
+  for (const request of result.requests) {
+    const { match, messageId, lines } = request;
+    const target = match && input.items.find((item) => input.labels[item.id] === match.itemId);
+    const message = input.messages.find((entry) => input.labels[entry.id] === messageId);
+    if (!match || !target || target.here || !message) {
+      requests.push(request);
+      continue;
+    }
+    const supported = lines.every(({ start, end }) => {
+      const quote = message.text.slice(start, end);
+      // Grouped repeats retain only the new deadline or platform.
+      const source = deadline.test(quote) || platform.test(quote) ? message.text : quote;
+      return supportsLink(source, target.lines);
+    });
+    if (supported) {
+      requests.push(request);
+      continue;
+    }
+    if (hasClaimsFor(result, match.itemId)) {
+      return {
+        ...answer,
+        result: null,
+        errors: [...answer.errors, "unsupported cross-thread claims"],
+      };
+    }
+    if (request.kind === "question") {
+      if (input.pass === "ask") {
+        deferred++;
+        continue;
+      }
+      const answered = result.outcome?.question;
+      if (
+        answered?.messageId === messageId &&
+        lines.every((line) => line.start >= answered.start && line.end <= answered.end)
+      )
+        continue;
+    }
+    requests.push({ ...request, match: null });
+  }
+  if (input.pass === "ask") {
+    const message = input.messages.find((entry) => !entry.context && entry.who === "user");
+    const messageId = message && input.labels[message.id];
+    const mine = requests.filter((request) => request.messageId === messageId);
+    if (
+      message &&
+      messageId &&
+      cardAnswerTarget(messageId) === null &&
+      !result.answers.length &&
+      !result.done.length &&
+      mine.some((request) => request.kind === "work")
+    ) {
+      // Intake records candidate clauses. Recover omitted work only in a partial
+      // extraction. New questions still wait for the turn that can answer them.
+      const covered = [
+        ...mine.flatMap((request) => request.lines),
+        ...collectComposerContextReferences(message.text),
+      ];
+      const { spans, truncated } = extractAgenda("user", message.text);
+      for (const { kind, start, end } of spans) {
+        if (truncated || spans.length < 2 || requests.length >= MAX_PER_LIST) break;
+        if (
+          kind !== "request" ||
+          message.text[end - 1] === "?" ||
+          covered.some((span) => span.start < end && start < span.end)
+        )
+          continue;
+        requests.push({ messageId, kind: "work", match: null, lines: [{ start, end }] });
+      }
+    }
+  }
+  return { ...answer, deferred, result: { ...result, requests } };
 }
 
 function hasClaimsFor(result: AgendaAssistantResult, ref: string) {

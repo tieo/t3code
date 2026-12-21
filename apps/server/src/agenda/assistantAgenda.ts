@@ -6,6 +6,7 @@ import {
   type AgendaAnsweredInput,
   type AgendaAnsweredPage,
   type AgendaAnswerDismissInput,
+  type AgendaDoneInput,
   type AgendaDecisionQuestion,
   type AgendaItem,
   type AgendaLineStatus,
@@ -380,6 +381,7 @@ export const assistantAgendaRows = Effect.fnUntraced(function* (
     sql,
     sql`e.message_id IN (SELECT o.message_id FROM agenda_assistant_shadow_entries o
       WHERE o.kind IN ('decide','act') AND o.decision_state='open')`,
+    true,
   );
   for (const decision of decisions) {
     const open = decision.questions.filter((question) => question.state === "open");
@@ -426,6 +428,7 @@ type Decision = Omit<AgendaAnsweredDecision, "at"> & {
 const decisionsOf = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   where: Statement.Fragment,
+  splitActions = false,
 ) {
   const entries = yield* sql<{
     readonly id: string;
@@ -572,10 +575,12 @@ const decisionsOf = Effect.fnUntraced(function* (
               at: entry.answerAt,
             },
     };
-    const known = byMessage.get(entry.messageId);
+    const action = splitActions && entry.kind === "act";
+    const group = action ? `act:${entry.id}` : decisionRowId(entry.messageId);
+    const known = byMessage.get(group);
     if (known === undefined) {
-      byMessage.set(entry.messageId, {
-        id: decisionRowId(entry.messageId),
+      byMessage.set(group, {
+        id: group,
         kind: entry.kind === "act" ? "act" : "decide",
         threadId: ThreadId.make(entry.threadId),
         projectId: entry.projectId === null ? null : ProjectId.make(entry.projectId),
@@ -590,7 +595,7 @@ const decisionsOf = Effect.fnUntraced(function* (
       });
       continue;
     }
-    byMessage.set(entry.messageId, {
+    byMessage.set(group, {
       ...known,
       context: known.context ?? entry.context,
       askedAt: entry.createdAt < known.askedAt ? entry.createdAt : known.askedAt,
@@ -603,6 +608,25 @@ const decisionsOf = Effect.fnUntraced(function* (
     });
   }
   return [...byMessage.values()];
+});
+
+/**
+ * Only the user can undo a manual completion. A step confirmed by a reply stays closed.
+ */
+export const setActionDone = Effect.fn("AgendaAssistant.setActionDone")(function* (
+  sql: SqlClient.SqlClient,
+  input: AgendaDoneInput,
+  at: string,
+) {
+  const changed = input.done
+    ? yield* sql`UPDATE agenda_assistant_shadow_entries
+        SET decision_state='acted',ended_at=${at},end_reason='manual'
+        WHERE entry_id=${input.id} AND kind='act' AND decision_state='open' RETURNING entry_id`
+    : yield* sql`UPDATE agenda_assistant_shadow_entries
+        SET decision_state='open',ended_at=NULL,end_reason=NULL
+        WHERE entry_id=${input.id} AND kind='act' AND decision_state='acted'
+          AND end_reason='manual' AND answer_message_id IS NULL RETURNING entry_id`;
+  return { updated: changed.length > 0 };
 });
 
 /**

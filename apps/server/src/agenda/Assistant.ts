@@ -4,6 +4,7 @@
 import {
   type AgendaAnsweredInput,
   type AgendaAnswerDismissInput,
+  type AgendaDoneInput,
   type AgendaAnsweredPage,
   AgendaAssistantPack,
   AgendaAssistantResult,
@@ -50,7 +51,7 @@ import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { reconcileStartedRequest } from "./OwnerContinuations.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
-import { answeredDecisions, dismissAnswer } from "./assistantAgenda.ts";
+import { answeredDecisions, dismissAnswer, setActionDone } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as DecisionMocks from "./DecisionMocks.ts";
@@ -69,6 +70,7 @@ import {
   RECENTLY_CLOSED_LIMIT,
   applyMatch,
   confirmsCandidate,
+  checkRequestOwnership,
   groupedScope,
   matchInputFor,
   type PoolItem,
@@ -154,6 +156,9 @@ export class AgendaAssistant extends Context.Service<
     readonly answered: (
       input: AgendaAnsweredInput,
     ) => Effect.Effect<AgendaAnsweredPage, AgendaAssistantStorageError>;
+    readonly done: (
+      input: AgendaDoneInput,
+    ) => Effect.Effect<{ readonly updated: boolean }, AgendaAssistantStorageError>;
     /** Dismisses an answer row, or brings a dismissed one back. */
     readonly dismissAnswer: (
       input: AgendaAnswerDismissInput,
@@ -752,7 +757,10 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
         }
         requests.push(scoped);
       }
-      return { ...answer, result: { ...answer.result, requests } };
+      return checkRequestOwnership(built.input, {
+        ...answer,
+        result: { ...answer.result, requests },
+      });
     };
     const resolved = resolveOrRefuse(called.answer, built.focused ?? built.input, built.pool);
     const own = planned.messages.find((message) => !message.context && message.who === "user");
@@ -1810,6 +1818,13 @@ const make = Effect.gen(function* () {
     start,
     scan,
     answered,
+    done: Effect.fn("AgendaAssistant.done")(function* (input) {
+      const result = yield* setActionDone(sql, input, yield* now).pipe(
+        Effect.mapError(storageError("update the action")),
+      );
+      if (result.updated) yield* notifyAgenda;
+      return result;
+    }),
     dismissAnswer: dismiss,
   });
 });
