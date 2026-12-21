@@ -119,6 +119,8 @@ function parseOpenCodeMessage(
   };
 }
 
+const encodeSessionIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+
 export const readOpenRouterThreadSpend = Effect.fn("OpenCode.readOpenRouterThreadSpend")(
   function* (input: { readonly dataHome: string; readonly nativeSessionIds: readonly string[] }) {
     const path = yield* Path.Path;
@@ -166,7 +168,7 @@ export const readOpenRouterThreadSpend = Effect.fn("OpenCode.readOpenRouterThrea
                        WHEN cost IS NULL OR cost_type NOT IN ('integer','real') OR cost < 0 THEN 1
                        ELSE 0 END) AS unknown_cost
        FROM replies GROUP BY id`,
-        [JSON.stringify([...direct])],
+        [yield* encodeSessionIds([...direct])],
       );
       let directUsd = 0;
       let childrenUsd = 0;
