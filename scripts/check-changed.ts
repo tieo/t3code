@@ -837,6 +837,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly timeout: Option.Option<number>;
   readonly compact: boolean;
   readonly format: boolean;
+  readonly criticalDependents: Option.Option<string>;
   readonly skipTests: boolean;
   readonly skipReactCompiler: boolean;
   readonly resume: boolean;
@@ -909,6 +910,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return hash.digest("hex");
   });
+  const reviewed = Option.getOrUndefined(input.criticalDependents);
+  if (reviewed !== undefined && (input.skipTests || input.format)) {
+    return yield* Effect.fail("A reviewed gate requires tests and a read-only checkout.");
+  }
   const inputSnapshot = Effect.gen(function* () {
     const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", base, "--"];
     const raw = yield* git(root, ["diff", "--raw", "-z", "--no-abbrev", ...flags]);
@@ -949,6 +954,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     keyHash.update(
       `${process.version}\0${base}\0${ci}\0${input.skipTests}\0${input.skipReactCompiler}\0`,
     );
+    if (reviewed !== undefined) keyHash.update(`critical:${reviewed}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -1065,10 +1071,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  for (const test of yield* dependentTests(root, code)) tests.add(test);
+  const dependents = yield* dependentTests(root, code);
+  const selected = reviewed === undefined ? dependents : reviewed.split(",");
+  for (const test of selected) {
+    if (!dependents.has(test)) {
+      return yield* Effect.fail(`Expected an affected dependent test file, got ${test}`);
+    }
+    tests.add(test);
+  }
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (reviewed !== undefined) {
+    yield* Console.log(
+      `Prepublication tests: ${tests.size} selected, ${[...dependents].filter((file) => !tests.has(file)).length} importer tests left to full validation.`,
+    );
+  }
   const { vitestTests, nodeTests } = splitTests(tests, platform);
   const vitest = vitestSelection(
     files,
@@ -1565,6 +1583,12 @@ export const checkChangedCommand = Command.make(
         "Format changed files before running checks (opt-in; default is read-only).",
       ),
       Flag.withDefault(false),
+    ),
+    criticalDependents: Flag.String("critical-dependents").pipe(
+      Flag.withDescription(
+        "Reviewed comma-separated importer tests for a release with full postpublication validation. Keeps direct tests and suite-wide triggers.",
+      ),
+      Flag.optional,
     ),
     skipTests: Flag.Boolean("skip-tests").pipe(
       Flag.withDescription("Leave out the test steps, for a caller that runs every suite itself."),

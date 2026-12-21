@@ -153,6 +153,14 @@ deploy ([06_deploy-probe.md](../docs/operations/06_deploy-probe.md)).
 | `medium`         | Affected checks and the complete affected suites selected from a matching validated ancestor, plus archive smoke | Remaining workspace suites. If no reusable evidence exists, all suites run before publication |
 | `safe`           | Affected checks, all workspace suites, and archive smoke                                                         | No remaining suites                                                                           |
 
+For a reviewed fast release, pass the same `--critical-dependents` comma-separated
+list of affected importer test paths to `vp run check:changed` before pushing and
+to the launcher with explicit `--rev` and `--check-base`. Review the diff for
+critical consumers first. Direct tests, test setup changes, cross-file checks and
+archive smoke stay mandatory. The full workspace runs after publication.
+An unreviewed change keeps all affected tests. The launcher prints
+`FORK_GATE_PLAN` before dispatch so the two phases can be distinguished.
+
 Use `--profile safe` for changes that need the full gate up front, such as a
 migration, permission change, or recovery change. `--full` is an alias.
 Affected checks default to the latest published CLI archive's commit after

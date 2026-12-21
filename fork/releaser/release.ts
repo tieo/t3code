@@ -609,6 +609,9 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
     const checkArgs = ["run", "check:changed", checkBase];
     if (profile !== "fast") checkArgs.push("--skip-tests");
+    else if (values.has("critical-dependents")) {
+      checkArgs.push("--critical-dependents", stringFlag(values, "critical-dependents"));
+    }
     if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
       checkArgs.push("--skip-react-compiler");
       log("React Compiler coverage is included in the web and mobile suite results.");
@@ -1017,6 +1020,9 @@ function build(values: Map<string, string | true>): void {
       version,
       "--brand",
       brand,
+      ...(values.has("critical-dependents")
+        ? ["--critical-dependents", stringFlag(values, "critical-dependents")]
+        : []),
       ...(values.has("check-base") ? ["--check-base", stringFlag(values, "check-base")] : []),
       "--out",
       outDir,
@@ -1545,6 +1551,62 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       : values.has("check-base")
         ? resolveSha(stringFlag(values, "check-base"))
         : previousCliCheckBase(sha);
+  const reviewed = values.has("critical-dependents")
+    ? stringFlag(values, "critical-dependents")
+    : undefined;
+  if (
+    reviewed !== undefined &&
+    (profile !== "fast" ||
+      dryRun ||
+      !checkBase ||
+      !values.has("rev") ||
+      !values.has("check-base") ||
+      !reviewed
+        .split(",")
+        .every((file) => /^[\w./-]+\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file)))
+  ) {
+    throw new Error(
+      "--critical-dependents requires affected test paths, --rev and --check-base on a publishing fast release",
+    );
+  }
+  log(
+    "FORK_GATE_PLAN " +
+      JSON.stringify({
+        sha,
+        checkBase,
+        profile,
+        phase: preflight
+          ? "preflight"
+          : values.has("validate-only")
+            ? "postpublication"
+            : dryRun
+              ? "dry-run"
+              : "prepublication",
+        critical:
+          preflight ??
+          (profile === "fast"
+            ? {
+                direct: true,
+                importers: reviewed?.split(",") ?? "all affected",
+                suiteTriggers: true,
+                archiveSmoke: true,
+              }
+            : profile === "safe"
+              ? "all suites"
+              : "affected suites or all"),
+        regression:
+          dryRun || profile === "safe"
+            ? "none deferred"
+            : profile === "fast"
+              ? "all workspace suites"
+              : "remaining suites",
+        reuse:
+          validationKey ??
+          (profile === "medium" || values.has("validate-only")
+            ? "verify worker receipts"
+            : "none planned"),
+      }),
+  );
   if (checkBase) log(`Affected checks use ${checkBase} as their base.`);
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
@@ -1636,6 +1698,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             "--profile",
             profile,
             ...(checkBase ? ["--check-base", checkBase] : []),
+            ...(reviewed && kind === "checks" ? ["--critical-dependents", reviewed] : []),
             ...(archiveOnly ? ["--archive-only"] : []),
             ...(kind === "browser" ? ["--browser-only"] : []),
             ...(kind === "android" ? ["--android"] : []),
@@ -1938,7 +2001,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       followUps.push(
         release(
           new Map<string, string | true>([
-            ...values,
+            ...[...values].filter(([key]) => key !== "critical-dependents"),
             ["rev", sha],
             ["dry-run", true],
             ["profile", "safe"],
