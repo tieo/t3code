@@ -90,15 +90,27 @@ describe("Agenda assistant estimates", () => {
         yield* item("blocked", { workState: "blocked" });
         yield* item("needs-user", { workState: "needs_user" });
         yield* item("recent", { workState: "in_progress", askedAt: "2026-12-17T12:00:00.000Z" });
+        for (const id of ["claimed", "waiting", "future"]) {
+          yield* item(id, { workState: "in_progress" });
+        }
+        yield* sql`UPDATE agenda_assistant_shadow_items SET waiting_on='owner' WHERE item_id='waiting'`;
+        yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until='2026-12-18T00:00:00Z' WHERE item_id='future'`;
+        yield* sql`UPDATE agenda_assistant_shadow_lines SET status='claimed' WHERE item_id IN ('claimed','none')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,status,status_at,status_by)
+          VALUES ('none',2,'remaining task','open','2026-12-17T09:00:00Z','test')`;
         const due = yield* dueEtaAsks(sql, "2026-12-17T12:00:00.000Z");
         assert.deepStrictEqual(
           due.map((ask) => [ask.itemId, ask.ownerThreadId, ask.quote]),
           [
-            ["none", "thread-owner", "do none"],
+            ["none", "thread-owner", "remaining task"],
             ["overdue", "thread-owner", "do overdue"],
           ],
         );
-        for (const ask of due) yield* markEtaAsked(sql, ask.itemId, "2026-12-17T12:00:00.000Z");
+        assert.deepStrictEqual(yield* dueEtaAsks(sql, "2026-12-17T12:01:00.000Z"), due);
+        for (const ask of due) {
+          yield* markEtaAsked(sql, ask, "2026-12-17T12:00:00.000Z");
+          yield* markEtaAsked(sql, ask, "2026-12-17T12:05:00.000Z");
+        }
         assert.deepStrictEqual(yield* dueEtaAsks(sql, "2026-12-17T17:59:00.000Z"), []);
         assert.deepStrictEqual(
           (yield* dueEtaAsks(sql, "2026-12-17T18:00:00.000Z")).map((ask) => ask.itemId),
