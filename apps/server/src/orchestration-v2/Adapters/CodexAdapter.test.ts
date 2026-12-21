@@ -7706,6 +7706,7 @@ describe("CodexAdapter voice conversations", () => {
         const error = yield* harness.session.startVoiceSession!({
           providerThread: thread.currentProviderThread(),
           offerSdp: OFFER_SDP,
+          initialItems: [{ role: "user", text: "Compare the projects by relevance." }],
         }).pipe(Stream.runDrain, Effect.flip);
         assert.equal(error._tag, "ProviderAdapterProtocolError");
         if (error._tag === "ProviderAdapterProtocolError") {
@@ -7719,6 +7720,7 @@ describe("CodexAdapter voice conversations", () => {
           version: "v3",
           clientManagedHandoffs: true,
           includeStartupContext: false,
+          initialItems: [{ role: "user", text: "Compare the projects by relevance." }],
         });
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
