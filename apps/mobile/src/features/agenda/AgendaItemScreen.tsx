@@ -40,6 +40,7 @@ import { AgendaRequestDetail } from "./AgendaRequestDetail";
 import { AgendaScopeSegments } from "./AgendaScopeSegments";
 import { formatClock } from "./agendaModel";
 import "./agendaServerActionsLive";
+import { useActionDone } from "./useAnswerDismiss";
 import { useAgendaV3 } from "./useAgendaV3";
 
 export type AgendaItemParams = {
@@ -80,12 +81,23 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
     connected: [...data.hosts.keys()],
   });
 
-  const { keys, opened: view } = list.review;
+  const { keys, opened: live } = list.review;
   const deferred = later.includes(activeKey);
-  const raw = rows.get(activeKey);
   const position = agendaQueuePosition(keys, activeKey);
   const next = agendaQueueStep(keys, activeKey, 1);
   const previous = agendaQueueStep(keys, activeKey, -1);
+  const { held, control: done } = useActionDone(
+    activeKey,
+    live,
+    rows.get(activeKey),
+    next,
+    (target) => {
+      if (target && keys.includes(target)) setActiveKey(target);
+      else navigation.goBack();
+    },
+  );
+  const view = held?.view ?? live;
+  const raw = held?.raw ?? rows.get(activeKey);
 
   const threadLine = (row: AgendaRowViewV3) => ({
     source:
@@ -203,6 +215,7 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
       const url = view.url;
       body = (
         <AgendaActDetail
+          done={done}
           key={view.key}
           row={view}
           raw={raw}
@@ -256,7 +269,7 @@ export function AgendaItemScreen({ route }: StaticScreenProps<AgendaItemParams>)
                 disabled: next === null,
                 onPress: () => next && setActiveKey(next),
               },
-              ...(view?.kind === "decide" || view?.kind === "act"
+              ...(!held && (view?.kind === "decide" || view?.kind === "act")
                 ? [
                     {
                       id: "later",

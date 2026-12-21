@@ -1,3 +1,6 @@
+import type { AgendaRow } from "@t3tools/client-runtime/state/agenda";
+import type { AgendaRowViewV3 } from "@t3tools/client-runtime/state/agenda-v3";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import {
   answerDismissResult,
   createAnswerDismissController,
@@ -8,18 +11,23 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { m } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 
 /** The Agenda's answer dismiss state, alive as long as the screen. */
-export function useAnswerDismiss() {
+export function useAnswerDismiss(kind: "answer" | "act" = "answer") {
   const [controller] = useState<AnswerDismissController>(() =>
     createAnswerDismissController({
       send: async ({ environmentId, id, dismissed }) =>
         answerDismissResult(
-          await runAtomCommand(appAtomRegistry, serverEnvironment.agendaAnswerDismiss, {
-            environmentId,
-            input: { id, dismissed },
-          }),
+          kind === "act"
+            ? await runAtomCommand(appAtomRegistry, serverEnvironment.agendaDone, {
+                environmentId,
+                input: { id, done: dismissed },
+              })
+            : await runAtomCommand(appAtomRegistry, serverEnvironment.agendaAnswerDismiss, {
+                environmentId,
+                input: { id, dismissed },
+              }),
           m,
         ),
     }),
@@ -27,4 +35,65 @@ export function useAnswerDismiss() {
   useEffect(() => () => controller.dispose(), [controller]);
   const state = useSyncExternalStore(controller.subscribe, controller.get);
   return { state, dispatch: controller.dispatch };
+}
+
+/** Keep the action on screen while the subscription removes it so the last card can still be undone. */
+export function useActionDone(
+  key: string,
+  live: AgendaRowViewV3 | null,
+  source: AgendaRow | undefined,
+  next: string | null,
+  advance: (target: string | null) => void,
+) {
+  const { state, dispatch } = useAnswerDismiss("act");
+  const [submitted, setSubmitted] = useState<{
+    view: Extract<AgendaRowViewV3, { kind: "act" }>;
+    raw: AgendaRow;
+  } | null>(null);
+  const held = submitted?.view.key === key ? submitted : null;
+  const row = held?.raw ?? source;
+  const allowed = useEnvironmentScope(
+    row?.kind === "act" ? row.environmentId : null,
+    AuthOrchestrationOperateScope,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the server's acknowledgement or the shared Undo timer only while still on the submitted card
+  useEffect(() => {
+    if (!submitted || state.phase !== "idle") return;
+    if (held && state.focus !== key) advance(state.focus);
+    setSubmitted(null);
+    dispatch({ type: "settle" });
+  }, [state, submitted, held, key, advance, dispatch]);
+  const active = state.phase !== "idle" && state.target.key === key ? state : null;
+  const press = () => {
+    if (!allowed) return;
+    if (active) {
+      if (active.phase === "undoable") dispatch({ type: "undo" });
+      else if (active.phase === "failed") dispatch({ type: "retry" });
+      return;
+    }
+    if (live?.kind !== "act" || !source?.available || source.kind !== "act") return;
+    setSubmitted({ view: live, raw: source });
+    dispatch({
+      type: "dismiss",
+      target: {
+        key,
+        environmentId: source.environmentId,
+        id: source.decisionQuestions?.[0]?.id ?? source.id,
+        after: null,
+        next,
+      },
+    });
+  };
+  return {
+    held,
+    control:
+      allowed && (held || (live?.kind === "act" && source?.available))
+        ? {
+            error: active?.phase === "failed" ? active.error : null,
+            undo: active?.phase === "undoable" || active?.phase === "undoing",
+            pending: state.phase === "dismissing" || state.phase === "undoing",
+            press,
+          }
+        : null,
+  };
 }

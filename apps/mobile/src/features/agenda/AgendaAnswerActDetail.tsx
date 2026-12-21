@@ -8,6 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useZenColors } from "../zen-overview/ZenStyle";
 import { useAgendaAnswerText } from "./useAgendaAnswerText";
+import type { useActionDone } from "./useAnswerDismiss";
 import { useAgendaSource } from "./useAgendaSource";
 import { ThreadLine, type ThreadLineProps } from "./AgendaThreadLine";
 import { TextButton } from "./AgendaOrb";
@@ -131,9 +132,9 @@ function FollowUpField(props: {
   );
 }
 
-/** An act step: what the user must do, with Open <host> as the dock's one action. */
 export function AgendaActDetail(props: {
   readonly row: AgendaActView;
+  readonly done: ReturnType<typeof useActionDone>["control"];
   readonly raw: AgendaRow;
   readonly thread: ThreadLineProps;
   readonly swipe: AgendaSwipe;
@@ -195,18 +196,30 @@ export function AgendaActDetail(props: {
           </View>
         </AgendaSwipeNav>
       </ScrollView>
-      {props.onOpenHost ? (
+      {props.onOpenHost || props.done ? (
         <View className="border-t px-3 py-2" style={{ borderColor: colors.line }}>
-          <Pressable
-            accessibilityRole="button"
-            className="min-h-[48px] items-center justify-center rounded-full"
-            style={{ backgroundColor: colors.zen }}
-            onPress={props.onOpenHost}
-          >
-            <Text style={{ color: colors.primaryText }}>
-              {props.host ? gt`Open ${{ host: props.host }}` : gt`Open`}
-            </Text>
-          </Pressable>
+          {props.done?.error ? <Text style={{ color: colors.red }}>{props.done.error}</Text> : null}
+          <View className="flex-row items-center justify-end gap-2">
+            {props.onOpenHost ? (
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-[48px] flex-1 items-center justify-center rounded-full"
+                style={{ backgroundColor: colors.zen }}
+                onPress={props.onOpenHost}
+              >
+                <Text style={{ color: colors.primaryText }}>
+                  {props.host ? gt`Open ${{ host: props.host }}` : gt`Open`}
+                </Text>
+              </Pressable>
+            ) : null}
+            {props.done ? (
+              <TextButton
+                label={props.done.error ? gt`Retry` : props.done.undo ? gt`Undo` : gt`Done`}
+                disabled={props.done.pending}
+                onPress={props.done.press}
+              />
+            ) : null}
+          </View>
         </View>
       ) : null}
     </View>
