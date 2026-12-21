@@ -71,6 +71,19 @@ interface ContinuationSignal {
   readonly sourceId: string;
 }
 
+// A cancelled queue entry never ran. Only skip it when the original input
+// proves it was automated. A user cancellation or missing source stays a boundary.
+export const countsAsOwnerRun = (sql: SqlClient.SqlClient) => sql`
+  NOT (latest.status='cancelled' AND json_extract(latest.payload_json,'$.startedAt') IS NULL
+    AND EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_messages receipt
+      WHERE receipt.thread_id=latest.thread_id AND receipt.run_id=latest.run_id
+        AND receipt.message_id=json_extract(latest.payload_json,'$.userMessageId')
+        AND receipt.role='user' AND receipt.streaming=0
+        AND json_extract(receipt.payload_json,'$.createdBy')='agent'
+        AND json_extract(receipt.payload_json,'$.creationSource') IN ('server','mcp')
+    ))`;
+
 export const pendingOwnerContinuationSignals = (
   sql: SqlClient.SqlClient,
 ) => sql<ContinuationSignal>`
@@ -80,7 +93,7 @@ export const pendingOwnerContinuationSignals = (
   FROM owner_continuation_events AS signal
   LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
     SELECT latest.run_id FROM orchestration_v2_projection_runs AS latest
-    WHERE latest.thread_id = signal.owner_thread_id ORDER BY latest.ordinal DESC LIMIT 1
+    WHERE latest.thread_id = signal.owner_thread_id AND ${countsAsOwnerRun(sql)} ORDER BY latest.ordinal DESC LIMIT 1
   ) AND run.status = 'completed'
   WHERE (signal.source_kind != 'job' OR EXISTS (
     SELECT 1 FROM owner_continuation_jobs AS binding

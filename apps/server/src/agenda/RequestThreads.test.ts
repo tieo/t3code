@@ -350,6 +350,13 @@ it.effect(
         (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
         VALUES (${run},${asker},1,'codex','completed',${at},${at},'{}')`;
 
+        yield* message("queued", "Job result");
+        yield* sql`UPDATE orchestration_v2_projection_messages SET run_id='notice',
+          payload_json=json_set(payload_json,'$.createdBy','agent','$.creationSource','server')
+          WHERE message_id='queued'`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES ('notice',${asker},3,'codex','cancelled',${at},${at},'{"userMessageId":"queued"}')`;
         assert.isTrue(
           yield* Owner.reconcileDirectAssignment(sql, itemId, ThreadId.make(asker), run, at),
         );
@@ -381,6 +388,12 @@ it.effect(
         yield* sql`UPDATE agenda_assistant_shadow_items SET reopened_count=0 WHERE item_id=${itemId}`;
         assert.isTrue(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
 
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.startedAt',${at}) WHERE run_id='notice'`;
+        assert.isFalse(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_remove(payload_json,'$.startedAt') WHERE run_id='notice'`;
+        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','mobile') WHERE message_id='queued'`;
+        assert.isFalse(yield* Owner.isOwnerContinuationAdmissible(sql, ref, input));
+        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=json_set(payload_json,'$.createdBy','agent','$.creationSource','mcp') WHERE message_id='queued'`;
         const later = "2026-12-17T11:00:00.000Z";
         yield* sql`DELETE FROM owner_continuation_wakes WHERE request_id=${itemId}`;
         yield* sql`UPDATE agenda_assistant_shadow_items SET wait_until=${later}`;
