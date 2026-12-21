@@ -441,7 +441,7 @@ function AgendaPanel({ current }: AgendaProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- move keyboard focus to the mounted sidebar
   useEffect(() => {
     const panel = panelRef.current;
-    if (panel && !panel.contains(document.activeElement)) {
+    if (panel && (opened?.key || !panel.contains(document.activeElement))) {
       panel.focus({ preventScroll: true });
     }
   }, [opened?.key]);

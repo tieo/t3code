@@ -43,6 +43,7 @@ import { formatShortTimestamp, formatUpcomingTimestamp } from "../../timestampFo
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
@@ -358,9 +359,12 @@ function OpenRouterUsageRow({
       : value !== 0 && Math.abs(value) < 0.01
         ? detail.format(value)
         : formatUsd(value, locale);
-  const amount = (value: number | null) => (
-    <span title={value === null ? undefined : detail.format(value)}>{money(value)}</span>
-  );
+  const amount = (value: number | null) =>
+    value === null ? (
+      money(null)
+    ) : (
+      <SharedTooltipTrigger label={detail.format(value)} render={<span>{money(value)}</span>} />
+    );
   const row = (label: string, value: React.ReactNode, heading = false) => (
     <div
       className={cn(
@@ -376,12 +380,16 @@ function OpenRouterUsageRow({
     <Collapsible className="col-span-3 min-w-0">
       <CollapsibleTrigger render={<ThreadDetailsControl multiline />} className="group/credits">
         <span className="flex w-full min-w-0 items-center gap-2 text-xs tabular-nums">
-          <span
-            title={total === null ? undefined : gt`Thread total` + " · " + detail.format(total)}
-            className="min-w-0 whitespace-normal wrap-anywhere"
-          >
-            {gt`Thread`} {money(total)}
-          </span>
+          <SharedTooltipTrigger
+            label={
+              gt`Thread total` + " · " + (total === null ? gt`Unavailable` : detail.format(total))
+            }
+            render={
+              <span className="min-w-0 whitespace-normal wrap-anywhere">
+                {gt`Thread`} {money(total)}
+              </span>
+            }
+          />
           {percent !== null && (
             <span
               aria-hidden
@@ -393,14 +401,20 @@ function OpenRouterUsageRow({
               />
             </span>
           )}
-          <span
-            title={balance === null ? undefined : detail.format(balance)}
-            className="ms-auto text-end whitespace-normal text-warning-foreground"
-          >
-            {balance === null
-              ? gt`OpenRouter credits` + " · " + gt`Unavailable`
-              : gt`${{ amount: money(balance) }} left`}
-          </span>
+          <SharedTooltipTrigger
+            label={
+              gt`OpenRouter credits` +
+              " · " +
+              (balance === null ? gt`Unavailable` : detail.format(balance))
+            }
+            render={
+              <span className="ms-auto text-end whitespace-normal text-warning-foreground">
+                {balance === null
+                  ? gt`OpenRouter credits` + " · " + gt`Unavailable`
+                  : gt`${{ amount: money(balance) }} left`}
+              </span>
+            }
+          />
           <ChevronDownIcon
             aria-hidden
             className={cn(
