@@ -222,6 +222,33 @@ describe("Agenda assistant answers", () => {
     closed: new Set(),
   });
 
+  it("omits an internal answer only when the turn contains no human question source", () => {
+    const turn = ctx();
+    const messages = new Map(turn.messages);
+    messages.delete("m1");
+    const outcome = {
+      kind: "answer",
+      message: "m4",
+      quote: "Asking the dealer takes about 2 h",
+      question: { message: "m3", quote: "Review open requests" },
+    };
+    const findings = [{ message: "m4", quote: "blocked until the shop opens" }];
+    const resolved = resolveAnswer({ outcome, findings }, { ...turn, messages });
+    assert.isNull(resolved.result?.outcome);
+    assert.lengthOf(resolved.warnings, 1);
+    assert.lengthOf(resolved.result!.findings, 1);
+    assert.isNull(resolveAnswer({ outcome }, turn).result);
+    assert.isNull(
+      resolveAnswer({ outcome: { ...outcome, quote: "invented" } }, { ...turn, messages }).result,
+    );
+    const question = { message: "m1", quote: "ask dealer" };
+    assert.strictEqual(
+      resolveAnswer({ outcome: { ...outcome, question } }, turn).result?.outcome?.question
+        .messageId,
+      "msg-user",
+    );
+  });
+
   it("maps a prompt position for waivers and facts and refuses an absent position", () => {
     const context = {
       ...ctx(),
