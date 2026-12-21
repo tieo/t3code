@@ -294,6 +294,7 @@ function launcherFixture(files: Record<string, string> = {}) {
             FAIL_STEP: failStep,
             // Fixture steps use no real memory; the gate has its own test.
             T3_CHECK_AVAILABLE_MEMORY_GIB: "1000",
+            T3_CHECK_PHASE: undefined,
             ...extraEnv,
           },
         },
