@@ -85,6 +85,11 @@ const collectAgendaCompletionEvidence = Effect.fn("Agenda.collectCompletionEvide
       EXISTS (SELECT 1 FROM agenda_intake a
         WHERE a.thread_id=${threadId} AND a.message_id="sourceMessageId"
           AND a.role='user' AND a.run_id=${runId}) DESC,
+      "itemId" IN (
+        SELECT ask.item_id FROM agenda_intake a
+        JOIN agenda_assistant_shadow_asks ask ON ask.message_id=a.message_id AND ask.thread_id=a.thread_id
+        WHERE a.thread_id=${threadId} AND a.role='user' AND a.run_id=${runId} AND ask.relation='repeat'
+      ) DESC,
       "itemId", "lineId" LIMIT ${MAX_LINES}`;
   const state =
     tracked === 0

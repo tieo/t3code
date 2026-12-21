@@ -138,6 +138,21 @@ it.effect("uses the applied turn receipt and retains each unfinished user goal",
     assert.equal(crowded.outstanding, 13);
     assert.lengthOf(crowded.lines, 12);
     assert.equal(crowded.lines[0]?.sourceMessageId, "message:user");
+    yield* sql`UPDATE agenda_intake SET run_id=${`run:completion:${ordinal + 1}`} WHERE message_id='message:without-hint'`;
+    yield* sql`INSERT INTO agenda_assistant_shadow_asks (item_id,thread_id,message_id,start_offset,at,relation,matched_by)
+      VALUES ('request',${threadId},'message:without-hint',0,${now},'repeat','fixture')`;
+    yield* apply();
+    const repeated = yield* read();
+    if (repeated.state !== "outstanding") return yield* Effect.die("Missing repeated scope");
+    assert.equal(repeated.outstanding, 13);
+    assert.lengthOf(repeated.lines, 12);
+    assert.equal(repeated.lines[0]?.itemId, "request");
+    assert.equal(repeated.lines[0]?.sourceMessageId, "message:user");
+    yield* apply();
+    const unrelated = yield* read();
+    if (unrelated.state !== "outstanding") return yield* Effect.die("Missing unrelated scope");
+    assert.isFalse(unrelated.lines.some((line) => line.itemId === "request"));
+    yield* sql`DELETE FROM agenda_assistant_shadow_asks WHERE message_id='message:without-hint'`;
     yield* sql`DELETE FROM agenda_assistant_shadow_lines WHERE item_id='earlier'`;
     yield* sql`DELETE FROM agenda_assistant_shadow_items WHERE item_id='earlier'`;
     yield* sql`UPDATE agenda_assistant_shadow_items SET work_state='blocked', blocked_on_kind='user'`;
