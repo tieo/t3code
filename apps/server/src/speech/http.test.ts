@@ -655,6 +655,13 @@ effectIt.effect(
         }),
       });
       let nextFailure: "tls" | "defect" = "tls";
+      const noLinkedDestination = () =>
+        Effect.fail(
+          new RemoteSpeech.RemoteSpeechError({
+            reason: "unavailable",
+            message: "No linked speech destination",
+          }),
+        );
       const speechLayer = SpeechService.layer.pipe(
         Layer.provide(
           Layer.succeed(
@@ -692,9 +699,9 @@ effectIt.effect(
         Layer.provide(
           Layer.succeed(RemoteSpeech.RemoteSpeech, {
             links: Effect.succeed([]),
-            status: () => Effect.die("Unexpected remote speech status request"),
-            openStream: () => Effect.die("Unexpected remote speech stream request"),
-            transcribe: () => Effect.die("Unexpected remote transcription request"),
+            status: noLinkedDestination,
+            openStream: noLinkedDestination,
+            transcribe: noLinkedDestination,
           }),
         ),
         Layer.provide(serverSettingsLayer),
