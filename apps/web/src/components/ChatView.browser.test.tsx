@@ -225,7 +225,7 @@ it("starting voice in a draft opens the assistant instead of launching a thread"
   await page.getByRole("button", { name: "Start voice conversation" }).click();
   // Conversation mode is the cross-session assistant now: it opens the
   // assistant panel instead of launching a thread to talk inside.
-  await expect.element(page.getByLabelText("Assistant")).toBeVisible();
+  await expect.element(page.getByText("System prompt", { exact: false })).toBeVisible();
   expect(launch.calls).toHaveLength(0);
   launch.release();
   await expect.element(editor).toHaveTextContent("Still composing this");
