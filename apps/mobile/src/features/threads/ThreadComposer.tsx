@@ -109,6 +109,9 @@ import {
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { planNextUnsettledThread } from "./next-thread";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
@@ -271,6 +274,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
+  const selectDetail = useSelectWorkspaceDetail();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
@@ -437,12 +442,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     undefined,
     props.selectedThread.projectId,
   );
+  const visibleThreadShells = useVisibleThreadShells();
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
     ownerKey: composerDraftKey,
     environmentId: props.environmentId,
-    threadShells: useVisibleThreadShells(),
+    threadShells: visibleThreadShells,
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
@@ -601,6 +607,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
+    // Snapshot the next thread now; sending moves this thread in the list.
+    const advanceToNextThreadAfterSend =
+      !props.isDraft &&
+      AsyncResult.isSuccess(preferencesResult) &&
+      !preferencesResult.waiting &&
+      preferencesResult.value.advanceToNextThreadAfterSend === true;
+    const nextThreadAfterSend = advanceToNextThreadAfterSend
+      ? planNextUnsettledThread({
+          threads: visibleThreadShells,
+          current: props.selectedThread,
+          now: new Date().toISOString(),
+          wrap: false,
+        })
+      : null;
     const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
@@ -608,6 +628,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    if (nextThreadAfterSend !== null && navigation.isFocused()) {
+      selectDetail({
+        name: "Thread",
+        params: {
+          environmentId: nextThreadAfterSend.environmentId,
+          threadId: nextThreadAfterSend.id,
+        },
+      });
+    }
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,

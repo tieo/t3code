@@ -2451,6 +2451,7 @@
   "f9881573052f2f43": "Navegação flutuante com um botão de escrever separado.",
   "ca84d713416648b5": "Barra de navegação e barra lateral padrão do Android.",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Texto",
   "f4ae9e9654a0e0dc": "Tamanho do texto",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -12412,6 +12413,9 @@
     }
   ],
   "d3284a7eb4a66f1b": "Atualize este provedor na máquina do ambiente.",
+  "ec1c102a53f49abe": "After sending",
+  "3677429cec79ecdf": "Move to next thread",
+  "d78555b80f3c7d83": "Open the next unsettled thread after you send a message.",
   "c44d11fba59128ae": [
     "Mantenha pressionado o botão de enviar para usar a outra opção em uma única mensagem. Com um teclado físico, segure ",
     {
@@ -14054,6 +14058,5 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

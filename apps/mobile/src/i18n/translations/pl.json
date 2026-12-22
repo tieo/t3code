@@ -2584,6 +2584,7 @@
   "f9881573052f2f43": "Pływająca nawigacja z osobnym przyciskiem tworzenia.",
   "ca84d713416648b5": "Standardowy pasek nawigacji Androida i szyna boczna.",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Tekst",
   "f4ae9e9654a0e0dc": "Rozmiar tekstu",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -13460,6 +13461,9 @@
     }
   ],
   "d3284a7eb4a66f1b": "Zaktualizuj tego dostawcę na maszynie środowiska.",
+  "ec1c102a53f49abe": "After sending",
+  "3677429cec79ecdf": "Move to next thread",
+  "d78555b80f3c7d83": "Open the next unsettled thread after you send a message.",
   "c44d11fba59128ae": [
     "Przytrzymaj długo przycisk wysyłania, aby użyć drugiej opcji dla pojedynczej wiadomości. Na klawiaturze sprzętowej przytrzymaj ",
     {
@@ -15147,6 +15151,5 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

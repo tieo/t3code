@@ -2537,6 +2537,7 @@
   "f9881573052f2f43": "Плавающая навигация с отдельной кнопкой создания.",
   "ca84d713416648b5": "Стандартная панель навигации Android и боковая панель.",
   "9ef3a733ac26bb62": "Вызовы инструментов в чате",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Текст",
   "f4ae9e9654a0e0dc": "Размер текста",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -13221,6 +13222,9 @@
     }
   ],
   "d3284a7eb4a66f1b": "Обновите этого провайдера на машине окружения.",
+  "ec1c102a53f49abe": "After sending",
+  "3677429cec79ecdf": "Move to next thread",
+  "d78555b80f3c7d83": "Open the next unsettled thread after you send a message.",
   "c44d11fba59128ae": [
     "Нажмите и удерживайте кнопку отправки, чтобы использовать другой вариант для одного сообщения. С аппаратной клавиатурой удерживайте ",
     {
@@ -14922,6 +14926,5 @@
   "1ab119761e56e578": "Задаёт и светлое, и тёмное оформление",
   "24acaf6376f08666": ["Тема ", ["theme"]],
   "fc81bc22e1922b68": ["Оформление: ", ["mode"]],
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

@@ -2327,6 +2327,7 @@
   "f9881573052f2f43": "浮动导航栏，带有单独的撰写按钮。",
   "ca84d713416648b5": "标准 Android 导航栏和侧栏。",
   "9ef3a733ac26bb62": "聊天中的工具调用",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "文字",
   "f4ae9e9654a0e0dc": "文字大小",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -11376,6 +11377,9 @@
     " 管理"
   ],
   "d3284a7eb4a66f1b": "在环境所在机器上更新此提供方。",
+  "ec1c102a53f49abe": "After sending",
+  "3677429cec79ecdf": "Move to next thread",
+  "d78555b80f3c7d83": "Open the next unsettled thread after you send a message.",
   "c44d11fba59128ae": [
     "长按发送按钮可对单条消息使用另一选项。使用硬件键盘时，发送时按住 ",
     {
@@ -12900,6 +12904,5 @@
   "1ab119761e56e578": "同时设置浅色和深色外观",
   "24acaf6376f08666": [["theme"], " 主题"],
   "fc81bc22e1922b68": [["mode"], " 外观"],
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

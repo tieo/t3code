@@ -44,6 +44,9 @@ export function SettingsFollowUpRouteScreen() {
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.streamingHapticsEnabled === true
     : false;
+  const advanceToNextThreadAfterSend = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.advanceToNextThreadAfterSend === true
+    : false;
 
   const content = (
     <ScrollView
@@ -77,6 +80,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`After sending`}>
+        <SettingsSwitchRow
+          label={gt`Move to next thread`}
+          subtitle={gt`Open the next unsettled thread after you send a message.`}
+          value={advanceToNextThreadAfterSend}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ advanceToNextThreadAfterSend: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt({ context: "settings section for haptic feedback" })`Feedback`}>
         <SettingsSwitchRow
           label={gt`Streaming haptics`}
