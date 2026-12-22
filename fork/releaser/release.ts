@@ -131,7 +131,9 @@ function run(
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): void {
   const result = NodeChildProcess.spawnSync(command, args, { stdio: "inherit", ...options });
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw new Error(`${command} ${args.join(" ")} failed to start: ${result.error.message}`);
+  }
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
   }
@@ -154,7 +156,9 @@ function runAsync(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(command, args, { stdio: "inherit", ...options });
-    child.on("error", reject);
+    child.on("error", (error) =>
+      reject(new Error(`${command} ${args.join(" ")} failed to start: ${error.message}`)),
+    );
     child.on("exit", (code, signal) =>
       code === 0
         ? resolve()
@@ -731,37 +735,55 @@ async function release(values: Map<string, string | true>): Promise<void> {
   const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
 
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
-  try {
-    run("scp", ["-q", ...result.files.map((f) => `${host}:${result.outDir}/${f}`), `${local}/`]);
-    const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => l.split(/\s+/) as [string, string]);
-    if (sums.length === 0) throw new Error("SHA256SUMS lists nothing");
-    for (const [hash, name] of sums) {
-      if (sha256(NodePath.join(local, name)) !== hash)
-        throw new Error(`${name} does not match SHA256SUMS`);
+  // Every post-build step names itself on failure: a release that ends right
+  // after the build result used to leave the failing command unreported.
+  const step = <T>(label: string, fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      throw new Error(
+        `publication step "${label}" failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-    log(`Verified ${sums.map(([, n]) => n).join(", ")}`);
+  };
+  try {
+    step("download build output (scp)", () =>
+      run("scp", ["-q", ...result.files.map((f) => `${host}:${result.outDir}/${f}`), `${local}/`]),
+    );
+    step("verify SHA256SUMS", () => {
+      const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => l.split(/\s+/) as [string, string]);
+      if (sums.length === 0) throw new Error("SHA256SUMS lists nothing");
+      for (const [hash, name] of sums) {
+        if (sha256(NodePath.join(local, name)) !== hash)
+          throw new Error(`${name} does not match SHA256SUMS`);
+      }
+      log(`Verified ${sums.map(([, n]) => n).join(", ")}`);
+    });
     if (dryRun) {
       log(`Dry run: ${result.tag} built in ${elapsed(start)}, not published`);
       return;
     }
-    run("gh", [
-      "release",
-      "create",
-      result.tag,
-      ...result.files.map((f) => NodePath.join(local, f)),
-      "--repo",
-      REPO,
-      "--target",
-      result.sha,
-      "--title",
-      result.tag,
-      "--notes",
-      "",
-      "--latest",
-    ]);
+    log(`Publishing ${result.tag} with gh release create`);
+    step("publish release (gh release create)", () =>
+      run("gh", [
+        "release",
+        "create",
+        result.tag,
+        ...result.files.map((f) => NodePath.join(local, f)),
+        "--repo",
+        REPO,
+        "--target",
+        result.sha,
+        "--title",
+        result.tag,
+        "--notes",
+        "",
+        "--latest",
+      ]),
+    );
     log(`Published ${result.tag} in ${elapsed(start)}`);
   } finally {
     NodeFS.rmSync(local, { recursive: true, force: true });
