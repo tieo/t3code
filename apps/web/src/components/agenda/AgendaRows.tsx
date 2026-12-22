@@ -210,17 +210,10 @@ export function AgendaRow({
 }) {
   const gt = useGT();
   const request = row.kind === "request" ? row : null;
-  const thread = request && request.thread.state !== "none" ? request.thread : null;
-  const titleText = row.title && row.title !== source?.project ? row.title : null;
+  // One signal per row: what it waits on. Thread ownership and routine ETAs
+  // live in the item view; here they only added truncated noise beside it.
   const status = request
     ? [
-        request.state === "in_progress" ? (
-          <EtaLabel
-            key="eta"
-            eta={request.eta}
-            onOpen={request.eta.quote ? () => actions.openEta(row, request.eta) : undefined}
-          />
-        ) : null,
         request.blockedOn ? (
           <BlockedChip
             key="blocked"
@@ -228,18 +221,15 @@ export function AgendaRow({
             blocked={request.blockedOn}
             onOpen={() => actions.openBlocked(row, request.blockedOn!)}
           />
-        ) : null,
-        thread ? (
-          <ThreadChip
-            key="thread"
-            plain
-            chip={thread}
-            onOpen={() => actions.openThread(row, thread.threadId)}
+        ) : request.eta.status === "overdue" ? (
+          <EtaLabel
+            key="eta"
+            eta={request.eta}
+            onOpen={request.eta.quote ? () => actions.openEta(row, request.eta) : undefined}
           />
         ) : null,
       ].filter(Boolean)
     : [];
-  const context = [row.kind === "answer" ? row.questionText : null, titleText].filter(Boolean);
   const hasInlineMeta = status.length > 0;
   return (
     <li
@@ -276,17 +266,9 @@ export function AgendaRow({
               </time>
             </span>
           </button>
-          {source || context.length > 0 || hasInlineMeta ? (
+          {source || hasInlineMeta ? (
             <div className="flex min-w-0 items-center gap-x-2 overflow-hidden">
               {source ? <SourceChip source={source} /> : null}
-              {context.length > 0 ? (
-                <span
-                  data-agenda-question={row.kind === "answer" && row.questionText ? "" : undefined}
-                  className="min-w-0 shrink truncate text-xs text-muted-foreground"
-                >
-                  {context.join(" · ")}
-                </span>
-              ) : null}
               {hasInlineMeta ? (
                 <span className="relative z-10 inline-flex min-w-0 shrink items-center gap-x-2 overflow-hidden">
                   {status}

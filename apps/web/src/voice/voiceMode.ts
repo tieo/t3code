@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
+import { requestAgendaCallToggle } from "../components/agenda/agendaStore";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -126,6 +127,14 @@ export function useVoicePhaseFor(target: VoiceSessionTarget | null): VoiceModePh
 export function toggleThreadVoice(target: VoiceSessionTarget, availability: VoiceAvailability) {
   if (voiceMode.isActiveFor(target)) {
     voiceMode.stop();
+    return;
+  }
+  // Conversation mode is a conversation with the cross-session workspace
+  // assistant, not realtime voice bound to the thread you're in. Only the
+  // assistant's own thread runs realtime voice; everywhere else the toggle
+  // opens the assistant and starts its spoken call there.
+  if (!target.threadId.startsWith("thread:workspace-assistant:")) {
+    requestAgendaCallToggle();
     return;
   }
   if (availability.kind === "unsupported") return;

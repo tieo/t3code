@@ -2602,7 +2602,11 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   assert.strictEqual(first.exists, false);
   assert.deepEqual(yield* store.getWorkspaceAssistant(), first);
   const assistant = yield* create(first.threadId, { worktreePath: null, archived: true });
-  assert.deepEqual(yield* store.getWorkspaceAssistant(), { threadId: assistant.id, exists: true });
+  assert.deepEqual(yield* store.getWorkspaceAssistant(), {
+    threadId: assistant.id,
+    exists: true,
+    uncheckedThreads: first.uncheckedThreads,
+  });
   yield* store.apply({
     id: EventId.make("event:assistant:deleted"),
     type: "thread.deleted",

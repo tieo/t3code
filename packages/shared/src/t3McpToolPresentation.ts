@@ -496,6 +496,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   agenda_answer: tool(["Answer", "Answering", "Answered", "an Agenda item"], "question-respond"),
   agenda_focus: tool(["Focus", "Focusing", "Focused", "an Agenda item"], "question-read"),
   agenda_read: tool(["Read", "Reading", "Read", "the Agenda"], "question-read"),
+  codeguard_report: tool(
+    ["Report", "Reporting", "Reported", "a finding to Codeguard"],
+    "question-respond",
+  ),
   t3_job_start: tool(["Start", "Starting", "Started", "a background job"], "schedule-run"),
   t3_job_stop: tool(["Stop", "Stopping", "Stopped", "a background job"], "task-cancel"),
   t3_thread_activity: tool(["Read", "Reading", "Read", "thread activity"], "thread-read"),

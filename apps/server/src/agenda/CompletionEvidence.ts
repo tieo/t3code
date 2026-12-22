@@ -198,6 +198,17 @@ export const recordAgendaCompletionEvidence = Effect.fn("Agenda.recordCompletion
       INSERT INTO agenda_turn_completion_evidence(thread_id, run_id, sequence, evidence_json)
       VALUES (${input.threadId}, ${input.runId}, ${input.sequence}, ${encoded})
       ON CONFLICT(thread_id, run_id) DO NOTHING`;
+    // A turn pass examined this session; coverage stops listing it as unchecked.
+    yield* sql`
+      INSERT INTO agenda_codeguard_checked(thread_id, checked_at)
+      VALUES (${input.threadId}, ${input.at})
+      ON CONFLICT(thread_id) DO UPDATE SET checked_at=excluded.checked_at`;
+    return {
+      state: carried.state,
+      previousState: previousEvidence?.state ?? null,
+      outstanding: carried.outstanding,
+      lines: carried.lines,
+    };
   },
 );
 

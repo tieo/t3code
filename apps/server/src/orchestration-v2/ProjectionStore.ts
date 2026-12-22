@@ -1080,7 +1080,14 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
   readonly getWorkspaceAssistant: () => Effect.Effect<
-    { readonly threadId: ThreadId; readonly exists: boolean },
+    {
+      readonly threadId: ThreadId;
+      readonly exists: boolean;
+      readonly uncheckedThreads: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly title: string;
+      }>;
+    },
     ProjectionStoreV2Error
   >;
   readonly getThreadTitles: (
@@ -14627,13 +14634,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id GLOB ${assistantThreadPrefix + "*"}
         ORDER BY length(thread_id), thread_id
       `;
+      // Coverage: latest live sessions the watcher has not examined yet. The checked
+      // registry is Agenda-owned; hosts without it report no unchecked list.
+      const uncheckedThreads = yield* sql<{
+        thread_id: ThreadId;
+        title: string;
+      }>`
+        SELECT t.thread_id, t.title FROM orchestration_v2_projection_threads AS t
+        WHERE t.deleted_at IS NULL
+          AND t.thread_id NOT GLOB ${assistantThreadPrefix + "*"}
+          AND NOT EXISTS (
+            SELECT 1 FROM agenda_codeguard_checked AS c WHERE c.thread_id = t.thread_id
+          )
+        ORDER BY t.updated_at DESC LIMIT 20
+      `.pipe(
+        Effect.map((list) => list.map((row) => ({ threadId: row.thread_id, title: row.title }))),
+        Effect.orElseSucceed(() => []),
+      );
       let generation = 1;
       for (const row of rows) {
         if (!isAssistantThread(row.thread_id)) continue;
-        if (row.deleted_at === null) return { threadId: row.thread_id, exists: true };
+        if (row.deleted_at === null)
+          return { threadId: row.thread_id, exists: true, uncheckedThreads };
         generation = Number(row.thread_id.slice(assistantThreadPrefix.length)) + 1;
       }
-      return { threadId: ThreadId.make(assistantThreadPrefix + generation), exists: false };
+      return {
+        threadId: ThreadId.make(assistantThreadPrefix + generation),
+        exists: false,
+        uncheckedThreads,
+      };
     }, Effect.mapError(shellSnapshotReadError));
 
     const getThreadTitles = Effect.fn("ProjectionStore.getThreadTitles")(function* (

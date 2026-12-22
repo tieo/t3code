@@ -5,11 +5,14 @@ import {
   type AgendaConversationFocusInput,
   type AgendaConversationItem,
   type AgendaConversationReadInput,
+  type AgendaConversationReportInput,
   type AgendaItem,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
+import { fileCodeguardReport } from "../../../agenda/CodeguardReport.ts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Notices from "../../../agenda/Notices.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -115,6 +118,19 @@ const project = (item: AgendaItem): AgendaConversationItem => ({
   ...(item.kind === "decide" ? { questions: questionsOf(item) } : {}),
 });
 
+/** Coverage registry: sessions the assistant has actually examined stop listing as unchecked. */
+const markChecked = Effect.fn("Agenda.conversation.markChecked")(function* (
+  threadIds: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const at = new Date().toISOString();
+  for (const threadId of threadIds) {
+    yield* sql`INSERT INTO agenda_codeguard_checked(thread_id, checked_at)
+      VALUES (${threadId}, ${at})
+      ON CONFLICT(thread_id) DO UPDATE SET checked_at=excluded.checked_at`;
+  }
+});
+
 export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")(function* (
   input: AgendaConversationReadInput,
 ) {
@@ -124,6 +140,9 @@ export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")
     .toSorted(
       (a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9) || a.at.localeCompare(b.at),
     );
+  yield* markChecked(
+    waiting.flatMap((item) => (item.threadId === null ? [] : [item.threadId])),
+  ).pipe(Effect.ignore);
   return {
     items: waiting.slice(0, input.limit ?? DEFAULT_ITEMS).map(project),
     total: waiting.length,
@@ -227,4 +246,24 @@ export const agendaConversationFocus = Effect.fn("Agenda.conversation.focus")(fu
     total: input.total ?? null,
     title: input.title ?? null,
   };
+});
+
+export const agendaConversationReport = Effect.fn("Agenda.conversation.report")(function* (
+  input: AgendaConversationReportInput,
+) {
+  yield* requireAssistant;
+  const filed = yield* fileCodeguardReport({
+    kind: input.kind,
+    threadId: input.threadId,
+    summary: input.summary,
+    evidence: input.evidence,
+  }).pipe(
+    Effect.mapError((error) =>
+      failure("orchestration_error", `Could not file the Codeguard report: ${String(error.cause)}`),
+    ),
+  );
+  if (input.threadId !== undefined) {
+    yield* markChecked([input.threadId]).pipe(Effect.ignore);
+  }
+  return { path: filed.path, at: filed.at };
 });

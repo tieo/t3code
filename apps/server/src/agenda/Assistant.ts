@@ -51,6 +51,7 @@ import { CARD_ANSWER_PREFIX } from "./cardAnswer.ts";
 import { applyShadow } from "./assistantShadow.ts";
 import { reconcileDirectAssignment, reconcileStartedRequest } from "./OwnerContinuations.ts";
 import { recordAgendaCompletionEvidence } from "./CompletionEvidence.ts";
+import { fileCodeguardReport } from "./CodeguardReport.ts";
 import { answeredDecisions, dismissAnswer, setActionDone } from "./assistantAgenda.ts";
 import { dueEtaAsks, etaQuestion, markEtaAsked, markOverdue } from "./assistantEta.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -1632,12 +1633,29 @@ const make = Effect.gen(function* () {
                 );
               }
             }
-            yield* recordAgendaCompletionEvidence(sql, {
+            const evidence = yield* recordAgendaCompletionEvidence(sql, {
               threadId: ThreadId.make(row.threadId),
               runId: RunId.make(row.key),
               sequence: planned.uptoSequence,
               at: planned.at,
             });
+            // Proactive watcher: the first pass that leaves this session with claimed-but-
+            // unevidenced work files one Codeguard finding. Later passes stay silent until
+            // the session settles clean and slips again.
+            if (
+              evidence.state === "outstanding" &&
+              evidence.previousState !== "outstanding" &&
+              evidence.outstanding > 0 &&
+              !row.threadId.startsWith("thread:workspace-assistant:")
+            ) {
+              const first = evidence.lines.find((line) => line.status === "claimed");
+              yield* fileCodeguardReport({
+                kind: "drift",
+                threadId: row.threadId,
+                summary: `Session ended with ${evidence.outstanding} claimed line(s) still without evidence.`,
+                evidence: first?.evidenceRef ?? first?.status,
+              }).pipe(Effect.ignore);
+            }
           }
           yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });
           return "done" as const;

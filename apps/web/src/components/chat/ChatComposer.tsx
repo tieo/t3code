@@ -1347,12 +1347,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const voicePhase = useVoicePhaseFor(routeThreadRef);
   const voiceEngaged = voicePhase !== "idle";
   // A conversation stays stoppable here even if its provider stopped offering voice.
-  const voiceSupported = voiceAvailability.kind !== "unsupported" || voiceEngaged;
+  // Off the assistant thread the toggle launches the Agenda assistant call, whose
+  // availability is its own (the panel reports it), so provider voice support
+  // must not hide or disable this button.
+  const isAssistantThreadTarget = routeThreadRef.threadId.startsWith(
+    "thread:workspace-assistant:",
+  );
+  const voiceSupported =
+    !isAssistantThreadTarget || voiceAvailability.kind !== "unsupported" || voiceEngaged;
   const toggleVoice = useStableCallback(() => {
-    if (routeKind === "draft" && !voiceEngaged && voiceAvailability.kind === "ready") {
-      onSend(undefined, "auto", "voice");
-      return;
-    }
+    // toggleThreadVoice routes non-assistant threads (drafts included) to the
+    // cross-session assistant call instead of creating a thread just to talk in it.
     toggleThreadVoice(routeThreadRef, voiceAvailability);
   });
   const selectedProviderSkills = selectedProviderStatus
@@ -5426,7 +5431,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <ComposerVoiceButton
                       engaged={voiceEngaged}
                       disabledReason={
-                        voiceAvailability.kind === "unavailable" && !voiceEngaged
+                        isAssistantThreadTarget &&
+                        voiceAvailability.kind === "unavailable" &&
+                        !voiceEngaged
                           ? voiceAvailability.reason
                           : null
                       }
