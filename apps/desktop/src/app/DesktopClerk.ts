@@ -108,6 +108,7 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
 );
 
 /** The @clerk/electron-passkeys native bridge exists only on darwin/win32. */
+// oxlint-disable-next-line t3code/no-global-process-runtime -- main process reads its own platform; tests pass theirs explicitly.
 export function nativePasskeysSupported(platform: string = process.platform): boolean {
   return platform === "darwin" || platform === "win32";
 }

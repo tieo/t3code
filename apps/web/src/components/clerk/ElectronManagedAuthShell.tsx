@@ -11,6 +11,7 @@ import { suppressClerkPasskeySupport } from "./passkeyOrigin";
 /** Without the native bridge the renderer's WebAuthn cannot satisfy the RP ID on the app origin. */
 function PasskeySupportGuard() {
   const clerk = useClerk();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets WebAuthn support on the loaded Clerk instance, which the sign-in UI reads outside React
   useEffect(() => {
     if (clerk.loaded && !nativePasskeysSupported()) {
       suppressClerkPasskeySupport(clerk);
@@ -45,7 +46,7 @@ export default function ElectronManagedAuthShell({
     <ClerkProvider
       appearance={clerkAppearance}
       publishableKey={publishableKey}
-      passkeys={nativePasskeysSupported() ? passkeys : undefined}
+      {...(nativePasskeysSupported() ? { passkeys } : {})}
     >
       <PasskeySupportGuard />
       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
