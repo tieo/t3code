@@ -255,6 +255,34 @@ export function isAutoSettlementCandidate(
 
 export const isSnoozed = ProjectionStore.isSnoozed;
 
+/** How long a thread waits hidden while the agent only owes a follow-up from background work. */
+export const WAITING_SNOOZE_MS = 30 * 60 * 1_000;
+const WAITING_SNOOZE_EXTEND_BEFORE_MS = 2 * 60 * 1_000;
+
+/**
+ * The last run ended, nothing is pending for the user, and background work the agent started
+ * still owes it a wake (a command or subagent from that turn, or work that holds completion).
+ * Such a thread has nothing for the user to look at yet, so it waits snoozed instead of
+ * settling into Done at each intermediate message. Failures never count: they need the user.
+ */
+export function threadWaitsOnBackgroundWork(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+): boolean {
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
+  if (thread.pendingRuntimeRequest !== null) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (thread.activityRunStatus != null) return false;
+  if (thread.status === "failed") return false;
+  if (thread.latestRunId === null || thread.latestRunCompletedAt === null) return false;
+  if (threadHasQueuedTurnStart(thread, nowMs)) return false;
+  const lastTurn = shellLastTurn(thread);
+  return (thread.pendingBackgroundTasks ?? []).some((task) =>
+    backgroundTaskOwesWake(task, lastTurn, nowMs),
+  );
+}
+
 /**
  * Another open thread in the worktree may still need what a settle script tears down, so only the
  * last one to leave runs it. Children that leave cleanup to a parent there, archived or not, don't
@@ -405,6 +433,9 @@ export const make = Effect.gen(function* () {
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
+  // Wake times this service set while waiting; in memory only, so a restart lets an automatic
+  // snooze expire on its own instead of extending one it can no longer tell from the user's.
+  const waitingSnoozes = new Map<ThreadId, number>();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -427,9 +458,80 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    // A thread whose last run ended only to wait on its own background work has nothing for
+    // the user yet: snooze it until the work should report back, re-evaluate before the wake,
+    // and wake it early once a follow-up run lands an answer with nothing left owed.
+    const waitingSnoozedIds = new Set<ThreadId>();
+    if (settings.autoSnoozeWaitingThreads) {
+      yield* Effect.forEach(
+        threads,
+        (thread) =>
+          Effect.gen(function* () {
+            const snoozedUntilMs = toMillis(thread.snoozedUntil);
+            const markedUntil = waitingSnoozes.get(thread.id);
+            const marked = markedUntil !== undefined && snoozedUntilMs === markedUntil;
+            if (markedUntil !== undefined && !marked) waitingSnoozes.delete(thread.id);
+            if (threadWaitsOnBackgroundWork(thread, nowMs)) {
+              if (snoozedUntilMs === null) {
+                const untilMs = nowMs + WAITING_SNOOZE_MS;
+                yield* orchestrator.dispatch({
+                  type: "thread.snooze",
+                  commandId: CommandId.make(`server:waiting-snooze:${thread.id}:${untilMs}`),
+                  threadId: thread.id,
+                  snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+                });
+                waitingSnoozes.set(thread.id, untilMs);
+                waitingSnoozedIds.add(thread.id);
+              } else if (marked && snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
+                const untilMs = nowMs + WAITING_SNOOZE_MS;
+                yield* orchestrator.dispatch({
+                  type: "thread.snooze",
+                  commandId: CommandId.make(`server:waiting-snooze:${thread.id}:${untilMs}`),
+                  threadId: thread.id,
+                  snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+                });
+                waitingSnoozes.set(thread.id, untilMs);
+                waitingSnoozedIds.add(thread.id);
+              }
+              return;
+            }
+            if (!marked) return;
+            waitingSnoozes.delete(thread.id);
+            const completedMs = toMillis(thread.latestRunCompletedAt);
+            const snoozedAtMs = toMillis(thread.snoozedAt);
+            if (
+              snoozedUntilMs !== null &&
+              snoozedUntilMs > nowMs &&
+              completedMs !== null &&
+              snoozedAtMs !== null &&
+              completedMs > snoozedAtMs &&
+              thread.latestRunQuiet !== true &&
+              thread.status !== "failed"
+            ) {
+              yield* orchestrator.dispatch({
+                type: "thread.unsnooze",
+                commandId: CommandId.make(`server:waiting-unsnooze:${thread.id}:${snoozedUntilMs}`),
+                threadId: thread.id,
+                reason: "system",
+              });
+            }
+          }).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logDebug("waiting snooze skipped", {
+                  threadId: thread.id,
+                  cause: Cause.pretty(cause),
+                }),
+            ),
+          ),
+        { concurrency: 8 },
+      );
+    }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
+        !waitingSnoozedIds.has(thread.id) &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );

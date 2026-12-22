@@ -107,6 +107,7 @@
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
     "simlockDeviceHostsEnabled": { "value": false, "locked": true },
+    "autoSnoozeWaitingThreads": { "value": true, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {
       "value": [
