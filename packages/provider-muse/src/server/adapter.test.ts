@@ -1405,6 +1405,51 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("completes a turn Muse cancels after foreground completion", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+      yield* fake.emit("item/started", {
+        turnId: nativeId,
+        item: {
+          itemId: "reminder",
+          turnId: nativeId,
+          kind: "reminderChild",
+          revision: 1,
+          status: "inProgress",
+        },
+      });
+      // Muse cancels the main run when the end-of-turn reminder wait is cancelled;
+      // the foreground answer already stands, so the turn completes.
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      const terminal = yield* harness.takeEvent("turn.terminal");
+      assert.strictEqual(terminal.status, "completed");
+      assert.strictEqual(terminal.failure, null);
+      assert.strictEqual(terminal.threadDisposition, "reusable");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("completes a foreground-finished turn when the host dies in the reminder wait", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+      yield* fake.disconnect();
+      const terminal = yield* harness.takeEvent("turn.terminal");
+      assert.strictEqual(terminal.status, "completed");
+      assert.strictEqual(terminal.failure, null);
+      assert.strictEqual(terminal.threadDisposition, "broken");
+      assert.isFalse(
+        harness.allEvents.some(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("opens a prompt-and-result child thread for a native subagent", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();

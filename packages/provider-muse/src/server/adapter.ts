@@ -234,6 +234,7 @@ interface ActiveTurn {
   nextOrdinal: number;
   flushScheduled: boolean;
   interruptRequested: boolean;
+  foregroundCompleted: boolean;
   compact: boolean;
 }
 
@@ -1152,7 +1153,15 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           : failure instanceof Error
             ? failure.message
             : "Muse transport failed.";
-        if (turn) yield* finish(turn, "failed", detail, "broken");
+        // A host lost during Muse's end-of-turn reminder wait already delivered
+        // its foreground answer; failHost must not turn that into a failed turn.
+        if (turn)
+          yield* finish(
+            turn,
+            turn.foregroundCompleted && !turn.interruptRequested ? "completed" : "failed",
+            detail,
+            "broken",
+          );
         else {
           yield* updateThread({ status: "error" });
           yield* updateSession("error", detail);
@@ -1552,6 +1561,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             }
             break;
           }
+          case "turn/foregroundCompleted": {
+            // The foreground answer is delivered; only Muse's end-of-turn reminder
+            // child is still running before turn/completed.
+            turn.foregroundCompleted = true;
+            break;
+          }
           case "turn/completed": {
             if (turn.compact) return;
             const result = yield* decode(MuseTurnCompleted, params);
@@ -1581,7 +1596,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 : result.terminal === "cancelled"
                   ? turn.interruptRequested
                     ? "interrupted"
-                    : "cancelled"
+                    : // Muse cancels the main run when its end-of-turn reminder
+                      // wait is cancelled; the delivered foreground answer stands.
+                      turn.foregroundCompleted
+                      ? "completed"
+                      : "cancelled"
                   : "failed";
             yield* finish(
               turn,
@@ -2159,6 +2178,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           nextOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
           flushScheduled: false,
           interruptRequested: false,
+          foregroundCompleted: false,
           compact,
         };
         yield* Effect.gen(function* () {
