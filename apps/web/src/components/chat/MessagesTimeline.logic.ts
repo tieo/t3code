@@ -41,6 +41,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  messageIsMachineAuthored,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -1619,12 +1620,13 @@ function workShownAsFinalAnswerOnly(
   if (entry.kind !== "work") return true;
   const work = entry.entry;
   const item = work.projectedItem?.item;
+  const payload = work.structuredPayload ?? item;
   return (
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
-    timelineEntryStartsResponse(entry) ||
+    (payload?.type === "notification" && payload.outcome === "failed") ||
     work.tone === "error" ||
     work.sourceActivityKind === "runtime.error" ||
     (work.itemType === "error" && work.toolLifecycleStatus !== "completed")
@@ -1721,7 +1723,7 @@ function timelineRowEntries(
       }
       const { message } = entry;
       return (
-        message.role !== "assistant" ||
+        (message.role !== "assistant" && !messageIsMachineAuthored(message)) ||
         message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||

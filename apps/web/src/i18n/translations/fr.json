@@ -19619,7 +19619,6 @@
   "8467ff4782eb3d00": "Panneau latéral",
   "2843b5e02c1d158e": "Vue principale",
   "67ade6d93560c517": "Lecteur d’écran",
-  "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
   "d9507e2ba61f5d8a": "Réinitialiser les appels d’outils dans la discussion à la valeur par défaut",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",
   "968e6c674606ef15": "Réinitialiser les annonces du lecteur d’écran à la valeur par défaut",
@@ -23623,5 +23622,6 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

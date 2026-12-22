@@ -2447,7 +2447,6 @@
   "f9881573052f2f43": "Navegación flotante con un botón de redactar aparte.",
   "ca84d713416648b5": "Barra de navegación y barra lateral estándar de Android.",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "55aec29d7cfee3b8": "Texto",
   "f4ae9e9654a0e0dc": "Tamaño del texto",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -14071,5 +14070,6 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran."
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

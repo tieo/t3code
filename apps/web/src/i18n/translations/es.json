@@ -19519,7 +19519,6 @@
   "8467ff4782eb3d00": "Panel lateral",
   "2843b5e02c1d158e": "Vista principal",
   "67ade6d93560c517": "Lector de pantalla",
-  "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "d9507e2ba61f5d8a": "Restablecer las llamadas a herramientas en el chat al valor predeterminado",
   "c805c04e419a7bda": "Lo que oye un lector de pantalla del hilo abierto: el inicio de un turno, cuando te necesita y su final. Estado y mensajes añade lo que el agente escribe antes de su último mensaje. Todo añade cada paso.",
   "968e6c674606ef15": "Restablecer los anuncios del lector de pantalla al valor predeterminado",
@@ -23508,5 +23507,6 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

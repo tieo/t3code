@@ -36,6 +36,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  messageIsMachineAuthored,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -1875,7 +1876,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     activity.workEntry.questionAnswer !== undefined ||
     item.type === "compaction" ||
     item.type === "handoff" ||
-    item.type === "notification" ||
+    (item.type === "notification" && item.outcome === "failed") ||
     (item.type === "error" && item.status !== "completed")
   );
 }
@@ -2154,6 +2155,12 @@ export function deriveThreadFeedPresentation(
       entry.message.role === "assistant" &&
       entry.message.id !== revealedMessageId &&
       !zenAnswerIds.has(entry.message.id)
+    ) {
+      continue;
+    } else if (
+      zenAnswerIds !== null &&
+      entry.type === "message" &&
+      messageIsMachineAuthored(entry.message)
     ) {
       continue;
     }

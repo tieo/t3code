@@ -6,7 +6,9 @@ import {
   type ToolActivitySource,
   type ToolActivitySurface,
   type ToolActivityIcon,
+  type OrchestrationV2Actor,
   type OrchestrationV2TurnItem,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -426,6 +428,19 @@ export function workEntryHiddenByToolCallVisibility(
   if (visibility === "showAll" || !HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType)) return false;
   if (visibility !== "hideSuccessful") return true;
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
+}
+
+/** Prompts a machine sent for the user — hooks, scheduled tasks, system notices — are not what the user sent. */
+export function messageIsMachineAuthored(message: {
+  readonly role: string;
+  readonly createdBy?: OrchestrationV2Actor | undefined;
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+}): boolean {
+  return (
+    message.role === "system" ||
+    message.scheduledTaskId !== undefined ||
+    (message.createdBy !== undefined && message.createdBy !== "user")
+  );
 }
 
 function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {

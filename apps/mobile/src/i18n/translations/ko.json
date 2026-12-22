@@ -2356,7 +2356,6 @@
   "f9881573052f2f43": "별도의 작성 버튼이 있는 플로팅 탐색입니다.",
   "ca84d713416648b5": "표준 Android 탐색 모음 및 사이드 레일입니다.",
   "9ef3a733ac26bb62": "채팅의 도구 호출",
-  "20c621ed2ec3ba9a": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "55aec29d7cfee3b8": "텍스트",
   "f4ae9e9654a0e0dc": "텍스트 크기",
   "0fd6203341cdd1b0": [["size"], "pt"],
@@ -13209,5 +13208,6 @@
   "1ab119761e56e578": "밝은 모양과 어두운 모양 모두에 적용",
   "24acaf6376f08666": [["theme"], " 테마"],
   "fc81bc22e1922b68": [["mode"], " 모양"],
-  "e438445fb55e1387": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다."
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

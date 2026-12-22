@@ -18498,7 +18498,6 @@
   "8467ff4782eb3d00": "사이드 패널",
   "2843b5e02c1d158e": "메인 보기",
   "67ade6d93560c517": "화면 낭독기",
-  "20c621ed2ec3ba9a": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "d9507e2ba61f5d8a": "채팅의 도구 호출 기본값으로 재설정",
   "c805c04e419a7bda": "화면 낭독기가 열린 스레드에서 듣는 내용입니다. 턴 시작, 응답 필요, 종료를 알립니다. 상태 및 메시지는 에이전트가 마지막 메시지 전에 작성한 내용을 추가하고, 모두는 각 단계를 추가합니다.",
   "968e6c674606ef15": "화면 낭독기 알림 기본값으로 재설정",
@@ -22324,5 +22323,6 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

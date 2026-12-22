@@ -18190,7 +18190,6 @@
   "8467ff4782eb3d00": "侧边面板",
   "2843b5e02c1d158e": "主视图",
   "67ade6d93560c517": "屏幕阅读器",
-  "20c621ed2ec3ba9a": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“仅最终回答”还会隐藏智能体在最终回复之前的消息。审批、提问和错误始终显示。",
   "d9507e2ba61f5d8a": "重置聊天中的工具调用为默认值",
   "c805c04e419a7bda": "屏幕阅读器会从当前会话中播报：一轮开始、需要你处理以及结束。“状态和消息”还会播报智能体在最后一条消息之前写下的内容。“全部”会播报每一步。",
   "968e6c674606ef15": "重置屏幕阅读器播报为默认值",
@@ -21947,5 +21946,6 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览"
+  "f105ebba00bd4f07": "无法开始生成审查导览",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

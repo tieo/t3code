@@ -2537,7 +2537,6 @@
   "f9881573052f2f43": "Плавающая навигация с отдельной кнопкой создания.",
   "ca84d713416648b5": "Стандартная панель навигации Android и боковая панель.",
   "9ef3a733ac26bb62": "Вызовы инструментов в чате",
-  "20c621ed2ec3ba9a": "Скрывать команды, правки и поиски, которые выполняют агенты. «Скрывать успешные» оставляет ошибки. «Только итоговые ответы» скрывает и сообщения агента до его итогового ответа. Запросы подтверждения, вопросы и ошибки показываются всегда.",
   "55aec29d7cfee3b8": "Текст",
   "f4ae9e9654a0e0dc": "Размер текста",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -14923,5 +14922,6 @@
   "1ab119761e56e578": "Задаёт и светлое, и тёмное оформление",
   "24acaf6376f08666": ["Тема ", ["theme"]],
   "fc81bc22e1922b68": ["Оформление: ", ["mode"]],
-  "e438445fb55e1387": "Скрывать команды, правки и поиски, которые выполняют агенты. «Скрывать успешные» оставляет ошибки. «Только итоговые ответы» скрывает и сообщения агента до его итогового ответа. Запросы подтверждения, вопросы и ошибки показываются всегда."
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

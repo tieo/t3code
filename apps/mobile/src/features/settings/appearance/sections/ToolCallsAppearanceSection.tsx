@@ -48,8 +48,9 @@ export function ToolCallsAppearanceSection() {
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final
-          answers only also hides the agent's messages before its final reply. Approvals, questions,
-          and errors always show.
+          answers only also hides the agent's messages before its final reply, messages sent for you
+          by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always
+          show.
         </T>
       </Text>
     </View>

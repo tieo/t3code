@@ -18620,7 +18620,6 @@
   "8467ff4782eb3d00": "サイドパネル",
   "2843b5e02c1d158e": "メインビュー",
   "67ade6d93560c517": "スクリーンリーダー",
-  "20c621ed2ec3ba9a": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。",
   "d9507e2ba61f5d8a": "チャット内のツール呼び出しをデフォルトにリセット",
   "c805c04e419a7bda": "開いているスレッドについてスクリーンリーダーが読み上げる内容です。ターンの開始、対応が必要なとき、終了を読み上げます。「ステータスとメッセージ」では、エージェントが最後のメッセージの前に書いた内容も読み上げます。「すべて」では各ステップも読み上げます。",
   "968e6c674606ef15": "スクリーンリーダーの読み上げをデフォルトにリセット",
@@ -22491,5 +22490,6 @@
   "8a7fde7c3ead39fc": "レビューガイドの準備ができました",
   "6d7f7e9d1c304fbf": "レビューガイドの作成に失敗しました",
   "3c0251c48f1b09b1": "ガイドを開く",
-  "f105ebba00bd4f07": "レビューガイドを開始できませんでした"
+  "f105ebba00bd4f07": "レビューガイドを開始できませんでした",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }
