@@ -5,6 +5,8 @@ import {
   AgendaConversationFocusResult,
   AgendaConversationReadInput,
   AgendaConversationReadResult,
+  AgendaConversationReportInput,
+  AgendaConversationReportResult,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -58,6 +60,7 @@ import {
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Jobs from "../../../jobs/Jobs.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -87,11 +90,12 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
-/** The Agenda tools read the Agenda through the notices service. */
+/** The Agenda tools read the Agenda through the notices service; marking sessions checked writes SQL. */
 const infoItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   Notices.Notices,
+  SqlClient.SqlClient,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -300,6 +304,20 @@ const AgendaFocusTool = Tool.make("agenda_focus", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const CodeguardReportTool = Tool.make("codeguard_report", {
+  description:
+    "File a watcher finding for Codeguard: a session drifting from its request, repeating work, or claiming done without evidence. Appends one JSON line to the server's codeguard-reports drop. Facts only: a checkable one-sentence summary plus the exact evidence quote. Only the workspace assistant's conversation may call it.",
+  parameters: AgendaConversationReportInput,
+  success: AgendaConversationReportResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Title, "Report a finding to Codeguard")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -515,6 +533,7 @@ export const OrchestratorToolkit = Toolkit.make(
   AgendaReadTool,
   AgendaAnswerTool,
   AgendaFocusTool,
+  CodeguardReportTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

@@ -5580,7 +5580,16 @@ export const OrchestrationV2RpcSchemas = {
   },
   getWorkspaceAssistant: {
     input: Schema.Struct({}),
-    output: Schema.Struct({ threadId: ThreadId, exists: Schema.Boolean }),
+    output: Schema.Struct({
+      threadId: ThreadId,
+      exists: Schema.Boolean,
+      /** The exact instructions injected into the assistant thread's turns. Absent on older servers. */
+      instructions: Schema.optional(Schema.String),
+      /** Latest live sessions no reader pass, agenda_read, or report has examined yet. Absent on older servers. */
+      uncheckedThreads: Schema.optional(
+        Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+      ),
+    }),
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,

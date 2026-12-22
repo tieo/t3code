@@ -13,7 +13,9 @@ import { useEffect, useRef, useState } from "react";
 import { useAgendaCall } from "~/speech/useAgendaCall";
 import type { CallPhase } from "@t3tools/client-runtime/conversation/callMachine";
 import { environmentSummaries } from "~/state/presentation";
+import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -73,7 +75,34 @@ function AssistantSession({
 }) {
   const gt = useGT();
   const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { driver, state, items, sendText, restore } = useAgendaCall({ environmentId });
+  const { driver, state, items, sendText, restore, model } = useAgendaCall({ environmentId });
+  const locate = useAtomCommand(orchestrationEnvironment.workspaceAssistant, {
+    reportFailure: false,
+  });
+  const [instructions, setInstructions] = useState<string | null>(null);
+  const [unchecked, setUnchecked] = useState<ReadonlyArray<{ threadId: string; title: string }>>(
+    [],
+  );
+  // The exact prompt this thread runs and the sessions no pass has examined yet,
+  // fetched from the host that owns them.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows server-owned prompt and coverage the panel cannot derive
+  useEffect(() => {
+    if (!environmentId) return;
+    let live = true;
+    void locate({ environmentId, input: {} }).then((found) => {
+      if (!live || found._tag !== "Success") return;
+      setInstructions(found.value.instructions ?? null);
+      setUnchecked(found.value.uncheckedThreads ?? []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [environmentId, locate]);
+  const reports = items.filter(
+    ({ item }) =>
+      item.type === "dynamic_tool" &&
+      (item.toolName === "codeguard_report" || item.title === "codeguard_report"),
+  ).length;
   const draft = useAgenda((s) => s.drafts.get(environmentId ?? "") ?? "");
   const setDraft = (value: string) => {
     if (!environmentId) return;
@@ -140,14 +169,17 @@ function AssistantSession({
     <aside
       data-agenda-panel=""
       aria-label={gt`Assistant`}
-      className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:h-full md:w-(--agenda-width) md:shrink-0"
+      className="fixed inset-0 z-[51] grid h-dvh min-w-0 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-background text-foreground md:relative md:z-auto md:h-full md:w-(--agenda-width) md:shrink-0"
     >
       <header className="flex min-w-0 items-center gap-2 border-b px-3 py-2.5 text-sm">
         <BotIcon className="size-4 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">{gt`Assistant`}</div>
           <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            <span className="truncate">{title}</span>
+            <span className="truncate">
+              {title}
+              {model ? ` · ${model}` : ""}
+            </span>
             <span
               className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs leading-none text-muted-foreground"
               data-assistant-state={stateKey}
@@ -161,6 +193,26 @@ function AssistantSession({
           <XIcon />
         </Button>
       </header>
+      <details className="border-b px-3 py-1.5 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">
+          {gt`System prompt`} · {gt`Not yet checked ${{ count: unchecked.length }}`} ·{" "}
+          {gt`Codeguard reports ${{ reports }}`}
+        </summary>
+        {unchecked.length > 0 ? (
+          <ul className="mt-2 space-y-0.5">
+            {unchecked.map((thread) => (
+              <li key={thread.threadId} className="truncate">
+                {gt`Unchecked:`} {thread.title}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {instructions ? (
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap">{instructions}</pre>
+        ) : (
+          <p className="mt-2">{gt`Prompt unavailable from this host.`}</p>
+        )}
+      </details>
       <div
         ref={scroll}
         role="log"
@@ -195,7 +247,37 @@ function AssistantSession({
             );
           if (item.type === "assistant_message")
             return <ChatMarkdown key={item.id} text={item.text} cwd={undefined} />;
-          return null;
+          // The trail: what the assistant actually did (tools it called, files
+          // it touched, errors), one muted line each instead of invisible work.
+          const label =
+            item.type === "dynamic_tool"
+              ? (item.toolName ?? item.title)
+              : item.type === "command_execution"
+                ? (item.description ?? item.input.split("\n")[0])
+                : item.type === "file_change"
+                  ? item.fileName
+                  : item.title;
+          if (
+            label === null ||
+            label === undefined ||
+            item.type === "reasoning" ||
+            item.type === "notification" ||
+            item.type === "compaction" ||
+            item.type === "hook_text"
+          )
+            return null;
+          return (
+            <div
+              key={item.id}
+              data-assistant-tool={item.type}
+              className="flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground"
+            >
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {item.status !== "completed" ? (
+                <span className="shrink-0 tabular-nums">{item.status}</span>
+              ) : null}
+            </div>
+          );
         })}
       </div>
       <footer className="min-w-0 border-t bg-muted/10 p-2.5">

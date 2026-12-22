@@ -89,3 +89,29 @@ export const AgendaConversationFocusResult = Schema.Struct({
   title: Schema.NullOr(Schema.String),
 });
 export type AgendaConversationFocusResult = typeof AgendaConversationFocusResult.Type;
+
+/**
+ * A watcher finding the workspace assistant files for Codeguard: a session drifting from its
+ * request, repeating work, or claiming done without evidence. Written as one spool file
+ * (`~/.local/state/codeguard/<kind>/<id>.json`, the bug-report/waste-report shape) that
+ * Codeguard's spool push takes to its `data-<host>` branch; override the spool root with
+ * `T3_CODEGUARD_REPORTS_PATH`. T3 does not interpret the findings.
+ */
+export const AgendaConversationReportInput = Schema.Struct({
+  kind: Schema.Literals(["drift", "waste", "duplication", "other"]),
+  /** The thread the finding is about, when one session is responsible. */
+  threadId: Schema.optional(ThreadId),
+  /** One plain sentence: what happened, in terms a reader can check. */
+  summary: NonBlankString.check(Schema.isMaxLength(2_000)),
+  /** The exact words from the session that prove it (a quote, a repeated command, a claim). */
+  evidence: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
+});
+export type AgendaConversationReportInput = typeof AgendaConversationReportInput.Type;
+
+export const AgendaConversationReportResult = Schema.Struct({
+  /** The spool file the report was written to. */
+  path: Schema.String,
+  /** When the report was filed, ISO date-time. */
+  at: Schema.String,
+});
+export type AgendaConversationReportResult = typeof AgendaConversationReportResult.Type;

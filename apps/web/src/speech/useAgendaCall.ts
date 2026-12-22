@@ -353,6 +353,8 @@ export function useAgendaCall(input: {
     driver,
     state,
     threadId,
+    /** The model this assistant thread runs on, for the panel's header. */
+    model: shell?.modelSelection.model ?? null,
     unavailable: recording.unavailable,
     level: readLevel,
     restore,

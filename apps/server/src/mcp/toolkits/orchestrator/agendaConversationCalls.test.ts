@@ -12,10 +12,15 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import { assistantThreadPrefix } from "../../../orchestration-v2/workspaceAssistant.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
   agendaConversationAnswer,
   agendaConversationFocus,
   agendaConversationRead,
+  agendaConversationReport,
 } from "./agendaConversationCalls.ts";
 
 const deciding = ThreadId.make("thread-deciding");
@@ -226,6 +231,36 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
       });
     }),
   );
+
+  it.effect("files a Codeguard watcher finding in the spool's waste folder", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "t3-codeguard-")));
+      const previous = process.env.T3_CODEGUARD_REPORTS_PATH;
+      process.env.T3_CODEGUARD_REPORTS_PATH = dir;
+      try {
+        const filed = yield* agendaConversationReport({
+          kind: "drift",
+          threadId: deciding,
+          summary: "Session rewrote the sync layer instead of the flagged file.",
+          evidence: "rewriting the whole sync layer",
+        });
+        assert.strictEqual(filed.path.startsWith(join(dir, "waste")), true);
+        const body = JSON.parse(
+          yield* Effect.promise(() => readFile(filed.path, "utf8")),
+        ) as Record<string, unknown>;
+        assert.strictEqual(body.title, "Session rewrote the sync layer instead of the flagged file.");
+        assert.strictEqual(body.start, filed.at);
+        assert.strictEqual(body.kind, "drift");
+        assert.strictEqual(body.threadId, deciding);
+        assert.strictEqual(body.evidence, "rewriting the whole sync layer");
+        assert.strictEqual(body.noticedBy, "agenda-assistant");
+        assert.strictEqual(typeof body.id, "string");
+      } finally {
+        if (previous === undefined) delete process.env.T3_CODEGUARD_REPORTS_PATH;
+        else process.env.T3_CODEGUARD_REPORTS_PATH = previous;
+      }
+    }),
+  );
 });
 
 it.layer(Layer.provideMerge(context(deciding), base))("agenda conversation access", (it) => {
@@ -237,6 +272,10 @@ it.layer(Layer.provideMerge(context(deciding), base))("agenda conversation acces
         agendaConversationAnswer({ itemId: "info:x" as never, reply: "yes" as never }),
       );
       assert.strictEqual(answer.code, "capability_denied");
+      const report = yield* Effect.flip(
+        agendaConversationReport({ kind: "drift", summary: "Nope." }),
+      );
+      assert.strictEqual(report.code, "capability_denied");
     }),
   );
 });

@@ -83,6 +83,11 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       yield* sql`DROP TRIGGER IF EXISTS open_items_fts_delete`;
       yield* sql`DROP TRIGGER IF EXISTS open_items_fts_update`;
       yield* sql`DROP TABLE IF EXISTS open_items_fts`;
+      // Sessions the watcher has examined (a reader turn pass, an agenda_read, or a filed
+      // report). Coverage is every other live thread latest-first.
+      yield* sql`CREATE TABLE IF NOT EXISTS agenda_codeguard_checked (
+    thread_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL
+  ) WITHOUT ROWID`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_queue (
     queue_id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL, pass TEXT NOT NULL, key TEXT NOT NULL,
     upto_sequence INTEGER NOT NULL, upto_at TEXT NOT NULL, state TEXT NOT NULL,

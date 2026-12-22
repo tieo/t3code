@@ -249,6 +249,7 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import { workspaceAssistantInstructions } from "./workspaceAssistant.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -709,7 +710,12 @@ export interface OrchestratorV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, OrchestratorV2Error>;
   readonly getWorkspaceAssistant: () => Effect.Effect<
-    { readonly threadId: ThreadId; readonly exists: boolean },
+    {
+      readonly threadId: ThreadId;
+      readonly exists: boolean;
+      readonly instructions: string;
+      readonly uncheckedThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly title: string }>;
+    },
     OrchestratorV2Error
   >;
   readonly getThreadTitles: (
@@ -22769,7 +22775,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError(shellProjectionError));
     }),
     getWorkspaceAssistant: Effect.fn("OrchestratorV2.getWorkspaceAssistant")(() =>
-      projectionStore.getWorkspaceAssistant().pipe(Effect.mapError(shellProjectionError)),
+      projectionStore.getWorkspaceAssistant().pipe(
+        Effect.map((located) => ({ ...located, instructions: workspaceAssistantInstructions })),
+        Effect.mapError(shellProjectionError),
+      ),
     ),
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
