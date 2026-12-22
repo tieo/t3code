@@ -1,4 +1,5 @@
 import {
+  LAST_TURN_WAIT_HOLD_MS,
   backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -255,9 +256,20 @@ export function isAutoSettlementCandidate(
 
 export const isSnoozed = ProjectionStore.isSnoozed;
 
-/** How long a thread waits hidden while the agent only owes a follow-up from background work. */
-export const WAITING_SNOOZE_MS = 30 * 60 * 1_000;
+/**
+ * Re-check cadence while waiting, not a predicted finish: the follow-up run waking the thread
+ * is the real signal, this only bounds how long a lost wake stays hidden. Starts short so a
+ * five-minute wait surfaces five minutes late at worst, doubles to an hour, and stops at the
+ * same bound the last-turn hold uses.
+ */
+export const WAITING_SNOOZE_FIRST_MS = 5 * 60 * 1_000;
+export const WAITING_SNOOZE_MAX_MS = 60 * 60 * 1_000;
+export const WAITING_SNOOZE_TOTAL_MS = LAST_TURN_WAIT_HOLD_MS;
 const WAITING_SNOOZE_EXTEND_BEFORE_MS = 2 * 60 * 1_000;
+
+export function waitingSnoozeIntervalMs(step: number): number {
+  return Math.min(WAITING_SNOOZE_FIRST_MS * 2 ** step, WAITING_SNOOZE_MAX_MS);
+}
 
 /**
  * The last run ended, nothing is pending for the user, and background work the agent started
@@ -435,7 +447,10 @@ export const make = Effect.gen(function* () {
   const completedRunIds = new Map<ThreadId, RunId>();
   // Wake times this service set while waiting; in memory only, so a restart lets an automatic
   // snooze expire on its own instead of extending one it can no longer tell from the user's.
-  const waitingSnoozes = new Map<ThreadId, number>();
+  const waitingSnoozes = new Map<
+    ThreadId,
+    { readonly untilMs: number; readonly startedAtMs: number; readonly step: number }
+  >();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -459,62 +474,74 @@ export const make = Effect.gen(function* () {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
     // A thread whose last run ended only to wait on its own background work has nothing for
-    // the user yet: snooze it until the work should report back, re-evaluate before the wake,
-    // and wake it early once a follow-up run lands an answer with nothing left owed.
+    // the user yet: snooze it on a short re-check cadence, extend while still owed a follow-up,
+    // and wake it the moment a follow-up run lands an answer with nothing left owed. The task
+    // carries no finish estimate, so the follow-up run is the timing signal, not the timer.
     const waitingSnoozedIds = new Set<ThreadId>();
     if (settings.autoSnoozeWaitingThreads) {
+      const snoozeWaiting = (id: ThreadId, untilMs: number) =>
+        orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`server:waiting-snooze:${id}:${untilMs}`),
+          threadId: id,
+          snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+        });
       yield* Effect.forEach(
         threads,
         (thread) =>
           Effect.gen(function* () {
             const snoozedUntilMs = toMillis(thread.snoozedUntil);
-            const markedUntil = waitingSnoozes.get(thread.id);
-            const marked = markedUntil !== undefined && snoozedUntilMs === markedUntil;
-            if (markedUntil !== undefined && !marked) waitingSnoozes.delete(thread.id);
-            if (threadWaitsOnBackgroundWork(thread, nowMs)) {
-              if (snoozedUntilMs === null) {
-                const untilMs = nowMs + WAITING_SNOOZE_MS;
-                yield* orchestrator.dispatch({
-                  type: "thread.snooze",
-                  commandId: CommandId.make(`server:waiting-snooze:${thread.id}:${untilMs}`),
-                  threadId: thread.id,
-                  snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
-                });
-                waitingSnoozes.set(thread.id, untilMs);
-                waitingSnoozedIds.add(thread.id);
-              } else if (marked && snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
-                const untilMs = nowMs + WAITING_SNOOZE_MS;
-                yield* orchestrator.dispatch({
-                  type: "thread.snooze",
-                  commandId: CommandId.make(`server:waiting-snooze:${thread.id}:${untilMs}`),
-                  threadId: thread.id,
-                  snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
-                });
-                waitingSnoozes.set(thread.id, untilMs);
+            const marker = waitingSnoozes.get(thread.id);
+            const marked = marker !== undefined && snoozedUntilMs === marker.untilMs;
+            if (marker !== undefined && !marked) waitingSnoozes.delete(thread.id);
+            const completedMs = toMillis(thread.latestRunCompletedAt);
+            const snoozedAtMs = toMillis(thread.snoozedAt);
+            const followUpCompleted =
+              completedMs !== null && snoozedAtMs !== null && completedMs > snoozedAtMs;
+            const waiting = threadWaitsOnBackgroundWork(thread, nowMs);
+            if (marked && marker !== undefined) {
+              // A visible follow-up answer with nothing owed surfaces now, however far off
+              // the re-check was; a lost wake surfaces at the total bound instead of hiding.
+              if (!waiting && followUpCompleted) {
+                waitingSnoozes.delete(thread.id);
+                if (
+                  snoozedUntilMs !== null &&
+                  snoozedUntilMs > nowMs &&
+                  thread.latestRunQuiet !== true &&
+                  thread.status !== "failed"
+                ) {
+                  yield* orchestrator.dispatch({
+                    type: "thread.unsnooze",
+                    commandId: CommandId.make(
+                      `server:waiting-unsnooze:${thread.id}:${snoozedUntilMs}`,
+                    ),
+                    threadId: thread.id,
+                    reason: "system",
+                  });
+                }
+                return;
+              }
+              if (nowMs - marker.startedAtMs >= WAITING_SNOOZE_TOTAL_MS) {
+                waitingSnoozes.delete(thread.id);
+                return;
+              }
+              if (snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
+                const step = marker.step + 1;
+                const untilMs = Math.min(
+                  nowMs + waitingSnoozeIntervalMs(step),
+                  marker.startedAtMs + WAITING_SNOOZE_TOTAL_MS,
+                );
+                yield* snoozeWaiting(thread.id, untilMs);
+                waitingSnoozes.set(thread.id, { untilMs, startedAtMs: marker.startedAtMs, step });
                 waitingSnoozedIds.add(thread.id);
               }
               return;
             }
-            if (!marked) return;
-            waitingSnoozes.delete(thread.id);
-            const completedMs = toMillis(thread.latestRunCompletedAt);
-            const snoozedAtMs = toMillis(thread.snoozedAt);
-            if (
-              snoozedUntilMs !== null &&
-              snoozedUntilMs > nowMs &&
-              completedMs !== null &&
-              snoozedAtMs !== null &&
-              completedMs > snoozedAtMs &&
-              thread.latestRunQuiet !== true &&
-              thread.status !== "failed"
-            ) {
-              yield* orchestrator.dispatch({
-                type: "thread.unsnooze",
-                commandId: CommandId.make(`server:waiting-unsnooze:${thread.id}:${snoozedUntilMs}`),
-                threadId: thread.id,
-                reason: "system",
-              });
-            }
+            if (snoozedUntilMs !== null || !waiting) return;
+            const untilMs = nowMs + waitingSnoozeIntervalMs(0);
+            yield* snoozeWaiting(thread.id, untilMs);
+            waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs, step: 0 });
+            waitingSnoozedIds.add(thread.id);
           }).pipe(
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
