@@ -1160,6 +1160,38 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
+    // Agents run in a sibling slice whose cap can be far below host memory (a host budget
+    // drop-in, or the server's own slice limits); without it, placement sends new work to a
+    // host whose agents are already at their limit and being OOM-killed.
+    let agentMemoryAvailableBytes: number | null = null;
+    let agentMemoryTotalBytes: number | null = null;
+    if (platform === "linux") {
+      const groups = yield* agentScope.controlGroups.pipe(Effect.orElseSucceed(() => undefined));
+      const firstScopePath = groups?.scopes[0]?.path;
+      if (firstScopePath !== undefined) {
+        const ownedSlice = firstScopePath.slice(0, firstScopePath.lastIndexOf("/"));
+        let effectiveMax: number | null = null;
+        for (
+          let current: string | undefined = ownedSlice;
+          current !== undefined && current.length >= CGROUP_ROOT.length;
+          current = current.slice(0, current.lastIndexOf("/"))
+        ) {
+          const max = cgroupNumber(yield* readFile(`${current}/memory.max`), /^(\d+)$/m);
+          if (max !== null)
+            effectiveMax = effectiveMax === null ? max : Math.min(effectiveMax, max);
+        }
+        const ownedCurrent = cgroupNumber(
+          yield* readFile(`${ownedSlice}/memory.current`),
+          /^(\d+)$/m,
+        );
+        if (effectiveMax !== null && ownedCurrent !== null) {
+          const stat = yield* readFile(`${ownedSlice}/memory.stat`);
+          const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
+          agentMemoryTotalBytes = effectiveMax;
+          agentMemoryAvailableBytes = Math.max(0, effectiveMax - (ownedCurrent - reclaimable));
+        }
+      }
+    }
     const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
@@ -1169,6 +1201,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
+      ...(agentMemoryTotalBytes !== null && agentMemoryAvailableBytes !== null
+        ? { agentMemoryAvailableBytes, agentMemoryTotalBytes }
+        : {}),
       ...(disks.length > 0 ? { disks } : {}),
     };
   });

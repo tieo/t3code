@@ -119,6 +119,9 @@ export const HostResourcesSnapshot = Schema.Struct({
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /** Headroom under the effective agents-slice memory cap; absent from older servers. */
+  agentMemoryAvailableBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  agentMemoryTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
 });

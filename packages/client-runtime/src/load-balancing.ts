@@ -32,7 +32,19 @@ export function chooseLoadBalancedEnvironment(
     ) {
       continue;
     }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
+    const hostMemoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
+    const agentMemoryFraction =
+      resources.agentMemoryTotalBytes != null &&
+      resources.agentMemoryTotalBytes > 0 &&
+      resources.agentMemoryAvailableBytes != null
+        ? Math.min(1, resources.agentMemoryAvailableBytes / resources.agentMemoryTotalBytes)
+        : null;
+    // A host whose agents are at their slice cap cannot take agent work however much host
+    // memory is free; an older server without the fields keeps host-only scoring.
+    const memoryAvailable =
+      agentMemoryFraction === null
+        ? hostMemoryAvailable
+        : Math.min(hostMemoryAvailable, agentMemoryFraction);
     if (memoryAvailable <= 0.05) continue;
     const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
     const stays = alwaysOn !== false;

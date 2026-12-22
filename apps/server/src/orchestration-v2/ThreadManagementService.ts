@@ -575,6 +575,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly retryFailureHold: Orchestrator.OrchestratorV2["Service"]["retryFailureHold"];
+  readonly retryFailureContinue: Orchestrator.OrchestratorV2["Service"]["retryFailureContinue"];
   /** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
   readonly stopQueueRetry: (input: {
     readonly threadId: ThreadId;
@@ -2307,6 +2308,7 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     retryFailureHold: orchestrator.retryFailureHold,
+    retryFailureContinue: orchestrator.retryFailureContinue,
     stopQueueRetry: Effect.fn("ThreadManagementService.stopQueueRetry")(function ({
       threadId,
       commandId,

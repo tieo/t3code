@@ -8817,6 +8817,148 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("continues a failed run on its own when nothing is queued behind it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-failure-continue");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Failure continue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:message:0`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message:0`),
+        text: "Do the work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const noticedRunIds = yield* Queue.unbounded<RunId | null>();
+      const startedRunIds = yield* Queue.unbounded<RunId>();
+      const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      yield* eventSink.stream({ threadId, afterSequence }).pipe(
+        Stream.runForEach((stored) =>
+          (stored.event.type === "run.updated" || stored.event.type === "run.created") &&
+          stored.event.payload.status === "starting"
+            ? Queue.offer(startedRunIds, stored.event.payload.id)
+            : stored.event.type === "turn-item.updated" &&
+                stored.event.payload.type === "system_notice"
+              ? Queue.offer(noticedRunIds, stored.event.runId ?? null)
+              : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      const failAtProvider = Effect.fn("failAtProvider")(function* (runId: RunId) {
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id === runId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${runId}:error`),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: run.rootNodeId!,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${runId}:error`),
+                type: "error",
+                threadId,
+                runId,
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: run.ordinal * 100 + 50,
+                status: "failed",
+                title: "Provider failure",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "Provider failed.",
+                  code: "provider_failed",
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make(`${runId}:failed`),
+              type: "run.updated",
+              threadId,
+              runId,
+              nodeId: run.rootNodeId!,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, status: "failed", completedAt: now },
+            },
+          ],
+        });
+        // The continuation notice lands in one write.
+        while ((yield* Queue.take(noticedRunIds)) !== runId) {}
+        return { now, projection: yield* orchestrator.getThreadProjection(threadId) };
+      });
+      const noticeTitles = (
+        projection: OrchestrationV2ThreadProjection,
+        runId: RunId,
+      ): ReadonlyArray<string | null> =>
+        projection.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.runId === runId ? [item.title] : [],
+        );
+
+      let failedRunId = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "starting",
+      )!.id;
+      for (const [index, minutes] of [1, 5, 15].entries()) {
+        const sourceRunId = failedRunId;
+        const { now, projection } = yield* failAtProvider(failedRunId);
+        const effect = yield* outbox.get(`effect:queue.failure-continue:${failedRunId}`);
+        assert.isTrue(Option.isSome(effect), `retry ${index + 1} is scheduled`);
+        assert.equal(
+          DateTime.toEpochMillis(DateTime.makeUnsafe(Option.getOrThrow(effect).availableAt)) -
+            DateTime.toEpochMillis(now),
+          minutes * 60_000,
+        );
+        assert.deepEqual(noticeTitles(projection, failedRunId), ["Retrying automatically"]);
+        // What the worker runs for the scheduled effect once it is due.
+        yield* orchestrator.retryFailureContinue(threadId, failedRunId);
+        failedRunId = yield* Queue.take(startedRunIds);
+        const continued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === failedRunId,
+        )!;
+        assert.equal(continued.manualContinuationOfRunId, sourceRunId);
+      }
+      // The third retry failed too: no more continuations, and the thread waits for the user.
+      const { projection } = yield* failAtProvider(failedRunId);
+      assert.isTrue(
+        Option.isNone(yield* outbox.get(`effect:queue.failure-continue:${failedRunId}`)),
+      );
+      assert.deepEqual(noticeTitles(projection, failedRunId), ["Automatic retries stopped"]);
+    }),
+  );
+
   // A thread fed by agent messages, with helpers to end its runs as a provider would.
   const queueTestThread = (threadId: ThreadId) =>
     Effect.gen(function* () {
