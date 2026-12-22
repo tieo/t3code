@@ -102,7 +102,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`; a page is also capped at 20,000 bytes, so follow `nextCursor` for the rest. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,

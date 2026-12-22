@@ -87,6 +87,36 @@ export function queueEntry(
     ...cutQueuedText(message.text, limit),
   };
 }
+/** Bytes, not entries: 100 previews of 1,000 chars are a ~100 KB result no caller needs at once. */
+export const QUEUE_LIST_MAX_BYTES = 20_000;
+
+/**
+ * The longest prefix of `candidates` whose JSON fits `maxBytes`, always keeping the first
+ * defined entry so a page makes progress. `consumed` counts every candidate up to and
+ * including the last kept one (missing entries included), so `cursor + consumed` is the
+ * next page's cursor with no gap or repeat.
+ */
+export function queueListWithinBudget<T>(
+  candidates: ReadonlyArray<T | undefined>,
+  maxBytes: number,
+): { readonly items: Array<T>; readonly consumed: number } {
+  const items: Array<T> = [];
+  let bytes = 64;
+  let consumed = 0;
+  for (const [index, entry] of candidates.entries()) {
+    if (entry === undefined) {
+      consumed = index + 1;
+      continue;
+    }
+    const size = Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
+    if (items.length > 0 && bytes + size > maxBytes) break;
+    items.push(entry);
+    bytes += size;
+    consumed = index + 1;
+  }
+  return { items, consumed };
+}
+
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
@@ -515,13 +545,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const runs = queuedRunsInDeliveryOrder(projection);
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
-          return {
-            items: runs.slice(cursor, end).flatMap((run, index) => {
-              const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
-              return entry === undefined ? [] : [entry];
-            }),
-            nextCursor: end < runs.length ? end : null,
-          };
+          const candidates = runs
+            .slice(cursor, end)
+            .map((run, index) => queueEntry(projection, run.id, 1000, cursor + index + 1));
+          const { items, consumed } = queueListWithinBudget(candidates, QUEUE_LIST_MAX_BYTES);
+          const next = cursor + consumed;
+          return { items, nextCursor: next < runs.length ? next : null };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
         const rank = queuedRunsInDeliveryOrder(projection).findIndex(

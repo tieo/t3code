@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
+import { normalizeAnswerKeys, queueEntry, queueListWithinBudget } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");
@@ -33,6 +33,38 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
     queueHeld: true,
     queueHoldReason: "restart",
   });
+});
+
+it("queueListWithinBudget bounds a large queue page and pages the rest by cursor", () => {
+  const entries = Array.from({ length: 60 }, (_, index) => ({
+    queuedRunId: RunId.make(`run-${index}`),
+    position: index + 1,
+    text: "x".repeat(1_000),
+    truncated: false,
+  }));
+  const seen: Array<number> = [];
+  let cursor = 0;
+  while (cursor < entries.length) {
+    const page = queueListWithinBudget(entries.slice(cursor, cursor + 100), 20_000);
+    expect(page.items.length).toBeGreaterThan(0);
+    expect(
+      Buffer.byteLength(JSON.stringify({ items: page.items, nextCursor: cursor })),
+    ).toBeLessThanOrEqual(20_000);
+    seen.push(...page.items.map((entry) => entry.position));
+    cursor += page.consumed;
+  }
+  expect(seen).toEqual(entries.map((entry) => entry.position));
+});
+
+it("queueListWithinBudget always keeps the first entry and counts missing ones as consumed", () => {
+  const first = { text: "x".repeat(1_000) };
+  const second = { text: "y".repeat(1_000) };
+  expect(queueListWithinBudget([first, second], 64)).toEqual({ items: [first], consumed: 1 });
+  expect(queueListWithinBudget([undefined, first, second], 20_000)).toEqual({
+    items: [first, second],
+    consumed: 3,
+  });
+  expect(queueListWithinBudget([], 20_000)).toEqual({ items: [], consumed: 0 });
 });
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {

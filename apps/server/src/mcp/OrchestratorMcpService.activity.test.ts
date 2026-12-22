@@ -797,7 +797,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
         afterPosition: afterPosition ?? -1,
       });
       // Claude Code rejects MCP results over 25k tokens; CJK text is about a token per char.
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(50_000);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(20_000);
       if (page === 0) expect(result.hasMore).toBe(true);
       positions.push(...result.items.map((item) => item.position));
       if (!result.hasMore) break;
@@ -816,7 +816,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
         textOffset,
         maxCharsPerItem: 50_000,
       });
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(50_000);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(20_000);
       const [item] = result.items;
       expect(item?.text?.isWellFormed()).toBe(true);
       pages.push(item!.text!);

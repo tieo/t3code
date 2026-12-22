@@ -207,8 +207,9 @@ const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
-// chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
-const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+// chars: CJK text runs near one token per char, which a char budget lets through at 20k tokens.
+// Items past the budget stay reachable through `earlierPosition`/`nextPosition` and `textOffset`.
+const THREAD_READ_RESULT_MAX_BYTES = 20_000;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
