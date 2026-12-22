@@ -966,9 +966,14 @@ const make = Effect.gen(function* () {
         SELECT created_at AS at FROM orchestration_v2_projection_messages
         WHERE thread_id=${row.threadId} AND streaming=0 AND created_at<=${row.uptoAt}
         ORDER BY created_at DESC, message_id DESC LIMIT 1 OFFSET ${2}`;
+      // The row's uptoAt is the intake timestamp; the projection message can
+      // carry a later created_at (observed 12 s later), which a hard cutoff
+      // here would exclude own message and lose the ask as "nothing to read".
+      // Widen the window; the own-index filter below keeps only +-2 around it.
+      const until = new Date(Date.parse(row.uptoAt) + 5 * 60e3).toISOString();
       const messages = (yield* threadMessages(row.threadId, {
         since: since[0]?.at ?? "",
-        until: row.uptoAt,
+        until,
       })).filter((message, index, all) => {
         const own = all.findIndex((entry) => entry.id === row.key);
         return own >= 0 && index <= own && index >= own - 2;
