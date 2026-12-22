@@ -55,7 +55,7 @@
     },
     {
       "id": "waiting-snooze",
-      "summary": "A thread whose run ended only to wait on its own background work auto-snoozes on a short re-check cadence instead of landing in Done; it extends while still waiting and a follow-up answer wakes it immediately. Failures, questions and pins never wait",
+      "summary": "A thread whose run ended only to wait on its own background work auto-snoozes instead of landing in Done; the follow-up run completing wakes it immediately (failures included), and only a lost wake waits out the existing 4-hour hold bound. Failures, questions and pins never wait",
       "terms": [
         "auto snooze waiting thread",
         "done means needs me",
