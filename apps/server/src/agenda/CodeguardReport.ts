@@ -1,11 +1,13 @@
-import * as Crypto from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 export class CodeguardReportError extends Schema.TaggedError<CodeguardReportError>()(
@@ -13,25 +15,39 @@ export class CodeguardReportError extends Schema.TaggedError<CodeguardReportErro
   { cause: Schema.Defect() },
 ) {}
 
-/**
- * Codeguard's ingestion is its per-host spool: `~/.local/state/codeguard/<kind>/<id>.json`
- * (kinds: incidents, waste, structure), pushed every minute by tools/codeguard-spool to the
- * private codeguard repository's `data-<host>` branch. Filing is writing that one file in the
- * bug-report/waste-report shape; the push timer does the rest. `T3_CODEGUARD_REPORTS_PATH`
- * overrides the spool root (tests, alternate hosts).
- */
-export function codeguardSpoolRoot(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.T3_CODEGUARD_REPORTS_PATH) return env.T3_CODEGUARD_REPORTS_PATH;
-  if (env.BUG_REPORT_SPOOL) return env.BUG_REPORT_SPOOL;
-  const stateHome =
-    env.CODEGUARD_STATE_HOME ?? env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
-  return join(stateHome, "codeguard");
-}
+const SpoolBody = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  start: Schema.String,
+  kind: Schema.String,
+  threadId: Schema.NullOr(Schema.String),
+  evidence: Schema.NullOr(Schema.String),
+  noticedBy: Schema.String,
+  how: Schema.String,
+  foundBy: Schema.String,
+});
+const encodeSpoolBody = Schema.encodeSync(Schema.fromJsonString(SpoolBody));
 
 export type CodeguardReportKind = "drift" | "waste" | "duplication" | "other";
 
-const folderFor = (kind: CodeguardReportKind): string =>
-  kind === "other" ? "incidents" : "waste";
+const folderFor = (kind: CodeguardReportKind): string => (kind === "other" ? "incidents" : "waste");
+
+/** Codeguard's spool root; `T3_CODEGUARD_REPORTS_PATH` overrides (tests, other hosts). */
+const spoolRoot = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const override = yield* Config.String("T3_CODEGUARD_REPORTS_PATH").pipe(Config.option);
+  if (Option.isSome(override)) return override.value;
+  const spool = yield* Config.String("BUG_REPORT_SPOOL").pipe(Config.option);
+  if (Option.isSome(spool)) return spool.value;
+  const stateHome = yield* Config.String("CODEGUARD_STATE_HOME").pipe(
+    Config.orElse(() => Config.String("XDG_STATE_HOME")),
+    Config.option,
+  );
+  const base = Option.isSome(stateHome)
+    ? stateHome.value
+    : path.join(NodeOS.homedir(), ".local", "state");
+  return path.join(base, "codeguard");
+});
 
 export const fileCodeguardReport = Effect.fn("Agenda.fileCodeguardReport")(function* (input: {
   readonly kind: CodeguardReportKind;
@@ -39,10 +55,15 @@ export const fileCodeguardReport = Effect.fn("Agenda.fileCodeguardReport")(funct
   readonly summary: string;
   readonly evidence?: string | undefined;
 }) {
-  const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-  const id = `${Date.now().toString(36)}-${Crypto.randomBytes(4).toString("hex")}`;
-  const path = join(codeguardSpoolRoot(), folderFor(input.kind), `${id}.json`);
-  const body = {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const now = yield* Clock.currentTimeMillis;
+  const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+  const id = `${now.toString(36)}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const root = yield* spoolRoot;
+  const dir = path.join(root, folderFor(input.kind));
+  const target = path.join(dir, `${id}.json`);
+  const text = encodeSpoolBody({
     id,
     title: input.summary,
     start: at,
@@ -52,13 +73,10 @@ export const fileCodeguardReport = Effect.fn("Agenda.fileCodeguardReport")(funct
     noticedBy: "agenda-assistant",
     how: input.evidence ?? input.summary,
     foundBy: "agenda-assistant",
-  };
-  yield* Effect.tryPromise({
-    try: async () => {
-      await mkdir(join(codeguardSpoolRoot(), folderFor(input.kind)), { recursive: true });
-      await writeFile(path, `${JSON.stringify(body)}\n`, "utf8");
-    },
-    catch: (cause) => new CodeguardReportError({ cause }),
   });
-  return { path, at, id };
+  yield* fileSystem.makeDirectory(dir, { recursive: true }).pipe(
+    Effect.andThen(fileSystem.writeFileString(target, `${text}\n`)),
+    Effect.mapError((cause) => new CodeguardReportError({ cause })),
+  );
+  return { path: target, at, id };
 });

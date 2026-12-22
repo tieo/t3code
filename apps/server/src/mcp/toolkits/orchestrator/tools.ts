@@ -59,6 +59,8 @@ import {
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -90,12 +92,14 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
-/** The Agenda tools read the Agenda through the notices service; marking sessions checked writes SQL. */
+/** Agenda tools read through notices; checked-marking writes SQL, reports write spool files. */
 const infoItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   Notices.Notices,
   SqlClient.SqlClient,
+  FileSystem.FileSystem,
+  Path.Path,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,

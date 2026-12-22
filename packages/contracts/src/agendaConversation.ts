@@ -91,11 +91,8 @@ export const AgendaConversationFocusResult = Schema.Struct({
 export type AgendaConversationFocusResult = typeof AgendaConversationFocusResult.Type;
 
 /**
- * A watcher finding the workspace assistant files for Codeguard: a session drifting from its
- * request, repeating work, or claiming done without evidence. Written as one spool file
- * (`~/.local/state/codeguard/<kind>/<id>.json`, the bug-report/waste-report shape) that
- * Codeguard's spool push takes to its `data-<host>` branch; override the spool root with
- * `T3_CODEGUARD_REPORTS_PATH`. T3 does not interpret the findings.
+ * A watcher finding filed for Codeguard as one spool file
+ * (`~/.local/state/codeguard/<kind>/<id>.json`); `T3_CODEGUARD_REPORTS_PATH` overrides the root.
  */
 export const AgendaConversationReportInput = Schema.Struct({
   kind: Schema.Literals(["drift", "waste", "duplication", "other"]),

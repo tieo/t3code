@@ -3115,6 +3115,7 @@
   "2239185717223c28": "Bieżące CPU",
   "224e9839195b63b2": "Cofnij",
   "2251f0d3881496b8": "Zmień skrót snapshotu",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Własny emoji",
   "2275c11955885196": "Wybierz projekt, aby wybrać jeden z jego checkoutów.",
   "2278f65910506846": [
@@ -3767,6 +3768,7 @@
   "2852779774344558": "Wybrane środowisko (niedostępne)",
   "2853fd05d87932f7": "Do tytułów wątków i innego generowanego tekstu. Kontrola wersji ma własne ustawienie. Generatory tekstu z sekcji Dostawcy też się tu pojawiają.",
   "2860d54cde04d33f": "Importowanie plików cookie",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Sprawdzanie, czy przeglądarka została zamknięta.",
   "28651aa21c440e67": "Changed meanwhile",
   "286aeaf4c29719a2": ["Backend lokalny desktopa ", ["id"], " nie jest jeszcze gotowy."],
@@ -7334,6 +7336,7 @@
   "492e983fffbd2d95": "Powiadomienia wątków",
   "49336f518559291d": "Użyj globalnej wartości domyślnej",
   "493685e264877b13": "Pokazywanie dostępu dla",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "Skopiuj do schowka",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "49414ffb9aed57ab": "Usuń z kolejki",
@@ -17870,6 +17873,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Ukryj drzewo plików",
   "af9995aeed81e353": "Pisanie przewodnika...",
   "afa0931235ed3081": "Nie znaleziono serwerów MCP",
@@ -22574,6 +22578,7 @@
   "db8f903a7fe7f4bc": "Ten pakiet rozszerzenia nie pasuje do deklarowanej licencji.",
   "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
   "db9a5b6f1dab6330": "gotowe",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",

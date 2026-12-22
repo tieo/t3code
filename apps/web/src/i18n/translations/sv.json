@@ -2948,6 +2948,7 @@
   "2239185717223c28": "Aktuell CPU",
   "224e9839195b63b2": "Återkalla",
   "2251f0d3881496b8": "Ändra kortkommando för ögonblicksbild",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Anpassad emoji",
   "2275c11955885196": "Välj ett projekt för att välja en av dess utcheckningar.",
   "2278f65910506846": [
@@ -3538,6 +3539,7 @@
   "2852779774344558": "Vald miljö (inte tillgänglig)",
   "2853fd05d87932f7": "För trådtitlar och annan genererad text. Versionshantering har en egen inställning. Textgeneratorer från Leverantörer visas också här.",
   "2860d54cde04d33f": "Importerar cookies",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Kontrollerar om webbläsaren har stängts.",
   "28651aa21c440e67": "Changed meanwhile",
   "286aeaf4c29719a2": ["Den lokala skrivbordsbackenden ", ["id"], " är inte redo än."],
@@ -6866,6 +6868,7 @@
   "492e983fffbd2d95": "Trådaviseringar",
   "49336f518559291d": "Använd global standard",
   "493685e264877b13": "Visar åtkomst för",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "Kopiera till urklipp",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "49414ffb9aed57ab": "Ta bort från kön",
@@ -16639,6 +16642,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Dölj filträd",
   "af9995aeed81e353": "Skriver guide...",
   "afa0931235ed3081": "Inga MCP-servrar hittades",
@@ -20958,6 +20962,7 @@
   "db8f903a7fe7f4bc": "Tilläggspaketet matchar inte sin angivna licens.",
   "db949852ac5b4c41": "Det hjälper verkligen T3 Code att växa.",
   "db9a5b6f1dab6330": "klar",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",

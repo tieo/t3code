@@ -2963,6 +2963,7 @@
   "2239185717223c28": "CPU atual",
   "224e9839195b63b2": "Revogar",
   "2251f0d3881496b8": "Alterar atalho de snapshot",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Emoji personalizado",
   "2275c11955885196": "Selecione um projeto para escolher um dos checkouts dele.",
   "2278f65910506846": [
@@ -3558,6 +3559,7 @@
   "2852779774344558": "Ambiente escolhido (indisponível)",
   "2853fd05d87932f7": "Para títulos de threads e outros textos gerados. O controle de versão tem uma configuração própria. Os geradores de texto de Provedores também aparecem aqui.",
   "2860d54cde04d33f": "Importando cookies",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Verificando se o navegador foi fechado.",
   "28651aa21c440e67": "Changed meanwhile",
   "286aeaf4c29719a2": ["O backend local do desktop ", ["id"], " ainda não está pronto."],
@@ -6898,6 +6900,7 @@
   "492e983fffbd2d95": "Notificações de threads",
   "49336f518559291d": "Usar o padrão global",
   "493685e264877b13": "Mostrando o acesso de",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "Copiar para a área de transferência",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",
   "49414ffb9aed57ab": "Remover da fila",
@@ -16755,6 +16758,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Ocultar árvore de arquivos",
   "af9995aeed81e353": "Escrevendo o guia...",
   "afa0931235ed3081": "Nenhum servidor MCP encontrado",
@@ -21099,6 +21103,7 @@
   "db8f903a7fe7f4bc": "Esse pacote de extensão não corresponde à licença anunciada.",
   "db949852ac5b4c41": "Isso ajuda muito o T3 Code a crescer.",
   "db9a5b6f1dab6330": "concluída",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",

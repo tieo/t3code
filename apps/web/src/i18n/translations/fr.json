@@ -2984,6 +2984,7 @@
   "2239185717223c28": "CPU actuel",
   "224e9839195b63b2": "Révoquer",
   "2251f0d3881496b8": "Changer le raccourci de capture",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Emoji personnalisé",
   "2275c11955885196": "Sélectionnez un projet pour choisir l’un de ses checkouts.",
   "2278f65910506846": [
@@ -3570,6 +3571,7 @@
   "2852779774344558": "Environnement choisi (indisponible)",
   "2853fd05d87932f7": "Pour les titres des fils et les autres textes générés. La gestion de versions a son propre paramètre. Les générateurs de texte des Fournisseurs apparaissent aussi ici.",
   "2860d54cde04d33f": "Import des cookies",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Vérification de la fermeture du navigateur.",
   "28651aa21c440e67": "Modifié entre-temps",
   "286aeaf4c29719a2": ["Le backend local de l’app desktop ", ["id"], " n’est pas encore prêt."],
@@ -6935,6 +6937,7 @@
   "492e983fffbd2d95": "Notifications des fils",
   "49336f518559291d": "Utiliser la valeur globale par défaut",
   "493685e264877b13": "Accès affichés pour",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "Copier dans le presse-papiers",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
@@ -16818,6 +16821,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Masquer l’arborescence",
   "af9995aeed81e353": "Rédaction du guide...",
   "afa0931235ed3081": "Aucun serveur MCP trouvé",
@@ -21183,6 +21187,7 @@
   "db8f903a7fe7f4bc": "Ce paquet d’extension ne correspond pas à la licence annoncée.",
   "db949852ac5b4c41": "Ça aide vraiment T3 Code à grandir.",
   "db9a5b6f1dab6330": "terminée",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",
