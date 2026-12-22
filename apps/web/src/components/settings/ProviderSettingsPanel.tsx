@@ -649,13 +649,13 @@ export function EnvironmentProviderSettings({
     },
   );
 
+  const presentDefaultInstanceIds = new Set(serverProviders.map((provider) => provider.instanceId));
   const visibleProviderSettings = PROVIDER_SETTINGS.filter(
     (providerSettings) =>
-      providerSettings.provider !== "cursor" ||
-      serverProviders.some(
-        (provider) =>
-          provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
-      ),
+      providerSettings.hasDefaultInstance ||
+      settings.providerInstances?.[defaultInstanceIdForDriver(providerSettings.provider)] !==
+        undefined ||
+      presentDefaultInstanceIds.has(defaultInstanceIdForDriver(providerSettings.provider)),
   );
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const providerHealthPreset = getBackgroundActivityPresetSettings(
@@ -780,11 +780,13 @@ export function EnvironmentProviderSettings({
     const defaultInstanceId = defaultInstanceIdForDriver(driver);
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     const isDirty = explicitInstance !== undefined;
-    const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
+    const hasDefaultSlot =
+      providerSettings.hasDefaultInstance ||
+      explicitInstance !== undefined ||
+      presentDefaultInstanceIds.has(defaultInstanceId);
     if (
       hasDefaultSlot &&
-      (driver === "codex" ||
-        driver === "claudeAgent" ||
+      (providerSettings.hasDefaultInstance ||
         isDirty ||
         resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
         defaultInstanceId === targetInstanceId)

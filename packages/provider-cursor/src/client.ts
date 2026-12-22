@@ -8,6 +8,8 @@ export const cursorClient = defineProviderClient({
   label: "Grok Build",
   modelFamilies: ["Grok "],
   acpRegistryAgentIds: ["cursor", "grok-build"],
+  // The server only has a Cursor default instance while Grok Build is installed.
+  hasDefaultInstance: false,
   settingsSchema: CursorSettings,
   environmentFields: [
     {

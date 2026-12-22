@@ -1,5 +1,10 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  isProviderDriverKind,
+  PROVIDER_DISPLAY_NAMES,
+  type UsageProviderKind,
+} from "@t3tools/contracts";
+import {
   collectLimitAccounts,
   collectLimitPools,
   remainingPercent,
@@ -211,6 +216,17 @@ function subscriptionUsageText(
   };
 }
 
+const USAGE_KIND_BY_DRIVER: Partial<Record<string, UsageProviderKind>> = {
+  codex: "codex",
+  claudeAgent: "claude",
+  grok: "grok",
+  cursor: "cursor",
+  opencode: "opencode",
+  antigravity: "antigravity",
+  pi: "pi",
+  muse: "muse",
+};
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
   now: number,
@@ -219,21 +235,28 @@ function subscriptionUsageProps(
   resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
-  const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
-    .map((account) => Date.parse(account.limits.checkedAt));
+  const checked = accounts.map((account) => Date.parse(account.limits.checkedAt));
+  const drivers = [...new Set([...configuredDrivers, ...pools.map((pool) => pool.driver)])];
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
+    providers: drivers
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const kind = driver === "codex" ? "codex" : "claude";
-        const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
+        const name =
+          (isProviderDriverKind(driver) ? PROVIDER_DISPLAY_NAMES[driver] : undefined) ??
+          String(driver);
+        const kind = USAGE_KIND_BY_DRIVER[driver];
+        const accent = normalizeProviderAccentColor(pool?.accounts[0]?.accentColor);
+        const colors =
+          kind !== undefined
+            ? { light: providerColors("light")[kind], dark: providerColors("dark")[kind] }
+            : accent !== undefined
+              ? { light: accent, dark: accent }
+              : undefined;
         if (!pool)
           return {
             name,

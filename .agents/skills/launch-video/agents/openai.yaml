@@ -1,0 +1,4 @@
+interface:
+  display_name: "Launch Video"
+  short_description: "Build a short launch video from the real app for a feature announcement"
+  default_prompt: "Use $launch-video to demo this feature in a short launch video built from the real app."

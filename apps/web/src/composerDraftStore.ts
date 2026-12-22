@@ -1172,8 +1172,11 @@ function normalizeModelSelection(
   if (typeof rawModel !== "string") {
     return null;
   }
+  // Legacy drafts predate driver-scoped slugs, so the instance id is the next best hint;
+  // Codex remains only for drafts that carry neither a provider nor a driver-shaped id.
   const driverKindHint =
     normalizeProviderDriverKind(candidate?.provider ?? legacy?.provider) ??
+    normalizeProviderDriverKind(instanceId) ??
     ProviderDriverKind.make("codex");
   // Instance-scoped picks are already resolved slugs; a custom slug can match a static alias.
   const model =

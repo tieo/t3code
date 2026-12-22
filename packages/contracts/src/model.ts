@@ -166,6 +166,8 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [PI_DRIVER_KIND]: "default",
   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
+  // Legacy ACP Grok defers to its agent's own default, like the other ACP drivers.
+  [GROK_DRIVER_KIND]: "default",
 };
 
 export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
@@ -176,6 +178,11 @@ export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",
   [CURSOR_DRIVER_KIND]: "composer-2.5",
   [OPENCODE_DRIVER_KIND]: "opencode/big-pickle",
+  [MUSE_DRIVER_KIND]: MUSE_DEFAULT_MODEL,
+  [PI_DRIVER_KIND]: "default",
+  [GROK_DRIVER_KIND]: "default",
+  [KIRO_DRIVER_KIND]: "default",
+  [ACP_REGISTRY_DRIVER_KIND]: "default",
 };
 
 export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<

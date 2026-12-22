@@ -1,0 +1,4 @@
+interface:
+  display_name: "Contribution Triage"
+  short_description: "Close ineligible PRs and route eligible work to Macroscope review"
+  default_prompt: "Use $contribution-triage to enforce T3 Code's PR contribution policy within the authorized scope."
