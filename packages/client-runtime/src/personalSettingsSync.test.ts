@@ -123,6 +123,36 @@ describe("mobile personal settings", () => {
     expect(plan.push).toEqual({});
   });
 
+  it("takes a theme the environment publishes, which rides in neither built-in list nor the client library", () => {
+    const plan = planMobileSettings(
+      { lightThemeId: "t3-code", darkThemeId: "t3-code" },
+      {
+        "theme.theme": "graphite-zinc",
+        "theme.light": null,
+        "theme.dark": null,
+        "theme.themeAppearanceMode": "dark",
+      },
+      {},
+      true,
+      [
+        {
+          id: "graphite-zinc",
+          name: "Graphite Zinc",
+          appearance: "dark",
+          canvas: "#17181b",
+          accent: "#e4e4e7",
+        },
+      ],
+    );
+    expect(plan.patch.lightThemeId).toBe("graphite-zinc");
+    expect(plan.patch.darkThemeId).toBe("graphite-zinc");
+    expect(plan.patch.themeMode).toBe("dark");
+    expect(plan.patch.customThemes).toEqual([
+      expect.objectContaining({ id: "graphite-zinc", label: "Graphite Zinc", appearance: "dark" }),
+    ]);
+    expect(plan.push).toEqual({});
+  });
+
   it("sends a changed dark half and leaves the light palette and device fonts alone", () => {
     const plan = planMobileSettings({ darkThemeId: "ocean" }, {}, { "theme.dark": "grove" });
     expect(plan.push).toEqual({ "theme.dark": "ocean" });
