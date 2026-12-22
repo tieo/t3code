@@ -3,6 +3,7 @@ import {
   DEFAULT_READ_ALOUD_SETTINGS,
   isValidPersonalValue,
   type EnvironmentId,
+  type EnvironmentTheme,
   type ReadAloudSettings,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
@@ -10,8 +11,10 @@ import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   isMobileBuiltInThemeId,
   parseMobileCustomThemes,
+  type MobileThemeAppearance,
   type MobileThemeChoice,
 } from "@t3tools/shared/mobileTheme";
+import { createVividThemeColors, getDefaultThemeColors } from "@t3tools/shared/themeColors";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { createServerEnvironmentAtoms } from "./state/server.ts";
 import { runAtomCommand } from "./state/runtime.ts";
@@ -122,17 +125,55 @@ const fields = {
   "client.readAloud": ["readAloud", DEFAULT_READ_ALOUD_SETTINGS],
 } as const satisfies Record<string, readonly [keyof MobilePreferences, unknown]>;
 
+const publishedThemeColors = (
+  theme: EnvironmentTheme,
+  appearance: MobileThemeAppearance,
+  colors: Readonly<Record<string, string>> | undefined,
+) => ({
+  ...(appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
+    ? createVividThemeColors(appearance, theme.canvas, theme.accent)
+    : getDefaultThemeColors(appearance)),
+  ...colors,
+});
+
+/**
+ * A theme the environment publishes, shaped as a library entry this client renders. The web app
+ * derives the same palettes from its config subscription; phones have no other path to them, so
+ * the synced choice naming one reads as a web-only palette and is refused without this.
+ */
+const publishedThemeEntry = (theme: EnvironmentTheme) => {
+  const variants: Record<string, unknown> = {};
+  for (const appearance of ["light", "dark"] as const) {
+    if (appearance === theme.appearance) continue;
+    const colors = theme.variants?.[appearance];
+    if (colors !== undefined)
+      variants[appearance] = publishedThemeColors(theme, appearance, colors);
+  }
+  return {
+    id: theme.id,
+    label: theme.name,
+    appearance: theme.appearance,
+    colors: publishedThemeColors(theme, theme.appearance, theme.colors),
+    ...(Object.keys(variants).length > 0 ? { variants } : {}),
+  };
+};
+
 export function planMobileSettings(
   prefs: MobilePreferences,
   remote: Values,
   baseline: Values,
   reactNative = true,
+  publishedThemes: ReadonlyArray<EnvironmentTheme> = [],
 ) {
   const local: Record<string, unknown> = {};
   const defaults: Record<string, unknown> = {};
   const incoming: Record<string, unknown> = {};
   const remoteLibrary = remote["theme.customThemes"];
-  const library = parseMobileCustomThemes(remoteLibrary);
+  const publishedEntries = publishedThemes.map(publishedThemeEntry);
+  const library = parseMobileCustomThemes([
+    ...(Array.isArray(remoteLibrary) ? remoteLibrary : []),
+    ...publishedEntries,
+  ]);
   for (const [key, [name, fallback]] of Object.entries(fields)) {
     if (!reactNative && (name === "readAloud" || name === "mathRenderingEnabled")) continue;
     const value = prefs[name] ?? fallback;
@@ -167,8 +208,23 @@ export function planMobileSettings(
     defaults,
   });
   const patch: MobilePreferences = {};
-  if (Array.isArray(remoteLibrary) && !personalValuesEqual(remoteLibrary, prefs.customThemes)) {
-    patch.customThemes = remoteLibrary;
+  const clientEntries = Array.isArray(remoteLibrary) ? remoteLibrary : [];
+  const clientIds = new Set(
+    clientEntries.flatMap((entry) =>
+      typeof entry === "object" && entry !== null && "id" in entry && typeof entry.id === "string"
+        ? [entry.id]
+        : [],
+    ),
+  );
+  const mergedLibrary = [
+    ...clientEntries,
+    ...publishedEntries.filter((entry) => !clientIds.has(entry.id)),
+  ];
+  if (
+    (Array.isArray(remoteLibrary) || publishedEntries.length > 0) &&
+    !personalValuesEqual(mergedLibrary, prefs.customThemes)
+  ) {
+    patch.customThemes = mergedLibrary;
   }
   for (const [key, value] of Object.entries(plan.apply)) {
     Object.assign(patch, { [fields[key as keyof typeof fields][0]]: value });
@@ -196,7 +252,7 @@ export function startMobileSettingsSync(input: {
   registry: AtomRegistry.AtomRegistry;
   server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "getPersonalSettings" | "recordPersonalSettings"
+    "getPersonalSettings" | "recordPersonalSettings" | "configValueAtom"
   >;
   catalog: Atom.Atom<EnvironmentCatalogState>;
   connected: Atom.Atom<ReadonlyArray<EnvironmentId>>;
@@ -241,6 +297,7 @@ export function startMobileSettingsSync(input: {
       remote,
       readAgreement(prefs.personalBaseline, environmentId),
       input.reactNative,
+      registry.get(input.server.configValueAtom(environmentId))?.environmentThemes ?? [],
     );
     if (Object.keys(plan.push).length) {
       const sent = await runAtomCommand(registry, server.recordPersonalSettings, {
@@ -282,10 +339,17 @@ export function startMobileSettingsSync(input: {
     clearTimeout(timer);
     timer = setTimeout(() => void run(), 750);
   };
+  const publishedThemesAtom = Atom.make((get) => {
+    const id = get(ownerAtom);
+    return id === undefined
+      ? null
+      : (get(input.server.configValueAtom(id))?.environmentThemes ?? null);
+  });
   const dispose = [
     registry.subscribe(input.connected, schedule),
     registry.subscribe(input.preferences, schedule),
     registry.subscribe(ownerAtom, schedule),
+    registry.subscribe(publishedThemesAtom, schedule),
   ];
   const interval = setInterval(() => void run(), 60000);
   schedule();
