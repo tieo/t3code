@@ -3910,8 +3910,6 @@
     ["provider"],
     " no está disponible en este hilo. Inicia un hilo nuevo para cambiar de proveedor."
   ],
-  "ea52a0dd8ed07c5c": "Account seat",
-  "3138603aaa1c51ea": "Choose an account",
   "2ca43531afe77cb7": ["«", ["label"], "» ya tiene paletas clara y oscura. Elige otro nombre."],
   "2cab47bc07d1607d": "Los webhooks ya no se retienen",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
@@ -13065,6 +13063,7 @@
   "889dc706634b035f": "No se puede cargar la carpeta.",
   "88a050751d858e0e": "Comando ejecutado",
   "88a0f175a2ee5030": "beta compartir invitado invitar enlace compañero ver t3 connect túnel",
+  "88a5d3cf229b209b": "Smart routing",
   "88c91fd12cf0f7d7": "Elegir editor",
   "88cabe9d3d76aa3c": [["name"], " (al resolver)"],
   "88cacc5c1b6fb239": [

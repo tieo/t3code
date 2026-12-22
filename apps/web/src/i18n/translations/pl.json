@@ -4128,8 +4128,6 @@
     ["provider"],
     " jest niedostępne w tym wątku. Aby zmienić dostawcę, rozpocznij nowy wątek."
   ],
-  "ea52a0dd8ed07c5c": "Account seat",
-  "3138603aaa1c51ea": "Choose an account",
   "2ca43531afe77cb7": ["„", ["label"], "” ma już jasną i ciemną paletę. Wybierz inną nazwę."],
   "2cab47bc07d1607d": "Webhooki już niewstrzymywane",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
@@ -13902,6 +13900,7 @@
   "889dc706634b035f": "Nie udało się wczytać folderu.",
   "88a050751d858e0e": "Wykonano polecenie",
   "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
+  "88a5d3cf229b209b": "Smart routing",
   "88c91fd12cf0f7d7": "Wybierz edytor",
   "88cabe9d3d76aa3c": [["name"], " (po zakończeniu)"],
   "88cacc5c1b6fb239": [

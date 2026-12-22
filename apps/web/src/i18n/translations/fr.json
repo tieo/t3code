@@ -3926,8 +3926,6 @@
     ["provider"],
     " n’est pas disponible dans ce fil. Démarrez un nouveau fil pour changer de fournisseur."
   ],
-  "ea52a0dd8ed07c5c": "Account seat",
-  "3138603aaa1c51ea": "Choose an account",
   "2ca43531afe77cb7": [
     "« ",
     ["label"],
@@ -13113,6 +13111,7 @@
   "889dc706634b035f": "Impossible de charger le dossier.",
   "88a050751d858e0e": "Commande exécutée",
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
+  "88a5d3cf229b209b": "Smart routing",
   "88c91fd12cf0f7d7": "Choisir un éditeur",
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
   "88cacc5c1b6fb239": [

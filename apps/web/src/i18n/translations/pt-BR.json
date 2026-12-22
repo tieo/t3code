@@ -3913,8 +3913,6 @@
     ["provider"],
     " não está disponível nesta thread. Inicie uma nova thread para trocar de provedor."
   ],
-  "ea52a0dd8ed07c5c": "Account seat",
-  "3138603aaa1c51ea": "Choose an account",
   "2ca43531afe77cb7": ["“", ["label"], "” já tem paletas clara e escura. Escolha outro nome."],
   "2cab47bc07d1607d": "Webhooks não são mais retidos",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
@@ -13060,6 +13058,7 @@
   "889dc706634b035f": "Não foi possível carregar a pasta.",
   "88a050751d858e0e": "Comando executado",
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
+  "88a5d3cf229b209b": "Smart routing",
   "88c91fd12cf0f7d7": "Escolher editor",
   "88cabe9d3d76aa3c": [["name"], " (ao concluir)"],
   "88cacc5c1b6fb239": [

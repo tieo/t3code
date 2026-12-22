@@ -3894,8 +3894,6 @@
     ["provider"],
     " är inte tillgänglig i den här tråden. Starta en ny tråd för att byta leverantör."
   ],
-  "ea52a0dd8ed07c5c": "Account seat",
-  "3138603aaa1c51ea": "Choose an account",
   "2ca43531afe77cb7": [
     "”",
     ["label"],
@@ -12969,6 +12967,7 @@
   "889dc706634b035f": "Det gick inte att läsa in mappen.",
   "88a050751d858e0e": "Körde kommando",
   "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
+  "88a5d3cf229b209b": "Smart routing",
   "88c91fd12cf0f7d7": "Välj redigerare",
   "88cabe9d3d76aa3c": [["name"], " (när klar)"],
   "88cacc5c1b6fb239": [
