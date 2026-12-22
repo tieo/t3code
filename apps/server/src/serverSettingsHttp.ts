@@ -14,8 +14,11 @@ import {
 } from "./auth/http.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
-// HTTP clients (the CLI) read secret references, as current Settings clients do.
-const HTTP_SETTINGS_CLIENT: ServerSettings.SettingsClient = { secretReferences: true };
+// HTTP clients (the CLI) read secret references and http usage sources, as current Settings clients do.
+const HTTP_SETTINGS_CLIENT: ServerSettings.SettingsClient = {
+  secretReferences: true,
+  httpUsageLimitSources: true,
+};
 
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
