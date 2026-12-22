@@ -183,12 +183,19 @@ describe("DesktopClerk", () => {
         [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
       ]);
       assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
+      assert.strictEqual(
+        createClerkBridgeMock.mock.calls[0]?.[0]?.passkeys,
+        DesktopClerk.nativePasskeysSupported(),
+      );
     },
   );
 
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {
+      assert.strictEqual(DesktopClerk.nativePasskeysSupported("darwin"), true);
+      assert.strictEqual(DesktopClerk.nativePasskeysSupported("win32"), true);
+      assert.strictEqual(DesktopClerk.nativePasskeysSupported("linux"), false);
       storageMock.mockReturnValue(storageAdapter);
       createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
       const quit = vi.fn();

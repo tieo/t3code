@@ -7,6 +7,14 @@ import { clerkAppearance } from "./clerkAppearance";
 
 /** Load only lazily inside desktop; clerk-js is statically bundled and would otherwise enter every
  * client's startup graph. */
+// The native passkey bridge exists only on darwin/win32; wiring it on Linux
+// makes Clerk offer a security-key sign-in whose initiation can only fail.
+export function nativePasskeysSupported(): boolean {
+  const uaData = (navigator as { userAgentData?: { platform?: string } }).userAgentData;
+  const platform = uaData?.platform ?? navigator.platform ?? "";
+  return platform === "macOS" || platform === "Windows" || platform.startsWith("Mac") || platform.startsWith("Win");
+}
+
 export default function ElectronManagedAuthShell({
   publishableKey,
   children,
@@ -15,7 +23,11 @@ export default function ElectronManagedAuthShell({
   readonly children: ReactNode;
 }) {
   return (
-    <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>
+    <ClerkProvider
+      appearance={clerkAppearance}
+      publishableKey={publishableKey}
+      passkeys={nativePasskeysSupported() ? passkeys : undefined}
+    >
       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
     </ClerkProvider>
   );

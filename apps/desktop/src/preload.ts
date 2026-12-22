@@ -33,7 +33,8 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   );
 }
 
-exposeClerkBridge({ passkeys: true });
+// Native passkeys exist only on darwin/win32 (see DesktopClerk).
+exposeClerkBridge({ passkeys: process.platform === "darwin" || process.platform === "win32" });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
