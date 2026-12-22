@@ -22,6 +22,7 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -32,8 +33,11 @@ function focusOnMount(input: TextInputRef | null) {
 
 const sessions = createNativeSessionEditor(connectionAtomRuntime, appAtomRegistry);
 
-export function SessionMessageEditor(props: ScopedThreadRef & { readonly messageId: string }) {
+export function SessionMessageEditor(
+  props: ScopedThreadRef & { readonly messageId: string; readonly action?: number },
+) {
   const m = useMessages();
+  const theme = useTheme();
 
   const permitted = useAtomValue(sessions.permission(props.environmentId));
   const editor = sessions.forThread(props);
@@ -41,12 +45,21 @@ export function SessionMessageEditor(props: ScopedThreadRef & { readonly message
     sessionEditorForMessage(current, props.messageId),
   );
   if (!permitted) return null;
-  if (state === false) return <View layout={{ height: 40 }} />;
-  const open = () => editor.open(props.messageId, m);
-  if (!state)
+  const { action } = props;
+  if (action) {
+    if (state) return null;
+    const open = () => editor.open(props.messageId, m);
     return (
-      <Button label={m(msg("Edit session"))} icon="pencil" onPress={open} compact tone="text" />
+      <Pressable
+        onPress={open}
+        layout={{ width: action, height: action, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon name="pencil" size={13} color={theme.iconSubtle} />
+      </Pressable>
     );
+  }
+  if (state === false) return <View layout={{ height: 40 }} />;
+  if (!state) return null;
   return <ActiveEditor threadRef={props} editor={editor} state={state} />;
 }
 

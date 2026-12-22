@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import {
   VoiceInputController,
   voiceInputBlocksSubmission,
@@ -105,6 +106,14 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       resolve: m,
       ...dependencies,
+      onFinishError: ({ stage, error }) => {
+        reportClientError({
+          kind: "voice-finish",
+          level: "warning",
+          ...(error === undefined ? {} : { error }),
+          tags: { stage },
+        });
+      },
       onStateChange: (state) => this.handleStateChange(state),
       // The target's selection is fixed at start, so a draft changed since refuses the transcript.
       readDraft: () => {

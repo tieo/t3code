@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import {
   VoiceInputController,
   VoiceTranscriptionError,
@@ -301,6 +302,14 @@ class GlobalVoiceSession {
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
+      onFinishError: ({ stage, error }) => {
+        reportClientError({
+          kind: "voice-finish",
+          level: "warning",
+          ...(error === undefined ? {} : { error }),
+          tags: { stage },
+        });
+      },
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;
         return draft?.text === this.startText ? draft : null;

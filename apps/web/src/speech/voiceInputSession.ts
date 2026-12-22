@@ -9,6 +9,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
@@ -257,6 +258,14 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      onFinishError: ({ stage, error }) => {
+        reportClientError({
+          kind: "voice-finish",
+          level: "warning",
+          ...(error === undefined ? {} : { error }),
+          tags: { stage },
+        });
+      },
       onPostProcessingError: (error) => {
         const added = m(msg("The original transcript was added."));
         const detail = isEnvironmentInternalError(error) ? error.detail : undefined;

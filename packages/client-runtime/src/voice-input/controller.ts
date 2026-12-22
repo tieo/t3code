@@ -119,6 +119,11 @@ export type VoiceInputControllerDependencies = {
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
+  /** A recording that could not be finished; clients report it without the recording or draft. */
+  readonly onFinishError?: (input: {
+    readonly stage: "incomplete" | "exception";
+    readonly error?: unknown;
+  }) => void;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
@@ -606,6 +611,7 @@ export class VoiceInputController {
         !this.transcriptionAbortController ||
         !this.capturedDraft
       ) {
+        this.dependencies.onFinishError?.({ stage: "incomplete" });
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
@@ -705,8 +711,9 @@ export class VoiceInputController {
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
-    } catch {
+    } catch (error) {
       if (this.isCurrent(operationToken)) {
+        this.dependencies.onFinishError?.({ stage: "exception", error });
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",

@@ -107,6 +107,35 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("reports a recorder stop failure when finishing a recording", async () => {
+    const failure = new Error("recorder would not stop");
+    const onFinishError = vi.fn();
+    const harness = createHarness({ onFinishError });
+    harness.recorder.stop.mockRejectedValueOnce(failure);
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(onFinishError).toHaveBeenCalledWith({ stage: "exception", error: failure });
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "finish-failed",
+    });
+    expect(harness.commits).toEqual([]);
+  });
+
+  it("reports incomplete audio when finishing a recording without a file", async () => {
+    const onFinishError = vi.fn();
+    const harness = createHarness({ onFinishError });
+    harness.recorder.uri = null;
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(onFinishError).toHaveBeenCalledWith({ stage: "incomplete" });
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "finish-failed",
+    });
+    expect(harness.commits).toEqual([]);
+  });
+
   it("deletes retained failed audio when the user cancels instead of retrying", async () => {
     const harness = createHarness({
       retryFailedRecording: true,
