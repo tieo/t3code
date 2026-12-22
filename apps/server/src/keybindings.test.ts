@@ -503,6 +503,69 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("syncs defaults on startup past undecodable entries, keeping them unchanged", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const futureCommand = { key: "mod+shift+k", command: "command.from-a-newer-build" };
+      const badShortcut = { key: "mod+shift+d+o", command: "terminal.new" };
+      const validCustom = { key: "mod+r", command: "script.run-tests.run" };
+      const original = [futureCommand, badShortcut, validCustom];
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify(original));
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = JSON.parse(yield* fs.readFileString(keybindingsConfigPath)) as unknown[];
+      // Defaults were backfilled ahead of the persisted entries, and every
+      // original entry, undecodable ones included, survived verbatim.
+      assert.deepEqual(persisted.slice(persisted.length - original.length), original);
+      const persistedCommands = new Set(
+        persisted.map((entry) =>
+          entry !== null && typeof entry === "object" && "command" in entry
+            ? String(entry.command)
+            : "",
+        ),
+      );
+      for (const defaultRule of SharedKeybindings.DEFAULT_KEYBINDINGS) {
+        assert.isTrue(
+          persistedCommands.has(defaultRule.command),
+          `expected default ${defaultRule.command} after sync`,
+        );
+      }
+
+      const configState = yield* keybindings.loadConfigState;
+      assert.deepEqual(
+        configState.issues.map((issue) => issue.kind),
+        ["keybindings.invalid-entry", "keybindings.invalid-entry"],
+      );
+      assert.isTrue(
+        configState.keybindings.some((entry) => entry.command === "terminal.new"),
+      );
+      assert.isTrue(
+        configState.keybindings.some((entry) => entry.command === "script.run-tests.run"),
+      );
+      assert.isFalse(
+        configState.keybindings.some(
+          (entry) => String(entry.command) === "command.from-a-newer-build",
+        ),
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("leaves a malformed (non-array) config untouched on startup sync", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* fs.writeFileString(keybindingsConfigPath, "{ not-json");
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      assert.equal(yield* fs.readFileString(keybindingsConfigPath), "{ not-json");
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("refuses to overwrite malformed keybindings config", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
