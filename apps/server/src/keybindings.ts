@@ -544,19 +544,42 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      const runtimeConfig = yield* loadRuntimeCustomKeybindingsConfig();
-      if (runtimeConfig.issues.length > 0) {
-        yield* Effect.logWarning(
-          "skipping startup keybindings default sync because config has issues",
-          {
-            path: keybindingsConfigPath,
-            issues: runtimeConfig.issues,
-          },
-        );
-        yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
+      // Entries this build cannot decode (a typo, or a command from a newer
+      // build) must not block the sync: default backfill proceeds on the
+      // valid entries, and the undecodable ones are written back unchanged
+      // below, as upsert/remove already keep them. Only a file that is not
+      // a JSON array at all skips the sync, since nothing in it can be
+      // carried over safely.
+      const writableEntries = yield* loadWritableCustomKeybindingsConfig().pipe(
+        Effect.catchIf(
+          (error) => error.detail === "expected JSON array",
+          () =>
+            Effect.gen(function* () {
+              yield* Effect.logWarning(
+                "skipping startup keybindings default sync because config has issues",
+                { path: keybindingsConfigPath },
+              );
+              yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
+              return null;
+            }),
+        ),
+      );
+      if (writableEntries === null) {
         return;
       }
-      const customConfig = runtimeConfig.keybindings;
+      const customConfig = writableEntries.flatMap((entry) =>
+        entry.rule === null ? [] : [entry.rule],
+      );
+      const undecodableCount = writableEntries.length - customConfig.length;
+      if (undecodableCount > 0) {
+        yield* Effect.logWarning(
+          "startup keybindings default sync keeping undecodable entries unchanged",
+          {
+            path: keybindingsConfigPath,
+            undecodableCount,
+          },
+        );
+      }
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
@@ -620,7 +643,8 @@ const make = Effect.gen(function* () {
       }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
-      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
+      // Undecodable entries are kept too, so they count against the slot budget.
+      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - writableEntries.length);
       const defaultsToAppend = missingDefaults.slice(0, availableSlots);
       const skippedDefaults = missingDefaults.slice(availableSlots);
       if (skippedDefaults.length > 0) {
@@ -631,7 +655,10 @@ const make = Effect.gen(function* () {
         });
       }
       if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
+        yield* writeConfigAtomically([
+          ...defaultsToAppend,
+          ...writableEntries.map((entry) => entry.value),
+        ]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
