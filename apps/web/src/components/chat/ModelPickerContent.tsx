@@ -1,4 +1,8 @@
-import { modelPickerSeats, pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import {
+  type SeatPick,
+  modelPickerSeats,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -78,7 +82,6 @@ import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
@@ -588,6 +591,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
     setQuotaTime(() => Date.now());
   }
+  const [seatPick, setSeatPick] = useState<SeatPick | undefined>();
   const seats = modelPickerSeats(
     seatSettings,
     catalog,
@@ -596,6 +600,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       model: props.model,
     },
     quotaTime,
+    null,
+    seatPick,
   );
   const instanceEntries = props.instanceEntries
     .filter((entry) => seats.visible(entry.instanceId))
@@ -616,16 +622,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   });
   const activeModelSlug =
     activeModel?.slug ?? (props.model === ANTIGRAVITY_DEFAULT_MODEL ? "" : props.model);
-  const activeSeatGroup = props.groupSeats
-    ? settings?.providerInstances?.[props.activeInstanceId]?.seatGroup
-    : undefined;
-  const explicitSeatEntries = activeSeatGroup
-    ? props.instanceEntries.filter(
-        (entry) =>
-          entry.driverKind === activeEntry?.driverKind &&
-          settings?.providerInstances?.[entry.instanceId]?.seatGroup === activeSeatGroup,
-      )
-    : [];
   const activeModelKey = activeModelSlug
     ? modelPickerModelKey(props.activeInstanceId, activeModelSlug)
     : null;
@@ -792,6 +788,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
+    setSeatPick(undefined);
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
     if (view.matchMedia("(pointer: coarse)").matches) return;
@@ -1300,56 +1297,29 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
-            {explicitSeatEntries.length > 1 ? (
-              <div className="border-b border-border/70 bg-background/35 px-2 py-1.5">
-                <Select
-                  value={props.activeInstanceId}
-                  onValueChange={(instanceId) => {
-                    if (!instanceId || instanceId === props.activeInstanceId) return;
-                    const targetOptions = modelOptionsByInstance.get(instanceId) ?? [];
-                    const targetModel =
-                      targetOptions.find((option) => option.slug === activeModelSlug) ??
-                      targetOptions.find((option) => !option.isUnavailable) ??
-                      targetOptions[0];
-                    if (targetModel) onInstanceModelChange(instanceId, targetModel.slug);
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label={gt`Account seat`}>
-                    <SelectValue>
-                      {explicitSeatEntries.find(
-                        (entry) => entry.instanceId === props.activeInstanceId,
-                      )?.displayName ?? gt`Choose an account`}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup alignItemWithTrigger={false}>
-                    {explicitSeatEntries.map((entry) => {
-                      const model =
-                        modelOptionsByInstance
-                          .get(entry.instanceId)
-                          ?.find((option) => option.slug === activeModelSlug) ??
-                        modelOptionsByInstance.get(entry.instanceId)?.[0];
-                      const usage = model
-                        ? modelUsageBadge(
-                            modelUsageState(entry.snapshot, model.slug, quotaTime),
-                            formatReset,
-                            messages,
-                          )
-                        : null;
-                      return (
-                        <SelectItem key={entry.instanceId} value={entry.instanceId}>
-                          <span className="flex min-w-0 items-center justify-between gap-3">
-                            <span className="truncate">{entry.displayName}</span>
-                            {usage ? (
-                              <span className="shrink-0 text-xs text-muted-foreground">
-                                {usage.label}
-                              </span>
-                            ) : null}
-                          </span>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectPopup>
-                </Select>
+            {props.groupSeats && !props.lockedProvider && !props.selectedModels ? (
+              <div className="flex flex-wrap gap-1 border-b border-border/70 bg-background/35 px-2 py-1">
+                {seats
+                  .choices(seats.tabOf(props.activeInstanceId), gt`Smart routing`)
+                  .map((choice) => (
+                    <button
+                      type="button"
+                      key={choice.pick?.instanceId ?? "smart"}
+                      aria-pressed={choice.selected}
+                      className="min-h-10 flex-auto rounded-md px-2 text-xs hover:bg-muted aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                      onClick={() => {
+                        setSeatPick(choice.pick);
+                        setSelectedInstanceId(
+                          choice.pick?.tab ?? seats.tabOf(props.activeInstanceId),
+                        );
+                      }}
+                    >
+                      {choice.label}
+                      {choice.detail ? (
+                        <span className="block text-muted-foreground">{choice.detail}</span>
+                      ) : null}
+                    </button>
+                  ))}
               </div>
             ) : null}
             <ComboboxSearchInput

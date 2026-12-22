@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
   defaultInstanceIdForDriver,
   isManagedDriverAllowed,
@@ -13,7 +14,12 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { modelFavoriteChanges, resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
-import { pickBySeatRoom, seatCannotRun, seatModelRoom } from "@t3tools/shared/usageLimits";
+import {
+  pickBySeatRoom,
+  seatCannotRun,
+  seatModelRoom,
+  SEAT_READINGS_FRESH_MS,
+} from "@t3tools/shared/usageLimits";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 type Favorite = ModelPreferences["favorites"][number];
@@ -53,12 +59,18 @@ export function modelPickerAccessNotices(
   });
 }
 
+export interface SeatPick {
+  readonly tab: string;
+  readonly instanceId: ProviderInstanceId;
+}
+
 export function modelPickerSeats(
   settings: ServerSettings | undefined,
   providers: readonly ServerProvider[],
   current: ModelSelection | null,
   now: number,
   projectId: ProjectId | null = null,
+  pick?: SeatPick,
 ) {
   const instances = settings?.providerInstances;
   const byId = new Map(providers.map((p) => [p.instanceId, p]));
@@ -78,6 +90,13 @@ export function modelPickerSeats(
 
   // The representative drives navigation only. A model may live on a different seat.
   const tabs = new Map<string, ServerProvider>();
+  const fallbackTabs = new Map<string, ProviderInstanceId>();
+  if (settings === undefined) {
+    for (const provider of providers) {
+      if (!fallbackTabs.has(provider.driver))
+        fallbackTabs.set(provider.driver, provider.instanceId);
+    }
+  }
   const visible = (id: ProviderInstanceId) => {
     const seat = instances?.[id];
     if (!seat?.seatGroup) return true;
@@ -102,7 +121,8 @@ export function modelPickerSeats(
   }
   const tabOf = (id: ProviderInstanceId) => {
     const seat = instances?.[id];
-    return seat?.seatGroup ? (tabs.get(seat.driver)?.instanceId ?? id) : id;
+    if (seat?.seatGroup) return tabs.get(seat.driver)?.instanceId ?? id;
+    return settings === undefined ? (fallbackTabs.get(byId.get(id)?.driver ?? "") ?? id) : id;
   };
   const labelOf = (id: ProviderInstanceId) => {
     const seat = instances?.[id];
@@ -118,11 +138,12 @@ export function modelPickerSeats(
     disabled?: (row: T) => boolean,
     isSelected?: (row: T) => boolean,
   ) {
-    if (groups.size === 0) return rows;
+    if (groups.size === 0 && pick === undefined) return rows;
     const buckets = new Map<string, T[]>();
     for (const row of rows) {
       const { provider, model } = identify(row);
       if (!visible(provider)) continue;
+      if (pick && tabOf(provider) === pick.tab && provider !== pick.instanceId) continue;
       const key = JSON.stringify([tabOf(provider), model]);
       const bucket = buckets.get(key);
       if (bucket) bucket.push(row);
@@ -155,7 +176,56 @@ export function modelPickerSeats(
       ).row;
     });
   }
-  return { project, visible, tabOf, labelOf };
+  function choices(tab: string, smartLabel: string) {
+    const matches = providers.filter(
+      (p) =>
+        visible(p.instanceId) &&
+        tabOf(p.instanceId) === tab &&
+        p.enabled &&
+        p.installed &&
+        p.auth.status !== "unauthenticated" &&
+        !seatCannotRun(p) &&
+        (!settings || resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId)),
+    );
+    if (matches.length < 2 && pick?.tab !== tab) return [];
+    const label = (p: ServerProvider) =>
+      instances?.[p.instanceId]?.displayName || resolveProviderInstanceDisplayName(p);
+    return [
+      {
+        label: smartLabel,
+        pick: undefined,
+        selected: pick?.tab !== tab,
+        detail:
+          matches.find((p) => p.instanceId === current?.instanceId) && pick?.tab !== tab
+            ? label(matches.find((p) => p.instanceId === current?.instanceId)!)
+            : "",
+      },
+      ...matches.map((p) => {
+        const usage = p.usageLimits;
+        const fresh =
+          usage &&
+          !usage.unavailable &&
+          !usage.needsUsageAccess &&
+          now - Date.parse(usage.checkedAt) <= SEAT_READINGS_FRESH_MS;
+        const window = fresh && usage.windows.length === 1 ? usage.windows[0] : undefined;
+        const reset = window?.resetsAt ? Date.parse(window.resetsAt) : undefined;
+        const detail =
+          window && (reset === undefined || reset > now)
+            ? [
+                window.usedPercent + "%",
+                ...(reset === undefined ? [] : [formatMessageTimestamp(window.resetsAt!, now)]),
+              ].join(" · ")
+            : "";
+        return {
+          label: label(p),
+          pick: { tab, instanceId: p.instanceId },
+          selected: pick?.tab === tab && pick.instanceId === p.instanceId,
+          detail,
+        };
+      }),
+    ];
+  }
+  return { project, visible, tabOf, labelOf, choices };
 }
 
 export function pickerFavorites(

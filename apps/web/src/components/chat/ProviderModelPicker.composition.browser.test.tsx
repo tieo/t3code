@@ -18,6 +18,44 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
+it("keeps grouped seat choices visible while server settings are still loading", async () => {
+  const second = ProviderInstanceId.make("codex-second");
+  const entries = deriveProviderInstanceEntries(
+    [instanceId, second].map((id) => ({
+      instanceId: id,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      displayName: id === instanceId ? "Pro 200 · 1" : "Pro 200 · 2",
+      models: [{ slug: "target", name: "Shared model", isCustom: false, capabilities: {} }],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  await using _screen = await render(
+    <ProviderModelPicker
+      groupSeats
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="target"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={
+        new Map(entries.map((entry) => [entry.instanceId, entry.snapshot.models]))
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(page.getByRole("button", { name: /^Smart routing/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Pro 200 · 2" })).toBeVisible();
+});
+
 function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
   const [model, setModel] = useState("original");
   return (
