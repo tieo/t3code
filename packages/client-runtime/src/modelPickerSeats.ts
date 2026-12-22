@@ -176,7 +176,7 @@ export function modelPickerSeats(
       ).row;
     });
   }
-  function choices(tab: string, smartLabel: string) {
+  function choices(tab: ProviderInstanceId, smartLabel: string) {
     const matches = providers.filter(
       (p) =>
         visible(p.instanceId) &&
