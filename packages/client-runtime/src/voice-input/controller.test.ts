@@ -10,6 +10,9 @@ import {
   type VoiceRecorder,
 } from "./controller.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
+
+import { installClientErrorReporting } from "../errorReporting.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -467,5 +470,29 @@ describe("VoiceInputController", () => {
     expect(signal.aborted).toBe(true);
     expect(harness.controller.currentState.error).toBe("Audio route changed");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
+  });
+
+  it("reports a recorder stop failure instead of only showing it", async () => {
+    const reports: Array<ErrorReport> = [];
+    installClientErrorReporting({
+      enabled: () => true,
+      report: (report) => reports.push(report),
+      observe: () => {},
+    });
+    const failure = new Error("stop exploded");
+    const harness = createHarness();
+    harness.recorder.stop.mockImplementationOnce(async () => {
+      throw failure;
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "finish-failed",
+    });
+    expect(reports).toEqual([
+      expect.objectContaining({ kind: "voice-finish-failed", error: failure }),
+    ]);
   });
 });

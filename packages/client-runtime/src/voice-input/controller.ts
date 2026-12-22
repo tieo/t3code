@@ -1,3 +1,4 @@
+import { reportClientError } from "../errorReporting.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
 import { replaceTextRange } from "@t3tools/shared/composerTrigger";
@@ -595,6 +596,20 @@ export class VoiceInputController {
         !this.transcriptionAbortController ||
         !this.capturedDraft
       ) {
+        const missing = [
+          ...(transcription === null ? ["transcription"] : []),
+          ...(transcription !== null && !transcription.streaming && !recordingUri
+            ? ["recording"]
+            : []),
+          ...(this.transcriptionAbortController === null ? ["abort-controller"] : []),
+          ...(this.capturedDraft === null ? ["draft"] : []),
+        ];
+        reportClientError({
+          kind: "voice-finish-failed",
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+          message: `voice recording could not finish: missing ${missing.join(",")}`,
+          fingerprint: ["voice-finish-failed", ...missing],
+        });
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
@@ -630,6 +645,9 @@ export class VoiceInputController {
               ownerKey: capturedDraft.ownerKey,
               transcription,
             };
+          }
+          if (!(error instanceof Error) || error.message !== "voice-operation-busy") {
+            reportClientError({ kind: "voice-transcription-failed", error });
           }
           this.setFailure(transcriptionFailure(error, this.resolve), "retry");
         }
@@ -694,8 +712,9 @@ export class VoiceInputController {
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
-    } catch {
+    } catch (error) {
       if (this.isCurrent(operationToken)) {
+        reportClientError({ kind: "voice-finish-failed", error });
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
@@ -769,7 +788,9 @@ export class VoiceInputController {
     try {
       await this.dependencies.releaseRecording();
       this.recordingConfigured = false;
-    } catch {}
+    } catch (error) {
+      reportClientError({ kind: "voice-release-failed", error });
+    }
   }
 
   private invalidateOperation(): void {

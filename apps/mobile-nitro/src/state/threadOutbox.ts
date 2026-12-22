@@ -1,4 +1,5 @@
 // @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -407,7 +408,10 @@ let started: Promise<void> | undefined;
 export function startThreadOutbox(): Promise<void> {
   started ??= t3Platform()
     .readCacheFile(OUTBOX_FILE)
-    .catch(() => undefined)
+    .catch((error) => {
+      reportClientError({ kind: "thread-outbox-load-failed", error });
+      return undefined;
+    })
     .then((raw) => {
       const saved = raw === undefined ? Option.none() : decodeFile(raw);
       // One unreadable chat drops only itself.

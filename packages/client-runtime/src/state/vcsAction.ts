@@ -22,6 +22,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { reportClientError } from "../errorReporting.ts";
 import { runStreamGuarded, RpcPermissionGuard } from "../rpc/client.ts";
 import {
   createRuntimeCommand,
@@ -561,7 +562,12 @@ export function createVcsActionManager<R, E>(
                 if (input.onProgress !== undefined) {
                   try {
                     input.onProgress(event);
-                  } catch {}
+                  } catch (error) {
+                    reportClientError(
+                      { kind: "vcs-action-progress-listener-failed", error },
+                      target.environmentId,
+                    );
+                  }
                 }
               }),
           },

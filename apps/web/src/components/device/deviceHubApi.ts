@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DevicePlatform } from "@t3tools/contracts";
@@ -166,7 +167,9 @@ const openEventSource = (
   source.addEventListener("message", (event) => {
     try {
       onMessage(JSON.parse(String(event.data)));
-    } catch {}
+    } catch (error) {
+      reportClientError({ kind: "device-hub-message-failed", error });
+    }
   });
   return () => source.close();
 };
