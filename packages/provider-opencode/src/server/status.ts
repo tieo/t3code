@@ -821,6 +821,8 @@ export interface OpenCode2Workspace {
     readonly name: string;
     readonly description?: string | undefined;
   }>;
+  /** True when the first read completed before OpenCode announced the directory scan. */
+  readonly slashCommandsPending?: boolean | undefined;
 }
 
 /**
@@ -864,10 +866,11 @@ export const loadOpenCode2Workspace = Effect.fn("OpencodeProviderStatus.loadOpen
   ) {
     const first = yield* read;
     if (sawScan) return first;
-    yield* scanned.pipe(
+    const scanResult = yield* scanned.pipe(
       Effect.timeoutOption(resolveProviderProbeTimeoutMs("opencode", 10_000, environment)),
     );
-    return yield* read;
+    const workspace = yield* read;
+    return Option.isSome(scanResult) ? workspace : { ...workspace, slashCommandsPending: true };
   },
 );
 

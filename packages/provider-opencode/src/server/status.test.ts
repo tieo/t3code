@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -23,6 +24,7 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import {
   checkOpenCodeProviderStatus,
+  loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
   type OpenCode2Model,
@@ -38,6 +40,21 @@ import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
+
+it.effect("marks a workspace catalog pending when the scan event has not arrived", () =>
+  Effect.gen(function* () {
+    const scan = yield* Deferred.make<void>();
+    const read = Effect.succeed({
+      skills: [],
+      commands: [{ name: "compact" }],
+    });
+    const result = yield* Effect.forkChild(
+      loadOpenCode2Workspace(read, Deferred.await(scan), false),
+    );
+    yield* TestClock.adjust("10 seconds");
+    NodeAssert.equal((yield* Fiber.join(result)).slashCommandsPending, true);
+  }),
+);
 
 it.effect("reads Go limits with the instance's XDG credentials and preserves reset times", () =>
   Effect.gen(function* () {
