@@ -393,6 +393,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "features.codex_hooks=false",
           "--config",
           "features.hooks=false",
+          // Headless generation cannot answer approval prompts: a seat configured
+          // approval_policy=on-request fails the whole call when Codex rejects one.
+          "--config",
+          'approval_policy="never"',
           ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",

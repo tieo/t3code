@@ -40,6 +40,7 @@ interface FakeCodexInput {
   requireInstructions?: string;
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
+  requireApprovalNever?: boolean;
   cliProbeVersion?: string | null | undefined;
 }
 
@@ -52,6 +53,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireInstructions: input.requireInstructions ?? null,
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
+    requireApprovalNever: input.requireApprovalNever ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     output: input.output,
   });
@@ -86,12 +88,17 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         'const originalArgs = ` ${args.join(" ")} `;',
         "let outputPath = null;",
         "let daybreak = true;",
+        "let approvalPolicy = null;",
         'let instructions = "";',
         "for (let index = 0; index < args.length; index += 1) {",
         '  if (args[index] === "--config") {',
         "    index += 1;",
         '    const value = args[index] ?? "";',
         '    if (value.startsWith("daybreak=")) daybreak = JSON.parse(value.slice("daybreak=".length));',
+        '    if (value.startsWith("approval_policy=")) {',
+        '      const rawApproval = value.slice("approval_policy=".length);',
+        '      try { approvalPolicy = JSON.parse(rawApproval); } catch { approvalPolicy = rawApproval.replace(/^"|"$/g, ""); }',
+        "    }",
         '    if (value.startsWith("developer_instructions=")) instructions = JSON.parse(value.slice("developer_instructions=".length));',
         '  } else if (args[index] === "--output-last-message") {',
         "    index += 1;",
@@ -125,6 +132,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  if (!hasTransport) fail("Error loading config.toml: invalid transport in `mcp_servers." + name + "`", 12);',
         "}",
         'if (check.requireDaybreakOff && daybreak) fail("Daybreak is unavailable for this model", 15);',
+        'if (check.requireApprovalNever && approvalPolicy !== "never") fail("approval_policy is " + approvalPolicy, 17);',
         'if (check.requiredCwd !== null && process.cwd() !== check.requiredCwd) fail("cannot inspect checkout", 10);',
         "if (check.requireCanonicalOutputPath && outputPath !== null && NodeFS.realpathSync(outputPath) !== outputPath) {",
         '  fail("output path is not canonical: " + outputPath, 16);',
@@ -337,6 +345,25 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
           expect(result.title).toBe("Hookless title");
+        }),
+    ),
+  );
+
+  it.effect("keeps approval off over launch args that ask on-request", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Approval-free title" }),
+        launchArgs: '--config approval_policy="on-request"',
+        requireApprovalNever: true,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Describe this change",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.title).toBe("Approval-free title");
         }),
     ),
   );
