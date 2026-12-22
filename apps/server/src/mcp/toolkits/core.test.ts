@@ -8,6 +8,8 @@ import {
   GitRefName,
   MessageId,
   NodeId,
+  OrchestratorMcpQueueEntry,
+  OrchestratorMcpQueueList,
   OrchestratorMcpThreadReadResult,
   ProjectId,
   ProviderDriverKind,
@@ -81,6 +83,8 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+const decodeQueueList = Schema.decodeUnknownEffect(OrchestratorMcpQueueList);
+const decodeQueueEntry = Schema.decodeUnknownEffect(OrchestratorMcpQueueEntry);
 
 const scope: McpInvocationContext.McpInvocationScope = {
   environmentId,
@@ -531,6 +535,116 @@ it.effect("keeps unexpected handler defects private through the production regis
       layerThreadServer({
         wrapThreads: () => ({
           getThreadShell: () => Effect.die(new Error("private-storage-path")),
+        }),
+      }),
+    ),
+  ),
+);
+
+const queueBoundShell = McpToolAccessTestkit.liveThreadShell(threadId);
+const queueBoundTexts = Array.from({ length: 30 }, (_, index) =>
+  index === 0 ? "標".repeat(9_000) : `${index}:`.padEnd(2_000, "y"),
+);
+const queueBoundMessages = queueBoundTexts.map((text, index) => ({
+  id: MessageId.make(`message-queue-${index}`),
+  text,
+  createdBy: "user" as const,
+  creationSource: "web" as const,
+}));
+const queueBoundRuns = queueBoundTexts.map((_, index) => ({
+  id: RunId.make(`run-queue-${index}`),
+  userMessageId: queueBoundMessages[index]!.id,
+  status: "queued" as const,
+  ordinal: index + 1,
+  queuePosition: index + 1,
+  requestedAt: queueBoundShell.createdAt,
+}));
+const queueBoundProjection = {
+  ...McpToolAccessTestkit.idleThreadProjection(queueBoundShell),
+  runs: queueBoundRuns,
+  messages: queueBoundMessages,
+} as unknown as ReturnType<typeof McpToolAccessTestkit.idleThreadProjection>;
+
+it.effect("t3_queue list and read stay within maxBytes and page without gaps", () =>
+  Effect.gen(function* () {
+    const texts = queueBoundTexts;
+    const messages = queueBoundMessages;
+    const runs = queueBoundRuns;
+    const projection = queueBoundProjection;
+    const server = yield* McpServer.McpServer;
+    const call = (args: Record<string, unknown>) =>
+      server.callTool({ name: "t3_queue", arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+    const first = yield* call({ action: "list", limit: 100 }).pipe(
+      Effect.flatMap((result) => {
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        return decodeQueueList(result.structuredContent);
+      }),
+    );
+    expect(bytes(first)).toBeLessThanOrEqual(20_000);
+    expect(first.nextCursor).not.toBeNull();
+    expect(first.note).toContain("maxBytes");
+    const positions = first.items.map((item) => item.position);
+    let cursor = first.nextCursor;
+    while (cursor !== null) {
+      const page = yield* call({ action: "list", limit: 100, cursor }).pipe(
+        Effect.flatMap((result) => {
+          expect(result.isError).toBe(false);
+          return decodeQueueList(result.structuredContent);
+        }),
+      );
+      expect(bytes(page)).toBeLessThanOrEqual(20_000);
+      positions.push(...page.items.map((item) => item.position));
+      cursor = page.nextCursor;
+    }
+    expect(positions).toEqual(Array.from({ length: 30 }, (_, index) => index + 1));
+
+    const wide = yield* call({ action: "list", limit: 100, maxBytes: 100_000 }).pipe(
+      Effect.flatMap((result) => {
+        expect(result.isError).toBe(false);
+        return decodeQueueList(result.structuredContent);
+      }),
+    );
+    expect(wide.items).toHaveLength(30);
+    expect(wide.nextCursor).toBeNull();
+    expect(bytes(wide)).toBeGreaterThan(20_000);
+
+    const readPages: Array<string> = [];
+    let textOffset: number | null | undefined = 0;
+    while (textOffset !== null && textOffset !== undefined) {
+      const entry = yield* call({
+        action: "read",
+        queuedRunId: runs[0]!.id,
+        ...(textOffset === 0 ? {} : { textOffset }),
+      }).pipe(
+        Effect.flatMap((result) => {
+          expect(result.isError).toBe(false);
+          expect(bytes(result.structuredContent)).toBeLessThanOrEqual(20_000);
+          return decodeQueueEntry(result.structuredContent);
+        }),
+      );
+      readPages.push(entry.text);
+      textOffset = entry.nextTextOffset;
+    }
+    expect(readPages.join("")).toBe(texts[0]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        wrapThreads: () => ({
+          getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+          getProjectThreadRecords: () => Effect.succeed(queueBoundProjection),
+          getMessagesById: (_threadId, ids) =>
+            Effect.succeed(
+              new Map(
+                queueBoundMessages
+                  .filter((message) => ids.includes(message.id))
+                  .map((message) => [message.id, message]),
+              ) as never,
+            ),
         }),
       }),
     ),
