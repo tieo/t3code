@@ -160,6 +160,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("queue.failure-retry"),
     failedRunId: RunId,
   }),
+  Schema.Struct({
+    type: Schema.Literal("queue.failure-continue"),
+    failedRunId: RunId,
+  }),
   Schema.Struct({ type: Schema.Literal("queue.job-results-start") }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
@@ -178,6 +182,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "delegated-tasks.stop",
   "run.start-failure.report",
   "queue.failure-retry",
+  "queue.failure-continue",
   "queue.job-results-start",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
@@ -204,6 +209,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "delegated-tasks.stop": "control",
   "provider-thread.rollback": "control",
   "queue.failure-retry": "control",
+  "queue.failure-continue": "control",
   "queue.job-results-start": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
