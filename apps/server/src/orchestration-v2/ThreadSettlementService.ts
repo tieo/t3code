@@ -257,19 +257,13 @@ export function isAutoSettlementCandidate(
 export const isSnoozed = ProjectionStore.isSnoozed;
 
 /**
- * Re-check cadence while waiting, not a predicted finish: the follow-up run waking the thread
- * is the real signal, this only bounds how long a lost wake stays hidden. Starts short so a
- * five-minute wait surfaces five minutes late at worst, doubles to an hour, and stops at the
- * same bound the last-turn hold uses.
+ * How long a waiting thread stays hidden if its wake is lost. Not a predicted finish: tasks
+ * carry no estimate, so the follow-up run completing is the wake signal and surfaces the
+ * thread within a sweep. This bound, the same one the last-turn hold uses, is only the
+ * dead-man's switch for a wake that never comes.
  */
-export const WAITING_SNOOZE_FIRST_MS = 5 * 60 * 1_000;
-export const WAITING_SNOOZE_MAX_MS = 60 * 60 * 1_000;
 export const WAITING_SNOOZE_TOTAL_MS = LAST_TURN_WAIT_HOLD_MS;
 const WAITING_SNOOZE_EXTEND_BEFORE_MS = 2 * 60 * 1_000;
-
-export function waitingSnoozeIntervalMs(step: number): number {
-  return Math.min(WAITING_SNOOZE_FIRST_MS * 2 ** step, WAITING_SNOOZE_MAX_MS);
-}
 
 /**
  * The last run ended, nothing is pending for the user, and background work the agent started
@@ -449,7 +443,7 @@ export const make = Effect.gen(function* () {
   // snooze expire on its own instead of extending one it can no longer tell from the user's.
   const waitingSnoozes = new Map<
     ThreadId,
-    { readonly untilMs: number; readonly startedAtMs: number; readonly step: number }
+    { readonly untilMs: number; readonly startedAtMs: number }
   >();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
@@ -474,9 +468,8 @@ export const make = Effect.gen(function* () {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
     // A thread whose last run ended only to wait on its own background work has nothing for
-    // the user yet: snooze it on a short re-check cadence, extend while still owed a follow-up,
-    // and wake it the moment a follow-up run lands an answer with nothing left owed. The task
-    // carries no finish estimate, so the follow-up run is the timing signal, not the timer.
+    // the user yet: snooze it, and let the follow-up run's completion be the wake signal. The
+    // timer is only a bound for a lost wake, extended only while work is still genuinely owed.
     const waitingSnoozedIds = new Set<ThreadId>();
     if (settings.autoSnoozeWaitingThreads) {
       const snoozeWaiting = (id: ThreadId, untilMs: number) =>
@@ -492,24 +485,20 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const snoozedUntilMs = toMillis(thread.snoozedUntil);
             const marker = waitingSnoozes.get(thread.id);
-            const marked = marker !== undefined && snoozedUntilMs === marker.untilMs;
+            const marked =
+              marker !== undefined && snoozedUntilMs === marker.untilMs && snoozedUntilMs > nowMs;
             if (marker !== undefined && !marked) waitingSnoozes.delete(thread.id);
             const completedMs = toMillis(thread.latestRunCompletedAt);
             const snoozedAtMs = toMillis(thread.snoozedAt);
             const followUpCompleted =
               completedMs !== null && snoozedAtMs !== null && completedMs > snoozedAtMs;
             const waiting = threadWaitsOnBackgroundWork(thread, nowMs);
-            if (marked && marker !== undefined) {
-              // A visible follow-up answer with nothing owed surfaces now, however far off
-              // the re-check was; a lost wake surfaces at the total bound instead of hiding.
+            if (marked && marker !== undefined && snoozedUntilMs !== null) {
+              // The follow-up run is the wake signal: a visible answer surfaces the thread
+              // now, and a failure surfaces too instead of hiding behind the bound.
               if (!waiting && followUpCompleted) {
                 waitingSnoozes.delete(thread.id);
-                if (
-                  snoozedUntilMs !== null &&
-                  snoozedUntilMs > nowMs &&
-                  thread.latestRunQuiet !== true &&
-                  thread.status !== "failed"
-                ) {
+                if (thread.latestRunQuiet !== true || thread.status === "failed") {
                   yield* orchestrator.dispatch({
                     type: "thread.unsnooze",
                     commandId: CommandId.make(
@@ -521,26 +510,20 @@ export const make = Effect.gen(function* () {
                 }
                 return;
               }
-              if (nowMs - marker.startedAtMs >= WAITING_SNOOZE_TOTAL_MS) {
-                waitingSnoozes.delete(thread.id);
-                return;
-              }
-              if (snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
-                const step = marker.step + 1;
-                const untilMs = Math.min(
-                  nowMs + waitingSnoozeIntervalMs(step),
-                  marker.startedAtMs + WAITING_SNOOZE_TOTAL_MS,
-                );
+              // Still genuinely owed work near the bound starts a new bound cycle; work that
+              // ended without a follow-up run surfaces when the bound expires.
+              if (waiting && snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
+                const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
                 yield* snoozeWaiting(thread.id, untilMs);
-                waitingSnoozes.set(thread.id, { untilMs, startedAtMs: marker.startedAtMs, step });
+                waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
                 waitingSnoozedIds.add(thread.id);
               }
               return;
             }
-            if (snoozedUntilMs !== null || !waiting) return;
-            const untilMs = nowMs + waitingSnoozeIntervalMs(0);
+            if ((snoozedUntilMs !== null && snoozedUntilMs > nowMs) || !waiting) return;
+            const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
             yield* snoozeWaiting(thread.id, untilMs);
-            waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs, step: 0 });
+            waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
             waitingSnoozedIds.add(thread.id);
           }).pipe(
             Effect.catchCauseIf(
