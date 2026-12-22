@@ -161,6 +161,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     failedRunId: RunId,
   }),
   Schema.Struct({ type: Schema.Literal("queue.job-results-start") }),
+  Schema.Struct({
+    type: Schema.Literal("queue.failure-continue"),
+    failedRunId: RunId,
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -179,6 +183,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "run.start-failure.report",
   "queue.failure-retry",
   "queue.job-results-start",
+  "queue.failure-continue",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
