@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
+import { type OrchestrationV2DomainEvent, TextGenerationError, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,13 +28,20 @@ const inMinutes = (minutes: number) =>
   DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
 
 /** `failures` dispatches fail before the next one goes out. */
-const setup = Effect.fnUntraced(function* (failures: number) {
+const setup = Effect.fnUntraced(function* (
+  failures: number,
+  generationFailures = 0,
+  answers: ReadonlyArray<string> = [],
+) {
   const sent = yield* Ref.make<
     ReadonlyArray<{ threadId: ThreadId; text: string; messageId: string }>
   >([]);
   const busy = yield* Ref.make(false);
   const failing = yield* Ref.make(failures);
   const attempts = yield* Ref.make(0);
+  const generations = yield* Ref.make(0);
+  const failingGenerations = yield* Ref.make(generationFailures);
+  const queuedAnswers = yield* Ref.make<ReadonlyArray<string>>(answers);
   const stores = Notices.layer.pipe(
     Layer.provideMerge(Requests.layer),
     Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -75,13 +82,29 @@ const setup = Effect.fnUntraced(function* (failures: number) {
             ),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(TextGeneration.TextGeneration)({}),
+        Layer.mock(TextGeneration.TextGeneration)({
+          generateAgendaText: (input) =>
+            Effect.gen(function* () {
+              yield* Ref.update(generations, (n) => n + 1);
+              if ((yield* Ref.getAndUpdate(failingGenerations, (n) => Math.max(0, n - 1))) > 0) {
+                return yield* Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateAgendaText",
+                    detail: "provider down",
+                  }),
+                );
+              }
+              const [next, ...rest] = yield* Ref.get(queuedAnswers);
+              yield* Ref.set(queuedAnswers, rest);
+              return { answer: next ?? "none", ranOn: input.modelSelection };
+            }),
+        }),
         ServerSettings.layerTest(),
         NodeServices.layer,
       ),
     ),
   );
-  return { sent, attempts, reactor, busy };
+  return { sent, attempts, reactor, busy, generations };
 });
 
 it.effect("one unreadable answer never prevents another answer from reaching its thread", () =>
@@ -435,4 +458,71 @@ it.effect("only the completed delegate's stale status retires before a reminder"
       );
     }).pipe(Effect.provide(reactor));
   }),
+);
+
+it.effect(
+  "a check whose generation fails is handed back and retried once the provider recovers",
+  () =>
+    Effect.gen(function* () {
+      // One generation fails, then the provider answers again.
+      const { generations, reactor } = yield* setup(0, 1);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const infos = yield* Notices.Notices;
+        const reactions = yield* Delivery.Delivery;
+        const reply = "Fixed on main.\nThe build passes now.";
+        const pausedCards = () =>
+          infos
+            .listLive()
+            .pipe(
+              Effect.map((snapshot) =>
+                snapshot.items.filter(
+                  (item) => item.source === "t3" && item.key?.startsWith("check:") === true,
+                ),
+              ),
+            );
+        yield* infos.recordTurnEnd({
+          runId: "run-check",
+          threadId: live,
+          model: "model-live",
+          told: false,
+          lastMessage: reply,
+          checkMessage: reply,
+        });
+
+        // The generation fails: the check pauses and shows its card, but the turn is not spent.
+        yield* reactions.sweep();
+        assert.strictEqual(yield* Ref.get(generations), 1);
+        assert.deepStrictEqual(
+          yield* sql<{
+            state: string;
+          }>`SELECT checked_at AS state FROM info_turns WHERE run_id='run-check'`,
+          [{ state: null }],
+        );
+        assert.strictEqual((yield* infos.pendingChecks()).length, 1);
+        const paused = yield* pausedCards();
+        assert.lengthOf(paused, 1);
+        assert.include(paused[0]!.text, "Result check paused");
+
+        // During the backoff the sweep leaves the turn pending instead of spending it.
+        yield* reactions.sweep();
+        assert.strictEqual(yield* Ref.get(generations), 1);
+
+        // After the backoff the same turn is checked exactly once, and the pause card ends.
+        yield* TestClock.adjust("5 minutes");
+        yield* reactions.sweep();
+        assert.strictEqual(yield* Ref.get(generations), 2);
+        const checked = yield* sql<{ label: string; checkedAt: string | null }>`
+        SELECT label, checked_at AS "checkedAt" FROM info_turns WHERE run_id='run-check'`;
+        assert.strictEqual(checked[0]?.label, "no_miss");
+        assert.isNotNull(checked[0]?.checkedAt);
+        assert.deepStrictEqual(yield* infos.pendingChecks(), []);
+        assert.lengthOf(yield* pausedCards(), 0);
+
+        // Nothing is owed any more, so later sweeps generate nothing.
+        yield* TestClock.adjust("10 minutes");
+        yield* reactions.sweep();
+        assert.strictEqual(yield* Ref.get(generations), 2);
+      }).pipe(Effect.provide(reactor));
+    }),
 );

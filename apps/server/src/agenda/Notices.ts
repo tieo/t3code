@@ -55,6 +55,18 @@ const EARLIER_LIMIT = 3;
 const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
+/** The tail of the reply a result check reads, matching the check prompt's own limit. */
+const CHECK_MESSAGE_LENGTH = 6_000;
+/** Pending result checks one sweep retries; each failing one starts the provider's backoff. */
+const PENDING_CHECK_LIMIT = 10;
+/** How far back a pending result check is still worth retrying. */
+const PENDING_CHECK_DAYS = 7;
+/**
+ * How long a claimed check may run before its claim is stale. A check times out at a minute; a
+ * claim older than this belongs to a check a shutdown or restart interrupted before it could
+ * hand the turn back, so the sweep may reclaim and retry it instead of the turn being lost.
+ */
+const CHECK_CLAIM_STALE_MINUTES = 10;
 /**
  * One result check at the check models' list price (GPT-6 Luna and Claude Haiku 5.5 alike: $0.10
  * per million input tokens, $0.50 per million output), counted uncached: Codex's fixed prefix of about 11.3k tokens,
@@ -390,6 +402,12 @@ export class Notices extends Context.Service<
       readonly model: string;
       readonly told: boolean;
       readonly lastMessage: string;
+      /**
+       * The reply a result check would read, kept whole (to the check's own limit) when this turn
+       * is one a check should run on. A failed or backoff-skipped check is retried from it, so the
+       * turn is not lost when the check model is unavailable for a while.
+       */
+      readonly checkMessage?: string;
     }) => Effect.Effect<void, InfoItemsStorageError>;
     /** The shadow check's verdict on a turn that did not tell; a miss may carry what it inferred. */
     readonly recordLabel: (input: {
@@ -477,6 +495,13 @@ export class Notices extends Context.Service<
      * already or its model used up its checks of the last 24 hours.
      */
     readonly claimCheck: (runId: string) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** Hands a claimed check back: its generation failed, so the turn stays pending for a retry. */
+    readonly releaseCheck: (runId: string) => Effect.Effect<void, InfoItemsStorageError>;
+    /** Untold turns a result check still owes, oldest first; a released or skipped claim waits here. */
+    readonly pendingChecks: () => Effect.Effect<
+      ReadonlyArray<{ readonly runId: string; readonly checkMessage: string }>,
+      InfoItemsStorageError
+    >;
     /** Which model answered a claimed check. */
     readonly recordCheckModel: (input: {
       readonly runId: string;
@@ -602,6 +627,10 @@ const make = Effect.gen(function* () {
     turnColumns.some(({ name }) => name === "check_model")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN check_model TEXT`,
+    // The reply a pending result check retries from; NULL on turns no check owes.
+    turnColumns.some(({ name }) => name === "check_message")
+      ? Effect.void
+      : sql`ALTER TABLE info_turns ADD COLUMN check_message TEXT`,
   ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
   yield* Effect.all(
     [
@@ -1348,11 +1377,17 @@ const make = Effect.gen(function* () {
     function* (runId: string) {
       const at = yield* now;
       const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
+      // A claim left by an interrupted check (shutdown, restart) is reclaimable once stale;
+      // the turn itself is excluded from the daily count so reclaiming it is not double-counted.
+      const staleBefore = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { minutes: CHECK_CLAIM_STALE_MINUTES }),
+      );
       const claimed = yield* sql`
         UPDATE info_turns SET checked_at = ${at}
-        WHERE run_id = ${runId} AND checked_at IS NULL
+        WHERE run_id = ${runId} AND (checked_at IS NULL OR checked_at < ${staleBefore})
           AND (SELECT COUNT(*) FROM info_turns AS used
-            WHERE used.model = info_turns.model AND used.checked_at >= ${dayAgo})
+            WHERE used.model = info_turns.model AND used.checked_at >= ${dayAgo}
+              AND used.run_id <> ${runId})
             < ${RESULT_CHECKS_PER_DAY}
         RETURNING run_id
       `;
@@ -1366,6 +1401,38 @@ const make = Effect.gen(function* () {
       yield* sql`UPDATE info_turns SET check_model = ${input.model} WHERE run_id = ${input.runId}`;
     },
     Effect.mapError(storageError("record a check model in")),
+  );
+
+  const releaseCheck = Effect.fn("Notices.releaseCheck")(
+    function* (runId: string) {
+      yield* sql`
+        UPDATE info_turns SET checked_at = NULL, check_model = NULL
+        WHERE run_id = ${runId} AND label IS NULL
+      `;
+    },
+    Effect.mapError(storageError("release a result check in")),
+  );
+
+  const pendingChecks = Effect.fn("Notices.pendingChecks")(
+    function* () {
+      const at = yield* now;
+      const since = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: PENDING_CHECK_DAYS }),
+      );
+      // Claimed-but-unlabeled turns whose claim went stale (interrupted check) are pending too;
+      // claimCheck is the gate that stops a still-running check from being duplicated.
+      const staleBefore = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { minutes: CHECK_CLAIM_STALE_MINUTES }),
+      );
+      return yield* sql<{ readonly runId: string; readonly checkMessage: string }>`
+      SELECT run_id AS "runId", check_message AS "checkMessage" FROM info_turns
+      WHERE told = 0 AND (checked_at IS NULL OR checked_at < ${staleBefore})
+        AND label IS NULL AND check_message IS NOT NULL
+        AND ended_at >= ${since}
+      ORDER BY ended_at, run_id LIMIT ${PENDING_CHECK_LIMIT}
+    `;
+    },
+    Effect.mapError(storageError("list pending result checks in")),
   );
 
   const notAResult = Effect.fn("Notices.notAResult")(
@@ -1400,6 +1467,10 @@ const make = Effect.gen(function* () {
               ended_at: at,
               told: input.told ? 1 : 0,
               last_message: Array.from(input.lastMessage).slice(0, TURN_END_QUOTE_LENGTH).join(""),
+              check_message:
+                input.checkMessage === undefined
+                  ? null
+                  : Array.from(input.checkMessage).slice(-CHECK_MESSAGE_LENGTH).join(""),
               latest: 1,
             })}
             ON CONFLICT(run_id) DO NOTHING
@@ -2171,6 +2242,8 @@ const make = Effect.gen(function* () {
     recordTurnEnd,
     recordLabel,
     claimCheck,
+    releaseCheck,
+    pendingChecks,
     recordCheckModel,
     recordFeltMiss,
     previousTurnUntold,

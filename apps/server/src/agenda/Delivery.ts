@@ -10,6 +10,7 @@ import {
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
+  TextGenerationError,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -180,18 +181,28 @@ const make = Effect.gen(function* () {
     const { textGenerationModelSelection } = yield* settings.getSettings;
     // Providers run in a working directory; the check must not read a checkout.
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-info-check-" });
-    const generated = yield* textGeneration.generateAgendaText({
-      cwd,
-      prompt: shadowCheckPrompt(lastMessage),
-      modelSelection: textGenerationModelSelection,
-    });
+    // Like the assistant's own calls, a check that never answers is a failure after a minute,
+    // not a reactor stalled on one provider until the process ends.
+    const generated = yield* textGeneration
+      .generateAgendaText({
+        cwd,
+        prompt: shadowCheckPrompt(lastMessage),
+        modelSelection: textGenerationModelSelection,
+      })
+      .pipe(Effect.timeout("60 seconds"));
     const ranOn = generated.ranOn ?? textGenerationModelSelection;
     yield* infos.recordCheckModel({ runId, model: ranOn.model });
     const verdict = parseShadowVerdict(generated.answer);
     if (verdict === null) {
-      return yield* Effect.logWarning("info shadow check answered in no known form", {
+      // An answer in no known form labels nothing; failing the check hands the turn back for a
+      // retry after the backoff instead of spending its claim on an unreadable answer.
+      yield* Effect.logWarning("info shadow check answered in no known form", {
         runId,
         answer: generated.answer.slice(0, 200),
+      });
+      return yield* new TextGenerationError({
+        operation: "generateAgendaText",
+        detail: "The result check model answered in no known form.",
       });
     }
     yield* infos.recordLabel({
@@ -211,12 +222,27 @@ const make = Effect.gen(function* () {
     const previous = checkStates.get(instance);
     const state = previous ?? initialCheckState;
     if (stopping || !checkMayRun(state, at)) return;
+    // Claimed only once the check may run: a turn that ends during the backoff stays pending
+    // for the sweep instead of being spent unanswered.
+    if (!(yield* infos.claimCheck(runId))) return;
     const outcome = yield* shadowCheck(runId, reply).pipe(
       Effect.as({ ok: true as const, cause: "" }),
       Effect.catchCause((cause) =>
         Effect.succeed({ ok: false as const, cause: Cause.pretty(cause).split("\n")[0] ?? "" }),
       ),
     );
+    if (!outcome.ok) {
+      // The generation failed, so the claim goes back: the sweep retries this turn once the
+      // backoff ends instead of the turn being lost to the pause. Handed back even while
+      // stopping, so a shutdown mid-check does not spend the turn either.
+      yield* infos
+        .releaseCheck(runId)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("info shadow check could not be handed back", { runId, cause }),
+          ),
+        );
+    }
     if (stopping) return;
     const next = afterCheck(state, { ok: outcome.ok, at });
     checkStates.set(instance, next.state);
@@ -241,6 +267,16 @@ const make = Effect.gen(function* () {
         yield* Effect.logInfo("info shadow check resumed", { instance });
       }
       yield* infos.endKey(key, "t3:recovered").pipe(Effect.ignore);
+      // The user may have moved the check to another provider while this one was paused;
+      // its card would otherwise stay live forever.
+      const stale = (yield* infos.listLive()).items.filter(
+        (item) =>
+          item.source === "t3" && item.key?.startsWith("check:") === true && item.key !== key,
+      );
+      for (const item of stale) {
+        if (item.key !== undefined)
+          yield* infos.endKey(item.key, "t3:recovered").pipe(Effect.ignore);
+      }
     }
   });
 
@@ -276,21 +312,22 @@ const make = Effect.gen(function* () {
         const before = yield* infos.previousTurnUntold(event.threadId, run.id);
         if (before !== null) yield* infos.recordFeltMiss(before.model, "status-pull");
       }
+      const checkable =
+        !told &&
+        reply.trim() !== "" &&
+        !isTrivialTurn(records.turnItems, reply) &&
+        isCheckedDriver(thread.providerInstanceId);
       yield* infos.recordTurnEnd({
         runId: run.id,
         threadId: event.threadId,
         model,
         told,
         lastMessage: reply,
+        // Kept whole so a check that cannot run now (backoff, generation failure, restart)
+        // is retried by the sweep instead of lost with this event.
+        ...(checkable ? { checkMessage: reply } : {}),
       });
-      if (
-        !told &&
-        reply.trim() !== "" &&
-        !isTrivialTurn(records.turnItems, reply) &&
-        isCheckedDriver(thread.providerInstanceId) &&
-        !stopping &&
-        (yield* infos.claimCheck(run.id))
-      ) {
+      if (checkable && !stopping) {
         yield* guardedCheck(run.id, reply);
       }
     },
@@ -463,6 +500,18 @@ const make = Effect.gen(function* () {
           ),
         ),
       { concurrency: 4, discard: true },
+    );
+    // Checks a pause, a failure or a restart left pending run now, once the backoff allows;
+    // guardedCheck claims each one, so a turn is never checked twice.
+    yield* Effect.forEach(
+      yield* infos.pendingChecks(),
+      (pending) =>
+        guardedCheck(pending.runId, pending.checkMessage).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("pending shadow check failed", { runId: pending.runId, cause }),
+          ),
+        ),
+      { discard: true },
     );
     yield* infos.endPastPhoneSteps();
     yield* infos.sweepStale();
