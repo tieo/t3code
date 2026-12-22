@@ -464,6 +464,9 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   maxCharsPerItem: Schema.optional(clampedPositiveInt(20_000)).annotate({
     description: "Max 20000.",
   }),
+  maxBytes: Schema.optional(clampedPositiveInt(200_000)).annotate({
+    description: "Whole-result byte bound. Default 20000, max 200000.",
+  }),
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
@@ -562,7 +565,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
-  /** How to read the rest of cut-off items; present only when an item has `textTruncated`. */
+  /** How to read the rest when items were cut off (`textTruncated`) or left out by the `maxBytes` bound. */
   note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
@@ -658,12 +661,16 @@ export const OrchestratorMcpQueueEntry = Schema.Struct({
   createdBy: Schema.optional(OrchestrationV2Actor),
   text: Schema.String,
   truncated: Schema.Boolean,
+  /** Continue a cut-off text with `textOffset=nextTextOffset`. Present only when `truncated`. */
+  nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
 });
 export type OrchestratorMcpQueueEntry = typeof OrchestratorMcpQueueEntry.Type;
 
 export const OrchestratorMcpQueueList = Schema.Struct({
   items: Schema.Array(OrchestratorMcpQueueEntry),
   nextCursor: Schema.NullOr(NonNegativeInt),
+  /** How to read the rest when the `maxBytes` bound cut this page; absent when nothing was left out. */
+  note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpQueueList = typeof OrchestratorMcpQueueList.Type;
 

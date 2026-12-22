@@ -32,16 +32,26 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+// List pages averaged ~36k against a 20-item page of 1,000-char texts, so the whole result —
+// not just the item count — is bounded, at the same 20k default line as `t3_thread_read`.
+const DEFAULT_QUEUE_MAX_BYTES = 20_000;
+const QUEUE_PAGE_NOTE =
+  "This page reached the `maxBytes` bound, so some queued messages were left out. Continue with `cursor=nextCursor`, or raise `maxBytes`.";
+
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
   position: number,
+  textOffset = 0,
 ) {
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
   const characters = Array.from(message.text);
+  const page = characters.slice(textOffset, textOffset + limit);
+  const truncated = characters.length > textOffset + page.length;
   return {
     queuedRunId: run.id,
     position,
@@ -50,8 +60,9 @@ function queueEntry(
     queuedAt: DateTime.formatIso(run.requestedAt),
     source: message.creationSource,
     createdBy: message.createdBy,
-    text: characters.slice(0, limit).join(""),
-    truncated: characters.length > limit,
+    text: page.join(""),
+    truncated,
+    ...(truncated ? { nextTextOffset: textOffset + page.length } : {}),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
@@ -373,29 +384,62 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           )
           .pipe(Effect.mapError(unavailable));
         const projection = { runs: queued.runs, messages: [...messages.values()] };
+        const maxBytes = Math.min(input.maxBytes ?? DEFAULT_QUEUE_MAX_BYTES, 200_000);
         if (input.action === "list") {
           const runs = queuedRunsInDeliveryOrder(projection);
           const cursor = input.cursor ?? 0;
-          const end = cursor + (input.limit ?? 20);
-          return {
-            items: runs.slice(cursor, end).flatMap((run, index) => {
-              const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
-              return entry === undefined ? [] : [entry];
-            }),
-            nextCursor: end < runs.length ? end : null,
-          };
+          const sliced = runs.slice(cursor, cursor + (input.limit ?? 20));
+          // Reserve the whole envelope, note included, so a cut page still fits the bound.
+          let bytes = jsonBytes({ items: [], nextCursor: null, note: QUEUE_PAGE_NOTE });
+          const items: Array<NonNullable<ReturnType<typeof queueEntry>>> = [];
+          let consumed = 0;
+          let cut = false;
+          for (const [index, run] of sliced.entries()) {
+            const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
+            if (entry === undefined) {
+              consumed++;
+              continue;
+            }
+            const entryBytes = jsonBytes(entry) + 1;
+            if (items.length > 0 && bytes + entryBytes > maxBytes) {
+              cut = true;
+              break;
+            }
+            items.push(entry);
+            bytes += entryBytes;
+            consumed++;
+          }
+          const nextCursor = cursor + consumed;
+          return cut
+            ? { items, nextCursor, note: QUEUE_PAGE_NOTE }
+            : { items, nextCursor: nextCursor < runs.length ? nextCursor : null };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
         const rank = queuedRunsInDeliveryOrder(projection).findIndex(
           (run) => run.id === queuedRunId,
         );
-        return (
-          queueEntry(projection, queuedRunId, 16000, rank + 1) ??
-          (yield* new OrchestratorMcpFailure({
+        const textOffset = input.textOffset ?? 0;
+        let entry = queueEntry(projection, queuedRunId, 16000, rank + 1, textOffset);
+        if (entry === undefined) {
+          return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The queued message was not found.",
-          }))
-        );
+          });
+        }
+        // Bytes, not chars: 16,000 CJK chars are ~48kB. Halving keeps a single-entry page bounded
+        // while `nextTextOffset` still walks the rest of the text without gaps.
+        while (jsonBytes(entry) > maxBytes) {
+          const characters = Array.from(entry.text);
+          if (characters.length <= 1) break;
+          const shown = Math.max(1, Math.floor(characters.length / 2));
+          entry = {
+            ...entry,
+            text: characters.slice(0, shown).join(""),
+            truncated: true,
+            nextTextOffset: textOffset + shown,
+          };
+        }
+        return entry;
       }),
     ),
     writesThread((input) =>
