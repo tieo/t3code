@@ -4774,6 +4774,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
+  // A settled thread is done: none of its shells or their jobs stay running behind it.
   const closeOnSettle = Effect.fn("terminal.closeOnSettle")(function* (input: {
     readonly threadId: string;
   }) {
@@ -4782,13 +4783,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.gen(function* () {
         const sessions = yield* sessionsForThread(input.threadId);
         yield* Effect.forEach(
-          sessions.filter((session) => session.stopOnSettle),
+          sessions,
           (session) => closeSession(input.threadId, session.terminalId, false),
           { discard: true },
         );
       }),
     );
-    yield* closeIdle(input);
   });
 
   const hasActiveSubprocess = Effect.fn("terminal.hasActiveSubprocess")(function* (input: {

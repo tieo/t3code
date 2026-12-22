@@ -1142,13 +1142,11 @@ it.layer(
         ]);
         yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
         yield* manager.closeOnSettle({ threadId: "thread-1" });
-        expect(ptyAdapter.processes[4]?.killed).toBe(false);
-        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
-        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        // Settling closes every session of the thread, marked or not; thread-2's stays.
         expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
           true,
-          false,
-          false,
+          true,
+          true,
           false,
           true,
         ]);
@@ -1204,7 +1202,7 @@ it.layer(
   );
 
   it.effect.each([
-    { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: false },
+    { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: true },
   ] as const)(
     "settles a shell with a childless shell-named child by its foreground group: $label ($platform)",
     ({ platform, foregroundProcessGroup, killed }) =>
