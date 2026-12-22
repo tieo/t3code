@@ -70,6 +70,7 @@ export function modelPickerSeats(
   current: ModelSelection | null,
   now: number,
   projectId: ProjectId | null = null,
+  groupSeats = false,
   pick?: SeatPick,
 ) {
   const instances = settings?.providerInstances;
@@ -91,7 +92,7 @@ export function modelPickerSeats(
   // The representative drives navigation only. A model may live on a different seat.
   const tabs = new Map<string, ServerProvider>();
   const fallbackTabs = new Map<string, ProviderInstanceId>();
-  if (settings === undefined) {
+  if (settings === undefined && groupSeats) {
     for (const provider of providers) {
       if (!fallbackTabs.has(provider.driver))
         fallbackTabs.set(provider.driver, provider.instanceId);

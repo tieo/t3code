@@ -601,6 +601,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     },
     quotaTime,
     null,
+    props.groupSeats,
     seatPick,
   );
   const instanceEntries = props.instanceEntries
