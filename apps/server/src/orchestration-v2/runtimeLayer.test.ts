@@ -4078,6 +4078,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull(deferred.thread.settledAt);
       assert.equal(deferred.runs.find((run) => run.id === wakeRun.id)?.status, "queued");
 
+      // The 15-minute settle grace still holds past the old 2-minute window.
+      yield* TestClock.adjust(5 * 60 * 1_000);
+      const withinGrace = yield* autoSettle("pr-watch-held-wake-within-grace");
+      assert.deepEqual(withinGrace.storedEvents, []);
+      const stillDeferred = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(stillDeferred.thread.settledAt);
+
       yield* TestClock.adjust(Orchestrator.QUEUED_TURN_START_GRACE_MS);
       const replayed = yield* autoSettle("pr-watch-held-wake-early");
       assert.isTrue(replayed.replayed);

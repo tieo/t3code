@@ -916,8 +916,13 @@ function delegatedTasksStopEffect(command: {
 }
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
-/** How long automatic settlement waits for a queued turn to start. */
-export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
+/**
+ * How long automatic settlement waits for a queued turn to start. Fifteen minutes covers the
+ * completion reaction, held wakes, and follow-ups queued just after a run ends, without
+ * keeping every idle thread unsettled for long: the window only holds threads that actually
+ * have a queued turn start pending.
+ */
+export const QUEUED_TURN_START_GRACE_MS = 15 * 60 * 1_000;
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
   "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
 

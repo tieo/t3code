@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import * as Orchestrator from "./Orchestrator.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 
@@ -158,6 +159,18 @@ describe("isAutoSettlementCandidate", () => {
       );
     expect(finishedAgo(3)).toBe(false);
     expect(finishedAgo(5)).toBe(true);
+  });
+
+  it("holds a thread with a queued turn start for the 15-minute settle grace", () => {
+    const queuedTurn = (ageMs: number) =>
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({ latestUserMessageAt: at(-ageMs) }),
+        NOW_MS,
+      );
+    // No run has started for the message yet, so settlement waits out the grace window.
+    expect(queuedTurn(5 * 60 * 1_000)).toBe(false);
+    expect(queuedTurn(Orchestrator.QUEUED_TURN_START_GRACE_MS)).toBe(false);
+    expect(queuedTurn(Orchestrator.QUEUED_TURN_START_GRACE_MS + 1)).toBe(true);
   });
 
   it("keeps snoozed threads snoozed through failures until the timer", () => {
