@@ -1672,6 +1672,7 @@ export const ServerSettings = Schema.Struct({
   ),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  autoSnoozeWaitingThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Which controller can change a thread's provider automatically during failure recovery. */
   providerRecoveryOwner: Schema.Literals(["t3", "external"]).pipe(
@@ -2516,6 +2517,7 @@ export const ServerSettingsPatch = Schema.Struct({
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
   delegateCompactWindowTokens: Schema.optionalKey(Schema.NullOr(ThreadCompactWindowTokens)),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  autoSnoozeWaitingThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

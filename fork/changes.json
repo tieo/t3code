@@ -54,6 +54,16 @@
       ]
     },
     {
+      "id": "waiting-snooze",
+      "summary": "A thread whose run ended only to wait on its own background work auto-snoozes for 30 minutes instead of landing in Done; the wake re-evaluates and extends while still waiting, and a follow-up answer wakes it early. Failures, questions and pins never wait",
+      "terms": ["auto snooze waiting thread", "done means needs me", "thread waiting on background work", "snooze until follow-up"],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/37722",
+        "https://github.com/pingdotgg/t3code/pull/30913",
+        "https://github.com/pingdotgg/t3code/pull/36539"
+      ]
+    },
+    {
       "id": "web-push",
       "summary": "The server pushes thread alerts (input needed, run finished or failed) straight to subscribed browsers over Web Push with its own VAPID key, without a relay or account",
       "terms": ["web push", "service worker notifications", "pwa push notifications", "vapid"],
