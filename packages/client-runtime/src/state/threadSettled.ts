@@ -22,6 +22,7 @@ interface SettlementRuntimeLike {
   readonly runtimeMode?: unknown;
   readonly activeTurnId?: unknown;
   readonly lastError?: unknown;
+  readonly lastErrorClass?: string | null;
   readonly status: string;
   readonly updatedAt?: string;
 }
@@ -44,12 +45,16 @@ export function hasQueuedTurnStart(
   shell: QueuedThreadShell,
   options: { readonly now: string },
 ): boolean {
-  if (
-    shell.runtime?.status === "preparing" ||
-    shell.runtime?.status === "queued" ||
-    shell.runtime?.status === "starting"
-  ) {
-    return true;
+  // A queued run held behind a usage limit cannot start until the reset, so snoozing it is
+  // exactly the wait the user wants; the server still refuses if the queue is not limit-held.
+  if (shell.runtime?.lastErrorClass !== "usage_limit") {
+    if (
+      shell.runtime?.status === "preparing" ||
+      shell.runtime?.status === "queued" ||
+      shell.runtime?.status === "starting"
+    ) {
+      return true;
+    }
   }
   if (shell.latestUserMessageAt == null) return false;
   if (shell.session?.status === "error") return false;

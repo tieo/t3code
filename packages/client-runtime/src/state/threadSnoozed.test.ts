@@ -223,6 +223,27 @@ describe("canSnooze", () => {
       ),
     ).toBe(false);
   });
+
+  it("refuses a queued or starting runtime, but allows one held behind a usage limit", () => {
+    const queued = {
+      ...makeShell({}),
+      latestUserMessageAt: null,
+      runtime: { status: "queued", lastErrorClass: null },
+    };
+    expect(canSnooze(queued, { now: NOW })).toBe(false);
+    expect(
+      canSnooze(
+        { ...queued, runtime: { status: "queued", lastErrorClass: "usage_limit" } },
+        { now: NOW },
+      ),
+    ).toBe(true);
+    expect(
+      canSnooze(
+        { ...queued, runtime: { status: "preparing", lastErrorClass: "usage_limit" } },
+        { now: NOW },
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("threadWokeAt", () => {
