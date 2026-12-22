@@ -59,10 +59,10 @@ import {
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Struct from "effect/Struct";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Jobs from "../../../jobs/Jobs.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -92,14 +92,14 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
-/** Agenda tools read through notices; checked-marking writes SQL, reports write spool files. */
+/** Agenda tools read through notices; reports write spool files through the platform services. */
 const infoItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   Notices.Notices,
-  SqlClient.SqlClient,
   FileSystem.FileSystem,
   Path.Path,
+  SecureRandom.SecureRandom,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,

@@ -106,6 +106,10 @@ export class Notices extends Context.Service<
       options?: AgendaSubscribeInput,
     ) => Stream.Stream<AgendaPage, InfoItemsStorageError>;
     readonly prune: () => Effect.Effect<{ readonly items: number }, InfoItemsStorageError>;
+    /** Stamps sessions the watcher examined, for the assistant's coverage list. */
+    readonly markChecked: (
+      threadIds: ReadonlyArray<string>,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
   }
 >()("t3/agenda/Notices") {}
 
@@ -396,12 +400,25 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("prune")),
   );
 
+  const markChecked = Effect.fn("Notices.markChecked")(
+    function* (threadIds: ReadonlyArray<string>) {
+      const at = yield* now;
+      for (const threadId of threadIds) {
+        yield* sql`INSERT INTO agenda_codeguard_checked(thread_id, checked_at)
+        VALUES (${threadId}, ${at})
+        ON CONFLICT(thread_id) DO UPDATE SET checked_at=excluded.checked_at`;
+      }
+    },
+    Effect.mapError(storageError("mark sessions checked")),
+  );
+
   return Notices.of({
     ...makeCandidateReview(sql, openItems, sources),
     notifyAgenda: Effect.fn("Notices.notifyAgenda")(() => PubSub.publish(sources, undefined)),
     agendaSource,
     subscribeAgenda,
     prune,
+    markChecked,
   });
 });
 

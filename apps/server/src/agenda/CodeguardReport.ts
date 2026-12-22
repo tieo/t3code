@@ -1,7 +1,7 @@
-import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -57,9 +57,10 @@ export const fileCodeguardReport = Effect.fn("Agenda.fileCodeguardReport")(funct
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
   const now = yield* Clock.currentTimeMillis;
   const at = DateTime.formatIso(DateTime.makeUnsafe(now));
-  const id = `${now.toString(36)}-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  const id = `${now.toString(36)}-${Buffer.from(yield* random.randomBytes(4)).toString("hex")}`;
   const root = yield* spoolRoot;
   const dir = path.join(root, folderFor(input.kind));
   const target = path.join(dir, `${id}.json`);
