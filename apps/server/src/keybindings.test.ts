@@ -204,6 +204,14 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message: configState.issues[4]?.message ?? "",
         },
       ]);
+      assert.deepEqual(configState.issues[1], {
+        kind: "keybindings.invalid-entry",
+        index: 2,
+        message: 'Entry 3: unknown command "invalid.command"',
+      });
+      assert.isTrue(
+        configState.issues.every((issue) => !issue.message.includes("workspace.focusNext")),
+      );
       assert.deepEqual(
         configState.keybindings
           .filter((entry) => entry.command === "commandPalette.toggle")

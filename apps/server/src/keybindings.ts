@@ -4,6 +4,8 @@ import {
   KeybindingShortcut,
   KeybindingWhenNode,
   MAX_KEYBINDINGS_COUNT,
+  MAX_SCRIPT_ID_LENGTH,
+  STATIC_KEYBINDING_COMMANDS,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
@@ -222,6 +224,41 @@ function invalidEntryIssue(index: number, detail: string): ServerConfigIssue {
   };
 }
 
+const SCRIPT_COMMAND_PATTERN = new RegExp(
+  `^script\\.[a-z0-9][a-z0-9-]{0,${MAX_SCRIPT_ID_LENGTH - 1}}\\.run$`,
+);
+
+// The issue message lands in a toast, so name the offending value instead of
+// pretty-printing the schema error, which expands every command literal.
+function describeInvalidKeybindingEntry(entry: unknown, fallbackDetail: string): string {
+  const collapsedFallback = fallbackDetail
+    .trim()
+    .replace(/Expected (?:"[^"]*"(?:\s*\|\s*"[^"]*")+)/, "Expected a known command");
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return 'expected an object with "key" and "command"';
+  }
+  const { key, command, when } = entry as Record<string, unknown>;
+  if (typeof key !== "string" || key.trim().length === 0) {
+    return '"key" must be a non-empty string';
+  }
+  if (command === undefined) {
+    return '"command" is required';
+  }
+  if (typeof command !== "string") {
+    return '"command" must be a string';
+  }
+  if (
+    !(STATIC_KEYBINDING_COMMANDS as readonly string[]).includes(command) &&
+    !SCRIPT_COMMAND_PATTERN.test(command)
+  ) {
+    return `unknown command "${command}"`;
+  }
+  if (when !== undefined && (typeof when !== "string" || when.trim().length === 0)) {
+    return '"when" must be a non-empty string';
+  }
+  return collapsedFallback.length > 0 ? collapsedFallback : "invalid keybinding entry";
+}
+
 export class Keybindings extends Context.Service<
   Keybindings,
   {
@@ -362,7 +399,12 @@ const make = Effect.gen(function* () {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
         const detail = Cause.pretty(decodedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        issues.push(
+          invalidEntryIssue(
+            index,
+            `Entry ${index + 1}: ${describeInvalidKeybindingEntry(entry, detail)}`,
+          ),
+        );
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
@@ -375,7 +417,12 @@ const make = Effect.gen(function* () {
       const resolvedRule = decodeResolvedKeybindingFromConfigExit(decodedRule.value);
       if (resolvedRule._tag === "Failure") {
         const detail = Cause.pretty(resolvedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        issues.push(
+          invalidEntryIssue(
+            index,
+            `Entry ${index + 1}: ${describeInvalidKeybindingEntry(entry, detail)}`,
+          ),
+        );
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
