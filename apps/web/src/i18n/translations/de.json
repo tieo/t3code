@@ -4790,7 +4790,6 @@
   "2095109f28cf40e5": "Videovorschau nicht verfügbar",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
   "20c4328b8a2ecc7e": "Keine Umgebung ausgewählt",
-  "20c621ed2ec3ba9a": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "20ca5cb3825b5d89": "3D-Ansicht",
   "20d38004ec3b981e": "Archivieren von Threads bestätigen",
   "20de429f218cecde": [
@@ -40939,5 +40938,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
-  "fffe0c4762768026": "Alle zurücksetzen"
+  "fffe0c4762768026": "Alle zurücksetzen",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

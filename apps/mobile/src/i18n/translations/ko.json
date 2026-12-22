@@ -21074,7 +21074,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "e45dcf348dd8213e": "이 연결로는 스레드를 변경할 수 없습니다.",
   "e47267484ec399d1": "여기에 나열되지 않은 AirPods, 헤드셋, 차량",
   "e476c7992bc7bd3e": "데이터베이스 공간 회수",
@@ -22722,7 +22721,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "스레드를 고정할 수 없습니다",
   "f83fff3235bb65ae": [
     "답변이 스레드에 전달되지 않았습니다: ",
@@ -23470,5 +23468,7 @@
   ],
   "fff1c3d17603f394": "이 제공자는 검토자 ID를 받지만 후보를 나열할 수 없습니다.",
   "fffe0c4762768026": "모두 재설정",
-  "fffee9da1a1944db": "기기 설정이 저장되었습니다. 이전 환경 서버에도 설정을 적용하려면 해당 서버를 업데이트하세요."
+  "fffee9da1a1944db": "기기 설정이 저장되었습니다. 이전 환경 서버에도 설정을 적용하려면 해당 서버를 업데이트하세요.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

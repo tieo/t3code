@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   MessageId,
   RuntimeRequestId,
+  ScheduledTaskId,
   NodeId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -2205,12 +2206,29 @@ describe("buildThreadFeed", () => {
       outcome: "completed",
       summary: "Task finished",
     };
-    expect(rows([user, final, wake], "zen", nextRun)).toEqual([
-      "user",
-      "final",
-      "wake",
-      "thinking:",
-    ]);
+    expect(rows([user, final, wake], "zen", nextRun)).toEqual(["user", "final", "thinking:"]);
+    const failedWake: OrchestrationV2TurnItem = {
+      ...wake,
+      id: TurnItemId.make("wake-failed"),
+      outcome: "failed",
+    };
+    expect(rows([user, final, failedWake], "zen")).toEqual(["user", "final", "wake-failed"]);
+    const machineAuthored: OrchestrationV2TurnItem = {
+      ...userMessage(at(6)),
+      id: TurnItemId.make("hook"),
+      messageId: MessageId.make("hook"),
+      text: "hook",
+      createdBy: "system",
+    };
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    const scheduledPrompt: OrchestrationV2TurnItem = {
+      ...userMessage(at(7)),
+      id: TurnItemId.make("scheduled"),
+      messageId: MessageId.make("scheduled"),
+      text: "scheduled",
+      scheduledTaskId: ScheduledTaskId.make("task-1"),
+    };
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
   });
 });
 

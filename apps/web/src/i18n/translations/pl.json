@@ -5501,7 +5501,6 @@
   "2095109f28cf40e5": "Podgląd wideo niedostępny",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
   "20c4328b8a2ecc7e": "Nie wybrano środowiska",
-  "20c621ed2ec3ba9a": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
   "20ca5cb3825b5d89": "Widok 3D",
   "20d38004ec3b981e": "Potwierdzaj archiwizację wątków",
   "20de429f218cecde": [
@@ -48438,5 +48437,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
-  "fffe0c4762768026": "Zresetuj wszystkie"
+  "fffe0c4762768026": "Zresetuj wszystkie",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

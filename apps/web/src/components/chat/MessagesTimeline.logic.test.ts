@@ -26,7 +26,7 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId, ScheduledTaskId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
@@ -1637,11 +1637,40 @@ describe("v2 run and attempt history", () => {
     };
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
-      "final",
-      "wake",
       "working-indicator-row",
+      "final",
       "live-activity-row",
     ]);
+    const failedWake: TimelineEntry = {
+      ...wake,
+      id: "wake-failed",
+      entry: {
+        ...wake.entry,
+        id: "wake-failed",
+        structuredPayload: {
+          type: "notification",
+          outcome: "failed",
+        } as unknown as OrchestrationV2TurnItem,
+      },
+    };
+    expect(rows([user, final, failedWake], "zen")).toEqual(["user", "final", "wake-failed"]);
+    const hook = message("hook", "user", 6) as Extract<TimelineEntry, { kind: "message" }>;
+    const machineAuthored: TimelineEntry = {
+      ...hook,
+      message: { ...hook.message, createdBy: "system" },
+    };
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    const scheduled = message("scheduled", "user", 7) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const scheduledPrompt: TimelineEntry = {
+      ...scheduled,
+      message: { ...scheduled.message, scheduledTaskId: ScheduledTaskId.make("task-1") },
+    };
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    const legacy = message("legacy", "user", 8);
+    expect(rows([user, legacy, final], "zen")).toEqual(["user", "legacy", "final"]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;

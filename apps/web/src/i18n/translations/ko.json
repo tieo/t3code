@@ -4420,7 +4420,6 @@
   "2095109f28cf40e5": "동영상 미리 보기를 사용할 수 없음",
   "209af684ae725118": "알 수 없는 IndexedDB 커서 오류",
   "20c4328b8a2ecc7e": "선택된 환경 없음",
-  "20c621ed2ec3ba9a": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "20ca5cb3825b5d89": "3D 보기",
   "20d38004ec3b981e": "스레드 보관 확인",
   "20de429f218cecde": [
@@ -37115,5 +37114,6 @@
     " 설명"
   ],
   "fff4e0dabbb7668d": "그룹에 새 스레드",
-  "fffe0c4762768026": "모두 재설정"
+  "fffe0c4762768026": "모두 재설정",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

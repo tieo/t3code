@@ -21188,7 +21188,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“仅最终回答”还会隐藏智能体在最终回复之前的消息。审批、提问和错误始终显示。",
   "e45dcf348dd8213e": "此连接无法修改会话。",
   "e47267484ec399d1": "此处未列出的 AirPods、耳机和车载设备",
   "e476c7992bc7bd3e": "回收数据库空间",
@@ -22844,7 +22843,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "无法置顶会话",
   "f83fff3235bb65ae": [
     "回答未送达会话：",
@@ -23594,5 +23592,7 @@
   ],
   "fff1c3d17603f394": "此提供方接受审查者 ID，但无法列出候选人。",
   "fffe0c4762768026": "全部重置",
-  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。"
+  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

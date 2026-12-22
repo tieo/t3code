@@ -23721,7 +23721,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
   "e47267484ec399d1": "AirPods, auriculares y coches que no aparecen aquí",
   "e476c7992bc7bd3e": "Recuperar espacio de la base de datos",
@@ -25578,7 +25577,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. «Ocultar las correctas» mantiene los fallos. «Zen» muestra solo las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "f82afa7fcd46d6f0": "No se pudo fijar el hilo",
   "f83fff3235bb65ae": [
     "La respuesta no llegó al hilo: ",
@@ -26447,5 +26445,7 @@
   ],
   "fff1c3d17603f394": "Este proveedor acepta un ID de revisor, pero no puede listar candidatos.",
   "fffe0c4762768026": "Restablecer todo",
-  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia."
+  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }
