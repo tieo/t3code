@@ -55,8 +55,13 @@
     },
     {
       "id": "waiting-snooze",
-      "summary": "A thread whose run ended only to wait on its own background work auto-snoozes for 30 minutes instead of landing in Done; the wake re-evaluates and extends while still waiting, and a follow-up answer wakes it early. Failures, questions and pins never wait",
-      "terms": ["auto snooze waiting thread", "done means needs me", "thread waiting on background work", "snooze until follow-up"],
+      "summary": "A thread whose run ended only to wait on its own background work auto-snoozes on a short re-check cadence instead of landing in Done; it extends while still waiting and a follow-up answer wakes it immediately. Failures, questions and pins never wait",
+      "terms": [
+        "auto snooze waiting thread",
+        "done means needs me",
+        "thread waiting on background work",
+        "snooze until follow-up"
+      ],
       "upstream": [
         "https://github.com/pingdotgg/t3code/pull/37722",
         "https://github.com/pingdotgg/t3code/pull/30913",

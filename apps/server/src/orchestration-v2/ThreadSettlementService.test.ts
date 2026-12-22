@@ -200,6 +200,17 @@ describe("isAutoSettlementCandidate", () => {
   });
 });
 
+describe("waitingSnoozeIntervalMs", () => {
+  it("re-checks soon first, then backs off to an hour", () => {
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(0)).toBe(5 * 60_000);
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(1)).toBe(10 * 60_000);
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(2)).toBe(20 * 60_000);
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(3)).toBe(40 * 60_000);
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(4)).toBe(60 * 60_000);
+    expect(ThreadSettlementService.waitingSnoozeIntervalMs(9)).toBe(60 * 60_000);
+  });
+});
+
 describe("threadWaitsOnBackgroundWork", () => {
   const latestRunId = RunId.make("run:latest");
   const base = {
