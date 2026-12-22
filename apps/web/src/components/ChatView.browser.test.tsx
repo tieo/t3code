@@ -189,7 +189,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("starting voice in a draft launches an empty thread without sending the draft", async () => {
+it("starting voice in a draft opens the assistant instead of launching a thread", async () => {
   using _environment = installFakeEnvironment([], {
     providers: [{ ...CODEX_PROVIDER, supportsVoice: true }],
   });
@@ -223,10 +223,10 @@ it("starting voice in a draft launches an empty thread without sending the draft
   await insertText("Still composing this");
   await expect.element(editor).toHaveTextContent("Still composing this");
   await page.getByRole("button", { name: "Start voice conversation" }).click();
-  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  expect(launch.calls[0]?.threadId).toBe(threadId);
-  expect(launch.calls[0]?.initialMessage).toBeUndefined();
-  await page.getByRole("button", { name: "Stop voice conversation" }).click();
+  // Conversation mode is the cross-session assistant now: it opens the
+  // assistant panel instead of launching a thread to talk inside.
+  await expect.element(page.getByLabelText("Assistant")).toBeVisible();
+  expect(launch.calls).toHaveLength(0);
   launch.release();
   await expect.element(editor).toHaveTextContent("Still composing this");
 });

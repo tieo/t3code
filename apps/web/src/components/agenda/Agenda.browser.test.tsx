@@ -177,7 +177,7 @@ it("files rows into Needs you, New answers, Agent work and Waiting with their co
   await expect.element(screen.getByText("Did it deploy?", { exact: false })).toBeVisible();
 });
 
-it("shows an answer row as the answer quoted over its question and opens the answer", async () => {
+it("shows an answer row as the answer itself and opens the answer", async () => {
   const answer = row({
     kind: "answer",
     id: "a",
@@ -191,7 +191,8 @@ it("shows an answer row as the answer quoted over its question and opens the ans
   } as never);
   const actions = rowActions();
   await using screen = await render(<ListHarness list={listOf([answer])} actions={actions} />);
-  await expect.element(screen.getByText("Did it deploy?", { exact: false })).toBeVisible();
+  // The row leads with the answer; its question lives in the item view.
+  await expect.element(screen.getByText("It shipped at noon.")).toBeVisible();
   await screen.getByText("It shipped at noon.").click();
   expect(actions.open).toHaveBeenCalledWith(answer.key);
 });
@@ -273,7 +274,7 @@ it("shows the ETA as the server stated it and opens the blocked reference", asyn
   expect(actions.open).toHaveBeenCalledWith(rows[5]!.key);
 });
 
-it("shows each thread state on a request row and opens that thread", async () => {
+it("opens a request row without thread-state noise in the list", async () => {
   const rows = [
     row({
       kind: "request",
@@ -291,8 +292,10 @@ it("shows each thread state on a request row and opens that thread", async () =>
       actions={actions}
     />,
   );
-  await screen.getByRole("button", { name: /^Running: open/ }).click();
-  expect(actions.openThread).toHaveBeenCalledWith(expect.anything(), "t-1");
+  // Thread state lives in the item view now; the row itself just opens.
+  await expect.element(screen.getByText("Has a thread")).toBeVisible();
+  await screen.getByText("Has a thread").click();
+  expect(actions.open).toHaveBeenCalledWith(rows[0]!.key);
 });
 
 const itemActions = (): ItemActions => ({
