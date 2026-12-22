@@ -2872,7 +2872,6 @@
   "2095109f28cf40e5": "Videoförhandsvisning är inte tillgänglig",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "20c4328b8a2ecc7e": "Ingen miljö vald",
-  "20c621ed2ec3ba9a": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "20ca5cb3825b5d89": "3D-vy",
   "20d38004ec3b981e": "Bekräfta arkivering av trådar",
   "20de429f218cecde": [["name"], " är överbelastad"],
@@ -24204,5 +24203,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
-  "fffe0c4762768026": "Återställ alla"
+  "fffe0c4762768026": "Återställ alla",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

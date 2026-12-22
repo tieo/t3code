@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "id": "final-answers-machine-prompts",
+      "summary": "Final answers only also hides machine-sent prompts (hooks, scheduled tasks, turn-end checks) and completed notifications",
+      "terms": [
+        "hide machine sent prompts",
+        "final answers only hooks",
+        "scheduled task prompts in chat",
+        "turn end check message hide"
+      ],
+      "upstream": []
+    },
+    {
       "id": "palette-threads-first",
       "summary": "Command palette lists threads above actions, empty and while searching",
       "terms": ["command palette recent threads", "palette threads first", "recent threads mod+e"],

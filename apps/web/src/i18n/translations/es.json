@@ -2884,7 +2884,6 @@
   "2095109f28cf40e5": "Vista previa del vídeo no disponible",
   "209af684ae725118": "Error de cursor desconocido de IndexedDB",
   "20c4328b8a2ecc7e": "No hay ningún entorno seleccionado",
-  "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "20ca5cb3825b5d89": "Vista 3D",
   "20d38004ec3b981e": "Confirmar al archivar hilos",
   "20de429f218cecde": [["name"], " está sobrecargado"],
@@ -24376,5 +24375,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
-  "fffe0c4762768026": "Restablecer todo"
+  "fffe0c4762768026": "Restablecer todo",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

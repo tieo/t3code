@@ -13389,7 +13389,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
   "e47267484ec399d1": "AirPods, Headsets und Autos, die hier nicht aufgeführt sind",
   "e476c7992bc7bd3e": "Datenbankspeicher zurückgewinnen",
@@ -14489,7 +14488,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Thread konnte nicht angeheftet werden",
   "f83fff3235bb65ae": ["Die Antwort ist nicht im Thread angekommen: ", ["reason"]],
   "f85063dff043ecce": ["Adresse ", ["url"], ". Browser-Steuerelemente anzeigen"],
@@ -14970,5 +14968,7 @@
   ],
   "fff1c3d17603f394": "Dieser Anbieter akzeptiert eine Reviewer-ID, kann aber keine Kandidaten auflisten.",
   "fffe0c4762768026": "Alle zurücksetzen",
-  "fffee9da1a1944db": "Die Geräteeinstellung wurde gespeichert. Aktualisiere ältere Umgebungsserver, um die Einstellung auch dort anzuwenden."
+  "fffee9da1a1944db": "Die Geräteeinstellung wurde gespeichert. Aktualisiere ältere Umgebungsserver, um die Einstellung auch dort anzuwenden.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

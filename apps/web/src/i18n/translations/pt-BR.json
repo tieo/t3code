@@ -2887,7 +2887,6 @@
   "2095109f28cf40e5": "Pré-visualização do vídeo indisponível",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
   "20c4328b8a2ecc7e": "Nenhum ambiente selecionado",
-  "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
   "20ca5cb3825b5d89": "Visualização 3D",
   "20d38004ec3b981e": "Confirmar ao arquivar threads",
   "20de429f218cecde": [["name"], " está sobrecarregado"],
@@ -24380,5 +24379,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nova thread no grupo",
-  "fffe0c4762768026": "Redefinir tudo"
+  "fffe0c4762768026": "Redefinir tudo",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

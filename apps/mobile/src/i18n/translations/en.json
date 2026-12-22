@@ -13157,7 +13157,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "e45dcf348dd8213e": "This connection cannot change threads.",
   "e47267484ec399d1": "AirPods, headsets, and cars not listed here",
   "e476c7992bc7bd3e": "Reclaim database space",
@@ -14216,7 +14215,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Could not pin thread",
   "f83fff3235bb65ae": ["The answer did not reach the thread: ", ["reason"]],
   "f85063dff043ecce": ["Address ", ["url"], ". Show the browser controls"],
@@ -14689,5 +14687,7 @@
   ],
   "fff1c3d17603f394": "This provider accepts a reviewer ID but cannot list candidates.",
   "fffe0c4762768026": "Reset all",
-  "fffee9da1a1944db": "The device preference was saved. Update older environment servers to apply the setting there."
+  "fffee9da1a1944db": "The device preference was saved. Update older environment servers to apply the setting there.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

@@ -2729,7 +2729,6 @@
   "2095109f28cf40e5": "视频预览不可用",
   "209af684ae725118": "未知的 IndexedDB 游标错误",
   "20c4328b8a2ecc7e": "未选择环境",
-  "20c621ed2ec3ba9a": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“仅最终回答”还会隐藏智能体在最终回复之前的消息。审批、提问和错误始终显示。",
   "20ca5cb3825b5d89": "3D 视图",
   "20d38004ec3b981e": "确认归档会话",
   "20de429f218cecde": [["name"], " 负载过高"],
@@ -22757,5 +22756,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "在分组中新建会话",
-  "fffe0c4762768026": "全部重置"
+  "fffe0c4762768026": "全部重置",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

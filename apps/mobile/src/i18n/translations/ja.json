@@ -12669,7 +12669,6 @@
       }
     ]
   ],
-  "e438445fb55e1387": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。",
   "e45dcf348dd8213e": "この接続ではスレッドを変更できません。",
   "e47267484ec399d1": "ここに表示されていない AirPods、ヘッドセット、車",
   "e476c7992bc7bd3e": "データベースの領域を回収",
@@ -13705,7 +13704,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "スレッドをピン留めできませんでした",
   "f83fff3235bb65ae": ["回答がスレッドに届きませんでした: ", ["reason"]],
   "f85063dff043ecce": ["アドレス ", ["url"], "。ブラウザのコントロールを表示"],
@@ -14155,5 +14153,7 @@
   ],
   "fff1c3d17603f394": "このプロバイダーはレビュアー ID を受け付けますが、候補を一覧表示できません。",
   "fffe0c4762768026": "すべてリセット",
-  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。"
+  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }
