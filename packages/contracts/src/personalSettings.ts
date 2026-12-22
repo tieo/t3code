@@ -47,6 +47,7 @@ export const PERSONAL_SERVER_SETTING_KEYS = [
   "moveLimitedThreads",
   "limitWaitForResetMinutes",
   "snoozeLimitedThreads",
+  "autoSnoozeWaitingThreads",
   "snoozePresets",
   "snoozeWakeOnRequest",
   "compactIdleThreads",

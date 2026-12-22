@@ -200,6 +200,102 @@ describe("isAutoSettlementCandidate", () => {
   });
 });
 
+describe("threadWaitsOnBackgroundWork", () => {
+  const latestRunId = RunId.make("run:latest");
+  const base = {
+    latestRunId,
+    latestRunCompletedAt: at(-60_000),
+  };
+
+  it("waits when the last turn left its command running", () => {
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({
+          ...base,
+          pendingBackgroundTasks: [
+            {
+              taskId: "b7a4yx8j4",
+              kind: "command",
+              description: "release build",
+              runId: latestRunId,
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({
+          ...base,
+          pendingBackgroundTasks: [
+            {
+              taskId: "other",
+              kind: "command",
+              description: "earlier build",
+              runId: RunId.make("run:earlier"),
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("waits on a subagent still running for the thread", () => {
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({ ...base, pendingBackgroundTasks: [{ taskId: "sub", kind: "subagent" }] }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+  });
+
+  it("never waits behind a question, a failure, or a pin", () => {
+    const waiting = {
+      ...base,
+      pendingBackgroundTasks: [{ taskId: "sub", kind: "subagent" as const }],
+    };
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({ ...waiting, status: "failed" }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({ ...waiting, pinnedAt: at(-60_000) }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({
+          ...waiting,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-1"),
+            kind: "user_input",
+            createdAt: at(-30_000),
+          },
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("does not wait before any run has completed", () => {
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({
+          latestRunId,
+          pendingBackgroundTasks: [{ taskId: "sub", kind: "subagent" }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("resolveAutoSettlementAt", () => {
   it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
