@@ -107,11 +107,16 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   }),
 );
 
+/** The @clerk/electron-passkeys native bridge exists only on darwin/win32. */
+export function nativePasskeysSupported(platform: string = process.platform): boolean {
+  return platform === "darwin" || platform === "win32";
+}
+
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
-    passkeys: true,
+    passkeys: nativePasskeysSupported(),
     renderer: {
       scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
       host: ElectronProtocol.DESKTOP_HOST,
