@@ -50,10 +50,20 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 );
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
-// Stop, a timeout, or a dismiss sent nothing, so typed answers move to the thread's composer first.
+/**
+ * A deliberate dismiss declines the question: its typed draft is discarded with it,
+ * unlike a timeout or Stop, which rescue the text into the thread draft.
+ */
+const intentionallyDismissedRequests = new Set<string>();
+
+// Stop or a timeout sent nothing, so typed answers move to the thread's composer first.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+  const rescuedRequestIds = unansweredRequestIds.filter((requestId) => {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    return !intentionallyDismissedRequests.delete(key);
+  });
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
-  const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
+  const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, rescuedRequestIds);
   if (unsentAnswers.length > 0) {
     void waitForComposerDraftsLoaded().then(() => {
       const text = readComposerDraft(`${environmentId}:${threadId}`).text;
@@ -231,6 +241,9 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
+  intentionallyDismissedRequests.add(
+    userInputDraftKey(ref.environmentId, ref.threadId, request.requestId),
+  );
   return whileResponding(request.requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
       environmentId: ref.environmentId,

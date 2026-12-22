@@ -51,6 +51,7 @@ import {
 } from "../../pendingUserInput";
 import {
   changeQuestionAttachmentPreparation,
+  discardUnsentAnswersForDismissedRequest,
   hasActiveVoiceInputForQuestionRequest,
   moveDraftAttachments,
   questionAttachmentDraftId,
@@ -523,6 +524,7 @@ export function usePendingThreadRequests(input: {
   const onDismissUserInput = async (requestId: RuntimeRequestId) => {
     if (!activeThreadId) return;
 
+    discardUnsentAnswersForDismissedRequest(environmentId, activeThreadId, requestId);
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
