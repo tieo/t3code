@@ -1348,9 +1348,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Off the assistant thread the toggle launches the Agenda assistant call, whose
   // availability is its own (the panel reports it), so provider voice support
   // must not hide or disable this button.
-  const isAssistantThreadTarget = routeThreadRef.threadId.startsWith(
-    "thread:workspace-assistant:",
-  );
+  const isAssistantThreadTarget = routeThreadRef.threadId.startsWith("thread:workspace-assistant:");
   const voiceSupported =
     !isAssistantThreadTarget || voiceAvailability.kind !== "unsupported" || voiceEngaged;
   const toggleVoice = useStableCallback(() => {

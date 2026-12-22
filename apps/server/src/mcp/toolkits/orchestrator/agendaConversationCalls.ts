@@ -10,11 +10,8 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { fileCodeguardReport } from "../../../agenda/CodeguardReport.ts";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Notices from "../../../agenda/Notices.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -124,13 +121,8 @@ const project = (item: AgendaItem): AgendaConversationItem => ({
 const markChecked = Effect.fn("Agenda.conversation.markChecked")(function* (
   threadIds: ReadonlyArray<string>,
 ) {
-  const sql = yield* SqlClient.SqlClient;
-  const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-  for (const threadId of threadIds) {
-    yield* sql`INSERT INTO agenda_codeguard_checked(thread_id, checked_at)
-      VALUES (${threadId}, ${at})
-      ON CONFLICT(thread_id) DO UPDATE SET checked_at=excluded.checked_at`;
-  }
+  const notices = yield* Notices.Notices;
+  yield* notices.markChecked(threadIds);
 });
 
 export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")(function* (

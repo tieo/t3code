@@ -24,6 +24,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
@@ -1093,6 +1094,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const platformPath = yield* Path.Path;
+  const secureRandom = yield* SecureRandom.SecureRandom;
   const events = yield* OrchestrationEventStore;
   const reporting = Option.getOrElse(
     yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
@@ -1654,6 +1656,7 @@ const make = Effect.gen(function* () {
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, platformPath),
+                Effect.provideService(SecureRandom.SecureRandom, secureRandom),
                 Effect.orElseSucceed(() => undefined),
               );
             }

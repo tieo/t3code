@@ -714,7 +714,10 @@ export interface OrchestratorV2Shape {
       readonly threadId: ThreadId;
       readonly exists: boolean;
       readonly instructions: string;
-      readonly uncheckedThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly title: string }>;
+      readonly uncheckedThreads: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly title: string;
+      }>;
     },
     OrchestratorV2Error
   >;
