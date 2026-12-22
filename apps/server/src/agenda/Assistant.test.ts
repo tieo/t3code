@@ -280,6 +280,27 @@ const offsetOf = Effect.gen(function* () {
   return row;
 });
 const drain = Effect.flatMap(AgendaAssistant.AgendaAssistant, (assistant) => assistant.drain());
+
+it.effect("an ask whose projection timestamp is after the row cutoff is still read", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(["{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // upto_at is the intake timestamp, 12 s before the projection message's
+      // created_at for m1 (00:01:00): the ask must still find its own message.
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'ask','m1',10,'2026-12-16T00:00:48.000Z','waiting','2026-12-16T00:00:48.000Z','2026-12-16T00:00:48.000Z')`;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      const [row] = yield* sql<{ error: string | null }>`
+        SELECT error FROM agenda_assistant_queue WHERE thread_id=${thread} AND pass='ask' AND key='m1'`;
+      assert.isNull(row.error);
+      const all = yield* Ref.get(prompts);
+      assert.isTrue(all.some((prompt) => prompt.includes("please fix the sidebar")));
+    }).pipe(Effect.provide(layer));
+  }),
+);
 const unavailable = new TextGenerationError({
   operation: "generateAgendaText",
   detail: "The selected model is not available. Choose another model.",
