@@ -1,13 +1,9 @@
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 
 /**
- * Whether a WebAuthn ceremony can succeed from this hostname. Clerk derives
- * the RP ID from the frontend API hostname in the publishable key, and the
- * browser only accepts an RP ID that equals the origin hostname or is a
- * registrable suffix of it. Loopback and IP origins therefore never satisfy
- * a real frontend API hostname: offering security-key sign-in there fails
- * initiation immediately (SecurityError: relying party ID is not a
- * registrable domain suffix), which Clerk surfaces as a generic toast.
+ * Whether a WebAuthn ceremony can succeed from this hostname: Clerk's RP ID is
+ * the frontend API hostname, accepted only when it equals the origin hostname
+ * or is a registrable suffix of it. Loopback and IP origins never satisfy it.
  */
 export function originCanSatisfyClerkRpId(hostname: string, publishableKey: string): boolean {
   let rpId: string;

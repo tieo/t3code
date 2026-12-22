@@ -34,7 +34,9 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
 }
 
 // Native passkeys exist only on darwin/win32 (see DesktopClerk).
-exposeClerkBridge({ passkeys: process.platform === "darwin" || process.platform === "win32" });
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
+const preloadPlatform = process.platform;
+exposeClerkBridge({ passkeys: preloadPlatform === "darwin" || preloadPlatform === "win32" });
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
