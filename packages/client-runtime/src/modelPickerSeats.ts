@@ -60,7 +60,7 @@ export function modelPickerAccessNotices(
 }
 
 export interface SeatPick {
-  readonly tab: string;
+  readonly tab: ProviderInstanceId;
   readonly instanceId: ProviderInstanceId;
 }
 
