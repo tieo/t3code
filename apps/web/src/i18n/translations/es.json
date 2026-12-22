@@ -2976,6 +2976,7 @@
   "2239185717223c28": "CPU actual",
   "224e9839195b63b2": "Revocar",
   "2251f0d3881496b8": "Cambiar atajo de captura",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Emoji personalizado",
   "2275c11955885196": "Selecciona un proyecto para elegir uno de sus checkouts.",
   "2278f65910506846": [
@@ -3566,6 +3567,7 @@
   "2852779774344558": "Entorno elegido (no disponible)",
   "2853fd05d87932f7": "Para los títulos de hilos y otros textos generados. El control de versiones tiene su propio ajuste. Los generadores de texto de Proveedores también aparecen aquí.",
   "2860d54cde04d33f": "Importando cookies",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Comprobando si el navegador se ha cerrado.",
   "28651aa21c440e67": "Cambiado entretanto",
   "286aeaf4c29719a2": ["El backend local del escritorio ", ["id"], " aún no está listo."],
@@ -6932,6 +6934,7 @@
   "492e983fffbd2d95": "Notificaciones de hilos",
   "49336f518559291d": "Usar el valor global predeterminado",
   "493685e264877b13": "Mostrando el acceso de",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "Copiar al portapapeles",
   "49413c094f376c9d": "Este entorno no pudo informar del uso.",
   "49414ffb9aed57ab": "Quitar de la cola",
@@ -16766,6 +16769,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Ocultar árbol de archivos",
   "af9995aeed81e353": "Escribiendo la guía...",
   "afa0931235ed3081": "No se encontraron servidores MCP",
@@ -21100,6 +21104,7 @@
   "db8f903a7fe7f4bc": "Ese paquete de extensión no coincide con la licencia que anuncia.",
   "db949852ac5b4c41": "Ayuda mucho a que T3 Code crezca.",
   "db9a5b6f1dab6330": "terminada",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",

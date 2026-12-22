@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -1091,6 +1092,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
+  const platformPath = yield* Path.Path;
   const events = yield* OrchestrationEventStore;
   const reporting = Option.getOrElse(
     yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
@@ -1649,7 +1651,11 @@ const make = Effect.gen(function* () {
                 threadId: row.threadId,
                 summary: `Session ended with ${evidence.outstanding} claimed line(s) still without evidence.`,
                 evidence: first?.evidenceRef ?? first?.status,
-              }).pipe(Effect.ignore);
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, platformPath),
+                Effect.orElseSucceed(() => undefined),
+              );
             }
           }
           yield* setRow(row.queueId, "done", { attempts: row.attempts + 1 });

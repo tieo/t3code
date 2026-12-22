@@ -2972,6 +2972,7 @@
   "2239185717223c28": "Aktuelle CPU",
   "224e9839195b63b2": "Widerrufen",
   "2251f0d3881496b8": "Snapshot-Tastenkürzel ändern",
+  "2265b5597dd7548d": ["Codeguard reports ", ["reports"]],
   "226f216d4807b637": "Eigenes Emoji",
   "2275c11955885196": "Wähle ein Projekt, um einen seiner Checkouts auszuwählen.",
   "2278f65910506846": [
@@ -3565,6 +3566,7 @@
   "2852779774344558": "Gewählte Umgebung (nicht verfügbar)",
   "2853fd05d87932f7": "Für Thread-Titel und andere generierte Texte. Die Versionskontrolle hat eine eigene Einstellung. Textgeneratoren aus „Anbieter“ erscheinen ebenfalls hier.",
   "2860d54cde04d33f": "Cookies werden importiert",
+  "2861cd2cb1136005": "Prompt unavailable from this host.",
   "28632790712fbbcc": "Es wird geprüft, ob der Browser geschlossen wurde.",
   "28651aa21c440e67": "Zwischenzeitlich geändert",
   "286aeaf4c29719a2": ["Das lokale Desktop-Backend ", ["id"], " ist noch nicht bereit."],
@@ -6946,6 +6948,7 @@
   "492e983fffbd2d95": "Thread-Benachrichtigungen",
   "49336f518559291d": "Globalen Standard verwenden",
   "493685e264877b13": "Zugriff wird angezeigt für",
+  "493dfc40dbfafc2b": ["Not yet checked ", ["count"]],
   "493f112918702671": "In die Zwischenablage kopieren",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
@@ -16795,6 +16798,7 @@
       }
     ]
   ],
+  "af8cf253663d2106": "System prompt",
   "af9108e599eef9ba": "Dateibaum ausblenden",
   "af9995aeed81e353": "Leitfaden wird geschrieben...",
   "afa0931235ed3081": "Keine MCP-Server gefunden",
@@ -21169,6 +21173,7 @@
   "db8f903a7fe7f4bc": "Dieses Erweiterungspaket passt nicht zur angegebenen Lizenz.",
   "db949852ac5b4c41": "Das hilft T3 Code wirklich beim Wachsen.",
   "db9a5b6f1dab6330": "fertig",
+  "dba01867a26073e2": "Unchecked:",
   "dbb01ccd9c779164": [
     [
       "count",

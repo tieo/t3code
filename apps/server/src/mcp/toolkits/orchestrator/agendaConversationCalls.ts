@@ -10,6 +10,8 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { fileCodeguardReport } from "../../../agenda/CodeguardReport.ts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -123,7 +125,7 @@ const markChecked = Effect.fn("Agenda.conversation.markChecked")(function* (
   threadIds: ReadonlyArray<string>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const at = new Date().toISOString();
+  const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
   for (const threadId of threadIds) {
     yield* sql`INSERT INTO agenda_codeguard_checked(thread_id, checked_at)
       VALUES (${threadId}, ${at})
@@ -142,7 +144,7 @@ export const agendaConversationRead = Effect.fn("Agenda.conversation.readItems")
     );
   yield* markChecked(
     waiting.flatMap((item) => (item.threadId === null ? [] : [item.threadId])),
-  ).pipe(Effect.ignore);
+  ).pipe(Effect.orElseSucceed(() => undefined));
   return {
     items: waiting.slice(0, input.limit ?? DEFAULT_ITEMS).map(project),
     total: waiting.length,
@@ -263,7 +265,7 @@ export const agendaConversationReport = Effect.fn("Agenda.conversation.report")(
     ),
   );
   if (input.threadId !== undefined) {
-    yield* markChecked([input.threadId]).pipe(Effect.ignore);
+    yield* markChecked([input.threadId]).pipe(Effect.orElseSucceed(() => undefined));
   }
   return { path: filed.path, at: filed.at };
 });

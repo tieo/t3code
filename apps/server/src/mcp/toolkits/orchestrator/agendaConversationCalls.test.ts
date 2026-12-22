@@ -12,9 +12,10 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import { assistantThreadPrefix } from "../../../orchestration-v2/workspaceAssistant.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import {
   agendaConversationAnswer,
@@ -69,6 +70,7 @@ const rowOf = (entryId: string) => `shadow:m-${entryId}` as never;
 const stores = Notices.layer.pipe(
   Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+  Layer.provideMerge(NodeServices.layer),
 );
 
 const base = Layer.mergeAll(
@@ -234,31 +236,31 @@ it.layer(Layer.provideMerge(context(assistant), base))("agenda conversation tool
 
   it.effect("files a Codeguard watcher finding in the spool's waste folder", () =>
     Effect.gen(function* () {
-      const dir = yield* Effect.promise(() => mkdtemp(join(tmpdir(), "t3-codeguard-")));
-      const previous = process.env.T3_CODEGUARD_REPORTS_PATH;
-      process.env.T3_CODEGUARD_REPORTS_PATH = dir;
-      try {
-        const filed = yield* agendaConversationReport({
-          kind: "drift",
-          threadId: deciding,
-          summary: "Session rewrote the sync layer instead of the flagged file.",
-          evidence: "rewriting the whole sync layer",
-        });
-        assert.strictEqual(filed.path.startsWith(join(dir, "waste")), true);
-        const body = JSON.parse(
-          yield* Effect.promise(() => readFile(filed.path, "utf8")),
-        ) as Record<string, unknown>;
-        assert.strictEqual(body.title, "Session rewrote the sync layer instead of the flagged file.");
-        assert.strictEqual(body.start, filed.at);
-        assert.strictEqual(body.kind, "drift");
-        assert.strictEqual(body.threadId, deciding);
-        assert.strictEqual(body.evidence, "rewriting the whole sync layer");
-        assert.strictEqual(body.noticedBy, "agenda-assistant");
-        assert.strictEqual(typeof body.id, "string");
-      } finally {
-        if (previous === undefined) delete process.env.T3_CODEGUARD_REPORTS_PATH;
-        else process.env.T3_CODEGUARD_REPORTS_PATH = previous;
-      }
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectory({ prefix: "t3-codeguard-" });
+      const filed = yield* agendaConversationReport({
+        kind: "drift",
+        threadId: deciding,
+        summary: "Session rewrote the sync layer instead of the flagged file.",
+        evidence: "rewriting the whole sync layer",
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3_CODEGUARD_REPORTS_PATH: dir } })),
+        ),
+      );
+      assert.strictEqual(filed.path.startsWith(path.join(dir, "waste")), true);
+      const body = JSON.parse(yield* fileSystem.readFileString(filed.path)) as Record<
+        string,
+        unknown
+      >;
+      assert.strictEqual(body.title, "Session rewrote the sync layer instead of the flagged file.");
+      assert.strictEqual(body.start, filed.at);
+      assert.strictEqual(body.kind, "drift");
+      assert.strictEqual(body.threadId, deciding);
+      assert.strictEqual(body.evidence, "rewriting the whole sync layer");
+      assert.strictEqual(body.noticedBy, "agenda-assistant");
+      assert.strictEqual(typeof body.id, "string");
     }),
   );
 });
