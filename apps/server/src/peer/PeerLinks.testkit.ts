@@ -100,7 +100,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-"));
     // What its agents queue for the environment that linked it, pulled over this peer's routes.
     const outboxContext = yield* Layer.build(
-      LinkerOutbox.layer.pipe(
+      LinkerOutbox.layerWithoutSweeping.pipe(
         Layer.provide(Layer.succeedContext(authContext)),
         Layer.provideMerge(Sqlite.layerMemory),
       ),

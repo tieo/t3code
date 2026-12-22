@@ -434,6 +434,9 @@ const make = Effect.gen(function* () {
   return LinkerOutbox.of({ pull, ack, linkers, isLinker, submit, sweep });
 });
 
+/** A test layer whose sweep runs only when a test calls it, instead of every 30 seconds of a TestClock a test advances by days. */
+export const layerWithoutSweeping = Layer.effect(LinkerOutbox, make);
+
 /** The outbox, with its sweep running for as long as the layer lives. */
 export const layer = Layer.effect(
   LinkerOutbox,
