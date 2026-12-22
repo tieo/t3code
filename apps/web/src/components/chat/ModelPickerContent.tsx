@@ -75,6 +75,7 @@ import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
@@ -461,6 +462,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   });
   const activeModelSlug =
     activeModel?.slug ?? (props.model === ANTIGRAVITY_DEFAULT_MODEL ? "" : props.model);
+  const activeSeatGroup = props.groupSeats
+    ? settings?.providerInstances?.[props.activeInstanceId]?.seatGroup
+    : undefined;
+  const explicitSeatEntries = activeSeatGroup
+    ? props.instanceEntries.filter(
+        (entry) =>
+          entry.driverKind === activeEntry?.driverKind &&
+          settings?.providerInstances?.[entry.instanceId]?.seatGroup === activeSeatGroup,
+      )
+    : [];
   const activeModelKey = activeModelSlug
     ? modelPickerModelKey(props.activeInstanceId, activeModelSlug)
     : null;
@@ -1110,6 +1121,58 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
+            {explicitSeatEntries.length > 1 ? (
+              <div className="border-b border-border/70 bg-background/35 px-2 py-1.5">
+                <Select
+                  value={props.activeInstanceId}
+                  onValueChange={(instanceId) => {
+                    if (!instanceId || instanceId === props.activeInstanceId) return;
+                    const targetOptions = modelOptionsByInstance.get(instanceId) ?? [];
+                    const targetModel =
+                      targetOptions.find((option) => option.slug === activeModelSlug) ??
+                      targetOptions.find((option) => !option.isUnavailable) ??
+                      targetOptions[0];
+                    if (targetModel) onInstanceModelChange(instanceId, targetModel.slug);
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Account seat`}>
+                    <SelectValue>
+                      {explicitSeatEntries.find(
+                        (entry) => entry.instanceId === props.activeInstanceId,
+                      )?.displayName ?? gt`Choose an account`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {explicitSeatEntries.map((entry) => {
+                      const model =
+                        modelOptionsByInstance
+                          .get(entry.instanceId)
+                          ?.find((option) => option.slug === activeModelSlug) ??
+                        modelOptionsByInstance.get(entry.instanceId)?.[0];
+                      const usage = model
+                        ? modelUsageBadge(
+                            modelUsageState(entry.snapshot, model.slug, quotaTime),
+                            formatReset,
+                            messages,
+                          )
+                        : null;
+                      return (
+                        <SelectItem key={entry.instanceId} value={entry.instanceId}>
+                          <span className="flex min-w-0 items-center justify-between gap-3">
+                            <span className="truncate">{entry.displayName}</span>
+                            {usage ? (
+                              <span className="shrink-0 text-xs text-muted-foreground">
+                                {usage.label}
+                              </span>
+                            ) : null}
+                          </span>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : null}
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt`Search models...`}
