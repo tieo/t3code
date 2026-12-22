@@ -85,11 +85,16 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
+/** The @clerk/electron-passkeys native bridge exists only on darwin/win32. */
+export function nativePasskeysSupported(platform: string = process.platform): boolean {
+  return platform === "darwin" || platform === "win32";
+}
+
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
-    passkeys: true,
+    passkeys: nativePasskeysSupported(),
     renderer: {
       scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
       host: ElectronProtocol.DESKTOP_HOST,
