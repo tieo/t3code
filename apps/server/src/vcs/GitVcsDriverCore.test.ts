@@ -7839,6 +7839,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("refuses an invalid exact branch name without touching the branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const error = yield* driver
+          .renameBranch({
+            cwd,
+            oldBranch: initialBranch,
+            newBranch: "fix: login thing",
+            exactName: true,
+          })
+          .pipe(Effect.flip);
+
+        assert.include(error.detail, "Invalid branch name 'fix: login thing'");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+      }),
+    );
+
+    it.effect("retries a rename while another process holds the refs lock", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "t3/abcd1234"]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const lockPath = path.join(cwd, ".git", "packed-refs.lock");
+        yield* fileSystem.writeFileString(lockPath, "");
+        const { driver, failures } = yield* makeDriverReleasingLock(
+          (args) => args[1] === "-m",
+          lockPath,
+        );
+
+        const renamed = yield* TestClock.withLive(
+          driver.renameBranch({
+            cwd,
+            oldBranch: "t3/abcd1234",
+            newBranch: "t3/fix-login",
+            exactName: true,
+          }),
+        );
+
+        assert.isAbove(yield* Ref.get(failures), 0);
+        assert.equal(renamed.branch, "t3/fix-login");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "t3/fix-login");
+      }),
+    );
+
     it.effect("still names the branch after 101 earlier runs left the same name behind", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

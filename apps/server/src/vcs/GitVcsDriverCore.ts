@@ -47,7 +47,11 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
+import {
+  isOriginRefShadowedByLocal,
+  isValidBranchName,
+  refSearchMatcher,
+} from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -767,6 +771,8 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
   [/'refs\/[^'\n]+' exists; cannot create 'refs\//i, "ref_name_conflict"],
   // The same prefix also reports permission errors, which retrying cannot fix.
   [/could not lock config file .+: File exists/i, "config_locked"],
+  // A contended or stale packed-refs/ref lock refuses the rename before any ref moves.
+  [/unable to create '[^'\n]+\.lock': File exists/i, "ref_locked"],
   [
     /(?:authentication failed|could not read Username|could not read Password|permission denied \([a-z-]+(?:,[a-z-]+)*\)|permission denied, please try again)/i,
     "authentication_failed",
@@ -803,6 +809,8 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "The remote has commits this branch doesn't have. Pull or rebase, then push again.",
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
+  ref_locked:
+    "Another Git process kept the repository's refs locked. Wait for it to finish, then retry.",
 };
 
 // Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
@@ -11399,6 +11407,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const targetBranch = input.exactName
           ? input.newBranch
           : yield* resolveAvailableBranchName(input.cwd, input.newBranch);
+        if (!isValidBranchName(targetBranch)) {
+          return yield* new GitCommandError({
+            ...gitCommandContext({
+              operation: "GitVcsDriver.renameBranch",
+              cwd: input.cwd,
+              args: ["branch", "-m", "--", input.oldBranch, targetBranch],
+            }),
+            detail: `Invalid branch name '${targetBranch}'. Rename the branch to a valid Git branch name, then retry.`,
+          });
+        }
 
         yield* executeGit(
           "GitVcsDriver.renameBranch",
@@ -11425,6 +11443,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             ),
           ),
+          // A lock held by a concurrent Git process (an agent in the worktree, a setup script)
+          // clears on its own; a stale one surfaces as this failure instead of a silent keep.
+          Effect.retry({
+            while: (error) => error.reason === "config_locked" || error.reason === "ref_locked",
+            times: 5,
+            schedule: Schedule.spaced("100 millis"),
+          }),
         );
 
         return { branch: targetBranch };

@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -678,6 +679,7 @@ const launchInExistingTaskFolder = <E>(
     readonly api: string;
     readonly branch: string;
     readonly current: (cwd: string) => Effect.Effect<string>;
+    readonly blockBranch: (cwd: string, branch: string) => Effect.Effect<void, never, never>;
   }) => Effect.Effect<
     void,
     E,
@@ -705,11 +707,33 @@ const launchInExistingTaskFolder = <E>(
             Effect.map(({ stdout }) => stdout.trim()),
             Effect.orDie,
           );
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const blockBranch = (cwd: string, refName: string) =>
+          Effect.gen(function* () {
+            const commonDir = yield* git
+              .execute({
+                operation: "launch-test",
+                cwd,
+                args: ["rev-parse", "--git-common-dir"],
+              })
+              .pipe(
+                Effect.map(({ stdout }) => stdout.trim()),
+                Effect.orDie,
+              );
+            const absoluteCommonDir = path.isAbsolute(commonDir)
+              ? commonDir
+              : path.join(cwd, commonDir);
+            const refPath = path.join(absoluteCommonDir, "refs", "heads", ...refName.split("/"));
+            yield* fileSystem.makeDirectory(path.dirname(refPath), { recursive: true });
+            yield* fileSystem.writeFileString(`${refPath}.lock`, "");
+          }).pipe(Effect.orDie);
         yield* run({
           projectPath: taskFolder.projectPath,
           api: taskFolder.repositories[0]!.worktreePath,
           branch,
           current,
+          blockBranch,
         });
       }).pipe(Effect.provide(fixture.layer));
     }),
@@ -798,6 +822,61 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         assert.equal(settled.runs[0]?.status, "starting");
         assert.equal(settled.thread.branch, "generated-branch-1");
       }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("falls back to a name from the message when branch name generation fails", () =>
+  withGitRepo("launch-branch-name-fallback-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateBranchName",
+              detail: "No text generation provider is available.",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:branch-name-fallback",
+            message: "Fix the login bug",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "t3/fix-the-login-bug");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("fails the launch instead of keeping the temporary branch when the rename refuses", () =>
+  launchInExistingTaskFolder("launch-rename-refused-", ({ projectPath, branch, blockBranch }) =>
+    Effect.gen(function* () {
+      yield* blockBranch(projectPath, branch);
+
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:rename-refused",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "failed");
+      assert.equal(settled.thread.branch, branch);
+      assert.isTrue(
+        settled.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Branch not renamed",
+        ),
+      );
     }),
   ),
 );

@@ -38,8 +38,54 @@ export function sanitizeBranchFragment(raw: string): string {
   return branchFragment.length > 0 ? branchFragment : "update";
 }
 
+// Git's check-ref-format rules for a branch name, so a generated name is refused here
+// with a name the user can fix instead of by `git branch -m` after the worktree exists.
+export function isValidBranchName(refName: string): boolean {
+  if (
+    refName.length === 0 ||
+    refName === "@" ||
+    refName.startsWith("/") ||
+    refName.startsWith("-") ||
+    refName.endsWith("/") ||
+    refName.endsWith(".") ||
+    refName.includes("..") ||
+    refName.includes("@{") ||
+    refName.includes("//") ||
+    /[\u0000-\u001f\u007f ~^:?*[\\]/.test(refName)
+  ) {
+    return false;
+  }
+  return refName
+    .split("/")
+    .every((component) => !component.startsWith(".") && !component.endsWith(".lock"));
+}
+
+// A custom name keeps its case and slashes; only what Git refuses is replaced.
+function sanitizeCustomBranchName(raw: string): string {
+  const components = foldLatinDiacritics(raw)
+    .trim()
+    .split("/")
+    .map((component) =>
+      component
+        .replace(/['"`]/g, "")
+        .replace(/[^a-zA-Z0-9._-]+/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/\.{2,}/g, ".")
+        .replace(/^\.+/g, "")
+        .replace(/\.lock$/i, "-lock")
+        .replace(/\.+$/g, "")
+        .replace(/^-+|-+$/g, ""),
+    )
+    .filter((component) => component.length > 0);
+  const joined = components.join("/");
+  return (joined.length > 0 ? joined : "update").slice(0, 128).replace(/[/.-]+$/g, "") || "update";
+}
+
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
-  if (naming?.mode === "custom") return raw.trim();
+  if (naming?.mode === "custom") {
+    const trimmed = raw.trim();
+    return isValidBranchName(trimmed) ? trimmed : sanitizeCustomBranchName(trimmed);
+  }
   const branch = sanitizeBranchFragment(raw);
   if (naming?.mode !== "static") return branch;
   const prefix = naming.prefix
