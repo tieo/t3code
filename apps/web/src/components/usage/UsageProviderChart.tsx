@@ -116,6 +116,7 @@ function buildSeries(
   totals: readonly (DailyTotals | HourlyTotals)[],
   metric: UsageChartMetric,
   providers: readonly UsageProviderKind[],
+  moreLabel: string,
 ): { series: readonly Series[]; columns: readonly DayColumn[] } {
   const byPeriod = new Map(
     totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
@@ -181,7 +182,7 @@ function buildSeries(
   if (rest.length > 0) {
     series.push({
       key: MORE_KEY,
-      label: gt`More`,
+      label: moreLabel,
       provider: undefined,
       color: MORE_COLOR,
       values: periods.map((period) =>
@@ -213,7 +214,7 @@ export function UsageProviderChart({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const periods = resolution === "hour" ? hours : days;
   const totals = resolution === "hour" ? hourly : daily;
-  const { series } = buildSeries(periods, totals, metric, providers);
+  const { series } = buildSeries(periods, totals, metric, providers, gt`More`);
   const visible = series.filter((s) => selectedKey === null || s.key === selectedKey);
   const columnTotals = periods.map((_, i) =>
     visible.reduce((sum, s) => sum + (s.values[i] ?? 0), 0),
