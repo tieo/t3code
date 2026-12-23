@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest";
 
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+
 import {
   checkDepth,
   firstSighting,
   hookLabel,
+  judgeFallbackReader,
   hookRefusal,
   lastUserMessage,
   mcpToolOf,
@@ -15,6 +18,86 @@ import {
   turnCheckOf,
   turnReply,
 } from "./TurnEndCheckReactor.ts";
+
+it("selects the Luna judge fallback only on a Codex seat with quota room", () => {
+  const nowMs = Date.parse("2026-12-22T12:00:00.000Z");
+  const provider = (input: {
+    readonly instanceId: string;
+    readonly driver: string;
+    readonly model: string;
+    readonly usedPercent: number;
+    readonly enabled?: boolean;
+  }): ServerProvider =>
+    ({
+      instanceId: ProviderInstanceId.make(input.instanceId),
+      driver: ProviderDriverKind.make(input.driver),
+      enabled: input.enabled ?? true,
+      installed: true,
+      version: "test",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-22T11:59:00.000Z",
+      models: [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "2026-12-22T11:59:00.000Z",
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: input.usedPercent,
+            resetsAt: "2026-12-28T00:34:56.000Z",
+          },
+        ],
+      },
+    }) as ServerProvider;
+  assert.deepStrictEqual(
+    judgeFallbackReader(
+      [
+        provider({
+          instanceId: "claude",
+          driver: "claudeAgent",
+          model: "claude-haiku-4-5",
+          usedPercent: 0,
+        }),
+        provider({ instanceId: "codex", driver: "codex", model: "gpt-6-luna", usedPercent: 20 }),
+      ],
+      nowMs,
+    ),
+    {
+      status: "selected",
+      target: {
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        driverKind: ProviderDriverKind.make("codex"),
+        model: "gpt-6-luna",
+      },
+    },
+  );
+  assert.deepStrictEqual(
+    judgeFallbackReader(
+      [provider({ instanceId: "codex", driver: "codex", model: "gpt-6-luna", usedPercent: 100 })],
+      nowMs,
+    ),
+    { status: "unavailable", reason: "fixed_target_unavailable" },
+  );
+  assert.deepStrictEqual(
+    judgeFallbackReader(
+      [
+        provider({
+          instanceId: "codex",
+          driver: "codex",
+          model: "gpt-6-luna",
+          usedPercent: 20,
+          enabled: false,
+        }),
+      ],
+      nowMs,
+    ),
+    { status: "unavailable", reason: "fixed_target_unavailable" },
+  );
+});
 
 it("counts consecutive pushes from the starting message id", () => {
   assert.strictEqual(pushDepth(undefined), 0);

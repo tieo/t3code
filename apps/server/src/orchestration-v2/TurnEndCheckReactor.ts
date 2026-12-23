@@ -3,12 +3,15 @@ import {
   isCompactionCommandMessage,
   isListedThreadLineage,
   MessageId,
+  type OrchestratorMcpApprovedReaderResult,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
+  type ServerProvider,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,7 +21,9 @@ import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import { selectApprovedReader } from "../mcp/approvedReader.ts";
 import { ProcessRunner } from "../processRunner.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -26,6 +31,23 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
+// The announced-work judge's quota fallback reads with this Codex model (codeguard luna.mjs);
+// naming any other approved model only makes its gate refuse the reader again.
+export const JUDGE_FALLBACK_MODEL = "gpt-6-luna";
+
+/** The reader a hook may fall back to when its primary judge seats are out of quota. */
+export function judgeFallbackReader(
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): OrchestratorMcpApprovedReaderResult {
+  return selectApprovedReader({
+    fixed: { model: JUDGE_FALLBACK_MODEL },
+    providers,
+    nowMs,
+    eligible: (provider) => provider.enabled,
+    hidden: () => false,
+  });
+}
 // Hooks may keep a session working on purpose; this bounds how long they can hold it.
 const MAX_CONSECUTIVE_PUSHES = 3;
 const HOOKS_ENV = "T3CODE_TURN_END_HOOKS";
@@ -259,6 +281,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const processes = yield* ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
@@ -345,6 +368,12 @@ const make = Effect.gen(function* () {
           toolCallsOf(records.turnItems),
           HOOK_INPUT_TOTAL_LIMIT - assistantTexts.join("").length,
         );
+        const approvedReader = Option.isNone(providerRegistry)
+          ? undefined
+          : judgeFallbackReader(
+              yield* providerRegistry.value.getProviders,
+              DateTime.toEpochMillis(yield* DateTime.now),
+            );
         const input = hookInput({
           hook_event_name: "Stop",
           session_id: thread.id,
@@ -364,6 +393,9 @@ const make = Effect.gen(function* () {
           stop_hook_active: depth > 0,
           // This reactor already pushes such an ending, so a hook judging the same need not.
           announced_work_matched: sentence !== null,
+          // A hook whose primary judge seats are out of quota needs an approved fallback
+          // reader here, or its fallback can only refuse every seat.
+          ...(approvedReader === undefined ? {} : { approved_reader: approvedReader }),
           tool_calls: toolCalls.kept,
           // Older calls past the input budget, so a hook knows the list is not the whole turn.
           tool_calls_omitted: toolCalls.omitted,
