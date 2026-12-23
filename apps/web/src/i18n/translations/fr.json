@@ -2261,6 +2261,7 @@
   "18f26fa9b4f77e2a": "Impossible d’accéder au dossier de l’espace de travail.",
   "19002185afc9bed1": "Publication du dépôt",
   "19074843c7d134dc": "Pas encore de transcription.",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "Échec de la clôture du fil",
   "191adbb054026bc0": "Voix de lecture à voix haute",
   "191fa21f1cfda1ef": "L’hôte a refusé la connexion de cet appareil. Appairez à nouveau cette adresse avec Ajouter une route.",
@@ -6198,6 +6199,7 @@
   ],
   "417e75621733422e": [["count"], " répondues"],
   "4187799b9263e070": "Impossible de copier les diagnostics",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "Options du diff",
   "419f0d628cf40808": "Branche",
   "41a2829acf1b4b06": ["Depuis ", ["source"]],
@@ -7038,6 +7040,7 @@
   "4a29bb29589a92c0": "La connexion au navigateur a été refusée.",
   "4a3e39e3a6861334": "Impossible d’ajouter la route.",
   "4a429c57c9be8024": "Impossible de configurer Tailscale HTTPS",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "commande menu dollar $ slash /",
   "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "4a5012f148aa9326": [
@@ -8335,7 +8338,6 @@
   "576dfa37e05731fb": "Ouvrir le fork",
   "5776b3425f054285": "Naviguer dans le navigateur d’aperçu",
   "578398896f46bdc1": "Couleur du thème",
-  "5785fd3d7b2b3e8d": "Coût par jour et par fournisseur",
   "5788fa069068d1f3": "Sélectionnez Sign in pour ce serveur dans Settings → MCP.",
   "578d93cf12c118e9": "Saisissez une durée positive.",
   "5792186af998d39a": [
@@ -8953,7 +8955,6 @@
   "5e9af86ca862bfd6": "Téléchargement du client relais",
   "5e9c9a38a3605adb": "Vérification des langues prises en charge par le modèle…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "Tokens traités par heure et par fournisseur",
   "5ea671b718c8311f": ["Développer ", ["name"]],
   "5eb790ca0f90e09a": "Autoriser le tunnel d’aperçu",
   "5eb8c8980296dbfb": "Suivant",
@@ -15924,6 +15925,7 @@
   "a64cd4ce499fb678": "Activé",
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "a6528cf818473317": [["environment"], " se reconnecte"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -17238,7 +17240,6 @@
   "b2675ee5ea01ae82": "Erreur de lecture IndexedDB inconnue",
   "b26e42117423d690": "Nouvel essai dans",
   "b288326dbc315f0e": ["Sur ", ["labels"]],
-  "b29c533ced7a7884": "Tokens traités par jour et par fournisseur",
   "b29e1856c4aab31f": "Cette machine",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29f24537a1881ef": "Sources d’appareils",
@@ -18583,7 +18584,6 @@
   "c0fc97d53012261d": "Coller un code",
   "c10045b02d70533f": "Supprimer toutes les entrées",
   "c1063e828b48acfd": "Impossible de forcer l’arrêt de l’agent",
-  "c11edf3b18611877": "Coût par heure et par fournisseur",
   "c1239f4991e5cfc4": "Lien du ticket copié",
   "c12888742e7bd0ce": "Ce fichier a reçu un push depuis que vous l’avez marqué comme vu.",
   "c12d7e8b5a746d3f": "Nom du package à lancer",
@@ -19000,6 +19000,7 @@
   "c5b11890aa7f406f": "Sur quoi travaille-t-on ?",
   "c5b1b4324df9fc99": "Tester la capture et continuer",
   "c5c5c5ea46bb3f8d": "Ajoutez ce raccourci à votre configuration Hyprland, puis enregistrez. Changez les touches si nécessaire.",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "Message initial",
   "c5d0ed9208bcdd3f": [
     [
@@ -23579,6 +23580,7 @@
   ],
   "f376b78c2218f894": "Ouvrez la configuration du fournisseur pour vous connecter.",
   "f37e463f2a53cc01": "Vos thèmes installés ont changé pendant le téléchargement de ce paquet. Réessayez.",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "Discussions annexes",
   "f3884f4e29e50718": "Se connecter avec GitHub",
   "f38cfff76578bff1": "Trouver mes projets",

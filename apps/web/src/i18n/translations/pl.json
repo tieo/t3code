@@ -2368,6 +2368,7 @@
   "18f26fa9b4f77e2a": "Nie udało się uzyskać dostępu do folderu obszaru roboczego.",
   "19002185afc9bed1": "Publikowanie repozytorium",
   "19074843c7d134dc": "Brak transkrypcji.",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
   "191adbb054026bc0": "Głos do czytania na głos",
   "191fa21f1cfda1ef": "Host odrzucił logowanie tego urządzenia. Sparuj ten adres ponownie przez Dodaj trasę.",
@@ -6526,6 +6527,7 @@
   ],
   "417e75621733422e": [["count"], " z odpowiedzią"],
   "4187799b9263e070": "Nie udało się skopiować diagnostyki",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "Opcje różnic",
   "419f0d628cf40808": "Gałąź",
   "41a2829acf1b4b06": ["Z ", ["source"]],
@@ -7443,6 +7445,7 @@
   "4a29bb29589a92c0": "Połączenie z przeglądarką zostało odrzucone.",
   "4a3e39e3a6861334": "Nie udało się dodać trasy.",
   "4a429c57c9be8024": "Nie udało się skonfigurować Tailscale HTTPS",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "4a5012f148aa9326": [
@@ -8825,7 +8828,6 @@
   "576dfa37e05731fb": "Otwórz fork",
   "5776b3425f054285": "Nawiguj przeglądarką podglądu",
   "578398896f46bdc1": "Kolor motywu",
-  "5785fd3d7b2b3e8d": "Koszt dzienny według dostawcy",
   "5788fa069068d1f3": "Wybierz dla niego Sign in w Settings → MCP.",
   "578d93cf12c118e9": "Podaj dodatni czas trwania.",
   "5792186af998d39a": [
@@ -9447,7 +9449,6 @@
   "5e9af86ca862bfd6": "Pobieranie klienta relay",
   "5e9c9a38a3605adb": "Sprawdzanie, jakie języki obsługuje model…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "Godzinowo przetworzone tokeny według dostawcy",
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
   "5eb790ca0f90e09a": "Zezwól na tunel podglądu",
   "5eb8c8980296dbfb": "Dalej",
@@ -16875,6 +16876,7 @@
   "a64cd4ce499fb678": "Włączone",
   "a64fc1719e73c34e": "Czytaj od tego miejsca",
   "a6528cf818473317": [["environment"], " ponownie się łączy"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -18324,7 +18326,6 @@
   "b2675ee5ea01ae82": "Nieznany błąd odczytu IndexedDB",
   "b26e42117423d690": "Ponowna próba za",
   "b288326dbc315f0e": ["Na ", ["labels"]],
-  "b29c533ced7a7884": "Dziennie przetworzone tokeny według dostawcy",
   "b29e1856c4aab31f": "Ten komputer",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29f24537a1881ef": "Źródła urządzeń",
@@ -19774,7 +19775,6 @@
   "c0fc97d53012261d": "Wklej kod",
   "c10045b02d70533f": "Usuń wszystkie wpisy",
   "c1063e828b48acfd": "Nie udało się wymusić zatrzymania agenta",
-  "c11edf3b18611877": "Koszt godzinowy według dostawcy",
   "c1239f4991e5cfc4": "Skopiowano link zgłoszenia",
   "c12888742e7bd0ce": "Do tego pliku ktoś wykonał push od momentu oznaczenia jako przeglągnięty.",
   "c12d7e8b5a746d3f": "Nazwa pakietu do uruchomienia",
@@ -20255,6 +20255,7 @@
   "c5b11890aa7f406f": "Nad czym mamy popracować?",
   "c5b1b4324df9fc99": "Przetestuj przechwytywanie i kontynuuj",
   "c5c5c5ea46bb3f8d": "Dodaj to powiązanie do konfiguracji Hyprland, a następnie zapisz. Zmień klawisze, jeśli trzeba.",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "Pierwotna wiadomość",
   "c5d0ed9208bcdd3f": [
     [
@@ -25099,6 +25100,7 @@
   ],
   "f376b78c2218f894": "Otwórz konfigurację dostawcy, aby się zalogować.",
   "f37e463f2a53cc01": "Twoje zainstalowane motywy zmieniły się podczas pobierania tego pakietu. Spróbuj ponownie.",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "Czaty boczne",
   "f3884f4e29e50718": "Zaloguj się przez GitHub",
   "f38cfff76578bff1": "Znajdź moje projekty",

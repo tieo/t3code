@@ -129,10 +129,17 @@ function buildSeries(
     return { bands, total: bands.reduce((sum, band) => sum + band.value, 0) };
   });
 
-  const modelTotals = new Map<string, { provider: UsageProviderKind; model: string; total: number }>();
+  const modelTotals = new Map<
+    string,
+    { provider: UsageProviderKind; model: string; total: number }
+  >();
   for (const entry of totals) {
     for (const [key, model] of entry.byModel ?? []) {
-      const agg = modelTotals.get(key) ?? { provider: model.provider, model: model.model, total: 0 };
+      const agg = modelTotals.get(key) ?? {
+        provider: model.provider,
+        model: model.model,
+        total: 0,
+      };
       agg.total += metric === "tokens" ? model.totalTokens : model.costUsd;
       modelTotals.set(key, agg);
     }
@@ -153,7 +160,8 @@ function buildSeries(
           (column) => column.bands.find((band) => band.provider === provider)?.value ?? 0,
         ),
         total: columns.reduce(
-          (sum, column) => sum + (column.bands.find((band) => band.provider === provider)?.value ?? 0),
+          (sum, column) =>
+            sum + (column.bands.find((band) => band.provider === provider)?.value ?? 0),
           0,
         ),
       })),
@@ -173,7 +181,7 @@ function buildSeries(
   if (rest.length > 0) {
     series.push({
       key: MORE_KEY,
-      label: "More",
+      label: gt`More`,
       provider: undefined,
       color: MORE_COLOR,
       values: periods.map((period) =>
@@ -265,7 +273,7 @@ export function UsageProviderChart({
                 key={s.key}
                 type="button"
                 aria-pressed={on}
-                title={s.provider ? PROVIDER_PRESENTATION[s.provider].label : undefined}
+                aria-label={s.provider ? PROVIDER_PRESENTATION[s.provider].label : undefined}
                 onClick={() => setSelectedKey(on ? null : s.key)}
                 className={cn(
                   "flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap",

@@ -2241,6 +2241,7 @@
   "18f26fa9b4f77e2a": "Não foi possível acessar a pasta do workspace.",
   "19002185afc9bed1": "Publicando o repositório",
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "Falha ao concluir a thread",
   "191adbb054026bc0": "Voz de leitura em voz alta",
   "191fa21f1cfda1ef": "O host recusou o login deste dispositivo. Pareie este endereço novamente com Adicionar rota.",
@@ -6162,6 +6163,7 @@
   ],
   "417e75621733422e": [["count"], " respondidas"],
   "4187799b9263e070": "Não foi possível copiar o diagnóstico",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "Opções do diff",
   "419f0d628cf40808": "Branch",
   "41a2829acf1b4b06": ["A partir de ", ["source"]],
@@ -7001,6 +7003,7 @@
   "4a29bb29589a92c0": "A conexão do navegador foi recusada.",
   "4a3e39e3a6861334": "Não foi possível adicionar a rota.",
   "4a429c57c9be8024": "Não foi possível configurar o Tailscale HTTPS",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "menu de comandos cifrão $ barra /",
   "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
   "4a5012f148aa9326": [
@@ -8281,7 +8284,6 @@
   "576dfa37e05731fb": "Abrir fork",
   "5776b3425f054285": "Navegar no navegador de pré-visualização",
   "578398896f46bdc1": "Cor do tema",
-  "5785fd3d7b2b3e8d": "Custo por dia, por provedor",
   "5788fa069068d1f3": "Selecione Sign in para ele em Settings → MCP.",
   "578d93cf12c118e9": "Informe uma duração positiva.",
   "5792186af998d39a": [
@@ -8900,7 +8902,6 @@
   "5e9af86ca862bfd6": "Baixando o cliente do relay",
   "5e9c9a38a3605adb": "Verificando quais idiomas o modelo suporta…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "Tokens processados por hora, por provedor",
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "5eb790ca0f90e09a": "Permitir o túnel de pré-visualização",
   "5eb8c8980296dbfb": "Próximo",
@@ -15869,6 +15870,7 @@
   "a64cd4ce499fb678": "Ativado",
   "a64fc1719e73c34e": "Ler a partir daqui",
   "a6528cf818473317": [["environment"], " está se reconectando"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -17168,7 +17170,6 @@
   "b2675ee5ea01ae82": "Erro desconhecido de leitura do IndexedDB",
   "b26e42117423d690": "Tentando novamente em",
   "b288326dbc315f0e": ["Em ", ["labels"]],
-  "b29c533ced7a7884": "Tokens processados por dia, por provedor",
   "b29e1856c4aab31f": "Esta máquina",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29f24537a1881ef": "Fontes de dispositivos",
@@ -18512,7 +18513,6 @@
   "c0fc97d53012261d": "Colar um código",
   "c10045b02d70533f": "Remover todas as entradas",
   "c1063e828b48acfd": "Não foi possível forçar a parada do agente",
-  "c11edf3b18611877": "Custo por hora, por provedor",
   "c1239f4991e5cfc4": "Link da issue copiado",
   "c12888742e7bd0ce": "Houve push neste arquivo desde que você o marcou como visto.",
   "c12d7e8b5a746d3f": "Nome do pacote a iniciar",
@@ -18927,6 +18927,7 @@
   "c5b11890aa7f406f": "No que vamos trabalhar?",
   "c5b1b4324df9fc99": "Testar captura e continuar",
   "c5c5c5ea46bb3f8d": "Adicione este binding à sua configuração do Hyprland e salve. Mude as teclas se precisar.",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "Mensagem original",
   "c5d0ed9208bcdd3f": [
     [
@@ -23483,6 +23484,7 @@
   ],
   "f376b78c2218f894": "Abra a configuração do provedor para entrar.",
   "f37e463f2a53cc01": "Seus temas instalados mudaram enquanto este pacote era baixado. Tente novamente.",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "Chats paralelos",
   "f3884f4e29e50718": "Entrar com o GitHub",
   "f38cfff76578bff1": "Encontrar meus projetos",
