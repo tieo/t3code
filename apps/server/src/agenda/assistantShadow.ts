@@ -41,6 +41,20 @@ export const applyShadow = Effect.fnUntraced(function* (
     return (rows[0]?.n ?? 0) > 0;
   });
 
+  // A copied message in another thread carries the same words at the same offsets. A long
+  // identical quote at identical offsets on an open item is that copy, not a second ask:
+  // the item that owns the source message stays the owner, by source locality.
+  const DUPLICATE_QUOTE_MIN_LENGTH = 40;
+  const ownerOf = Effect.fnUntraced(function* (quote: string, start: number, end: number) {
+    if (quote.length < DUPLICATE_QUOTE_MIN_LENGTH) return undefined;
+    const rows = yield* sql<{ readonly itemId: string }>`
+      SELECT l.item_id AS "itemId" FROM agenda_assistant_shadow_lines l
+      JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id
+      WHERE l.quote=${quote} AND l.start_offset=${start} AND l.end_offset=${end} AND s.state='open'
+      ORDER BY s.created_at,l.item_id LIMIT 1`;
+    return rows[0]?.itemId;
+  });
+
   const addLines = Effect.fnUntraced(function* (
     itemId: string,
     messageId: string,
@@ -50,12 +64,15 @@ export const applyShadow = Effect.fnUntraced(function* (
       SELECT max(line_id) AS n FROM agenda_assistant_shadow_lines WHERE item_id=${itemId}`;
     let next = (last[0]?.n ?? 0) + 1;
     for (const line of lines) {
+      const quote = cut(messageId, line.start, line.end);
       yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,source_thread_id,source_message_id,
           start_offset,end_offset,status,status_at,status_by)
-        SELECT ${itemId},${next},${cut(messageId, line.start, line.end)},${threadId},${messageId},${line.start},${line.end},
+        SELECT ${itemId},${next},${quote},${threadId},${messageId},${line.start},${line.end},
           'open',${at},${by}
         WHERE NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
-          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})`;
+          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
+          WHERE item_id=${itemId} AND quote=${quote} AND start_offset=${line.start} AND end_offset=${line.end})`;
       next += 1;
     }
   });
@@ -80,6 +97,16 @@ export const applyShadow = Effect.fnUntraced(function* (
     const start = request.lines[0]?.start ?? 0;
     if (request.match === null) {
       const itemId = shadowId(request.messageId, start);
+      const first = request.lines[0];
+      const owner =
+        first === undefined
+          ? undefined
+          : yield* ownerOf(cut(request.messageId, first.start, first.end), first.start, first.end);
+      if (owner !== undefined && owner !== itemId) {
+        // The same copied words on an open item elsewhere: a repeat there, not a new item here.
+        yield* ask(owner, request.messageId, start, "repeat");
+        continue;
+      }
       yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at)
         VALUES(${itemId},'assistant','open',${threadId},${request.messageId},${at}) ON CONFLICT(item_id) DO NOTHING`;
       yield* addLines(itemId, request.messageId, request.lines);
@@ -141,6 +168,12 @@ export const applyShadow = Effect.fnUntraced(function* (
   }
   for (const promise of result.promises) {
     const itemId = shadowId(promise.messageId, promise.start);
+    const owner = yield* ownerOf(
+      cut(promise.messageId, promise.start, promise.end),
+      promise.start,
+      promise.end,
+    );
+    if (owner !== undefined && owner !== itemId) continue;
     yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at,
         owner_thread_id)
       VALUES(${itemId},'promise','open',${threadId},${promise.messageId},${at},${threadId})
