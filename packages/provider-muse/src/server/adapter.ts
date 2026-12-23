@@ -116,6 +116,12 @@ import { MuseProviderCapabilities } from "./capabilities.ts";
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
+/** The SDK throws this once the spawned host process is gone, so no write can land. */
+const isMuseHostStdinClosed = (cause: unknown): boolean =>
+  isProtocolError(cause) &&
+  cause.payload instanceof Error &&
+  cause.payload.message === "spawned MSP host stdin is closed";
+
 export interface MuseAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: MuseSettings;
@@ -2364,6 +2370,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               wake === undefined
             )
               return;
+            // A host T3 already tore down (closed) or lost (broken) ended this turn with
+            // its runtime; failHost or the scope finalizer owns the terminal.
+            if ((closed || broken) && (!turn || turn.providerTurn.id === args.providerTurnId))
+              return;
             if (
               !turn ||
               turn.providerTurn.id !== args.providerTurnId ||
@@ -2393,7 +2403,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             // Muse runs a joined turn first, so Stop must end it too.
             for (const joined of turn.joined)
               yield* request("turn/interrupt", { turnId: joined }).pipe(Effect.ignore);
-            yield* request("turn/interrupt", { turnId: turn.nativeId });
+            yield* request("turn/interrupt", { turnId: turn.nativeId }).pipe(
+              Effect.catch((cause) =>
+                Effect.gen(function* () {
+                  if (isMuseHostStdinClosed(cause)) {
+                    // The host is gone, so its failure path owns the terminal; a closed
+                    // stdin can also mean T3 is closing this session right now.
+                    yield* eventPermit.withPermits(1)(failHost(cause));
+                    return;
+                  }
+                  // The host fell away while the write was in flight; teardown owns it.
+                  if (closed || broken || active !== turn) return;
+                  return yield* Effect.fail(cause);
+                }),
+              ),
+            );
             yield* Deferred.await(turn.done).pipe(
               Effect.timeout(options.requestTimeoutMs ?? 30_000),
               Effect.mapError((cause) => protocolError("Muse did not confirm interruption", cause)),
