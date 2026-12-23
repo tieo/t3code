@@ -10695,7 +10695,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       Effect.catchIf(
                         (cause) =>
                           cause._tag === "CodexAppServerRequestError" &&
-                          /no rollout found/i.test(cause.errorMessage),
+                          /\bno rollout found\b/i.test(cause.errorMessage),
                         () =>
                           Effect.sync(() => {
                             archivedThreads.add(nativeThreadId);
