@@ -491,6 +491,7 @@ describe("seatMoveCommands", () => {
     ({
       instanceId: ProviderInstanceId.make(instanceId),
       driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated" },
       enabled: true,
       status: "ready",
       models: [
