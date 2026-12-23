@@ -282,6 +282,40 @@ function describeInvalidKeybindingEntry(entry: unknown, fallbackDetail: string):
   return collapsedFallback.length > 0 ? collapsedFallback : "invalid keybinding entry";
 }
 
+// An otherwise well-formed entry naming a command this build does not have is
+// version skew, not a user error in this build: keybindings.json is shared
+// across builds and worktrees, and undecodable entries are deliberately
+// preserved on write-back for the build that does know them. Such entries are
+// logged and kept, but emit no issue, so switching builds does not re-toast
+// the same foreign entries on every snapshot. Genuinely malformed entries
+// (bad key, missing fields, unparseable shortcut) still report an issue.
+function unknownKeybindingCommand(entry: unknown): string | null {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return null;
+  }
+  const { key, command, when } = entry as Record<string, unknown>;
+  if (typeof key !== "string" || key.trim().length === 0 || key.trim().length > 64) {
+    return null;
+  }
+  if (typeof command !== "string" || command.trim().length === 0) {
+    return null;
+  }
+  if (
+    when !== undefined &&
+    (typeof when !== "string" || when.trim().length === 0 || when.trim().length > 256)
+  ) {
+    return null;
+  }
+  const trimmedCommand = command.trim();
+  if (
+    (STATIC_KEYBINDING_COMMANDS as readonly string[]).includes(trimmedCommand) ||
+    SCRIPT_COMMAND_PATTERN.test(trimmedCommand)
+  ) {
+    return null;
+  }
+  return trimmedCommand;
+}
+
 export class Keybindings extends Context.Service<
   Keybindings,
   {
@@ -429,6 +463,19 @@ const make = Effect.gen(function* () {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
         const detail = Cause.pretty(decodedRule.cause);
+        const unknownCommand = unknownKeybindingCommand(entry);
+        if (unknownCommand !== null) {
+          yield* Effect.logWarning(
+            "keeping keybinding entry for a command this build does not know",
+            {
+              path: keybindingsConfigPath,
+              index,
+              entry,
+              command: unknownCommand,
+            },
+          );
+          continue;
+        }
         issues.push(
           invalidEntryIssue(
             index,
