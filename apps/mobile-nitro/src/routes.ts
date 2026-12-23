@@ -383,7 +383,7 @@ export type UsageRoutes = {
   UsageAccount: {
     readonly accountKey: string;
     readonly windowId: string;
-    readonly windowKind: "session" | "weekly" | "monthly" | "other";
+    readonly windowKind: "session" | "weekly" | "monthly" | "daily" | "other";
     readonly environmentIds: readonly string[] | null;
   };
 };

@@ -15,6 +15,8 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "muse",
+  "fx",
+  "kiro",
 ];
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
@@ -31,6 +33,8 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   muse: "Muse Code",
+  fx: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("fx")] ?? "FX",
+  kiro: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("kiro")] ?? "Kiro",
 };
 
 export function useProviderColors(): Record<UsageProviderKind, string> {
