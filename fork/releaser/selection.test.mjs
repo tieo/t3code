@@ -205,12 +205,19 @@ test("a rerun reuses only a finished Android build of the same commit", () => {
 
 test("each release step asks a quarter above its recorded peaks, held at the slice", () => {
   const { stepMem } = selection;
-  const run = (label, peakGB) => ({ label, peakGB });
+  const run = (label, peakGB, code = 0) => ({ label, peakGB, code });
   const android = [run("fork-android-f606c83", 10.38), run("fork-android", 8.39)];
 
   NodeAssert.equal(stepMem(android, "android", 12), 13);
   NodeAssert.equal(stepMem([run("fork-android", 8.39)], "android", 12), 12);
   NodeAssert.equal(stepMem([...android, { label: "fork-android" }], "android", 12), 13);
+  // Killed legs never measured their need: a cancelled stop and an OOM at the cap
+  // leave the fallback standing until two successful peaks exist.
+  NodeAssert.equal(
+    stepMem([run("fork-android", 1.25, 143), run("fork-android", 6, 1)], "android", 12),
+    12,
+  );
+  NodeAssert.equal(stepMem([...android, run("fork-android", 20, 1)], "android", 12), 13);
   NodeAssert.equal(
     stepMem([run("fork-archive", 5.1), run("fork-archive", 7.34)], "archive", 8),
     9.5,

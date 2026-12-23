@@ -179,8 +179,10 @@ function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
 
 /**
  * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
- * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
- * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. Only
+ * successful runs carry a peak the step proved it needs: a cancelled leg stopped early and an
+ * OOM-killed leg peaked at its own cap, so both would hold the ask at a need never measured. The
+ * fallback stands until two successful runs carry a peak. Labels once carried the commit, so both count.
  */
 function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
   const label = `fork-${kind}`;
@@ -188,7 +190,8 @@ function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
     .filter(
       (record) =>
         (record.label === label || record.label?.startsWith(`${label}-`)) &&
-        typeof record.peakGB === "number",
+        typeof record.peakGB === "number" &&
+        record.code === 0,
     )
     .slice(-STEP_RUNS)
     .map((record) => record.peakGB);
