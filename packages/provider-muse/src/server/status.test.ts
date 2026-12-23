@@ -76,7 +76,19 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
 
   it.effect("discovers the Meta catalog without treating it as authentication proof", () =>
     Effect.gen(function* () {
-      const binaryPath = yield* fakeCli();
+      const binaryPath = yield* fakeCli(
+        `const args = process.argv.slice(2);
+if (args[0] === "skills") {
+  process.stdout.write(JSON.stringify({ skills: [
+    { name: "alert-design", display_name: "Alert Design", description: "Alert routing.", scope: "user", path: "$HOME/.agents/skills/alert-design/SKILL.md", activation: "on" },
+    { name: "off-skill", description: "Off.", scope: "user", path: "/x/SKILL.md", activation: "off" },
+    { name: "megacave", description: "Wenyan.", scope: "user", path: "/y/SKILL.md", activation: "user-invocable-only" },
+    { name: "alert-design", description: "Duplicate.", scope: "bundled", path: "/dup/SKILL.md", activation: "on" },
+  ] }));
+} else {
+  process.stdout.write("muse 1.0.3-R2198.1\\n");
+}`,
+      );
       const host = makeHost(metaCatalog);
       const snapshot = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
@@ -86,7 +98,36 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       );
       expect(snapshot.status).toBe("ready");
       expect(snapshot.message).toBeUndefined();
-      expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
+      expect(snapshot.slashCommands).toEqual([
+        COMPACT_SLASH_COMMAND,
+        { name: "alert-design", description: "Alert routing." },
+        { name: "megacave", description: "Wenyan." },
+      ]);
+      expect(snapshot.skills).toEqual([
+        {
+          name: "alert-design",
+          description: "Alert routing.",
+          path: "$HOME/.agents/skills/alert-design/SKILL.md",
+          scope: "user",
+          enabled: true,
+          displayName: "Alert Design",
+        },
+        {
+          name: "off-skill",
+          description: "Off.",
+          path: "/x/SKILL.md",
+          scope: "user",
+          enabled: false,
+        },
+        {
+          name: "megacave",
+          description: "Wenyan.",
+          path: "/y/SKILL.md",
+          scope: "user",
+          enabled: true,
+          userInvocationOnly: true,
+        },
+      ]);
       expect(snapshot.auth).toEqual({
         status: "unknown",
         emailUnavailable: "Muse Code reports no signed-in account.",

@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { ServerProviderModel } from "@t3tools/contracts";
+import { ServerProviderModel, type ServerProviderSkill } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
@@ -9,6 +9,7 @@ import * as Result from "effect/Result";
 import * as ChildProcess from "effect/process/ChildProcess";
 
 import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
+import { discoverMuseSkills } from "./skills.ts";
 import { parseMuseVersion } from "./maintenance.ts";
 import {
   discoverMuseModels,
@@ -67,13 +68,30 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
   if (!settings.enabled) return yield* makePendingMuseProvider(settings);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const museEnvironment = providerProbeEnvironment(environment ?? makeMuseEnvironment());
-  const snapshot = (probe: ProviderProbeResult, models: ReadonlyArray<ServerProviderModel> = []) =>
+  const snapshot = (
+    probe: ProviderProbeResult,
+    models: ReadonlyArray<ServerProviderModel> = [],
+    skills: ReadonlyArray<ServerProviderSkill> = [],
+  ) =>
     buildServerProvider({
       presentation: MUSE_PRESENTATION,
       enabled: true,
       checkedAt,
       models: providerModelsFromSettings(models, settings.customModels, FALLBACK_CAPABILITIES),
-      slashCommands: [COMPACT_SLASH_COMMAND],
+      slashCommands: [
+        COMPACT_SLASH_COMMAND,
+        ...skills.flatMap((skill) =>
+          skill.enabled && skill.userInvocable !== false
+            ? [
+                {
+                  name: skill.name,
+                  ...(skill.description ? { description: skill.description } : {}),
+                },
+              ]
+            : [],
+        ),
+      ],
+      skills,
       probe,
     });
   const versionResult = yield* Effect.gen(function* () {
@@ -149,6 +167,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     });
   }
   const models = catalog.success.value;
+  const skills = yield* discoverMuseSkills(settings.binaryPath, museEnvironment, cwd);
   // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.
   return snapshot(
     {
@@ -165,5 +184,6 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
           }),
     },
     models,
+    skills,
   );
 });
