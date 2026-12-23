@@ -72,7 +72,15 @@ export const applyShadow = Effect.fnUntraced(function* (
         WHERE NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
           WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})
         AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
-          WHERE item_id=${itemId} AND quote=${quote} AND start_offset=${line.start} AND end_offset=${line.end})`;
+          WHERE item_id=${itemId} AND quote=${quote} AND start_offset=${line.start} AND end_offset=${line.end})
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
+          JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id AND s.state='open'
+          WHERE l.item_id<>${itemId} AND quote=${quote} AND length(${quote})>=${DUPLICATE_QUOTE_MIN_LENGTH}
+            AND l.start_offset=${line.start} AND l.end_offset=${line.end})
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
+          JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id AND s.state='open'
+          WHERE l.item_id<>${itemId} AND l.source_message_id=${messageId}
+            AND l.start_offset<${line.end} AND l.end_offset>${line.start})`;
       next += 1;
     }
   });
