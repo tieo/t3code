@@ -37,6 +37,11 @@ export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
   return lastReportedWorking(thread);
 }
 
+/** Placement working: a pending guest request pauses it, a lost connection does not. */
+function placementWorking(thread: WorkingThreadInput): boolean {
+  return (thread.pendingGuestMessageCount ?? 0) === 0 && lastReportedWorking(thread);
+}
+
 function lastReportedWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
@@ -342,7 +347,7 @@ export function createInboxReturnTracker() {
           else seenExisting += 1;
         }
         // Keep the last report for return ordering. Losing the connection is not a completion.
-        const actual = lastReportedWorking(thread);
+        const actual = placementWorking(thread);
         const hasPlacement = actual || previous?.working === true;
         const archivedAt = hasPlacement ? (thread.archivedAt ?? null) : null;
         const deletedAt = hasPlacement ? (thread.deletedAt ?? null) : null;
@@ -488,14 +493,14 @@ export function createInboxReturnTracker() {
       lastObserved = {
         isWorking: (thread) =>
           resolveThreadConnectionStatus(thread) === null &&
-          (observedWorking.get(keyOf(thread)) ?? lastReportedWorking(thread)),
+          (observedWorking.get(keyOf(thread)) ?? placementWorking(thread)),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
       return lastObserved;
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
       resolveThreadConnectionStatus(thread) === null &&
-      (states.get(keyOf(thread))?.working ?? lastReportedWorking(thread)),
+      (states.get(keyOf(thread))?.working ?? placementWorking(thread)),
     returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
   };
 }
