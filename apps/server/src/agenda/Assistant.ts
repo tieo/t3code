@@ -14,8 +14,12 @@ import {
   type AgendaAssistantReplayResult,
   AGENDA_ASSISTANT_REPLAY_MAX_PASSES,
   CommandId,
+  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   MessageId,
+  MUSE_CHEAPEST_MODEL,
+  MUSE_DEFAULT_MODEL,
   type ModelSelection,
+  ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -574,10 +578,32 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
   const modelOf = Effect.fn("AgendaAssistant.modelOf")(function* (
     override: ModelSelection | undefined,
   ) {
-    const { agendaAssistant, textGenerationModelSelection } = yield* settings.getSettings.pipe(
-      Effect.mapError(storageError("read the assistant's settings")),
+    const { agendaAssistant, textGenerationModelSelection, providerInstances } =
+      yield* settings.getSettings.pipe(
+        Effect.mapError(storageError("read the assistant's settings")),
+      );
+    // Cheapest-first, explicit always: a sentinel/empty selection is not a model choice,
+    // and a full seat must never land a pass on a driver catalog default (Wonder).
+    const explicit = (selection: ModelSelection | null | undefined) =>
+      selection?.model.trim() && selection.model.trim() !== MUSE_DEFAULT_MODEL
+        ? selection
+        : undefined;
+    const chosen =
+      explicit(override) ??
+      explicit(agendaAssistant.modelSelection) ??
+      explicit(textGenerationModelSelection);
+    if (chosen !== undefined) return chosen;
+    const museInstance = Object.entries(providerInstances).find(
+      ([, instance]) => instance.driver === "muse",
     );
-    return override ?? agendaAssistant.modelSelection ?? textGenerationModelSelection;
+    if (museInstance !== undefined) {
+      return {
+        instanceId: ProviderInstanceId.make(museInstance[0]!),
+        model: MUSE_CHEAPEST_MODEL,
+        options: [{ id: "reasoningEffort", value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT }],
+      } satisfies ModelSelection;
+    }
+    return textGenerationModelSelection;
   });
 
   /**
