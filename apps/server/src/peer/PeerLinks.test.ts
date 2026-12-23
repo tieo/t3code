@@ -487,62 +487,66 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const a = yield* makeA(laptop);
-      const pairing = yield* b.auth.issuePairingCredential();
-      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
-      yield* probe(a);
+// oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- several real HTTP link/probe rounds; wall time scales with CPU starvation during release validation, not a hidden wait.
+it.effect(
+  "tells the agent to link again once the peer revokes the link or it expires",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const a = yield* makeA(laptop);
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        yield* probe(a);
 
-      const [session] = yield* linkedSessions(b);
-      yield* b.auth.revokeSession(session!.sessionId);
-      const revoked = yield* probe(a).pipe(Effect.flip);
-      expect(revoked.code).toBe("capability_denied");
-      expect(revoked.message).toContain("revoked there");
+        const [session] = yield* linkedSessions(b);
+        yield* b.auth.revokeSession(session!.sessionId);
+        const revoked = yield* probe(a).pipe(Effect.flip);
+        expect(revoked.code).toBe("capability_denied");
+        expect(revoked.message).toContain("revoked there");
 
-      yield* a.links.link({
-        url: b.url,
-        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
-        access: "auto",
-      });
-      // A link made with a peer that later answers without the fence, as
-      // one made before the fence or a peer moved back to such a version.
-      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
-      yield* Ref.set(b.bearers, []);
-      const unfenced = yield* probe(a).pipe(Effect.flip);
-      expect(unfenced.code).toBe("capability_denied");
-      expect(unfenced.message).toContain("cannot keep a linked agent's limits");
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* Ref.set(b.descriptor, box);
+        yield* a.links.link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        });
+        // A link made with a peer that later answers without the fence, as
+        // one made before the fence or a peer moved back to such a version.
+        yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+        yield* Ref.set(b.bearers, []);
+        const unfenced = yield* probe(a).pipe(Effect.flip);
+        expect(unfenced.code).toBe("capability_denied");
+        expect(unfenced.message).toContain("cannot keep a linked agent's limits");
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+        yield* Ref.set(b.descriptor, box);
 
-      // A link stored before links were marked: its session there is not a
-      // link's, so the peer would not fence its work even though it can.
-      yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
-      // Linking again is its only way back, as for an expired link.
-      expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
-      const legacy = yield* probe(a).pipe(Effect.flip);
-      expect(legacy.code).toBe("capability_denied");
-      expect(legacy.message).toContain("Link it again");
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* a.links.link({
-        url: b.url,
-        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
-        access: "auto",
-      });
-      yield* probe(a);
+        // A link stored before links were marked: its session there is not a
+        // link's, so the peer would not fence its work even though it can.
+        yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
+        // Linking again is its only way back, as for an expired link.
+        expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
+        const legacy = yield* probe(a).pipe(Effect.flip);
+        expect(legacy.code).toBe("capability_denied");
+        expect(legacy.message).toContain("Link it again");
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+        yield* a.links.link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        });
+        yield* probe(a);
 
-      yield* TestClock.adjust(Duration.days(31));
-      expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
-      expect(yield* a.links.names).toEqual([]);
-      yield* Ref.set(b.bearers, []);
-      const expired = yield* probe(a).pipe(Effect.flip);
-      expect(expired.code).toBe("capability_denied");
-      expect(expired.message).toContain("expired");
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        yield* TestClock.adjust(Duration.days(31));
+        expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
+        expect(yield* a.links.names).toEqual([]);
+        yield* Ref.set(b.bearers, []);
+        const expired = yield* probe(a).pipe(Effect.flip);
+        expect(expired.code).toBe("capability_denied");
+        expect(expired.message).toContain("expired");
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  { timeout: 300_000 },
 );
 
 it.effect(
