@@ -2129,7 +2129,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     activity.workEntry.questionAnswer !== undefined ||
     item.type === "compaction" ||
     item.type === "handoff" ||
-    (item.type === "notification" && item.outcome === "failed") ||
+    (item.type === "notification" && (item.outcome === "failed" || isCommandCompletion(item))) ||
     (item.type === "error" && item.status !== "completed")
   );
 }
@@ -2538,7 +2538,10 @@ export function deriveThreadFeedPresentation(
     } else if (
       zenAnswerIds !== null &&
       entry.type === "message" &&
-      messageIsMachineAuthored(entry.message)
+      messageIsMachineAuthored(entry.message) &&
+      // A settled turn-check prompt stays so its fold can anchor on it and
+      // hide it; an active run's prompt stays hidden in zen.
+      !(isTurnCheckPrompt(entry.message) && entry.message.runId !== activeRunId)
     ) {
       continue;
     }
