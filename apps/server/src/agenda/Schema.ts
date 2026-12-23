@@ -142,11 +142,18 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     status_at TEXT NOT NULL, status_by TEXT NOT NULL, check_reason TEXT,
     PRIMARY KEY(item_id,line_id)
   ) WITHOUT ROWID`;
+      yield* sql`CREATE INDEX IF NOT EXISTS agenda_shadow_lines_by_source
+    ON agenda_assistant_shadow_lines(source_thread_id,source_message_id,start_offset,end_offset)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_asks (
     item_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NOT NULL, start_offset INTEGER NOT NULL,
-    at TEXT NOT NULL, relation TEXT NOT NULL, matched_by TEXT NOT NULL,
+    end_offset INTEGER, at TEXT NOT NULL, relation TEXT NOT NULL, matched_by TEXT NOT NULL,
     PRIMARY KEY(message_id,start_offset)
   ) WITHOUT ROWID`;
+      const askEnd =
+        yield* sql`SELECT 1 FROM pragma_table_info('agenda_assistant_shadow_asks') WHERE name='end_offset'`;
+      if (askEnd.length === 0) {
+        yield* sql`ALTER TABLE agenda_assistant_shadow_asks ADD COLUMN end_offset INTEGER`;
+      }
       yield* sql`CREATE INDEX IF NOT EXISTS agenda_assistant_shadow_asks_item ON agenda_assistant_shadow_asks(item_id)`;
       yield* sql`CREATE TABLE IF NOT EXISTS agenda_assistant_shadow_evidence (
     evidence_id INTEGER PRIMARY KEY, item_id TEXT NOT NULL, line_id INTEGER NOT NULL, kind TEXT NOT NULL,
