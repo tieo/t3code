@@ -43,6 +43,8 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -227,6 +229,33 @@ const layerOrchestration = (
   );
 };
 
+type FakeHostProbes = {
+  readonly statfs: (path: string) => Promise<HostResources.HostStatfsSample>;
+  readonly realpath: (path: string) => Promise<string>;
+  readonly cpus: () => ReadonlyArray<HostResources.HostCpuSample>;
+  readonly totalmem: () => number;
+  readonly freemem: () => number;
+  readonly loadavg: () => ReadonlyArray<number>;
+  readonly availableParallelism: () => number;
+};
+
+const idleProbes: FakeHostProbes = {
+  statfs: () => Promise.reject(new Error("no statfs in test")),
+  realpath: (path) => Promise.resolve(path),
+  cpus: () => [],
+  totalmem: () => 32_000_000_000,
+  freemem: () => 24_000_000_000,
+  loadavg: () => [0.4, 0.4, 0.4],
+  availableParallelism: () => 16,
+};
+
+const overloadedProbes: FakeHostProbes = {
+  ...idleProbes,
+  freemem: () => 12_000_000_000,
+  loadavg: () => [48, 0, 0],
+  availableParallelism: () => 12,
+};
+
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
   boxRepo: string,
@@ -234,6 +263,7 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  environmentProbes?: FakeHostProbes,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -284,6 +314,18 @@ const serveBox = (
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
+      ...(environmentProbes === undefined
+        ? []
+        : [
+            McpHttpServer.layerEnvironmentToolkit.pipe(
+              Layer.provide(
+                HostResources.layer.pipe(
+                  Layer.provide(Layer.succeed(HostResources.HostSystemProbes, environmentProbes)),
+                  Layer.provide(NativeTelemetryClient.layerTest()),
+                ),
+              ),
+            ),
+          ]),
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
       Layer.provide(layerBoxSupport),
@@ -1973,6 +2015,66 @@ it.live("handoffAutoAccept: a message the user wrote still calls the move off", 
       );
       yield* idle(a.orchestrator, threadId);
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("balance moves a settled thread to a freer linked environment with no card", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        idleProbes,
+      );
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { handoffAutoAccept: true },
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:balance"),
+        threadId,
+        messageId: MessageId.make("message:balance"),
+        text: "Hold this conversation here.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
+      // This host reports overload through its probes; the box reports spare
+      // capacity through its own. One pass moves the settled thread there
+      // directly: no proposal, no card, nobody taps anything.
+      yield* a.handoff.balance().pipe(
+        Effect.provide(Layer.succeed(HostResources.HostSystemProbes, overloadedProbes)),
+      );
+      yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      );
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("not departed");
+      yield* idle(b.orchestrator, moved.threadId);
+      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("moved here from another machine");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
