@@ -71,6 +71,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "work-1",
         kind: "command",
         runId: RunId.make("run-1"),
+        awaited: true,
         nativeItemId: "poll-2",
         description: "./gradlew assembleDebug",
       },
@@ -118,6 +119,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "work-1",
         kind: "command",
         runId: RunId.make("run-1"),
+        awaited: true,
         description: "./gradlew assembleDebug",
       },
     ]);

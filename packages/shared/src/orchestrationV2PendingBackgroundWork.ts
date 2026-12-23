@@ -538,11 +538,15 @@ export function derivePendingBackgroundWork(input: {
         ...(existing.description === undefined && poll.command !== null
           ? { description: poll.command }
           : {}),
+        awaited: true,
       });
       continue;
     }
     byTaskId.set(poll.key, {
       ...task,
+      // A poll exists only because the agent came back to check on this work:
+      // it is waiting on it, across however many reminder runs intervened.
+      awaited: true,
       ...(poll.command !== null ? { description: poll.command } : {}),
     });
   }
