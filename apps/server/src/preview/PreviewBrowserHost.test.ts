@@ -21,7 +21,11 @@ const LDD_IN_BARE_DEBIAN = `\tlinux-vdso.so.1 (0x00007ffd2d1f8000)
 const LOADER_ERROR =
   "chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory";
 
-const hostReporting = (output: { readonly version: string; readonly ldd: string }) => {
+const hostReporting = (output: {
+  readonly version: string;
+  readonly ldd: string;
+  readonly nixos?: boolean;
+}) => {
   const commands: Array<string> = [];
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
@@ -30,10 +34,11 @@ const hostReporting = (output: { readonly version: string; readonly ldd: string 
         readonly args: ReadonlyArray<string>;
       };
       commands.push([name, ...args].join(" "));
+      const code = name === "test" && output.nixos !== true ? 1 : 0;
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -55,10 +60,12 @@ const diagnose = (input: {
   ldd: string;
   version?: string;
   uid?: number;
+  nixos?: boolean;
 }) => {
   const { spawner, commands } = hostReporting({
     ldd: input.ldd,
     version: input.version ?? LOADER_ERROR,
+    ...(input.nixos === undefined ? {} : { nixos: input.nixos }),
   });
   return PreviewBrowserHost.diagnoseLaunchFailure({
     executable: "/home/me/.t3/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
@@ -97,6 +104,21 @@ describe("diagnoseLaunchFailure", () => {
         libraries: ["libglib-2.0.so.0", "libnss3.so", "libX11.so.6"],
       });
       expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
+    }),
+  );
+
+  it.effect("gives NixOS guidance instead of apt and sudo", () =>
+    Effect.gen(function* () {
+      const { error } = yield* diagnose({
+        platform: "linux",
+        output: "error while loading shared libraries: libglib-2.0.so.0",
+        ldd: LDD_IN_BARE_DEBIAN,
+        nixos: true,
+      });
+      expect(error).toMatchObject({ _tag: "PreviewBrowserLibrariesError", nixos: true });
+      expect(error?.message).toContain("This is NixOS");
+      expect(error?.message).toContain("not apt or sudo");
+      expect(error?.message).not.toContain("sudo t3 browser setup");
     }),
   );
 });

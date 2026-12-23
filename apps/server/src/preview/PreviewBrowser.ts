@@ -16,17 +16,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
 
 import * as ServerConfig from "../config.ts";
 import { openZipArchive } from "../zipArchive.ts";
+import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 
 // Update the version, sizes and hashes from each chrome-headless-shell zip listed at
 // https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json
 // Never pin below 156.0.8078.70: the shell has no CRLSet and older SPKI blocklists trust
 // compromised eMudhra intermediates (crrev.com/c/8627687).
 export const VERSION = "159.0.8154.112";
-const ARCHIVES = {
+export const ARCHIVES = {
   linux64: {
     bytes: 131_970_436,
     sha256: "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
@@ -193,6 +195,66 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       Effect.orElseSucceed(() => Option.none<string>()),
     );
   };
+
+  const executableIn = (version: string) => {
+    const executable = path.join(installRoot, version, executableName);
+    return fs.stat(executable).pipe(
+      Effect.map((info) =>
+        info.type === "File" && (platform === "win32" || (info.mode & 0o111) !== 0)
+          ? Option.some(executable)
+          : Option.none<string>(),
+      ),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+  };
+
+  const missingLibraries = (executable: string) => PreviewBrowserHost.missingLibraries(executable);
+
+  /**
+   * A downloaded shell can still not run when the host has no system libraries for it, as on
+   * NixOS, where the patched shell a previous install left behind does run. Use that instead of
+   * failing the launch; it is the newest other version, the one cleanup already keeps.
+   */
+  const fallbackExecutable = Effect.fn("PreviewBrowser.fallbackExecutable")(function* (
+    pinnedVersion: string,
+  ) {
+    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+    if (Option.isNone(spawner)) return Option.none<string>();
+    return yield* fallbackExecutableWithSpawner(pinnedVersion).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+    );
+  });
+
+  const fallbackExecutableWithSpawner = Effect.fn("PreviewBrowser.fallbackExecutableWithSpawner")(
+    function* (pinnedVersion: string) {
+      const versions = (yield* fs
+        .readDirectory(installRoot)
+        .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>)))
+        .filter((name) => name !== pinnedVersion && !name.startsWith("."))
+        .toSorted((left, right) => right.localeCompare(left, "en", { numeric: true }));
+      for (const version of versions) {
+        const candidate = yield* executableIn(version);
+        if (Option.isSome(candidate) && (yield* missingLibraries(candidate.value)).length === 0) {
+          return candidate;
+        }
+      }
+      return Option.none<string>();
+    },
+  );
+
+  const runnableOrFallback = Effect.fn("PreviewBrowser.runnableOrFallback")(function* (
+    pinned: string,
+    pinnedVersion: string,
+  ) {
+    if (platform !== "linux") return pinned;
+    const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+    if (Option.isNone(spawner)) return pinned;
+    const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value));
+    if ((yield* run(missingLibraries(pinned))).length === 0) return pinned;
+    const fallback = yield* run(fallbackExecutable(pinnedVersion));
+    return Option.getOrElse(fallback, () => pinned);
+  });
 
   const download = Effect.fn("PreviewBrowser.download")(
     function* (release: PreviewBrowserRelease, archivePath: string) {
@@ -412,11 +474,11 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
     const current = yield* join(release);
     switch (current._tag) {
       case "installed":
-        return current.executable;
+        return yield* runnableOrFallback(current.executable, release.version);
       case "failed":
         return yield* current.error;
-      case "installing":
-        return yield* Deferred.await(current.done).pipe(
+      case "installing": {
+        const installedPath = yield* Deferred.await(current.done).pipe(
           Effect.tapError(clearFailure),
           Effect.timeoutOrElse({
             duration: wait,
@@ -430,10 +492,22 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
               ),
           }),
         );
+        return yield* runnableOrFallback(installedPath, release.version);
+      }
     }
   }).pipe(Effect.withSpan("PreviewBrowser.executable"));
 
-  const installed = release === null ? Effect.succeedNone : installedExecutable(release);
+  const installed =
+    release === null
+      ? Effect.succeedNone
+      : Effect.gen(function* () {
+          if (release === null) return Option.none<string>();
+          const pinned = yield* installedExecutable(release);
+          if (Option.isSome(pinned)) {
+            return Option.some(yield* runnableOrFallback(pinned.value, release.version));
+          }
+          return yield* fallbackExecutable(release.version);
+        });
 
   return PreviewBrowser.of({ executable, installed });
 });

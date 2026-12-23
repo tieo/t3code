@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
 import * as PreviewBrowser from "./PreviewBrowser.ts";
@@ -149,6 +150,56 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       expect(yield* browser.executable).toBe(executable);
       expect(yield* browser.installed).toEqual(Option.some(executable));
       expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("falls back to a runnable older shell when the pinned shell cannot start", () =>
+    Effect.gen(function* () {
+      if (hostPlatform === "win32") return;
+      const broken =
+        "#!/bin/sh\necho 'chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file' >&2\nexit 127\n";
+      const { browser, fs, path, installRoot, requests } = yield* makeHarness({
+        version: "1.2.3",
+        archive: makeZip([
+          { name: ROOT, mode: 0o40755 },
+          { name: `${ROOT}${executableName}`, data: broken, mode: 0o100755 },
+        ]),
+      });
+      yield* Effect.forEach(
+        [
+          { version: "0.9.0", data: broken },
+          { version: "0.10.0", data: "#!/bin/sh\necho ok\n" },
+        ],
+        ({ version, data }) =>
+          Effect.gen(function* () {
+            const dir = path.join(installRoot, version);
+            yield* fs.makeDirectory(dir, { recursive: true });
+            const file = path.join(dir, executableName);
+            yield* fs.writeFileString(file, data);
+            yield* fs.chmod(file, 0o755);
+          }),
+        { discard: true },
+      );
+
+      const executable = yield* browser.executable;
+
+      expect(executable).toBe(path.join(installRoot, "0.10.0", executableName));
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps the fork Nix browser pin in sync with the pinned shell", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const releasePath = NodeURL.fileURLToPath(
+        new URL("../../../../fork/nix/release.nix", import.meta.url),
+      );
+      const release = yield* fs.readFileString(releasePath);
+      const block = /previewBrowser\s*=\s*\{([^}]*)\}/.exec(release)?.[1] ?? "";
+      expect(/version\s*=\s*"([^"]+)"/.exec(block)?.[1]).toBe(PreviewBrowser.VERSION);
+      expect(/sha256\s*=\s*"([^"]+)"/.exec(block)?.[1]).toBe(
+        PreviewBrowser.ARCHIVES.linux64.sha256,
+      );
     }),
   );
 
