@@ -224,8 +224,6 @@ const THREAD_RESULT_MAX_BYTES = 30_000;
 // cap, so most large reads were paying for a full page nobody paged through.
 const DEFAULT_THREAD_READ_MAX_BYTES = 20_000;
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function promptTitle(prompt: string): string {
   const line = firstLineTitle(prompt) ?? "";
   if (line.length <= 80) return line;
