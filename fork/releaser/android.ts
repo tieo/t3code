@@ -7,10 +7,16 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-// The build host declares one Android SDK in the user's Nix profile.
+// The build host declares one Android SDK in the user's Nix profile, or at
+// the fixed t3-build path every release host carries.
+const SDK_CANDIDATES = [
+  "/etc/t3-build/android-sdk",
+  `/etc/profiles/per-user/${NodeOS.userInfo().username}/libexec/android-sdk`,
+];
 const SDK =
   process.env.ANDROID_HOME ||
-  `/etc/profiles/per-user/${NodeOS.userInfo().username}/libexec/android-sdk`;
+  SDK_CANDIDATES.find((candidate) => NodeFS.existsSync(candidate)) ||
+  SDK_CANDIDATES[1];
 const BUILD_TOOLS = NodePath.join(SDK, "build-tools/37.0.0");
 const KEY_DIR = NodePath.join(NodeOS.homedir(), ".config/t3-android-signing");
 // SHA-256 of the fork certificate (CN=T3 Code fork, O=tieo).
@@ -33,8 +39,33 @@ const out = NodePath.resolve(outArg);
 const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(checkout, "package.json"), "utf8"));
 const pnpm = ["corepack", String(manifest.packageManager)];
 
+// Gradle needs JAVA_HOME or a java on PATH. The release PATH starts with
+// /etc/t3-build/bin, so derive JAVA_HOME from the java found there instead
+// of failing deep in the build on hosts whose profile carries no JDK.
+function findJavaHome(pathValue: string): string | undefined {
+  for (const dir of pathValue.split(":")) {
+    const java = NodePath.join(dir, "java");
+    if (!NodeFS.existsSync(java)) continue;
+    const home = NodePath.dirname(NodePath.dirname(NodeFS.realpathSync(java)));
+    if (NodeFS.existsSync(NodePath.join(home, "bin/javac"))) return home;
+  }
+  return undefined;
+}
+
+const JAVA_HOME =
+  process.env.JAVA_HOME ||
+  findJavaHome(
+    `/etc/t3-build/bin:${NodePath.join(checkout, "node_modules/.bin")}:${process.env.PATH ?? ""}`,
+  );
+if (!JAVA_HOME) {
+  throw new Error(
+    "no java found on PATH and JAVA_HOME is unset; the t3-build bin must carry a JDK",
+  );
+}
+
 const env = {
   ...process.env,
+  JAVA_HOME,
   PATH: `/etc/t3-build/bin:${NodePath.join(checkout, "node_modules/.bin")}:${process.env.PATH ?? ""}`,
   ANDROID_HOME: SDK,
   ANDROID_SDK_ROOT: SDK,
