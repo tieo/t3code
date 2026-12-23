@@ -1,21 +1,3 @@
-import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
-import {
-  useComposerDraft,
-  appendComposerDraftAttachments,
-  removeComposerDraftAttachment,
-  getComposerDraftSnapshot,
-} from "../../state/use-composer-drafts";
-import { useServerConfigs } from "../../state/entities";
-import { pickQuestionAttachments } from "../../state/question-attachment-preparation";
-import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
-import { useVoiceInputController } from "../voice-input/useVoiceInputController";
-import { prepareTurnAttachments } from "../../lib/attachmentUpload";
-import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
-import * as Effect from "effect/Effect";
-import type { ComposerMediaSource } from "../../lib/composerImages";
-import * as Dialog from "../../components/ui/Dialog";
-import { Menu } from "../../components/ui/Menu";
-import { markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale as useLocale } from "../../i18n/formattingLocale";
 import { LapsedSecretControls, ZenRowControls } from "./ZenRowControls";
@@ -33,9 +15,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   agendaSecret,
   agendaDetail,
-  agendaBrief,
-  agendaPreview,
-  readOptionLabel,
   candidateSessions,
   suggestionFeeds,
   suggestionControls,
@@ -44,13 +23,10 @@ import {
   reviewQueue,
   reviewStep,
   agendaVisualIndex,
-  agendaVisualMissing,
-  agendaPreviews,
-  agendaList,
   agendaSubmission,
   createAgendaControls,
   type AgendaRow,
-  agendaSubmitAction,
+  agendaLabels,
   agendaMenu,
   agendaSwitch,
   agendaScopes,
@@ -64,8 +40,6 @@ import {
 } from "@t3tools/client-runtime/state/agenda";
 import {
   isWebUrl,
-  type ChatFileAttachment,
-  type ChatImageAttachment,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
@@ -87,7 +61,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, environmentSession } from "../../state/session";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { workspaceConnections } from "../../state/workspace";
-import { ZEN_TYPE_ICONS, useCompactAge } from "./ZenOverviewRow";
+import { Tick, ZEN_TYPE_ICONS, useCompactAge, useTypeLabel } from "./ZenOverviewRow";
 import { useZenColors } from "./ZenStyle";
 
 import { zenReading } from "./zenReading";
@@ -105,6 +79,7 @@ const agendaAtom = createAgendaAtom(
   environmentSession,
 );
 export function AgendaScreen() {
+  const typeLabel = useTypeLabel();
   const gt = useGT(),
     colors = useZenColors(),
     age = useCompactAge();
@@ -127,10 +102,8 @@ export function AgendaScreen() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
-  const [collapsed, setCollapsed] = useState<number[]>([]);
   const reset = () => {
     setExpanded(null);
-    setCollapsed([]);
   };
   const { items, subtitle, host, known } = agendaMenu(
     m,
@@ -143,15 +116,11 @@ export function AgendaScreen() {
     zenReading.setAgendaHost(null);
     setSelected(value);
   };
-  const { fontScale } = useWindowDimensions();
   const [paneWidth, setPaneWidth] = useState(0);
-  const scopeWidth = 300 * fontScale;
-  const inline =
-    !!current &&
-    !host &&
-    paneWidth >= scopeWidth + 120 * fontScale + 48 * (items.length ? 5 : 4) + 32;
+  const { fontScale } = useWindowDimensions();
+  const inlineScope = !!current && !host && paneWidth >= 48 * 4 + 32 + 224 * fontScale;
   const switcher = current ? (
-    <SegmentedControl size="touch" options={options} selected={scope} onSelect={selectScope} />
+    <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
   ) : null;
   const search = (text: string) => {
     reset();
@@ -164,23 +133,17 @@ export function AgendaScreen() {
     useVisibleThreadShells(),
     data.hosts,
   );
-  const filtered = filterAgenda(scoped, host, query);
-  const { rows: visible, counts } = agendaList(filtered, collapsed);
-  const toggleSection = (section: number) =>
-    setCollapsed((before) =>
-      before.includes(section) ? before.filter((id) => id !== section) : [...before, section],
-    );
+  const visible = filterAgenda(scoped, host, query);
   const now = useNowMinuteMs();
   const insets = useSafeAreaInsets();
   useHardwareBack(expanded !== null, () => {
     setExpanded(null);
     return true;
   });
-  const keys = reviewQueue(filtered.filter((row) => row.kind !== "decide" || source(row)));
+  const keys = reviewQueue(visible.filter((row) => row.kind !== "decide" || source(row)));
   const review = () =>
     navigation.dispatch(StackActions.push("AgendaReview", { keys, scope, current }));
-  const openRow = (row: AgendaRow) =>
-    navigation.dispatch(StackActions.push("AgendaReview", { keys: [row.key], scope, current }));
+  const active = visible.find((row) => row.key === expanded);
   return (
     <View
       onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
@@ -189,14 +152,7 @@ export function AgendaScreen() {
     >
       <AppBar
         title={gt`Agenda`}
-        titleContent={
-          inline ? (
-            <View className="flex-row items-center justify-between">
-              <Text style={{ fontSize: 20, color: colors.ink }}>{gt`Agenda`}</Text>
-              <View style={{ width: scopeWidth }}>{switcher}</View>
-            </View>
-          ) : null
-        }
+        titleContent={inlineScope ? switcher : null}
         subtitle={subtitle}
         search={{
           value: query,
@@ -205,9 +161,6 @@ export function AgendaScreen() {
           mode: "collapsible",
         }}
         menus={[
-          ...(items.length
-            ? [{ title: gt`Filter`, icon: "line.3.horizontal.decrease" as const, items }]
-            : []),
           {
             title: gt`More`,
             icon: "ellipsis",
@@ -221,6 +174,8 @@ export function AgendaScreen() {
                     StackActions.push("AgendaSuggestions", { scope, current, host }),
                   ),
               },
+
+              ...items,
             ],
           },
         ]}
@@ -231,29 +186,17 @@ export function AgendaScreen() {
             : []
         }
       />
-      {!inline && switcher && (
-        <View className="px-4 self-end w-full" style={{ maxWidth: 332 * fontScale }}>
-          {switcher}
-        </View>
-      )}
+      {!inlineScope && switcher && <View className="px-4 py-1">{switcher}</View>}
+      {data.unavailable
+        .filter(
+          ({ environmentId }) =>
+            (scope === "all" || current?.environmentId === environmentId) &&
+            (!host || host === environmentId),
+        )
+        .map(({ environmentId, host }) => (
+          <Text key={environmentId} className="px-4 py-2">{gt`Unavailable: ${{ host }}`}</Text>
+        ))}
       <LegendList
-        ListHeaderComponent={
-          <>
-            {data.unavailable
-              .filter(
-                ({ environmentId }) =>
-                  (scope === "all" || current?.environmentId === environmentId) &&
-                  (!host || host === environmentId),
-              )
-              .map(({ environmentId, host }) => (
-                <Text
-                  key={environmentId}
-                  className="px-4 py-1"
-                  style={{ fontSize: 13, color: colors.muted }}
-                >{gt`Unavailable: ${{ host }}`}</Text>
-              ))}
-          </>
-        }
         renderScrollComponent={NativeScrollView}
         key={JSON.stringify([scope, host])}
         data={visible}
@@ -267,163 +210,115 @@ export function AgendaScreen() {
         renderItem={({ item: row, index }) => {
           const section = agendaSection(row),
             open = row.key === expanded;
-          const brief = agendaBrief(row);
           const detail = agendaDetail(row, now, locale),
             owner = source(row),
             original = source(row, true);
-          const secondary = agendaPreview(row, brief, detail);
-          const disclose = () => setExpanded(open ? null : row.key);
-          const canOpen = row.available && (row.kind !== "decide" || !!owner) && section <= 1;
-          const show = canOpen ? () => openRow(row) : disclose;
-          const pages = canOpen ? agendaPreviews(row) : [];
-          const previews = pages.length;
-          const preview = () => {
-            if (
-              !row.threadId ||
-              !readEnvironmentScope(row.environmentId, AuthOrchestrationReadScope)
-            )
-              return;
-            const page =
-              row.visuals[agendaVisualIndex(row, zenReading.snapshot().choices[row.key])] ??
-              pages[0];
-            if (!page) return;
-            const { attachmentId, title } = page;
-            navigation.navigate("ThreadAttachment", {
-              environmentId: String(row.environmentId),
-              threadId: String(row.threadId),
-              attachmentId,
-              name: htmlRenderFileName(title),
-              mimeType: "text/html",
-              sizeBytes: "0",
-              htmlRender: "1",
-            });
-          };
-          const closed = collapsed.includes(section);
           const color = [colors.gold, colors.mint, colors.muted, colors.zen, colors.muted][section];
+          const link = (thread: typeof owner) =>
+            thread ? (
+              <Pressable
+                accessibilityRole="link"
+                className="min-h-[48px] justify-center"
+                onPress={() => {
+                  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope))
+                    return;
+                  startOpeningEnvironmentThread(thread.environmentId, thread.id);
+                  navigation.dispatch(
+                    StackActions.push("Thread", {
+                      environmentId: thread.environmentId,
+                      threadId: thread.id,
+                    }),
+                  );
+                }}
+              >
+                <Text style={{ color: colors.zen }}>{thread.title}</Text>
+              </Pressable>
+            ) : (
+              <Text>{gt`Source unavailable`}</Text>
+            );
           return (
             <View>
               {(index === 0 || agendaSection(visible[index - 1]!) !== section) && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: !closed }}
-                  className="min-h-[48px] flex-row items-center gap-2 px-4"
-                  style={{ backgroundColor: colors.panel }}
-                  onPress={() => toggleSection(section)}
+                <Text
+                  className="px-4 py-2"
+                  style={{ color: colors.muted, backgroundColor: colors.panel, fontSize: 13 }}
                 >
-                  <SymbolView
-                    name={closed ? "chevron.right" : "chevron.down"}
-                    size={12}
-                    tintColor={colors.muted}
-                  />
-                  <Text style={{ color: colors.muted, fontSize: 13 }}>
-                    {m(agendaSections[section]!)} {String(counts.get(section))}
-                  </Text>
-                </Pressable>
+                  {m(agendaSections[section]!)}
+                </Text>
               )}
-              {!closed && (
-                <View className="flex-row items-center pr-4">
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={[gt`Details`, brief.heading].join(" ")}
-                    accessibilityState={{ expanded: open }}
-                    className="min-h-[48px] w-[48px] items-center justify-center"
-                    onPress={disclose}
-                  >
-                    <SymbolView
-                      name={
-                        open
-                          ? "chevron.down"
-                          : row.kind === "decide"
-                            ? "questionmark.circle"
-                            : ZEN_TYPE_ICONS[
-                                row.kind === "request"
-                                  ? "owed"
-                                  : row.kind === "held"
-                                    ? "status"
-                                    : row.kind
-                              ]
-                      }
-                      size={16}
-                      tintColor={color}
-                    />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    className="flex-1 min-h-[48px] flex-row items-center gap-2 py-1.5 border-b"
-                    style={{ borderColor: colors.line }}
-                    onPress={show}
-                  >
-                    <View className="flex-1">
-                      <Text
-                        style={{
-                          fontSize: open ? 18 : 15,
-                          lineHeight: open ? 24 : 20,
-                          color: colors.ink,
-                        }}
-                        numberOfLines={open ? 0 : 2}
-                      >
-                        {brief.heading}
-                      </Text>
-                      {!open && secondary && (
-                        <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>
-                          {markdownLinkLabels(secondary)}
-                        </Text>
-                      )}
-                    </View>
-                    <Text style={{ color: colors.muted, fontSize: 12 }}>
-                      {age((now - Date.parse(row.at)) / 60000)}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: open }}
+                className="min-h-[48px] flex-row items-center gap-3 px-4 py-2"
+                onPress={() => setExpanded(open ? null : row.key)}
+              >
+                <SymbolView
+                  name={
+                    ZEN_TYPE_ICONS[
+                      row.kind === "request" ? "owed" : row.kind === "held" ? "status" : row.kind
+                    ]
+                  }
+                  size={16}
+                  tintColor={color}
+                />
+                <View className="flex-1">
+                  <Text numberOfLines={open ? 0 : 2}>{row.text}</Text>
+                  {!open && detail.secondary && (
+                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>
+                      {detail.secondary}
                     </Text>
-                  </Pressable>
-                  {previews > 0 && (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={preview}
-                      className="min-h-[48px] min-w-[48px] justify-center pl-2"
-                    >
-                      <Text
-                        style={{ fontSize: 13, color: colors.zen }}
-                      >{gt`${{ previews }} mocks`}</Text>
-                    </Pressable>
                   )}
                 </View>
-              )}
-              {!closed && open && (
+                <Text style={{ color: colors.muted, fontSize: 12 }}>
+                  {age((now - Date.parse(row.at)) / 60000)}
+                </Text>
+              </Pressable>
+              {open && (
                 <View className="gap-2 px-4 pb-4 pl-11">
-                  <BriefBody key={row.key} row={row} brief={brief} visual={false}>
-                    {detail.eta && <Text style={{ color }}>{detail.eta}</Text>}
-                    {row.threadId && <AgendaSourceLink thread={owner} />}
-
-                    {detail.context && <Text>{markdownLinkLabels(detail.context)}</Text>}
-                    {detail.changes.length > 0 && (
-                      <Text className="font-t3-medium">{gt`What changed?`}</Text>
-                    )}
-                    {detail.changes.map((line) => (
-                      <Text key={line}>{markdownLinkLabels(line)}</Text>
-                    ))}
-                    {detail.original && (
-                      <>
-                        <Text className="font-t3-medium">{gt`Original request`}</Text>
-                        <Text className="border-l-2 pl-2" style={{ borderColor: colors.line }}>
-                          {markdownLinkLabels(detail.original)}
-                        </Text>
-                        {original && row.messageId && row.requestId ? (
-                          <SourceExcerpt
-                            key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                            row={row}
-                          />
-                        ) : original ? (
-                          <AgendaSourceLink thread={null} />
-                        ) : null}
-                        {original !== owner && <AgendaSourceLink thread={original} />}
-                      </>
-                    )}
-                  </BriefBody>
+                  <Text style={{ color }}>
+                    {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])}{" "}
+                    {detail.eta}
+                  </Text>
+                  {detail.tick && <Tick tick={detail.tick} />}
+                  {link(owner)}
+                  {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
+                  {detail.context && <Text>{detail.context}</Text>}
+                  {detail.changes.length > 0 && (
+                    <Text className="font-t3-medium">{gt`What changed?`}</Text>
+                  )}
+                  {detail.changes.map((line) => (
+                    <Text key={line}>{line}</Text>
+                  ))}
+                  {detail.original && (
+                    <>
+                      <Text className="font-t3-medium">{gt`Original request`}</Text>
+                      <Text className="border-l-2 pl-2" style={{ borderColor: colors.line }}>
+                        {detail.original}
+                      </Text>
+                      {original && row.messageId && row.requestId ? (
+                        <SourceExcerpt
+                          key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                          row={row}
+                        />
+                      ) : original ? (
+                        link(null)
+                      ) : null}
+                      {original !== owner && link(original)}
+                    </>
+                  )}
                 </View>
               )}
             </View>
           );
         }}
       />
+      {active && active.available && (agendaSection(active) <= 1 || !!active.deliveryFailures) && (
+        <AgendaDock
+          key={active.key}
+          row={active}
+          close={() => setExpanded((key) => (key === active.key ? null : key))}
+        />
+      )}
     </View>
   );
 }
@@ -470,35 +365,6 @@ function SourceExcerpt({ row }: { row: AgendaRow }) {
     </Pressable>
   );
 }
-function AgendaSourceLink({
-  thread,
-}: {
-  thread: ReturnType<ReturnType<typeof agendaView>["source"]>;
-}) {
-  const colors = useZenColors(),
-    gt = useGT(),
-    navigation = useNavigation();
-  return thread ? (
-    <Pressable
-      accessibilityRole="link"
-      className="min-h-[48px] justify-center"
-      onPress={() => {
-        if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope)) return;
-        startOpeningEnvironmentThread(thread.environmentId, thread.id);
-        navigation.dispatch(
-          StackActions.push("Thread", {
-            environmentId: thread.environmentId,
-            threadId: thread.id,
-          }),
-        );
-      }}
-    >
-      <Text style={{ color: colors.zen }}>{thread.title}</Text>
-    </Pressable>
-  ) : (
-    <Text>{gt`Source unavailable`}</Text>
-  );
-}
 function AgendaDock(props: { row: AgendaRow; close: () => void }) {
   const secret = agendaSecret(props.row);
   if (secret)
@@ -512,8 +378,6 @@ function AgendaDock(props: { row: AgendaRow; close: () => void }) {
         title={props.row.title ?? props.row.text}
       />
     );
-  const { row } = props;
-  if (!agendaSubmitAction(row) && !(row.url && isWebUrl(row.url))) return null;
   return <InfoDock {...props} />;
 }
 function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
@@ -524,203 +388,44 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
     reply = state.replies?.[key] ?? "";
   const pending = useSyncExternalStore(controls.subscribe, () => controls.pending(key));
   const canAct = useEnvironmentScope(row.environmentId, AuthOrchestrationOperateScope);
-  const gt = useGT(),
-    colors = useZenColors(),
-    insets = useSafeAreaInsets();
-
-  const { environmentId, threadId } = row;
-  const ownerKey = environmentId + ":agenda-" + JSON.stringify([threadId, row.id]);
-  const [folded, setFolded] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const [selection, setSelection] = useState({ start: reply.length, end: reply.length });
-  const readDraftMessage = () => zenReading.snapshot().replies?.[key] ?? "";
-  const [error, setError] = useState<string | null>(null);
-  const composing = row.kind === "decide" && row.deliveryFailures === null;
-  const mounted = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Native pickers and uploads can return after navigation.
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const ref = useRef<ComposerEditorHandle>(null);
-  const { attachments } = useComposerDraft(ownerKey);
-  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
-  const remove = (id: string) => removeComposerDraftAttachment(ownerKey, id);
-  const attach = async (kind: ComposerMediaSource | "files") => {
-    if (pending || !canAct || picking) return;
-    setPicking(true);
-    // React Compiler cannot lower optional chains, conditionals or logical operators inside try.
-    const maxUploadBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    const isActive = () =>
-      mounted.current && readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-    let result: Awaited<ReturnType<typeof pickQuestionAttachments>> | null = null;
-    try {
-      result = await pickQuestionAttachments({
-        key: ownerKey,
-        kind,
-        maxUploadBytes,
-        isActive,
-        append: (files) => appendComposerDraftAttachments(ownerKey, files),
-      });
-    } catch {
-      setError(gt`Could not attach file`);
-    }
-    setPicking(false);
-    if (result && (result.error || result.rejected))
-      setError(result.error ?? gt`Too many attachments.`);
-  };
-  const voice = useVoiceInputController({
-    ownerKey,
-    environmentId,
-    label: gt`Agenda`,
-    readDraftMessage,
-    selection,
-    disabled: !canAct || pending,
-    hidden: !composing,
-    onChangeDraftMessage: (text) => zenReading.reply(key, text),
-    onChangeSelection: (next) => {
-      setSelection(next);
-      ref.current?.setSelection(next);
-    },
-  });
-  const busy = voice.blocksSubmission;
-  const cancel = voice.cancel;
-  const prepare = async () => {
-    if (!threadId || !capabilities) return null;
-    const result = await Effect.runPromise(
-      prepareTurnAttachments({
-        environmentId,
-        attachments,
-        supportsImageUploads: true,
-        uploadAttachment: (file) => uploadComposerAttachmentShared(environmentId, file),
-      }),
-    );
-    if (
-      result.status !== "ready" ||
-      !mounted.current ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      getComposerDraftSnapshot(ownerKey).attachments !== attachments
-    )
-      return null;
-    const references = result.attachments.filter(
-      (file): file is ChatFileAttachment | ChatImageAttachment =>
-        typeof file.id === "string" && !("dataUrl" in file),
-    );
-    if (references.length !== attachments.length) return null;
-    return { threadId, attachments: references };
-  };
-
-  const recording = voice.state.phase === "recording";
-  const locked = pending || !canAct || picking || busy;
+  const locked = pending || !canAct;
   const disabled =
     locked ||
     ((row.kind === "decide" || row.deliveryFailures !== null) &&
       !agendaSubmission(row, option, reply));
+  const ref = useRef<ComposerEditorHandle>(null);
   const pick = (value: string) => {
     if (locked) return;
     zenReading.choose(key, value === option ? null : value);
     if (value === option) ref.current?.focus();
   };
   const submit = async () => {
-    if (disabled) return;
-    setError(null);
-    const upload = composing && attachments.length ? prepare : undefined;
-    let sent: boolean | null = null;
-    try {
-      sent = await controls.submit(registry, row, upload);
-    } catch {
-      setError(gt`Failed`);
-    }
-    if (sent === null) return;
-    if (sent) {
-      if (composing) for (const file of attachments) remove(file.id);
-      if (mounted.current) close();
-    } else if (attachments.length) setError((before) => before ?? gt`Failed`);
+    if (!disabled && (await controls.submit(registry, row))) close();
   };
   const status = state.delivery?.[key]?.state;
+  const gt = useGT(),
+    colors = useZenColors(),
+    insets = useSafeAreaInsets();
   return (
     <View
-      style={{ maxHeight: "54%", paddingBottom: insets.bottom, backgroundColor: colors.bg }}
+      style={{ maxHeight: "54%", paddingBottom: insets.bottom, backgroundColor: colors.panel }}
       className="px-3"
     >
-      {composing && !!row.options?.length && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Choices`}
-          accessibilityState={{ expanded: !folded }}
-          className="min-h-[48px] items-end justify-center"
-          onPress={() => setFolded(!folded)}
-        >
-          <SymbolView
-            name={folded ? "chevron.up" : "chevron.down"}
-            size={16}
-            tintColor={colors.muted}
-          />
-        </Pressable>
-      )}
-      {composing && attachments.length > 0 && (
-        <ScrollView
-          horizontal
-          style={{ height: 48, flexGrow: 0 }}
-          keyboardShouldPersistTaps="handled"
-        >
-          {attachments.map((file) => (
+      {row.kind === "decide" && (
+        <ScrollView keyboardShouldPersistTaps="handled">
+          {row.options?.map((value) => (
             <Pressable
-              key={file.id}
+              key={value}
               accessibilityRole="button"
-              accessibilityLabel={gt`Remove ${{ name: file.name }}`}
+              accessibilityState={{ selected: option === value }}
               disabled={locked}
-              onPress={() => remove(file.id)}
-              className="min-h-[48px] flex-row items-center gap-2 px-2"
+              onPress={() => pick(value)}
+              className="min-h-[48px] justify-center rounded-xl px-2"
+              style={{ backgroundColor: value === option ? colors.selected : colors.panel }}
             >
-              <Text style={{ color: colors.zen }}>{file.name}</Text>
-              <SymbolView name="xmark" size={14} tintColor={colors.muted} />
+              <Text style={{ color: value === option ? colors.mint : colors.ink }}>{value}</Text>
             </Pressable>
           ))}
-        </ScrollView>
-      )}
-      {(voice.state.error || error) && (
-        <Text style={{ color: colors.red }}>{voice.state.error ?? error}</Text>
-      )}
-      {composing && !folded && (
-        <ScrollView keyboardShouldPersistTaps="handled">
-          {row.options?.map((value) => {
-            const label = readOptionLabel(value);
-            const picked = value === option;
-            return (
-              <Pressable
-                key={value}
-                accessibilityRole="button"
-                accessibilityState={{ selected: option === value }}
-                disabled={locked}
-                onPress={() => pick(value)}
-                className="min-h-[48px] flex-row items-center gap-2 border-b px-1 py-1"
-                style={{
-                  borderColor: colors.line,
-                }}
-              >
-                <SymbolView
-                  name={picked ? "checkmark.circle.fill" : "circle.dashed"}
-                  size={19}
-                  tintColor={picked ? colors.mint : colors.muted}
-                />
-                <Text
-                  className="shrink"
-                  style={{ fontSize: 16, lineHeight: 21, color: picked ? colors.mint : colors.ink }}
-                >
-                  {markdownLinkLabels(label.label)}
-                </Text>
-                {label.recommended && (
-                  <Text className="shrink" style={{ fontSize: 12, color: colors.mint }}>
-                    {gt`Recommended`}
-                    {label.certainty !== null ? ` · ${label.certainty}%` : ""}
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
         </ScrollView>
       )}
       {row.deliveryFailures !== null && <Text>{gt`Delivery unknown`}</Text>}
@@ -729,10 +434,7 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
           {status === "unconfirmed" ? gt`Delivery unknown` : gt`Failed`}
         </Text>
       )}
-      <View
-        className="flex-row items-center my-1 rounded-full border"
-        style={{ borderColor: colors.line, backgroundColor: colors.panel }}
-      >
+      <View className="flex-row items-center gap-2">
         {row.url && isWebUrl(row.url) && (
           <Pressable
             className="min-h-[48px] justify-center"
@@ -741,173 +443,70 @@ function InfoDock({ row, close }: { row: AgendaRow; close: () => void }) {
             <Text style={{ color: colors.zen }}>{gt`Open`}</Text>
           </Pressable>
         )}
-        {composing && (
-          <ComposerAttachmentButton
-            size="large"
-            disabled={locked || !capabilities}
-            supportsFiles
-            onPickMedia={attach}
-            onPickFiles={() => attach("files")}
-          />
-        )}
-        {composing && (
+        {row.kind === "decide" && (
           <ComposerEditor
             ref={ref}
             value={reply}
             editable={!locked}
             onChangeText={(value) => zenReading.reply(key, value)}
-            onSelectionChange={setSelection}
             onSubmit={() => void submit()}
             enterBehavior="send"
             submitTitle={gt`Send answer`}
             style={{ height: 48, flex: 1 }}
             contentInsetVertical={8}
             maxInputChars={4000}
-            placeholder={option ? gt`Optional note` : gt`Write your answer`}
+            placeholder={option ? gt`Add a note` : gt`Your own answer`}
           />
         )}
-        {composing && (
-          <>
-            {busy && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Cancel`}
-                onPress={cancel}
-                className="size-[48px] items-center justify-center"
-              >
-                <SymbolView name="xmark" size={18} tintColor={colors.muted} />
-              </Pressable>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={recording ? gt`Stop recording` : gt`Dictate`}
-              disabled={!recording && (locked || !voice.isAvailable)}
-              onPress={recording ? voice.stop : voice.start}
-              className="size-[48px] items-center justify-center disabled:opacity-50"
-            >
-              <SymbolView
-                name={recording ? "stop.fill" : busy ? "ellipsis" : "mic"}
-                size={19}
-                tintColor={recording ? colors.red : colors.muted}
-              />
-            </Pressable>
-          </>
-        )}
-        {row.kind === "decide" && row.step !== "phone" && !pending && !row.deliveryFailures ? (
+        {row.step !== "phone" && (
           <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Send answer`}
             disabled={disabled}
             onPress={() => void submit()}
-            className="h-[48px] w-[48px] justify-center items-center"
-            style={{ opacity: disabled ? 0.5 : 1 }}
+            className="min-h-[48px] justify-center px-2"
           >
-            <View
-              className="h-[34px] w-[34px] rounded-full items-center justify-center"
-              style={{ backgroundColor: colors.zen }}
-            >
-              <SymbolView name="arrow.up" size={18} tintColor={colors.bg} />
-            </View>
+            <Text style={{ color: disabled ? colors.muted : colors.zen }}>
+              {pending
+                ? gt`Sending…`
+                : row.deliveryFailures
+                  ? gt`Retry`
+                  : row.kind === "act"
+                    ? gt`Done`
+                    : row.kind === "decide"
+                      ? gt`Send answer`
+                      : gt`Mark as seen`}
+            </Text>
           </Pressable>
-        ) : (
-          agendaSubmitAction(row) && (
-            <Pressable
-              disabled={disabled}
-              onPress={() => void submit()}
-              className="min-h-[48px] justify-center px-2"
-            >
-              <Text style={{ color: disabled ? colors.muted : colors.zen }}>
-                {pending
-                  ? gt`Sending…`
-                  : row.deliveryFailures
-                    ? gt`Retry`
-                    : agendaSubmitAction(row) === "done"
-                      ? gt`Done`
-                      : gt`Send answer`}
-              </Text>
-            </Pressable>
-          )
         )}
       </View>
     </View>
   );
 }
 
-function BriefBody({
-  row,
-  brief,
-  visual,
-  children,
-}: {
-  row: AgendaRow;
-  brief: ReturnType<typeof agendaBrief>;
-  visual: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const colors = useZenColors(),
-    gt = useGT();
-  return (
-    <>
-      {!!brief.summary && (
-        <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 21 }}>{brief.summary}</Text>
-      )}
-      {brief.links.map(({ href, label }) =>
-        isWebUrl(href) ? (
-          <Pressable
-            key={href}
-            accessibilityRole="link"
-            className="min-h-[48px] justify-center"
-            onPress={() => void tryOpenExternalUrl(href)}
-          >
-            <Text style={{ color: colors.zen }}>{label}</Text>
-          </Pressable>
-        ) : null,
-      )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Details`}
-        accessibilityState={{ expanded: open }}
-        className="min-h-12 android:min-h-[48px] flex-row items-center gap-1.5"
-        onPress={() => setOpen(!open)}
-      >
-        <SymbolView
-          name={open ? "chevron.down" : "chevron.right"}
-          size={14}
-          tintColor={colors.zen}
-        />
-        <Text style={{ color: colors.zen }}>{gt`Details`}</Text>
-      </Pressable>
-      {open && children}
-      {visual && <AgendaVisual row={row} />}
-    </>
-  );
-}
 function AgendaVisual({ row }: { row: AgendaRow }) {
   const option = useSyncExternalStore(
     zenReading.subscribe,
     () => zenReading.snapshot().choices[row.key],
   );
   const page = row.visuals[agendaVisualIndex(row, option)];
-  const gt = useGT();
   const colors = useZenColors();
   const { width } = useWindowDimensions();
   return page && row.threadId ? (
     <ThreadHtmlRender
-      key={JSON.stringify([row.key, row.threadId, page.attachmentId])}
-      agenda
+      key={page.attachmentId}
       render={page}
       frameWidth={Math.max(1, width - 60)}
       environmentId={row.environmentId}
       threadId={row.threadId}
       iconColor={colors.zen}
     />
-  ) : agendaVisualMissing(row, option) ? (
-    <Text>{gt`Preview unavailable`}</Text>
   ) : null;
 }
+
 export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewParams>) {
+  const [details, setDetails] = useState<string | null>(null);
+
   const { keys, scope, current } = route.params;
+  const typeLabel = useTypeLabel();
   const gt = useGT(),
     colors = useZenColors();
   const navigation = useNavigation();
@@ -926,8 +525,7 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
     else setIndex(next);
   };
   const detail = row && agendaDetail(row, now, locale);
-  const brief = row && agendaBrief(row);
-  const owner = row ? source(row) : null;
+  const owner = row && source(row);
   const items = [
     ...(previous === null
       ? []
@@ -943,80 +541,55 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
     { id: "queue", title: gt`Queue`, icon: "list.bullet", onPress: () => navigation.goBack() },
   ];
 
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   return (
-    <View
-      className="flex-1"
-      style={{
-        backgroundColor: colors.bg,
-        paddingTop: insets.top,
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-      }}
-    >
-      <View className="flex-row items-center pl-4 pr-1 min-h-[52px]">
-        <View className="flex-1">
-          <ScrollView
-            key={row?.key}
-            keyboardShouldPersistTaps="handled"
-            style={{ maxHeight: Math.max(72, height * 0.25) }}
-            contentContainerStyle={{ paddingVertical: 8 }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              className="min-h-[48px] justify-center"
-              onPress={() => brief && Dialog.alert(gt`Question`, brief.heading)}
-            >
-              <Text
-                className="font-t3-medium"
-                style={{ fontSize: 18, lineHeight: 24, color: colors.ink }}
-              >
-                {brief?.heading ?? gt`Unavailable`}
-              </Text>
-            </Pressable>
-          </ScrollView>
-        </View>
-        <Menu
-          title={gt`More`}
-          accessibilityLabel={gt`More`}
-          actions={items.map(({ id, title, icon }) => ({ id, title, image: icon }))}
-          onPressAction={({ nativeEvent }) =>
-            items.find((item) => item.id === nativeEvent.event)?.onPress()
-          }
-        >
-          <View className="w-[48px] h-[48px] items-center justify-center">
-            <SymbolView name="ellipsis" size={20} tintColor={colors.ink} />
-          </View>
-        </Menu>
-      </View>
-      <Fragment key={JSON.stringify([row?.key, row?.threadId])}>
+    <View className="flex-1" style={{ backgroundColor: colors.bg }}>
+      <AppBar
+        title={row?.title ?? gt`Unavailable`}
+        onBack={() => navigation.goBack()}
+        menus={[{ title: gt`More`, icon: "ellipsis", items }]}
+      />
+      <Fragment key={row?.key ?? "missing"}>
         <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-          {row && detail && brief && (
+          {row && detail && (
             <View className="gap-3 px-4 py-2">
-              <BriefBody key={row.key} row={row} brief={brief} visual={!!owner}>
-                {detail.eta && <Text style={{ color: colors.muted }}>{detail.eta}</Text>}
-                {row.threadId && <AgendaSourceLink thread={owner} />}
-                {detail.context && <Text>{markdownLinkLabels(detail.context)}</Text>}
-                {detail.changes.length > 0 && (
-                  <Text className="font-t3-medium">{gt`What changed?`}</Text>
-                )}
-                {detail.changes.map((line) => (
-                  <Text key={line}>{markdownLinkLabels(line)}</Text>
-                ))}
-                {detail.original && (
-                  <>
-                    <Text className="font-t3-medium">{gt`Original request`}</Text>
-                    <Text>{markdownLinkLabels(detail.original)}</Text>
-                  </>
-                )}
-                {source(row, true) && row.messageId && (
-                  <SourceExcerpt
-                    key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                    row={row}
-                  />
-                )}
-              </BriefBody>
+              <Text style={{ color: colors.muted }}>
+                {row.runtime ? typeLabel(row.runtime.type) : m(agendaLabels[row.kind])} {detail.eta}
+              </Text>
+              <Text className="font-t3-medium">{row.text}</Text>
+              {detail.tick && <Tick tick={detail.tick} />}
+              {owner && <Text style={{ color: colors.muted }}>{owner.title}</Text>}
+              {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: details === row.key }}
+                className="min-h-12 android:min-h-[48px] justify-center"
+                onPress={() => setDetails(details === row.key ? null : row.key)}
+              >
+                <Text style={{ color: colors.zen }}>{gt`Details`}</Text>
+              </Pressable>
+              {details === row.key && (
+                <>
+                  {detail.context && <Text>{detail.context}</Text>}
+                  {detail.changes.length > 0 && (
+                    <Text className="font-t3-medium">{gt`What changed?`}</Text>
+                  )}
+                  {detail.changes.map((line) => (
+                    <Text key={line}>{line}</Text>
+                  ))}
+                  {detail.original && (
+                    <>
+                      <Text className="font-t3-medium">{gt`Original request`}</Text>
+                      <Text>{detail.original}</Text>
+                    </>
+                  )}
+                  {source(row, true) && row.messageId && (
+                    <SourceExcerpt
+                      key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                      row={row}
+                    />
+                  )}
+                </>
+              )}
             </View>
           )}
         </ScrollView>

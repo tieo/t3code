@@ -127,7 +127,6 @@ import sym_plus_minus from "./android/plus-minus.svg";
 import sym_network from "./android/network.svg";
 import sym_git_merge from "./android/git-merge.svg";
 import sym_qrcode from "./android/qrcode.svg";
-import sym_help_circle from "./android/help-circle.svg";
 import sym_message_circle_question from "./android/message-circle-question.svg";
 import sym_quote from "./android/quote.svg";
 import sym_logout from "./android/logout.svg";
@@ -315,7 +314,6 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "point.topleft.down.curvedto.point.bottomright.up": sym_git_merge,
   "qrcode.viewfinder": sym_qrcode,
   "questionmark.bubble": sym_message_circle_question,
-  "questionmark.circle": sym_help_circle,
   "quote.opening": sym_quote,
   "rectangle.portrait.and.arrow.right": sym_logout,
   safari: sym_external_link,

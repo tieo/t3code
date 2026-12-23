@@ -3,13 +3,11 @@ package com.margelo.nitro.app.t3uikit
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.margelo.nitro.core.Callback
@@ -136,14 +134,14 @@ private constructor(
 
   private fun rebuildSegments() {
     container.removeAllViews()
-    for ((index, label) in labels.withIndex()) {
-      val item = Button(container.context, null, 0).apply {
+    val horizontalPadding = dp(if (apportionsSegmentWidthsByContent) 10f else 6f)
+    for (label in labels) {
+      val item = TextView(container.context).apply {
         text = label
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        isFocusable = true
-        setOnClickListener { container.onIndexSelected?.invoke(index) }
+        setPadding(horizontalPadding, 0, horizontalPadding, 0)
       }
       val params = LinearLayout.LayoutParams(
         if (apportionsSegmentWidthsByContent) ViewGroup.LayoutParams.WRAP_CONTENT else 0,
@@ -173,8 +171,7 @@ private constructor(
     val trackRadius = dp(19f).toFloat()
     val thumbRadius = dp(16f).toFloat()
     val inset = dp(3f)
-    val horizontalPadding = dp(if (apportionsSegmentWidthsByContent) 10f else 6f)
-    container.setPadding(inset, 0, inset, 0)
+    container.setPadding(inset, inset, inset, inset)
     container.background = GradientDrawable().apply {
       setColor(track)
       cornerRadius = trackRadius
@@ -184,20 +181,17 @@ private constructor(
     for (i in 0 until container.childCount) {
       val child = container.getChildAt(i) as? TextView ?: continue
       val isSelected = i == active
-      child.isSelected = isSelected
       child.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
       child.setTextColor(if (isSelected) selectedFg else normalFg)
       child.setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
       child.background = if (isSelected) {
-        val thumb = GradientDrawable().apply {
+        GradientDrawable().apply {
           setColor(selectedBg)
           cornerRadius = thumbRadius
         }
-        InsetDrawable(thumb, 0, inset, 0, inset)
       } else {
         null
       }
-      child.setPadding(horizontalPadding, 0, horizontalPadding, 0)
     }
   }
 
@@ -208,9 +202,6 @@ private constructor(
       orientation = HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
     }
-
-    // Keep pointer drags on the track. Keyboard and accessibility clicks target each button.
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = childCount > 0
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
       if (childCount == 0) return false
