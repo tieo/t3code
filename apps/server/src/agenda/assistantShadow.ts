@@ -120,6 +120,9 @@ export const applyShadow = Effect.fnUntraced(function* (
   for (const entry of result.evidence) {
     if (!(yield* known(entry.itemId))) continue;
     const lineId = Number(entry.lineId);
+    const line =
+      yield* sql`SELECT 1 AS one FROM agenda_assistant_shadow_lines WHERE item_id=${entry.itemId} AND line_id=${lineId}`;
+    if (line.length === 0) continue;
     const fact = entry.factRef;
     const kind = fact === undefined ? "statement" : fact.startsWith("job:") ? "check" : "receipt";
     const ref = fact ?? `${entry.messageId}:${entry.start ?? 0}-${entry.end ?? 0}`;
