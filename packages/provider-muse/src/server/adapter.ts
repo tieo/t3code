@@ -1343,21 +1343,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            // Instances sharing a Muse home share its login, so they must report one account.
-            const museHome = host.initializeResult.museHome;
-            const credentialFingerprint = museHome
-              ? yield* Effect.service(Digest.Digest).pipe(
-                  Effect.provide(Digest.layerWebCrypto),
-                  Effect.flatMap((digest) =>
-                    digest.digestHex(Digest.sha256, new TextEncoder().encode(`muse-home\0${museHome}`)),
-                  ),
-                  Effect.map((hex) => `muse-home:${hex}`),
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined;
-            yield* options.onUsageLimits(
-              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
-            );
+            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
           }
           return;
         }
@@ -1929,12 +1915,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          // The thread's resolved external servers ride next to the T3 bridge, as
-          // every adapter is meant to add them: a Muse session gets no external
-          // servers from Muse's own files (session/start runs in serve mode), so
-          // the ones T3 resolved from settings are the only way in. Optional, like
-          // the bridge: Muse's required default fails the whole run when one
-          // server is unreachable.
+          // The thread's resolved external servers ride next to the T3 bridge:
+          // Muse gets no external servers from its own files in serve mode, so
+          // T3-resolved settings servers are the only way in. Optional, like
+          // the bridge, so one unreachable server cannot fail the run.
           const externalMcpServers = Object.fromEntries(
             (mcpSession?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];

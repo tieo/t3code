@@ -207,7 +207,7 @@ describe("MuseAdapter", () => {
       });
       const fake = yield* makeFakeMuse();
       fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-      yield* makeHarness(fake, INSTANCE_ID, undefined);
+      yield* openMuse(fake, { initialNativeThreadId: undefined });
       const call = yield* fake.takeCall("session/start");
       assert.deepStrictEqual(call.params.config, {
         mcpServers: {
@@ -232,7 +232,7 @@ describe("MuseAdapter", () => {
           },
         },
       });
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
