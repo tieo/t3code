@@ -1675,7 +1675,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       if (scenario.rejected || scenario.recorded) {
         yield* harness.awaitEventOf(
           "steer.updated",
-          (event) => event.messageId === steerMessageId && event.status === "completed",
+          (event) =>
+            event.messageId === steerMessageId &&
+            event.status === ("requeuedIfUnread" in scenario ? "cancelled" : "completed"),
         );
       }
       assert.deepEqual(
