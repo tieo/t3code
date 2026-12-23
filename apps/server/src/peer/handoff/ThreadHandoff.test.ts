@@ -1787,6 +1787,79 @@ it.live("handoffAutoAccept starts an agent-proposed move server-side, no client 
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a pending move settled too early departs on the watcher tick, no later turn needed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const turnEnds = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(turnEnds),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { handoffAutoAccept: true },
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.handoff.start_();
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:pendingretry"),
+        threadId,
+        messageId: MessageId.make("message:pendingretry"),
+        text: "Move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      const proposed = yield* a.handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        { environmentId: box.environmentId, continuationPrompt: "SELF_HANDOFF_CONTINUE" },
+      );
+      expect(proposed.autoAccepted).toBe(true);
+      // Settle while the turn is still live, as the turn-end event can: the
+      // move stays pending, and no further turn ends on this thread.
+      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      yield* Deferred.succeed(turnEnds, undefined);
+      yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      );
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("not departed");
+      yield* idle(b.orchestrator, moved.threadId);
+      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a move accepted while startup recovery runs departs when its turn ends", () =>
   Effect.scoped(
     Effect.gen(function* () {

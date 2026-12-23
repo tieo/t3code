@@ -1468,6 +1468,7 @@ const make = Effect.gen(function* () {
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
           };
           yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
+          recovering.set(input.threadId, pending.handoffId);
           // The turn may have ended while the other machine was asked about its projects.
           yield* settle(input.threadId);
           const settled = yield* threads
@@ -1565,7 +1566,10 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId) {
       // Every ended turn settles its thread; read history only when a move is pending.
       const shell = yield* threads.getThreadRecords(threadId, []);
-      if (shell.thread.handoff === undefined) return;
+      if (shell.thread.handoff === undefined) {
+        recovering.delete(threadId);
+        return;
+      }
       if (shell.thread.handoff.state === "pending") {
         const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
           messageRoles: ["user"],
@@ -1579,7 +1583,14 @@ const make = Effect.gen(function* () {
             run.status === "waiting" ||
             run.status === "preparing",
         );
-        if (live) return;
+        // The turn-end event can settle this thread before its run leaves the
+        // live states in the projection; the tick retries registered moves, so
+        // a pending move must register here or it waits for a turn that may
+        // never come.
+        if (live) {
+          recovering.set(threadId, handoff.handoffId);
+          return;
+        }
         // Someone wrote after the user accepted, steered into the turn or queued
         // after it: new instructions win. That is the user, or an agent the
         // user works through, such as an orchestrator.
@@ -1593,6 +1604,7 @@ const make = Effect.gen(function* () {
         );
         if (writtenSince || records.runs.some((run) => run.status === "queued")) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+          if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
@@ -1602,6 +1614,7 @@ const make = Effect.gen(function* () {
             state: "failed",
             lastError: SUBAGENTS_STILL_WORK,
           });
+          if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
