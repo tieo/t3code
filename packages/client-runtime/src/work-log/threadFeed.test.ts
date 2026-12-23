@@ -721,7 +721,7 @@ it("keeps a completed server turn check available in one disclosure", () => {
       toolCallVisibility: "zen",
       revealedMessageId: null,
     }).map((row) => row.id),
-  ).toEqual([`run-fold:${runId}`]);
+  ).toEqual([ack.messageId]);
 
   const report = { ...ack, text: "The deploy passed. Yes" };
   const reportFeed = buildThreadFeed([projected(prompt, 0), projected(report, 1)]);
@@ -2098,9 +2098,11 @@ describe("buildThreadFeed", () => {
     };
     expect(rows([user, step, passed, commandNotice], "zen", running)).toEqual([
       "user",
-      "command-notice",
       "thinking:step",
     ]);
+    expect(
+      rows([user, step, passed, { ...commandNotice, outcome: "failed" as const }], "zen", running),
+    ).toEqual(["user", "command-notice", "thinking:"]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
     const followUp = { ...say("follow-up", 6, true), runId: nextRun.runId };
