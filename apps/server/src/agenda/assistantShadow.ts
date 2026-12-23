@@ -91,11 +91,12 @@ export const applyShadow = Effect.fnUntraced(function* (
     itemId: string,
     messageId: string,
     start: number,
+    end: number | null,
     relation: string,
   ) {
     const added =
-      yield* sql`INSERT INTO agenda_assistant_shadow_asks(item_id,thread_id,message_id,start_offset,at,relation,matched_by)
-      VALUES(${itemId},${threadId},${messageId},${start},${at},${relation},${by})
+      yield* sql`INSERT INTO agenda_assistant_shadow_asks(item_id,thread_id,message_id,start_offset,end_offset,at,relation,matched_by)
+      VALUES(${itemId},${threadId},${messageId},${start},${end},${at},${relation},${by})
       ON CONFLICT(message_id,start_offset) DO NOTHING RETURNING item_id`;
     if (added.length > 0) {
       yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks+1,last_ask_at=${at} WHERE item_id=${itemId}`;
@@ -104,6 +105,7 @@ export const applyShadow = Effect.fnUntraced(function* (
 
   for (const request of result.requests) {
     const start = request.lines[0]?.start ?? 0;
+    const end = request.lines[0]?.end ?? null;
     if (request.match === null) {
       const itemId = shadowId(request.messageId, start);
       const first = request.lines[0];
@@ -113,13 +115,13 @@ export const applyShadow = Effect.fnUntraced(function* (
           : yield* ownerOf(cut(request.messageId, first.start, first.end), first.start, first.end);
       if (owner !== undefined && owner !== itemId) {
         // The same copied words on an open item elsewhere: a repeat there, not a new item here.
-        yield* ask(owner, request.messageId, start, "repeat");
+        yield* ask(owner, request.messageId, start, end, "repeat");
         continue;
       }
       yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at)
         VALUES(${itemId},'assistant','open',${threadId},${request.messageId},${at}) ON CONFLICT(item_id) DO NOTHING`;
       yield* addLines(itemId, request.messageId, request.lines);
-      yield* ask(itemId, request.messageId, start, "first");
+      yield* ask(itemId, request.messageId, start, end, "first");
       continue;
     }
     const { itemId, relation } = request.match;
@@ -140,7 +142,7 @@ export const applyShadow = Effect.fnUntraced(function* (
       }
     }
     if (relation !== "repeat") yield* addLines(itemId, request.messageId, request.lines);
-    yield* ask(itemId, request.messageId, start, relation);
+    yield* ask(itemId, request.messageId, start, end, relation);
   }
   for (const drop of result.drops) {
     if (!(yield* known(drop.itemId))) continue;
