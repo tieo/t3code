@@ -1667,6 +1667,13 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoSnoozeWaitingThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * This machine accepts its own agents' proposed thread moves without a client
+   * answering: a proposal naming a linked environment starts server-side exactly
+   * as a client-confirmed one does. Off (default) keeps every move behind the
+   * card's confirmation.
+   */
+  handoffAutoAccept: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Which controller can change a thread's provider automatically during failure recovery. */
   providerRecoveryOwner: Schema.Literals(["t3", "external"]).pipe(
@@ -2512,6 +2519,7 @@ export const ServerSettingsPatch = Schema.Struct({
   delegateCompactWindowTokens: Schema.optionalKey(Schema.NullOr(ThreadCompactWindowTokens)),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   autoSnoozeWaitingThreads: Schema.optionalKey(Schema.Boolean),
+  handoffAutoAccept: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

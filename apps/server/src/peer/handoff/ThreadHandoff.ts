@@ -58,6 +58,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
@@ -71,10 +72,9 @@ const LFS_DOWNLOAD_GUIDANCE =
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 /**
- * Moves a thread to a linked environment with its conversation and files. One copy stays
- * live: this one takes no turns while moving and only reads once moved; a failed move releases
- * it. An agent can only ask, with a card in its thread: the user accepts it and picks the
- * machine. Accepted mid-turn, it waits for the turn to end, and a message before then cancels.
+ * Moves a thread to a linked environment with its conversation and files: this copy takes no
+ * turns while moving and only reads once moved; a failed move releases it. An agent asks with
+ * a card; unless `handoffAutoAccept` is on here, the user accepts and picks the machine.
  */
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
@@ -91,8 +91,9 @@ export class ThreadHandoff extends Context.Service<
       ThreadHandoffError
     >;
     /**
-     * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
-     * until a client answers with `start`; `environmentId` is a suggestion the user may change.
+     * Shows a card asking the user to move this thread. Nothing moves until a client
+     * answers with `start`, unless `handoffAutoAccept` is on here and the suggestion
+     * names a linked environment: then it starts server-side and says so.
      */
     readonly propose: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -102,7 +103,11 @@ export class ThreadHandoff extends Context.Service<
         readonly continuationPrompt?: string | undefined;
       },
     ) => Effect.Effect<
-      { readonly environmentId?: EnvironmentId; readonly label?: string },
+      {
+        readonly environmentId?: EnvironmentId;
+        readonly label?: string;
+        readonly autoAccepted?: boolean | undefined;
+      },
       ThreadHandoffError
     >;
     /**
@@ -224,6 +229,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  // Optional so compositions without settings simply never auto-accept.
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -1342,11 +1349,12 @@ const make = Effect.gen(function* () {
               ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             };
       yield* closeOpenRequests(threadId);
+      const requestId = TurnItemId.make(
+        `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
+      );
       yield* recordRequest(
         {
-          id: TurnItemId.make(
-            `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
-          ),
+          id: requestId,
           threadId,
           runId: run.id,
           nodeId: run.rootNodeId,
@@ -1355,7 +1363,26 @@ const make = Effect.gen(function* () {
         },
         "pending",
       );
-      return suggestion;
+      // This machine may accept its own agents' moves without a client answering:
+      // start() validates the link and defers to turn end exactly as a
+      // client-confirmed move does, and any refusal leaves the card pending for
+      // the user. Fails closed — no settings service or no flag, no move.
+      const autoAccept =
+        input.environmentId !== undefined &&
+        serverSettings._tag === "Some" &&
+        (yield* serverSettings.value.getSettings.pipe(
+          Effect.map((settings) => settings.handoffAutoAccept === true),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (autoAccept) {
+        yield* start({
+          threadId,
+          environmentId: input.environmentId!,
+          projectId: input.projectId,
+          turnItemId: requestId,
+        }).pipe(Effect.ignore);
+      }
+      return autoAccept ? { ...suggestion, autoAccepted: true } : suggestion;
     },
   );
 
