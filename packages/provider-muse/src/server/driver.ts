@@ -200,12 +200,14 @@ export const MuseDriver: ProviderDriver<
       Effect.scoped,
       Effect.timeout("30 seconds"),
       Effect.catchCause(() =>
-        Effect.succeed(
-          makeUnavailableUsageLimits({
-            checkedAt: new Date().toISOString(),
-            reason: "probeFailed",
-            message: "Reading Muse's usage failed.",
-          }),
+        DateTime.now.pipe(
+          Effect.map((now) =>
+            makeUnavailableUsageLimits({
+              checkedAt: DateTime.formatIso(now),
+              reason: "probeFailed",
+              message: "Reading Muse's usage failed.",
+            }),
+          ),
         ),
       ),
     );
