@@ -176,10 +176,10 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
-// systemd's default 90 s stop timeout would outlast our leftover-agent wait.
-// Delegation lets rootless containers (Podman, kind) manage their own cgroups.
-// OOMScoreAdjust=800: agents first OOM victims, above desktop apps' inherited
-// 200 (tabs ~300) that survived while tabs were killed at the same score (pc0).
+// TimeoutStopSec beats systemd's 90 s default; Delegate=yes lets rootless
+// containers manage their own cgroups. OOMScoreAdjust=800 puts agents
+// first among OOM victims (desktop tabs ~300 survived while agents at 200
+// died first, pc0); CPUQuota=200% bounds one session's burn on shared hosts.
 const SCOPE_OPTIONS = [
   "--property=TimeoutStopSec=10s",
   "--property=Delegate=yes",
@@ -835,6 +835,7 @@ export const make = Effect.gen(function* () {
                 // Agent scopes are the designated OOM victims: under global
                 // pressure the kernel kills them before the user's own apps.
                 "--property=OOMScoreAdjust=800",
+                "--property=CPUQuota=200%",
               ]
             : []),
           ...(owned ? [] : ["--collect"]),

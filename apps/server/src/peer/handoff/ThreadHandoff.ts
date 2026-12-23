@@ -1900,9 +1900,13 @@ const make = Effect.gen(function* () {
           (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
       )
       .sort((a, b) => DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt));
-    let probed:
-      | ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly cpuPercent: number | null }>
-      | undefined;
+    // Newborns (no runs yet) move first: placement at birth is what spreads
+    // fresh load, while a settled thread's move only relocates its future
+    // wakes. Within each group the longest-settled still goes first.
+    const scouted: Array<{
+      readonly entry: (typeof candidates)[number];
+      readonly zeroRuns: boolean;
+    }> = [];
     for (const entry of candidates.slice(0, 25)) {
       const shell = yield* projections
         .getThreadShell(entry.id)
@@ -1926,6 +1930,13 @@ const make = Effect.gen(function* () {
       ) {
         continue;
       }
+      scouted.push({ entry, zeroRuns: records.runs.length === 0 });
+    }
+    scouted.sort((a, b) => Number(!a.zeroRuns) - Number(!b.zeroRuns));
+    let probed:
+      | ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly cpuPercent: number | null }>
+      | undefined;
+    for (const { entry } of scouted) {
       const thread = yield* projections.getThread(entry.id).pipe(Effect.option);
       if (Option.isNone(thread)) continue;
       probed ??= yield* Effect.forEach(
