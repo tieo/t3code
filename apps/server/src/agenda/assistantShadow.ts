@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { DUPLICATE_QUOTE_MIN_LENGTH } from "./Schema.ts";
+
 export interface ShadowContext {
   readonly threadId: string;
   readonly at: string;
@@ -44,7 +46,6 @@ export const applyShadow = Effect.fnUntraced(function* (
   // A copied message in another thread carries the same words at the same offsets. A long
   // identical quote at identical offsets on an open item is that copy, not a second ask:
   // the item that owns the source message stays the owner, by source locality.
-  const DUPLICATE_QUOTE_MIN_LENGTH = 40;
   const ownerOf = Effect.fnUntraced(function* (quote: string, start: number, end: number) {
     if (quote.length < DUPLICATE_QUOTE_MIN_LENGTH) return undefined;
     const rows = yield* sql<{ readonly itemId: string }>`
