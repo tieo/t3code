@@ -7230,7 +7230,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
               OR (
-                json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                  OR (${refusedContinuation} AND c3.run_id IS NULL)
+                )
                 AND (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR (
