@@ -3354,7 +3354,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
-  const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
   const oversizedPromptRun = Effect.fn("Orchestrator.oversizedPromptRun")(function* (
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -3390,6 +3389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
       options?: {
@@ -10181,10 +10181,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          (source.status !== "interrupted" &&
-            failure?.class !== "usage_limit" &&
-            failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
-            !(source.status === "failed" && replacedSeat)) ||
+          failure?.class !== "usage_limit" &&
+          failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
+          !(source.status === "failed" && replacedSeat)) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -22724,8 +22723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           progress.resultRun,
           undefined,
           onPendingContinuation,
-        )) ||
-        (yield* childAwaitsLimitContinue(childThreadId, progress.resultRun))
+        )) || (yield* childAwaitsLimitContinue(childThreadId, progress.resultRun))
       );
     },
     (effect, childThreadId, _taskId?, _onPendingContinuation?) =>

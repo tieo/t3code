@@ -322,25 +322,34 @@ async function install(name, version, entry) {
     // Each emulator gets a systemd user scope of its own where one can be made (see emulatorUnits.ts).
     let emulatorUnits;
     let emulatorUnitEnv = {};
-    if (android && process.platform === 'linux') {
+    if (android && process.platform === "linux") {
       const probe = run(emulatorUnitProbe.command, emulatorUnitProbe.args, { timeout: 10000 });
       if (probe.status === 0) {
-        const launcherSdk = path.join(state, 'emulator-unit');
-        const ownersDir = path.join(state, 'emulator-owners');
-        const launcher = path.join(launcherSdk, 'emulator', 'emulator');
+        const launcherSdk = path.join(state, "emulator-unit");
+        const ownersDir = path.join(state, "emulator-owners");
+        const launcher = path.join(launcherSdk, "emulator", "emulator");
         fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 });
         fs.mkdirSync(ownersDir, { recursive: true, mode: 0o700 });
         let current = null;
-        try { current = fs.readFileSync(launcher, 'utf8'); } catch {}
+        try {
+          current = fs.readFileSync(launcher, "utf8");
+        } catch {}
         if (current !== emulatorUnitLauncher) {
-          const tmp = launcher + '.' + process.pid;
+          const tmp = launcher + "." + process.pid;
           fs.writeFileSync(tmp, emulatorUnitLauncher, { mode: 0o700 });
           fs.renameSync(tmp, launcher);
         }
-        emulatorUnitEnv = { ANDROID_HOME: launcherSdk, ANDROID_SDK_ROOT: sdk, T3_ANDROID_HOME: sdk, T3_EMULATOR_OWNERS: ownersDir };
+        emulatorUnitEnv = {
+          ANDROID_HOME: launcherSdk,
+          ANDROID_SDK_ROOT: sdk,
+          T3_ANDROID_HOME: sdk,
+          T3_EMULATOR_OWNERS: ownersDir,
+        };
         emulatorUnits = { ownersDir };
       } else {
-        emulatorUnits = { reason: (probe.error?.message || probe.stderr || '').trim().slice(0, 500) };
+        emulatorUnits = {
+          reason: (probe.error?.message || probe.stderr || "").trim().slice(0, 500),
+        };
       }
     }
     const emulatorLauncher = emulatorUnitEnv.ANDROID_HOME ?? null;

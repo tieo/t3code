@@ -5277,6 +5277,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       );
       const active = yield* mcp.listThreads(client, { allProjects: true });
       assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("counts a thread whose subagent asks as awake, as the client does", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;

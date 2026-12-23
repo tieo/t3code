@@ -142,8 +142,6 @@ export const layer = HttpApiBuilder.group(
               ),
             ),
             Effect.catchTags({
-
-            Effect.catchTags({
               PeerClientPairingRefused: (error) =>
                 Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
             }),

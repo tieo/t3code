@@ -738,6 +738,8 @@ it("scales Apple system speech rates above 1x and detects Apple WebKit user agen
   ]) {
     expect(isAppleWebKit(ua)).toBe(false);
   }
+});
+
 it("cancels a leaving topic before its words arrive without stopping another reader", async () => {
   const words = deferred<undefined>();
   const prepare = vi.fn(async () => ({
@@ -768,8 +770,8 @@ it("splits the source and response at the spoken boundary after markdown convers
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
   const source = "**Original** request.";
   await controller.toggle("topic", source + "\n\nDecision.", settings, {
-      responseAt: source.length + 2,
-    });
+    responseAt: source.length + 2,
+  });
   expect(calls).toEqual([
     ["Original request.", "source"],
     ["Decision.", "response"],

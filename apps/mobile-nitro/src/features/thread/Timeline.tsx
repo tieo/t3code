@@ -808,10 +808,7 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       {modelSwitch ? (
-        <ThreadModelSwitchNote
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
+        <ThreadModelSwitchNote environmentId={threadRef.environmentId} modelSwitch={modelSwitch} />
       ) : null}
       {userItem?.fullPick ? (
         <ThreadFullPickDivider

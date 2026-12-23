@@ -6,7 +6,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ComposerEditor } from "../../ui/ComposerEditor.tsx";
 import { agendaCall, useAgendaCall } from "./agendaCall.ts";
@@ -108,7 +108,7 @@ export function CallRow(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const view = useAgendaOrb();
   const mini = useMinimised();
   const typed = useRef("");
@@ -119,7 +119,7 @@ export function CallRow(props: {
         marginLeft: 12,
         marginRight: 12,
         marginTop: 12,
-        marginBottom: 12 + insets.bottom,
+        marginBottom: 12 + bottomInset,
         padding: 10,
         minHeight: 72,
         flexDirection: "row",

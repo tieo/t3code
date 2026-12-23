@@ -131,7 +131,6 @@ describe("HtmlRenderDocument", () => {
     );
   });
 
-  it("reports the page's first height and ignores messages from other windows", async () => {
   it("reports a fractional page height rounded up and ignores messages from other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(

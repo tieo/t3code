@@ -943,6 +943,8 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     desktopOnly: true,
     searchTerms: [msg("Notifications"), msg("Add machine")],
+  },
+  {
     id: "push-notifications",
     title: msg("Push to this device"),
     to: "/settings/general",

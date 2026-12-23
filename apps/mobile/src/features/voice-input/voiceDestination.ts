@@ -30,7 +30,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
-import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 import { File, FileMode } from "expo-file-system";
 

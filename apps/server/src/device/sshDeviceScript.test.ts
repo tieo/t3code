@@ -304,6 +304,8 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
       }
     });
   }),
+);
+
 it.effect(
   "starts the emulator in a unit the stop pattern finds, under the PID the hub spawned",
   () =>

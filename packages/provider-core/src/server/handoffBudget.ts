@@ -174,7 +174,11 @@ export function historicalMessage(
       break;
     case "dynamic_tool":
       // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
-      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      // An edited tool call reads back what the person left in place of its arguments and result.
+      text =
+        item.editedAt !== undefined
+          ? (item.editedMessage ?? (typeof item.output === "string" ? item.output : ""))
+          : `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
       break;
     case "web_search": {
       const refs = new Set([
@@ -197,10 +201,6 @@ export function historicalMessage(
     case "subagent":
       if (!item.editedAt) return null;
       text = item.result ?? item.prompt;
-      break;
-    case "dynamic_tool":
-      if (!item.editedAt) return null;
-      text = item.editedMessage ?? (typeof item.output === "string" ? item.output : "");
       break;
     case "notification":
       if (!item.editedAt) return null;

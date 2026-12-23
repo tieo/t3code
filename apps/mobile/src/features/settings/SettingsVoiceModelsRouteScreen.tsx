@@ -16,12 +16,7 @@ import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
 import { EnvironmentAccessRow } from "./EnvironmentAccessRow";
-import {
-  deviceSpeechLanguage,
-  languageLabel,
-  useVoiceModels,
-  VoiceModelRow,
-} from "./VoiceModelSection";
+import { deviceSpeechLanguage, useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
 
 export function SettingsVoiceModelsRouteScreen({
   route,

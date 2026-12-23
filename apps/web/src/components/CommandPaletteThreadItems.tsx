@@ -170,7 +170,6 @@ function useThreadActionItems(input: {
     hostScope === null
       ? allThreads
       : allThreads.filter((thread) => hostFilterAdmits(hostScope, thread.environmentId));
-  const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,

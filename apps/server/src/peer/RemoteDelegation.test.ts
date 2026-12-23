@@ -275,12 +275,10 @@ const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
 const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
   const workspaceRoot = options?.workspaceRoot;
-  const projects =
+  const withWorkspaceRoot = (all: ReadonlyArray<Project>) =>
     workspaceRoot === undefined
-      ? boxProjects
-      : boxProjects.map((project) =>
-          project.id === boxProject ? { ...project, workspaceRoot } : project,
-        );
+      ? all
+      : all.map((project) => (project.id === boxProject ? { ...project, workspaceRoot } : project));
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -828,16 +826,21 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
             getById: (id) =>
               Ref.get(thread.projects).pipe(
                 Effect.map((projects) =>
-                  Option.fromNullishOr(projects.find((project) => project.id === id)),
+                  Option.fromNullishOr(
+                    withWorkspaceRoot(projects).find((project) => project.id === id),
+                  ),
                 ),
               ),
             // More than a page, so finding the project with this repository pages.
             listPage: ({ cursor, limit }) =>
               Ref.get(thread.projects).pipe(
-                Effect.map((projects) => ({
-                  projects: projects.slice(cursor, cursor + limit),
-                  nextCursor: cursor + limit < projects.length ? cursor + limit : null,
-                })),
+                Effect.map((all) => {
+                  const projects = withWorkspaceRoot(all);
+                  return {
+                    projects: projects.slice(cursor, cursor + limit),
+                    nextCursor: cursor + limit < projects.length ? cursor + limit : null,
+                  };
+                }),
               ),
           }),
         ),

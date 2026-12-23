@@ -634,8 +634,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (env(piMcpConfig.TOOL_GUARDS_ENV) === "1" && ctx.hasUI) {
       const refusal = await ctx.ui.input(
         piMcpConfig.TOOL_CALL_CHECK_TITLE,
-        JSON.stringify({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input }),
-        { signal: ctx.signal },
+        JSON.stringify({
+          toolName: event.toolName,
+          toolCallId: event.toolCallId,
+          input: event.input,
+        }),
+        ctx.signal === undefined ? {} : { signal: ctx.signal },
       );
       if (refusal) return { block: true, reason: refusal };
     }
@@ -870,7 +874,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       orchestration +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
-      (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "") +
+      (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1"
+        ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS
+        : "") +
       (userInstructions === "" ? "" : "\n\n" + userInstructions);
     const sections = event.systemPromptOptions?.sections;
     if (

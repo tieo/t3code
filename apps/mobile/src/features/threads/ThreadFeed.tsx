@@ -5410,7 +5410,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <ThreadModelSwitchNote
               environmentId={props.environmentId}
               modelSwitch={info.item.message.projectedItem.item.modelSwitch}
-              iconColor={iconSubtleColor}
             />
           ) : null}
           {info.item.type === "message" &&

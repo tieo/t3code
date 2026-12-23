@@ -1259,7 +1259,6 @@ const make = Effect.gen(function* () {
 
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const hash = yield* PullProtocol.makeDigest;
-  const crypto = yield* Digest.Digest;
   const pulls = yield* KeyedLock.make<ThreadId>();
   const answerPull: ThreadHandoff["Service"]["answerPull"] = Effect.fn("ThreadHandoff.answerPull")(
     function* (caller, input) {
@@ -1362,7 +1361,11 @@ const make = Effect.gen(function* () {
         return yield* PullProtocol.encode({ state: "aborted", handoffId });
       }
       if (input.step === "complete") {
-        const landed = yield* importedThreadId(crypto, { environmentId: hereId, threadId, handoffId });
+        const landed = yield* importedThreadId(crypto, {
+          environmentId: hereId,
+          threadId,
+          handoffId,
+        });
         yield* setHandoff(
           threadId,
           "departing",

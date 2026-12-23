@@ -34,7 +34,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { formatAge } from "../zen/zenPresentation.ts";
 import { zenReading } from "../zen/zenReading.ts";
@@ -321,7 +321,7 @@ export function AgendaScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const current = (useRoute().params as DetailRoutes["Agenda"]) ?? null;
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const { tip, show } = useTip();
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
@@ -520,11 +520,7 @@ export function AgendaScreen() {
           </View>
         )}
         <View layout={{ flex: 1 }}>
-          <ScrollPage
-            paddingBottom={insets.bottom + 96}
-            paddingHorizontal={12}
-            onScroll={setOffset}
-          >
+          <ScrollPage paddingBottom={bottomInset + 96} paddingHorizontal={12} onScroll={setOffset}>
             {unavailableHost && (
               <Pressable
                 onPress={() => openAppLink({ kind: "settings", screen: { name: "Environments" } })}
@@ -608,7 +604,7 @@ export function AgendaScreen() {
           layout={{
             position: "absolute",
             right: 16,
-            bottom: insets.bottom + (orb.kind === "idle" ? 16 : 104),
+            bottom: bottomInset + (orb.kind === "idle" ? 16 : 104),
           }}
         >
           <Button
@@ -621,7 +617,7 @@ export function AgendaScreen() {
       <View layout={{ position: "absolute", left: 0, right: 0, bottom: 0 }}>
         <CallRow subject={null} onTip={show} />
       </View>
-      <TipBar tip={tip} bottom={insets.bottom + 24} />
+      <TipBar tip={tip} bottom={bottomInset + 24} />
     </View>
   );
 }

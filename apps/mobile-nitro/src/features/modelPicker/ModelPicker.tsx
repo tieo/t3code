@@ -795,6 +795,7 @@ function ModelPickerContent() {
         providerKey: notice.instanceId,
         providerLabel: notice.name,
         driver: notice.driver,
+        providerIconUrl: null,
       })),
   ];
   const validRailChoice =

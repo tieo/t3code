@@ -23,7 +23,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { formatAge } from "../zen/zenPresentation.ts";
 import { agendaAtom } from "./useAgenda.ts";
@@ -35,7 +35,7 @@ export function AgendaSuggestionsScreen() {
   const params = route.params as AgendaSuggestionsParams;
   const theme = useTheme(),
     m = useMessages(),
-    insets = useSafeArea("bottom");
+    bottomInset = useBottomInset();
   const now = useSecondClock(true, (ms) => Math.floor(ms / 60000) * 60000);
   const age = (at: string) => formatAge(Math.max(0, Math.floor((now - Date.parse(at)) / 60000)), m);
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -80,7 +80,7 @@ export function AgendaSuggestionsScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(suggestionsTitle), subtitle }} />
-      <ScrollPage paddingBottom={insets.bottom + 16} paddingHorizontal={14}>
+      <ScrollPage paddingBottom={bottomInset + 16} paddingHorizontal={14}>
         {controls.map(({ key, title, subtitle: label, press, selected, body }) => {
           const content = (
             <View layout={{ paddingTop: 8, paddingBottom: 8, gap: 4 }}>

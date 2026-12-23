@@ -1678,6 +1678,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       if (scenario.recorded) {
         const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
         assert.equal(suggestion.runId, turn.runId);
+      }
       if (scenario.rejected || scenario.recorded) {
         yield* harness.awaitEventOf(
           "steer.updated",

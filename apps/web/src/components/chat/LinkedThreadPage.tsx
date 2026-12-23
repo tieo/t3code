@@ -8,7 +8,6 @@ import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import {
-  useEnvironment,
   useEnvironmentConnected,
   useEnvironmentLabel,
   useEnvironments,

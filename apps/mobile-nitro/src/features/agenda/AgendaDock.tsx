@@ -29,7 +29,7 @@ import { AttachButton, AttachmentStrip } from "../thread/AttachmentStrip.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ComposerEditor, type ComposerEditorHandle } from "../../ui/ComposerEditor.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useDictation } from "../thread/dictation.ts";
 
@@ -59,7 +59,7 @@ export function DecisionDock(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const { view } = props;
   const optionIds = view.options.map((option) => option.id);
   const draftKey = `agenda:${view.flowKey}`;
@@ -170,7 +170,7 @@ export function DecisionDock(props: {
           marginLeft: 12,
           marginRight: 12,
           marginTop: 12,
-          marginBottom: 12 + insets.bottom,
+          marginBottom: 12 + bottomInset,
           padding: 12,
           flexDirection: "row",
           alignItems: "center",
@@ -215,7 +215,7 @@ export function DecisionDock(props: {
 
   return (
     <View
-      layout={{ marginLeft: 12, marginRight: 12, marginTop: 12, marginBottom: 12 + insets.bottom }}
+      layout={{ marginLeft: 12, marginRight: 12, marginTop: 12, marginBottom: 12 + bottomInset }}
       style={{ background: theme.card, cornerRadius: 20 }}
     >
       {flow.phase === "failed" && (
@@ -309,7 +309,12 @@ export function DecisionDock(props: {
           enabled={editable}
           supportsFiles
           onPick={(source) =>
-            void pickDraftAttachments({ key: draftKey, environmentId: view.environmentId, source })
+            void pickDraftAttachments({
+              key: draftKey,
+              environmentId: view.environmentId,
+              source,
+              readExistingCount: () => 0,
+            })
           }
         />
         <ComposerEditor
@@ -339,6 +344,7 @@ export function DecisionDock(props: {
               void addPastedImages({
                 key: draftKey,
                 environmentId: view.environmentId,
+                existingCount: 0,
                 fileURLs,
                 providerFailed: false,
                 onFailure: () => {},

@@ -19,7 +19,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { formatAge } from "../zen/zenPresentation.ts";
 import { useOpenThread } from "./AgendaScreen.tsx";
@@ -29,7 +29,7 @@ export function AgendaAnsweredScreen() {
   const { environmentId } = useRoute().params as DetailRoutes["AgendaAnswered"];
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const openThread = useOpenThread();
   const now = useSecondClock(true, (ms) => Math.floor(ms / 60000) * 60000);
   const [{ list, phase }, setView] = useState(loadingAgendaAnswered);
@@ -59,7 +59,7 @@ export function AgendaAnsweredScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Answered")) }} />
-      <ScrollPage paddingBottom={insets.bottom + 16} paddingHorizontal={14}>
+      <ScrollPage paddingBottom={bottomInset + 16} paddingHorizontal={14}>
         {phase === "loading" && <ActivityIndicator />}
         {phase === "failed" && (
           <Pressable

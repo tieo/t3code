@@ -403,7 +403,7 @@ it("uses a second installed voice in the selected language only for the source",
       "topic",
       source + "\n\nDecision.",
       { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system", voice: "reader" },
-      source.length + 2,
+      { responseAt: source.length + 2 },
     );
     expect(
       vi.mocked(Speech.speak).mock.calls.map(([text, options]) => [text, options?.voice]),

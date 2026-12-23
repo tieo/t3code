@@ -37,7 +37,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { formatAge } from "../zen/zenPresentation.ts";
 import { zenReading } from "../zen/zenReading.ts";
@@ -432,7 +432,7 @@ function RequestBody(props: {
   const locale = useFormattingLocale();
   const theme = useTheme();
   const openThread = useOpenThread();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const { view } = props;
   const { tip, show } = useTip();
   useAgendaActions();
@@ -453,7 +453,7 @@ function RequestBody(props: {
     openStarted(start.result);
   }, [start]);
   return (
-    <ScrollPage paddingHorizontal={16} paddingBottom={insets.bottom + 24} gap={10}>
+    <ScrollPage paddingHorizontal={16} paddingBottom={bottomInset + 24} gap={10}>
       <View gestureRecognizers={props.swipe}>
         <Text fontSize={18} fontWeight="semibold" color={theme.foreground}>
           {view.subject}
@@ -630,7 +630,7 @@ function AnswerText({ view }: { view: AgendaAnswerView }) {
 function FollowUp(props: { readonly view: AgendaAnswerView }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const text = useRef("");
   const [failure, setFailure] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -651,7 +651,7 @@ function FollowUp(props: { readonly view: AgendaAnswerView }) {
         marginLeft: 12,
         marginRight: 12,
         marginTop: 12,
-        marginBottom: 12 + insets.bottom,
+        marginBottom: 12 + bottomInset,
         paddingLeft: 14,
         minHeight: 56,
         flexDirection: "row",
@@ -707,7 +707,7 @@ export function AgendaItemScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { key, current } = useRoute().params as DetailRoutes["AgendaItem"];
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const openThread = useOpenThread();
   const { tip, show } = useTip();
   const host =
@@ -877,7 +877,7 @@ export function AgendaItemScreen() {
             </ScrollPage>
           </View>
           {row.url && isWebUrl(row.url) && (
-            <View layout={{ padding: 12, paddingBottom: 12 + insets.bottom }}>
+            <View layout={{ padding: 12, paddingBottom: 12 + bottomInset }}>
               <Button
                 label={m(msg("Open"))}
                 tone="primary"
@@ -896,7 +896,7 @@ export function AgendaItemScreen() {
       <View layout={{ position: "absolute", left: 0, right: 0, bottom: 0 }}>
         <CallRow subject={row?.subject ?? null} onTip={show} />
       </View>
-      <TipBar tip={tip} bottom={insets.bottom + 96} />
+      <TipBar tip={tip} bottom={bottomInset + 96} />
     </View>
   );
 }
