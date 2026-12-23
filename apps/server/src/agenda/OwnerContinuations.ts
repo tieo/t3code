@@ -117,7 +117,7 @@ const directlyAssignedRequest = (
     ON source.thread_id=item.thread_id AND source.message_id=item.source_message_id
   WHERE item.item_id=${requestId} AND item.origin='assistant' AND item.state='open'
     AND item.owner_thread_id=${ownerThreadId} AND item.work_state='in_progress'
-    AND item.thread_id=item.owner_thread_id AND item.reopened_count=0
+    AND item.reopened_count=0
     AND item.blocked_on_kind IS NULL
     AND source.role='user' AND source.streaming=0
     AND json_extract(source.payload_json,'$.createdBy')='user'
@@ -298,6 +298,29 @@ export const retryStartedRequests = Effect.fn("OwnerContinuations.retryStarts")(
 
 export const retryDirectAssignments = Effect.fn("OwnerContinuations.retryDirectAssignments")(
   function* (sql: SqlClient.SqlClient, now: string) {
+    // Direct requests whose pass never flagged them have no revision to retry: reconcile them
+    // from their owner's latest completed run so a restart still resumes them.
+    const unreconciled = yield* sql<
+      ContinuationRef & { readonly ownerThreadId: ThreadId; readonly terminalRunId: RunId }
+    >`
+    SELECT s.item_id AS "requestId", s.owner_thread_id AS "ownerThreadId", run.run_id AS "terminalRunId"
+    FROM agenda_assistant_shadow_items s
+    JOIN orchestration_v2_projection_runs run ON run.thread_id=s.owner_thread_id AND run.status='completed'
+      AND run.ordinal=(SELECT max(latest.ordinal) FROM orchestration_v2_projection_runs latest
+        WHERE latest.thread_id=s.owner_thread_id AND ${countsAsOwnerRun(sql)})
+    WHERE s.origin='assistant' AND s.state='open' AND s.work_state='in_progress'
+      AND s.blocked_on_kind IS NULL AND s.reopened_count=0 AND s.owner_thread_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM agenda_request_starts start WHERE start.item_id=s.item_id)
+      AND NOT EXISTS (SELECT 1 FROM owner_continuation_revisions revision WHERE revision.request_id=s.item_id)`;
+    for (const candidate of unreconciled) {
+      yield* reconcileDirectAssignment(
+        sql,
+        candidate.requestId,
+        candidate.ownerThreadId,
+        candidate.terminalRunId,
+        now,
+      );
+    }
     const pending = yield* sql<
       ContinuationRef & { readonly ownerThreadId: ThreadId; readonly terminalRunId: RunId }
     >`
@@ -353,9 +376,9 @@ export const admitOwnerContinuation = Effect.fn("OwnerContinuations.admit")(func
 
 // A repeated verdict without a smaller remainder cannot generate another paid turn.
 /**
- * Records recovery for work the assistant assigned directly in an existing user thread.
- * This path has no Agenda Start receipt, so it remains bound to the source message, owner,
- * current open lines, and the same thread throughout admission.
+ * Records recovery for work assigned without an Agenda Start receipt: directly in the asking
+ * thread, or by the assistant to another owner. It remains bound to the source message, owner,
+ * and current open lines throughout admission.
  */
 export const reconcileDirectAssignment = Effect.fn("OwnerContinuations.reconcileDirect")(function* (
   sql: SqlClient.SqlClient,

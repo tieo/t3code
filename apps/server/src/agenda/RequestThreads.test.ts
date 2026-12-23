@@ -418,6 +418,76 @@ it.effect(
     }),
 );
 
+it.effect(
+  "recovers a model-assigned cross-thread request and sweeps direct requests with no revision",
+  () =>
+    Effect.gen(function* () {
+      const { layer } = yield* setup;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* prepare;
+        yield* Owner.installOwnerContinuations(sql);
+        yield* sql`CREATE TABLE t3_jobs(job_id TEXT PRIMARY KEY,state TEXT)`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES ('thread-owner','project-1','Owner','codex','default','default',${at},${at},'{}')`;
+        yield* message("ask-1", "Please finish the cross-thread task");
+        yield* sql`UPDATE orchestration_v2_projection_messages
+          SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','web')
+          WHERE message_id='ask-1'`;
+        const crossId = OpenItemId.make("shadow:cross:0");
+        yield* request(crossId, "Please finish the cross-thread task", [["ask-1", 0, 35]]);
+        yield* sql`UPDATE agenda_assistant_shadow_items
+          SET owner_thread_id='thread-owner', work_state='in_progress' WHERE item_id=${crossId}`;
+        const run = RunId.make("run:owner");
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES (${run},'thread-owner',1,'codex','completed',${at},${at},'{}')`;
+        assert.isTrue(
+          yield* Owner.reconcileDirectAssignment(
+            sql,
+            crossId,
+            ThreadId.make("thread-owner"),
+            run,
+            at,
+          ),
+        );
+        assert.isTrue(
+          yield* Owner.isOwnerContinuationAdmissible(
+            sql,
+            { requestId: crossId, revision: 1 },
+            { ownerThreadId: ThreadId.make("thread-owner"), terminalRunId: run, now: at },
+          ),
+        );
+
+        // A direct request no pass flagged: the retry sweep reconciles it from the latest run.
+        const directId = OpenItemId.make("shadow:swept:0");
+        yield* message("ask-2", "Please sweep this direct task");
+        yield* sql`UPDATE orchestration_v2_projection_messages
+          SET payload_json=json_set(payload_json,'$.createdBy','user','$.creationSource','mobile')
+          WHERE message_id='ask-2'`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_items (item_id,origin,state,thread_id,source_message_id,asks,
+            last_ask_at,created_at,owner_thread_id,work_state)
+          VALUES (${directId},'assistant','open',${asker},'ask-2',1,${at},${at},${asker},'in_progress')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,
+            start_offset,end_offset,status,status_at,status_by)
+          VALUES (${directId},1,'Please sweep this direct task',${asker},'ask-2',0,30,'open',${at},'test')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES ('run:swept',${asker},1,'codex','completed',${at},${at},'{}')`;
+        yield* Owner.retryDirectAssignments(sql, at);
+        assert.lengthOf(
+          yield* sql`SELECT * FROM owner_continuation_revisions WHERE request_id=${directId}`,
+          1,
+        );
+        assert.lengthOf(
+          yield* sql`SELECT * FROM owner_continuation_wakes WHERE request_id=${directId}`,
+          1,
+        );
+      }).pipe(Effect.provide(Requests.layer.pipe(Layer.provideMerge(layer))));
+    }),
+);
+
 it.effect("starts only the remaining local instruction on a mixed card", () =>
   Effect.gen(function* () {
     const { layer, launches } = yield* setup;
