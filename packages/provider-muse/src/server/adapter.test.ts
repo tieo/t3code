@@ -970,6 +970,28 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("treats a closed host stdin as an already-ended turn when interrupted", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      fake.queueResponse("turn/interrupt", new Error("spawned MSP host stdin is closed"));
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("succeeds an interrupt after the host failure already ended the turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const { turn } = yield* startTurn(thread, fake);
+      yield* fake.disconnect();
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "failed");
+      yield* turn.interrupt();
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect.each([
     {
       label: "a no-op compaction",
