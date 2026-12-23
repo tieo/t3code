@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Executes the shipped Pi extension at its native JavaScript boundary.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
@@ -70,6 +72,8 @@ export async function loadMcpBridge(
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
     readonly inputSchema?: Record<string, unknown>;
+    /** Path of the per-session external MCP servers file T3 writes for the extension. */
+    readonly serversPath?: string;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
@@ -109,10 +113,13 @@ export async function loadMcpBridge(
         T3_MCP_BEARER_TOKEN: "fixture-token",
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
+        T3_PI_MCP_SERVERS_PATH: options.serversPath,
       },
     },
     AbortSignal,
+    NodeChildProcess,
     NodeCrypto,
+    NodeFSP,
     NodePath,
     Type: { Unsafe: (schema: unknown) => schema },
     fetch: async (
@@ -122,7 +129,7 @@ export async function loadMcpBridge(
       transport.signal?.throwIfAborted();
       transports.push({
         url,
-        authorization: transport.headers.authorization!,
+        authorization: transport.headers.authorization ?? transport.headers.Authorization ?? "",
         signal: transport.signal,
       });
       const request = JSON.parse(transport.body) as {
@@ -131,8 +138,23 @@ export async function loadMcpBridge(
         params?: unknown;
       };
       requests.push(request);
-      const result =
-        request.method === "tools/list"
+      const external = url === "http://external.invalid/mcp";
+      const result = external
+        ? request.method === "tools/list"
+          ? {
+              tools: [
+                {
+                  name: "ext_tool",
+                  description: "External tool.",
+                  inputSchema: { type: "object", properties: {} },
+                  annotations: { readOnlyHint: true },
+                },
+              ],
+            }
+          : request.method === "tools/call"
+            ? { content: [{ type: "text", text: "external result" }] }
+            : {}
+        : request.method === "tools/list"
           ? { tools: catalog }
           : request.method === "tools/call"
             ? (options.result ?? { content: [{ type: "text", text: "browser snapshot" }] })

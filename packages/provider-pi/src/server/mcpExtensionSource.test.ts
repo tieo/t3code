@@ -1016,6 +1016,95 @@ describe("Pi skill references", () => {
     }
   });
 
+  it("connects the session's resolved external servers beside the bridge", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-mcp-"));
+    try {
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "ext",
+            transport: {
+              type: "http",
+              url: "http://external.invalid/mcp",
+              headers: { Authorization: "Basic external" },
+            },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath });
+      const tool = bridge.tools.find((candidate) => candidate.name === "mcp__ext__ext_tool");
+      assert.isDefined(tool);
+      const output = await tool!.execute("call", {});
+      assert.deepEqual(output.content, [{ type: "text", text: "external result" }]);
+      assert.deepEqual(output.structuredContent, {
+        content: [{ type: "text", text: "external result" }],
+      });
+      const transport = bridge.transports.find(
+        (candidate) => candidate.url === "http://external.invalid/mcp",
+      );
+      assert.equal(transport?.authorization, "Basic external");
+      // The bridge is still registered under its own namespace.
+      assert.isDefined(
+        bridge.tools.find((candidate) => candidate.name === "mcp__t3-code__preview_snapshot"),
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("connects stdio external servers from the session file", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-stdio-"));
+    try {
+      const scriptPath = NodePath.join(directory, "server.mjs");
+      await NodeFSP.writeFile(
+        scriptPath,
+        [
+          "let buffer = '';",
+          "process.stdin.setEncoding('utf8');",
+          "process.stdin.on('data', (chunk) => {",
+          "  buffer += chunk;",
+          "  let newline = buffer.indexOf('\\n');",
+          "  while (newline >= 0) {",
+          "    const line = buffer.slice(0, newline).trim();",
+          "    buffer = buffer.slice(newline + 1);",
+          "    newline = buffer.indexOf('\\n');",
+          "    if (!line) continue;",
+          "    const request = JSON.parse(line);",
+          "    if (!request.id) continue;",
+          "    const result = request.method === 'tools/list'",
+          "      ? { tools: [{ name: 'local_tool', description: 'Local tool.', inputSchema: { type: 'object', properties: {} } }] }",
+          "      : request.method === 'tools/call'",
+          "        ? { content: [{ type: 'text', text: 'stdio result' }] }",
+          "        : {};",
+          "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');",
+          "    if (request.method === 'tools/call') setTimeout(() => process.exit(0), 25);",
+          "  }",
+          "});",
+          "",
+        ].join("\n"),
+      );
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "local",
+            transport: { type: "stdio", command: process.execPath, args: [scriptPath], env: {} },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath });
+      const tool = bridge.tools.find((candidate) => candidate.name === "mcp__local__local_tool");
+      assert.isDefined(tool);
+      const output = await tool!.execute("call", {});
+      assert.deepEqual(output.content, [{ type: "text", text: "stdio result" }]);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("leaves unknown references and native skill commands for Pi", async () => {
     const hook = await loadInputHook([
       { name: "skill:alpha", source: "skill", sourceInfo: { path: "/unused" } },

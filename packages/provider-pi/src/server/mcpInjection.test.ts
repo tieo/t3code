@@ -7,6 +7,7 @@ import {
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_PI_MCP_SERVERS_PATH_ENV,
 } from "./mcpExtensionSource.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -33,6 +34,25 @@ const mcpSession = {
 };
 
 describe("pi T3 MCP injection", () => {
+  it("passes the session's external MCP servers file to the extension and drops inherited paths", () => {
+    const launch = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: { PATH: "/usr/bin", [T3_PI_MCP_SERVERS_PATH_ENV]: "/inherited/servers.json" },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      mcpServersPath: "/tmp/cache/session/mcp-servers.json",
+    });
+    assert.equal(launch.env[T3_PI_MCP_SERVERS_PATH_ENV], "/tmp/cache/session/mcp-servers.json");
+
+    const without = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: { PATH: "/usr/bin", [T3_PI_MCP_SERVERS_PATH_ENV]: "/inherited/servers.json" },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    assert.isUndefined(without.env[T3_PI_MCP_SERVERS_PATH_ENV]);
+  });
+
   it("always adds the permission bridge and configures MCP when available", () => {
     const resolvedArgs = resolvePiLaunchArgs(
       "--extension=/home/user/.pi/agent/extensions/demo.ts --session-dir=/tmp/pi-sessions --provider=anthropic --model=claude-sonnet --tools='' --name=-review --extension-flag=kept",
