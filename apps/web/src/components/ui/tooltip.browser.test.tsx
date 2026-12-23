@@ -254,6 +254,8 @@ it("waits for the pointer to move before opening on a trigger that appears under
     position: { x: 10, y: 10 },
   });
   await expect.element(page.getByText("Save to composer")).toBeVisible();
+});
+
 it("opens no hover card from outside an open popover over it", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
