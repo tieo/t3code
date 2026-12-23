@@ -205,11 +205,46 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
     item_id TEXT NOT NULL, closed_at TEXT NOT NULL, closed_by TEXT, evidence_ids TEXT,
     reopened_by_message_id TEXT NOT NULL
   )`;
-      // Stores written before cross-thread dedupe hold the same long quote at the same offsets
-      // on two open items. Keep the earliest item's line, move its evidence and asks there, and
-      // drop the copies; an item left with no lines closes as dropped. Idempotent per install.
-      yield* sql`DROP TABLE IF EXISTS temp.agenda_shadow_dup_lines`;
-      yield* sql`CREATE TEMP TABLE agenda_shadow_dup_lines AS
+      // Stores written before cross-thread dedupe hold the same long quote at the same offsets,
+      // or overlapping spans of one source message, on two open items. Keep the earliest item's
+      // line, move its evidence and asks there, and drop the copies; an item left with no lines
+      // closes as dropped. Idempotent per install.
+      const mergeSteps = [
+        sql`UPDATE agenda_assistant_shadow_items SET asks=asks+(
+    SELECT count(*) FROM agenda_shadow_dup_lines t JOIN agenda_assistant_shadow_asks a
+      ON a.item_id=t.item_id AND a.message_id=t.source_message_id AND a.start_offset=t.start_offset
+    WHERE t.keeper_item=agenda_assistant_shadow_items.item_id)
+    WHERE item_id IN (SELECT keeper_item FROM agenda_shadow_dup_lines)`,
+        sql`UPDATE agenda_assistant_shadow_items SET asks=asks-(
+    SELECT count(*) FROM agenda_shadow_dup_lines t JOIN agenda_assistant_shadow_asks a
+      ON a.item_id=t.item_id AND a.message_id=t.source_message_id AND a.start_offset=t.start_offset
+    WHERE t.item_id=agenda_assistant_shadow_items.item_id)
+    WHERE item_id IN (SELECT item_id FROM agenda_shadow_dup_lines)`,
+        sql`UPDATE agenda_assistant_shadow_evidence SET
+    item_id=(SELECT keeper_item FROM agenda_shadow_dup_lines t
+      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id),
+    line_id=(SELECT keeper_line FROM agenda_shadow_dup_lines t
+      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id)
+    WHERE EXISTS (SELECT 1 FROM agenda_shadow_dup_lines t
+      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id)`,
+        sql`UPDATE agenda_assistant_shadow_asks SET
+    item_id=(SELECT keeper_item FROM agenda_shadow_dup_lines t
+      WHERE t.item_id=agenda_assistant_shadow_asks.item_id AND t.source_message_id=agenda_assistant_shadow_asks.message_id
+      AND t.start_offset=agenda_assistant_shadow_asks.start_offset)
+    WHERE EXISTS (SELECT 1 FROM agenda_shadow_dup_lines t
+      WHERE t.item_id=agenda_assistant_shadow_asks.item_id AND t.source_message_id=agenda_assistant_shadow_asks.message_id
+      AND t.start_offset=agenda_assistant_shadow_asks.start_offset)`,
+        sql`DELETE FROM agenda_assistant_shadow_lines WHERE EXISTS (
+    SELECT 1 FROM agenda_shadow_dup_lines t
+    WHERE t.item_id=agenda_assistant_shadow_lines.item_id AND t.line_id=agenda_assistant_shadow_lines.line_id)`,
+        sql`UPDATE agenda_assistant_shadow_items SET state='closed',resolution='dropped',
+    closed_at=(SELECT max(status_at) FROM agenda_shadow_dup_lines t WHERE t.item_id=agenda_assistant_shadow_items.item_id)
+    WHERE state='open' AND item_id IN (SELECT item_id FROM agenda_shadow_dup_lines)
+    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
+      WHERE l.item_id=agenda_assistant_shadow_items.item_id)`,
+      ];
+      const duplicateMaps = [
+        sql`CREATE TEMP TABLE agenda_shadow_dup_lines AS
     SELECT l.item_id AS item_id,l.line_id AS line_id,k.item_id AS keeper_item,k.line_id AS keeper_line,
       l.source_message_id AS source_message_id,l.start_offset AS start_offset,l.status_at AS status_at
     FROM agenda_assistant_shadow_lines l
@@ -223,40 +258,31 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
       JOIN agenda_assistant_shadow_items es ON es.item_id=e2.item_id AND es.state='open'
       WHERE e2.quote=k.quote AND e2.start_offset=k.start_offset AND e2.end_offset=k.end_offset
       AND ((es.created_at,es.item_id)<(ks.created_at,ks.item_id) AND e2.item_id<>k.item_id
-        OR (e2.item_id=k.item_id AND e2.line_id<k.line_id)))`;
-      yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks+(
-    SELECT count(*) FROM agenda_shadow_dup_lines t JOIN agenda_assistant_shadow_asks a
-      ON a.item_id=t.item_id AND a.message_id=t.source_message_id AND a.start_offset=t.start_offset
-    WHERE t.keeper_item=agenda_assistant_shadow_items.item_id)
-    WHERE item_id IN (SELECT keeper_item FROM agenda_shadow_dup_lines)`;
-      yield* sql`UPDATE agenda_assistant_shadow_items SET asks=asks-(
-    SELECT count(*) FROM agenda_shadow_dup_lines t JOIN agenda_assistant_shadow_asks a
-      ON a.item_id=t.item_id AND a.message_id=t.source_message_id AND a.start_offset=t.start_offset
-    WHERE t.item_id=agenda_assistant_shadow_items.item_id)
-    WHERE item_id IN (SELECT item_id FROM agenda_shadow_dup_lines)`;
-      yield* sql`UPDATE agenda_assistant_shadow_evidence SET
-    item_id=(SELECT keeper_item FROM agenda_shadow_dup_lines t
-      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id),
-    line_id=(SELECT keeper_line FROM agenda_shadow_dup_lines t
-      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id)
-    WHERE EXISTS (SELECT 1 FROM agenda_shadow_dup_lines t
-      WHERE t.item_id=agenda_assistant_shadow_evidence.item_id AND t.line_id=agenda_assistant_shadow_evidence.line_id)`;
-      yield* sql`UPDATE agenda_assistant_shadow_asks SET
-    item_id=(SELECT keeper_item FROM agenda_shadow_dup_lines t
-      WHERE t.item_id=agenda_assistant_shadow_asks.item_id AND t.source_message_id=agenda_assistant_shadow_asks.message_id
-      AND t.start_offset=agenda_assistant_shadow_asks.start_offset)
-    WHERE EXISTS (SELECT 1 FROM agenda_shadow_dup_lines t
-      WHERE t.item_id=agenda_assistant_shadow_asks.item_id AND t.source_message_id=agenda_assistant_shadow_asks.message_id
-      AND t.start_offset=agenda_assistant_shadow_asks.start_offset)`;
-      yield* sql`DELETE FROM agenda_assistant_shadow_lines WHERE EXISTS (
-    SELECT 1 FROM agenda_shadow_dup_lines t
-    WHERE t.item_id=agenda_assistant_shadow_lines.item_id AND t.line_id=agenda_assistant_shadow_lines.line_id)`;
-      yield* sql`UPDATE agenda_assistant_shadow_items SET state='closed',resolution='dropped',
-    closed_at=(SELECT max(status_at) FROM agenda_shadow_dup_lines t WHERE t.item_id=agenda_assistant_shadow_items.item_id)
-    WHERE state='open' AND item_id IN (SELECT item_id FROM agenda_shadow_dup_lines)
-    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines l
-      WHERE l.item_id=agenda_assistant_shadow_items.item_id)`;
-      yield* sql`DROP TABLE IF EXISTS temp.agenda_shadow_dup_lines`;
+        OR (e2.item_id=k.item_id AND e2.line_id<k.line_id)))`,
+        sql`CREATE TEMP TABLE agenda_shadow_dup_lines AS
+    SELECT l.item_id AS item_id,l.line_id AS line_id,k.item_id AS keeper_item,min(k.line_id) AS keeper_line,
+      l.source_message_id AS source_message_id,l.start_offset AS start_offset,l.status_at AS status_at
+    FROM agenda_assistant_shadow_lines l
+    JOIN agenda_assistant_shadow_items s ON s.item_id=l.item_id AND s.state='open'
+    JOIN agenda_assistant_shadow_lines k
+      ON k.source_message_id=l.source_message_id
+      AND k.start_offset<l.end_offset AND k.end_offset>l.start_offset
+    JOIN agenda_assistant_shadow_items ks ON ks.item_id=k.item_id AND ks.state='open'
+    WHERE k.item_id<>l.item_id AND (ks.created_at,ks.item_id)<(s.created_at,s.item_id)
+    AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines e2
+      JOIN agenda_assistant_shadow_items es ON es.item_id=e2.item_id AND es.state='open'
+      WHERE e2.source_message_id=k.source_message_id
+      AND e2.start_offset<k.end_offset AND e2.end_offset>k.start_offset
+      AND ((es.created_at,es.item_id)<(ks.created_at,ks.item_id) AND e2.item_id<>k.item_id
+        OR (e2.item_id=k.item_id AND e2.line_id<k.line_id)))
+    GROUP BY l.item_id,l.line_id,k.item_id,l.source_message_id,l.start_offset,l.status_at`,
+      ];
+      for (const mapDuplicates of duplicateMaps) {
+        yield* sql`DROP TABLE IF EXISTS temp.agenda_shadow_dup_lines`;
+        yield* mapDuplicates;
+        for (const step of mergeSteps) yield* step;
+        yield* sql`DROP TABLE IF EXISTS temp.agenda_shadow_dup_lines`;
+      }
       // Evidence written before the line guard can point at a line a later
       // merge or dedupe removed; an orphan attaches to nothing, so drop it.
       yield* sql`DELETE FROM agenda_assistant_shadow_evidence WHERE NOT EXISTS (
