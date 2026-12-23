@@ -571,8 +571,9 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
     const checkArgs = ["run", "check:changed", checkBase];
     if (profile !== "fast") checkArgs.push("--skip-tests");
-    const checkTimeout = values.get("check-timeout");
-    if (checkTimeout) checkArgs.push("--timeout", checkTimeout);
+    if (values.has("check-timeout")) {
+      checkArgs.push("--timeout", stringFlag(values, "check-timeout"));
+    }
     if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
       checkArgs.push("--skip-react-compiler");
       log("React Compiler coverage is included in the web and mobile suite results.");
@@ -981,7 +982,9 @@ function build(values: Map<string, string | true>): void {
       "--brand",
       brand,
       ...(values.has("check-base") ? ["--check-base", stringFlag(values, "check-base")] : []),
-      ...(values.has("check-timeout") ? ["--check-timeout", stringFlag(values, "check-timeout")] : []),
+      ...(values.has("check-timeout")
+        ? ["--check-timeout", stringFlag(values, "check-timeout")]
+        : []),
       "--out",
       outDir,
       "--logs",
@@ -1593,7 +1596,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             "--profile",
             profile,
             ...(checkBase ? ["--check-base", checkBase] : []),
-            ...(values.has("check-timeout") ? ["--check-timeout", stringFlag(values, "check-timeout")] : []),
+            ...(values.has("check-timeout")
+              ? ["--check-timeout", stringFlag(values, "check-timeout")]
+              : []),
             ...(archiveOnly ? ["--archive-only"] : []),
             ...(kind === "browser" ? ["--browser-only"] : []),
             ...(kind === "android" ? ["--android"] : []),
