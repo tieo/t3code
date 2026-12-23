@@ -1,6 +1,9 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+/** Shortest quote treated as a copy of another item's line for dedupe. */
+export const DUPLICATE_QUOTE_MIN_LENGTH = 40;
+
 // Both the event sink and card service can start independently. Fork tables stay
 // outside the upstream migration sequence, including the first covered event.
 /** Columns added to agenda_assistant_shadow_items after it first shipped, in order. */
