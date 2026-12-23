@@ -257,6 +257,9 @@ describe("ProviderEventIngestor progress writes", () => {
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
+  );
+});
+
 const driver = ProviderDriverKind.make("acp");
 const providerSessionId = ProviderSessionId.make("provider-session:ingest-usage");
 const providerThreadId = ProviderThreadId.make("provider-thread:ingest-usage");
