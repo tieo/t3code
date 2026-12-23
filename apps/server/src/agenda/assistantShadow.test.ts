@@ -250,6 +250,37 @@ describe("Agenda assistant shadow", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("schema install drops a stored line overlapping the earliest item's spans", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      yield* sql`INSERT INTO agenda_assistant_shadow_items (item_id,origin,state,thread_id,source_message_id,asks,created_at)
+        VALUES ('shadow:msg-user:0','assistant','open','thread-a','msg-user',1,'2026-12-17T10:00:00Z'),
+               ('shadow:msg-copy:0','assistant','open','thread-b','msg-copy',1,'2026-12-17T11:00:00Z')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES ('shadow:msg-user:0',1,'please fix the sidebar','thread-a','msg-user',0,22,'open','2026-12-17T10:00:00Z','assistant:test'),
+               ('shadow:msg-user:0',2,'its scroll on mobile','thread-a','msg-user',27,47,'open','2026-12-17T10:00:00Z','assistant:test'),
+               ('shadow:msg-copy:0',1,'please fix the sidebar and its scroll on mobile','thread-b','msg-user',0,47,'open','2026-12-17T11:00:00Z','assistant:test')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_asks (item_id,thread_id,message_id,start_offset,at,relation,matched_by)
+        VALUES ('shadow:msg-copy:0','thread-b','msg-user',0,'2026-12-17T11:00:00Z','first','assistant:test')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_evidence (item_id,line_id,kind,ref,by,at)
+        VALUES ('shadow:msg-copy:0',1,'statement','msg-user:0-47','assistant:test','2026-12-17T11:05:00Z')`;
+      yield* installAgendaSchema(sql);
+      yield* installAgendaSchema(sql);
+      assert.deepStrictEqual(
+        yield* sql`SELECT item_id AS id,state,resolution,asks FROM agenda_assistant_shadow_items
+          WHERE item_id IN ('shadow:msg-copy:0','shadow:msg-user:0') ORDER BY item_id`,
+        [
+          { id: "shadow:msg-copy:0", state: "closed", resolution: "dropped", asks: 0 },
+          { id: "shadow:msg-user:0", state: "open", resolution: null, asks: 2 },
+        ],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT item_id AS id,line_id AS line FROM agenda_assistant_shadow_evidence`,
+        [{ id: "shadow:msg-user:0", line: 1 }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("counts a repeat on a stored item, and a reopen writes a close miss", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
