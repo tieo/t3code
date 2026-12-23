@@ -287,6 +287,74 @@ it.effect.each(
   ),
 );
 
+it.effect("switching to a driver without a compaction window clears the inherited window", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:window-switch");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-window-switch"),
+      threadId,
+      projectId: ProjectId.make("project:window-switch"),
+      title: "Window switch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("window-switch-set"),
+      threadId,
+      compactWindowTokens: 196_000,
+    });
+    assert.equal((yield* projections.getThread(threadId)).compactWindowTokens, 196_000);
+    yield* orchestrator.dispatch({
+      type: "provider.switch",
+      commandId: CommandId.make("window-switch-to-opencode"),
+      threadId,
+      modelSelection: { instanceId: ProviderInstanceId.make("opencode"), model: "gpt-5.1-codex" },
+    });
+    const after = yield* projections.getThread(threadId);
+    assert.equal(after.providerInstanceId, ProviderInstanceId.make("opencode"));
+    assert.equal(after.compactWindowTokens ?? null, null);
+    yield* orchestrator.dispatch({
+      type: "provider.switch",
+      commandId: CommandId.make("window-switch-back-to-codex"),
+      threadId,
+      modelSelection,
+    });
+    assert.equal((yield* projections.getThread(threadId)).compactWindowTokens ?? null, null);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerDatabase,
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "window-switch" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            adapter,
+            {
+              ...adapter,
+              instanceId: ProviderInstanceId.make("opencode"),
+              driver: ProviderDriverKind.make("opencode"),
+            },
+          ]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "a provider.switch with an expected selection lands only on the idle thread it was planned for",
   () =>

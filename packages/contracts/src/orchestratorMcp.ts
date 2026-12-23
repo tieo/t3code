@@ -226,8 +226,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
   compactWindowTokens: Schema.optional(
-    ThreadCompactWindowTokens.annotate({
-      description: "Context size the child compacts at. Omit for the server default.",
+    Schema.NullOr(ThreadCompactWindowTokens).annotate({
+      description:
+        "Context size the child compacts at. Omit or null for the server default; a number needs a driver that applies it.",
     }),
   ),
 });

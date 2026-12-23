@@ -15,7 +15,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import { driverSupportsCompactWindow, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -2377,9 +2377,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
         }),
       );
+      // A window inherited from a driver that applies it must not outlive a switch to one that
+      // does not: the record would read as a setting the new driver never honors.
+      const switchPayload =
+        event.type === "thread.provider-switched" || event.type === "thread.model-selection-updated"
+          ? (event.payload as unknown as {
+              compactWindowTokens?: number | null;
+              providerInstanceId?: ProviderInstanceId;
+            })
+          : undefined;
+      const cleared =
+        switchPayload?.compactWindowTokens != null && switchPayload.providerInstanceId !== undefined
+          ? yield* providerAdapters.get(switchPayload.providerInstanceId).pipe(
+              Effect.map((adapter) => !driverSupportsCompactWindow(adapter.driver)),
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
+          : false;
       return {
         ...event,
         id: eventId,
+        ...(cleared ? { payload: { ...event.payload, compactWindowTokens: null } } : {}),
       } as Event;
     });
 

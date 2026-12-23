@@ -3582,7 +3582,7 @@ const make = Effect.gen(function* () {
       const windowSupported =
         targetDriver !== undefined && driverSupportsCompactWindow(targetDriver);
       if (
-        input.compactWindowTokens !== undefined &&
+        typeof input.compactWindowTokens === "number" &&
         targetDriver !== undefined &&
         !windowSupported
       ) {

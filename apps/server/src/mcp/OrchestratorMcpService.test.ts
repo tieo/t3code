@@ -2705,7 +2705,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const delegate = (
           instanceId: ProviderInstanceId,
           clientRequestId: string,
-          compactWindowTokens?: number,
+          compactWindowTokens?: number | null,
         ) =>
           service.delegateTask(scope, {
             task: "Summarize the diff.",
@@ -2717,6 +2717,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* delegate(codexInstanceId, "delegate-window-default");
         yield* delegate(codexInstanceId, "delegate-window-override", 150_000);
         yield* delegate(openCodeInstanceId, "delegate-window-unsupported-default");
+        yield* delegate(openCodeInstanceId, "delegate-window-unsupported-null", null);
         const refused = yield* Effect.flip(
           delegate(openCodeInstanceId, "delegate-window-unsupported-override", 150_000),
         );
@@ -2724,7 +2725,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const windows = (yield* Ref.get(dispatched)).map(
           (command) => (command as { compactWindowTokens?: number }).compactWindowTokens,
         );
-        assert.deepStrictEqual(windows, [300_000, 150_000, undefined]);
+        assert.deepStrictEqual(windows, [300_000, 150_000, undefined, undefined]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
