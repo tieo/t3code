@@ -25,7 +25,7 @@ const candidate = (environmentId: string, snapshot: HostResourcesSnapshot) => ({
 describe("chooseLoadBalancedEnvironment", () => {
   it("avoids a host whose agents are at their slice cap", () => {
     const saturated = candidate(
-      "nasx0",
+      "host-a",
       resources({
         cpuUtilization: 0.05,
         cpuCount: 6,
@@ -34,21 +34,21 @@ describe("chooseLoadBalancedEnvironment", () => {
       }),
     );
     const idle = candidate(
-      "pc0",
+      "host-b",
       resources({ cpuUtilization: 0.5, cpuCount: 4, availableMemoryBytes: 6 * GiB }),
     );
-    expect(chooseLoadBalancedEnvironment([saturated, idle], now)).toBe("pc0");
+    expect(chooseLoadBalancedEnvironment([saturated, idle], now)).toBe("host-b");
     expect(chooseLoadBalancedEnvironment([saturated], now)).toBeNull();
   });
 
   it("keeps host-only scoring without agent slice fields", () => {
-    const only = candidate("nasx0", resources({}));
-    expect(chooseLoadBalancedEnvironment([only], now)).toBe("nasx0");
+    const only = candidate("host-a", resources({}));
+    expect(chooseLoadBalancedEnvironment([only], now)).toBe("host-a");
     const nullFields = candidate(
-      "nasx0",
+      "host-a",
       resources({ agentMemoryAvailableBytes: null, agentMemoryTotalBytes: null }),
     );
-    expect(chooseLoadBalancedEnvironment([nullFields], now)).toBe("nasx0");
+    expect(chooseLoadBalancedEnvironment([nullFields], now)).toBe("host-a");
   });
 
   it("does not boost a host beyond its host memory", () => {
