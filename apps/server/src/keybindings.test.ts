@@ -195,7 +195,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message: configState.issues[3]?.message ?? "",
         },
       ]);
-      assert.isFalse(configState.issues.some((issue) => issue.index === 2));
+      assert.isFalse(configState.issues.some((issue) => "index" in issue && issue.index === 2));
       assert.isTrue(
         configState.issues.every((issue) => !issue.message.includes("workspace.focusNext")),
       );
