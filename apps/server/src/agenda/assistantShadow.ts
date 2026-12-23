@@ -64,12 +64,15 @@ export const applyShadow = Effect.fnUntraced(function* (
       SELECT max(line_id) AS n FROM agenda_assistant_shadow_lines WHERE item_id=${itemId}`;
     let next = (last[0]?.n ?? 0) + 1;
     for (const line of lines) {
+      const quote = cut(messageId, line.start, line.end);
       yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,source_thread_id,source_message_id,
           start_offset,end_offset,status,status_at,status_by)
-        SELECT ${itemId},${next},${cut(messageId, line.start, line.end)},${threadId},${messageId},${line.start},${line.end},
+        SELECT ${itemId},${next},${quote},${threadId},${messageId},${line.start},${line.end},
           'open',${at},${by}
         WHERE NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
-          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})`;
+          WHERE item_id=${itemId} AND source_message_id=${messageId} AND start_offset=${line.start})
+        AND NOT EXISTS (SELECT 1 FROM agenda_assistant_shadow_lines
+          WHERE item_id=${itemId} AND quote=${quote} AND start_offset=${line.start} AND end_offset=${line.end})`;
       next += 1;
     }
   });
@@ -170,6 +173,12 @@ export const applyShadow = Effect.fnUntraced(function* (
   }
   for (const promise of result.promises) {
     const itemId = shadowId(promise.messageId, promise.start);
+    const owner = yield* ownerOf(
+      cut(promise.messageId, promise.start, promise.end),
+      promise.start,
+      promise.end,
+    );
+    if (owner !== undefined && owner !== itemId) continue;
     yield* sql`INSERT INTO agenda_assistant_shadow_items(item_id,origin,state,thread_id,source_message_id,created_at,
         owner_thread_id)
       VALUES(${itemId},'promise','open',${threadId},${promise.messageId},${at},${threadId})

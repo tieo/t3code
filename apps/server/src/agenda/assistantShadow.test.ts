@@ -97,6 +97,85 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "a copied long quote in another thread repeats the owning item instead of duplicating it",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        const applyCopy = (result: Partial<AgendaAssistantResult>, at = "2026-12-17T11:00:00Z") =>
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            applyShadow(sql, {
+              threadId: "thread-b",
+              at,
+              by: "assistant:test",
+              input: {
+                ...input,
+                messages: [
+                  {
+                    id: "m9",
+                    who: "user",
+                    at: "2026-12-17T10:00:00Z",
+                    context: false,
+                    text: userText,
+                  },
+                ],
+                labels: { m9: "msg-copy" },
+              },
+              result: { ...none, ...result },
+            }),
+          );
+        // The owner's own words first, as a whole-sentence span.
+        yield* apply({
+          requests: [
+            {
+              match: null,
+              kind: "work" as const,
+              messageId: "msg-user",
+              lines: [{ start: 0, end: 47 }],
+            },
+          ],
+        });
+        // The same copied words in another thread: no second item, one line, a repeat ask.
+        yield* applyCopy({
+          requests: [
+            {
+              match: null,
+              kind: "work" as const,
+              messageId: "msg-copy",
+              lines: [{ start: 0, end: 47 }],
+            },
+          ],
+        });
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id AS id, asks FROM agenda_assistant_shadow_items ORDER BY item_id`,
+          [
+            { id: "shadow:done", asks: 1 },
+            { id: "shadow:msg-user:0", asks: 2 },
+            { id: "shadow:real", asks: 1 },
+          ],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT source_message_id AS message, quote FROM agenda_assistant_shadow_lines ORDER BY line_id`,
+          [{ message: "msg-user", quote: userText }],
+        );
+        // A short identical quote is not proof of a copy: it still gets its own item.
+        yield* applyCopy({
+          requests: [
+            {
+              match: null,
+              kind: "work" as const,
+              messageId: "msg-copy",
+              lines: [{ start: 7, end: 22 }],
+            },
+          ],
+        });
+        assert.deepStrictEqual(
+          yield* sql`SELECT item_id AS id FROM agenda_assistant_shadow_items WHERE item_id='shadow:msg-copy:7'`,
+          [{ id: "shadow:msg-copy:7" }],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("counts a repeat on a stored item, and a reopen writes a close miss", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
