@@ -96,9 +96,7 @@ export function queueEntry(
     source: message.creationSource,
     createdBy: message.createdBy,
     ...cut,
-    ...(cut.truncated
-      ? { nextTextOffset: textOffset + Array.from(cut.text).length }
-      : {}),
+    ...(cut.truncated ? { nextTextOffset: textOffset + Array.from(cut.text).length } : {}),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
@@ -564,7 +562,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           (run) => run.id === queuedRunId,
         );
         const textOffset = input.textOffset ?? 0;
-        let entry = queueEntry(projection, queuedRunId, 16000, rank + 1, textOffset);
+        let entry: ReturnType<typeof queueEntry> = queueEntry(
+          projection,
+          queuedRunId,
+          16000,
+          rank + 1,
+          textOffset,
+        );
         if (entry === undefined) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -577,12 +581,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const characters = Array.from(entry.text);
           if (characters.length <= 1) break;
           const shown = Math.max(1, Math.floor(characters.length / 2));
-          entry = {
-            ...entry,
+          Object.assign(entry, {
             text: characters.slice(0, shown).join(""),
             truncated: true,
             nextTextOffset: textOffset + shown,
-          };
+          });
         }
         return entry;
       }),

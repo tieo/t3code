@@ -568,15 +568,15 @@ const queueBoundProjection = {
 it.effect("t3_queue list and read stay within maxBytes and page without gaps", () =>
   Effect.gen(function* () {
     const texts = queueBoundTexts;
-    const messages = queueBoundMessages;
     const runs = queueBoundRuns;
-    const projection = queueBoundProjection;
     const server = yield* McpServer.McpServer;
     const call = (args: Record<string, unknown>) =>
-      server.callTool({ name: "t3_queue", arguments: args }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+      server
+        .callTool({ name: "t3_queue", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
     const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
     const first = yield* call({ action: "list", limit: 100 }).pipe(
