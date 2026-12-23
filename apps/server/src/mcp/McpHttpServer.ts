@@ -865,12 +865,11 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
       ? firstFailure._tag
       : "PreviewSnapshotError";
   // Preview errors contain server-authored recovery guidance, never page output.
-  const message =
+  const safeError =
     isPreviewAutomationError(firstFailure) ||
     isPreviewScreenshotSaveError(firstFailure) ||
-    isOrchestratorMcpFailure(firstFailure)
-      ? firstFailure.message
-      : parameterValidationMessage(firstFailure);
+    isOrchestratorMcpFailure(firstFailure);
+  const message = safeError ? firstFailure.message : parameterValidationMessage(firstFailure);
   const result = new McpSchema.CallToolResult({
     isError: true,
     structuredContent: {
@@ -884,10 +883,13 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
     // Some clients show only the text content and others only structuredContent, so both carry it.
     content: [{ type: "text", text: `Preview snapshot failed: ${message ?? `${errorTag}.`}` }],
   });
+  // Attach the cause only for the safe set above, so the error intake groups by its
+  // type and message instead of one undifferentiated "preview snapshot failed".
   return Effect.logWarning("preview snapshot failed", {
     operation: "snapshot",
     errorTag,
     failureCount: failures.length,
+    ...(safeError && firstFailure !== undefined ? { cause: firstFailure } : {}),
   }).pipe(Effect.as(result));
 });
 
