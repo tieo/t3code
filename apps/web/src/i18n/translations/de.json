@@ -2222,6 +2222,7 @@
   "18f26fa9b4f77e2a": "Auf den Arbeitsbereichsordner konnte nicht zugegriffen werden.",
   "19002185afc9bed1": "Repository wird veröffentlicht",
   "19074843c7d134dc": "Noch kein Transkript.",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "Thread konnte nicht erledigt werden",
   "191adbb054026bc0": "Vorlese-Stimme",
   "191fa21f1cfda1ef": "Der Host hat die Anmeldung dieses Geräts abgelehnt. Kopple diese Adresse erneut über „Route hinzufügen“.",
@@ -6172,6 +6173,7 @@
   ],
   "417e75621733422e": [["count"], " beantwortet"],
   "4187799b9263e070": "Diagnosedaten konnten nicht kopiert werden",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "Diff-Optionen",
   "419f0d628cf40808": "Branch",
   "41a2829acf1b4b06": ["Von ", ["source"]],
@@ -7017,6 +7019,7 @@
   "4a29bb29589a92c0": "Die Browserverbindung wurde abgelehnt.",
   "4a3e39e3a6861334": "Die Route konnte nicht hinzugefügt werden.",
   "4a429c57c9be8024": "Tailscale HTTPS konnte nicht eingerichtet werden",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
   "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "4a5012f148aa9326": [
@@ -8297,7 +8300,6 @@
   "576dfa37e05731fb": "Fork öffnen",
   "5776b3425f054285": "Im Vorschaubrowser navigieren",
   "578398896f46bdc1": "Designfarbe",
-  "5785fd3d7b2b3e8d": "Kosten pro Tag nach Anbieter",
   "5788fa069068d1f3": "Wähle dafür „Sign in“ unter Settings → MCP.",
   "578d93cf12c118e9": "Gib eine positive Dauer ein.",
   "5792186af998d39a": [
@@ -8914,7 +8916,6 @@
   "5e9af86ca862bfd6": "Relay-Client wird heruntergeladen",
   "5e9c9a38a3605adb": "Prüfe, welche Sprachen das Modell unterstützt…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "Verarbeitete Tokens pro Stunde nach Anbieter",
   "5ea671b718c8311f": [["name"], " ausklappen"],
   "5eb790ca0f90e09a": "Vorschau-Tunnel erlauben",
   "5eb8c8980296dbfb": "Weiter",
@@ -15361,6 +15362,7 @@
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
   "a21b972592cbd8b3": "typografie text graustufen kantenglättung macos dünn",
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
@@ -15786,6 +15788,7 @@
   "a64cd4ce499fb678": "Aktiviert",
   "a64fc1719e73c34e": "Ab hier vorlesen",
   "a6528cf818473317": [["environment"], " verbindet sich neu"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -17108,7 +17111,6 @@
   "b2675ee5ea01ae82": "Unbekannter IndexedDB-Lesefehler",
   "b26e42117423d690": "Neuer Versuch in",
   "b288326dbc315f0e": ["Auf ", ["labels"]],
-  "b29c533ced7a7884": "Verarbeitete Tokens pro Tag nach Anbieter",
   "b29e1856c4aab31f": "Dieser Rechner",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29f24537a1881ef": "Gerätequellen",
@@ -18471,7 +18473,6 @@
   "c0fc97d53012261d": "Code einfügen",
   "c10045b02d70533f": "Alle Einträge entfernen",
   "c1063e828b48acfd": "Der Agent konnte nicht zwangsweise gestoppt werden",
-  "c11edf3b18611877": "Kosten pro Stunde nach Anbieter",
   "c1239f4991e5cfc4": "Issue-Link kopiert",
   "c12888742e7bd0ce": "Auf diese Datei wurde gepusht, seit du sie als angesehen markiert hast.",
   "c12d7e8b5a746d3f": "Zu startender Paketname",
@@ -18866,6 +18867,7 @@
   "c5b11890aa7f406f": "Woran sollen wir arbeiten?",
   "c5b1b4324df9fc99": "Aufnahme testen und fortfahren",
   "c5c5c5ea46bb3f8d": "Füge diese Belegung zu deiner Hyprland-Konfiguration hinzu und speichere. Ändere die Tasten bei Bedarf.",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "Ursprüngliche Nachricht",
   "c5d0ed9208bcdd3f": [
     [
@@ -23411,6 +23413,7 @@
   ],
   "f376b78c2218f894": "Öffne die Anbietereinrichtung, um dich anzumelden.",
   "f37e463f2a53cc01": "Deine installierten Designs haben sich während des Downloads dieses Pakets geändert. Versuche es erneut.",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "Nebenchats",
   "f3884f4e29e50718": "Mit GitHub anmelden",
   "f38cfff76578bff1": "Meine Projekte finden",
@@ -24473,6 +24476,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
-  "fffe0c4762768026": "Alle zurücksetzen",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "Alle zurücksetzen"
 }

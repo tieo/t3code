@@ -6967,6 +6967,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "En los mensajes",
   "7b0aa21dde485b57": "Abrir",
   "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]],
@@ -9510,6 +9511,7 @@
   "a20baba0c6f9c47f": "Conectar un entorno",
   "a2195e7a986c1341": "Pendiente",
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "a23040dd4c83ab42": [
     [
@@ -14939,7 +14941,5 @@
   ],
   "fff1c3d17603f394": "Este proveedor acepta un ID de revisor, pero no puede listar candidatos.",
   "fffe0c4762768026": "Restablecer todo",
-  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia."
 }

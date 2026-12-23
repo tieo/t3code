@@ -6894,6 +6894,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "I meddelanden",
   "7b0aa21dde485b57": "Öppna",
   "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]],
@@ -9431,6 +9432,7 @@
   "a20baba0c6f9c47f": "Anslut en miljö",
   "a2195e7a986c1341": "Väntar",
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "a23040dd4c83ab42": [
     [
@@ -14306,7 +14308,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Kunde inte fästa tråden",
   "f83fff3235bb65ae": ["Svaret nådde inte tråden: ", ["reason"]],
   "f85063dff043ecce": ["Adress ", ["url"], ". Visa webbläsarens kontroller"],
@@ -14779,7 +14780,5 @@
   ],
   "fff1c3d17603f394": "Leverantören accepterar ett granskar-id men kan inte lista kandidater.",
   "fffe0c4762768026": "Återställ alla",
-  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där."
 }

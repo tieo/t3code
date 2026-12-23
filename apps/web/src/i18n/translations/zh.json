@@ -2102,6 +2102,7 @@
   "18f26fa9b4f77e2a": "无法访问工作区文件夹。",
   "19002185afc9bed1": "正在发布仓库",
   "19074843c7d134dc": "暂无记录。",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "无法将会话标为已搞定",
   "191adbb054026bc0": "朗读声音",
   "191fa21f1cfda1ef": "主机拒绝了此设备的登录。请通过“添加线路”重新配对此地址。",
@@ -5764,6 +5765,7 @@
   ],
   "417e75621733422e": [["count"], " 个已回答"],
   "4187799b9263e070": "无法复制诊断信息",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "差异选项",
   "419f0d628cf40808": "分支",
   "41a2829acf1b4b06": ["从 ", ["source"]],
@@ -6551,6 +6553,7 @@
   "4a29bb29589a92c0": "浏览器连接被拒绝。",
   "4a3e39e3a6861334": "无法添加线路。",
   "4a429c57c9be8024": "无法设置 Tailscale HTTPS",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "命令 菜单 美元 $ 斜杠 /",
   "4a4f474fd09e90fd": ["正在移至 ", ["machine"]],
   "4a5012f148aa9326": [
@@ -7747,7 +7750,6 @@
   "576dfa37e05731fb": "打开分叉",
   "5776b3425f054285": "在预览浏览器中导航",
   "578398896f46bdc1": "主题色",
-  "5785fd3d7b2b3e8d": "按提供方统计的每日费用",
   "5788fa069068d1f3": "在 Settings → MCP 下为它选择 Sign in。",
   "578d93cf12c118e9": "请输入大于零的时长。",
   "5792186af998d39a": [
@@ -8316,7 +8318,6 @@
   "5e9af86ca862bfd6": "正在下载中继客户端",
   "5e9c9a38a3605adb": "正在检查模型支持哪些语言…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "按提供方统计的每小时处理 token",
   "5ea671b718c8311f": ["展开 ", ["name"]],
   "5eb790ca0f90e09a": "允许预览隧道",
   "5eb8c8980296dbfb": "下一项",
@@ -14384,6 +14385,7 @@
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
   "a21b972592cbd8b3": "排版 文本 灰度 抗锯齿 macos 细",
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "将会话推迟到用量限制重置后处理。开启自动继续后，智能体会在重置后接着工作。",
@@ -14784,6 +14786,7 @@
   "a64cd4ce499fb678": "已启用",
   "a64fc1719e73c34e": "从这里朗读",
   "a6528cf818473317": [["environment"], " 正在重新连接"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -15942,7 +15945,6 @@
   "b2675ee5ea01ae82": "未知的 IndexedDB 读取错误",
   "b26e42117423d690": "重试倒计时",
   "b288326dbc315f0e": ["位于 ", ["labels"]],
-  "b29c533ced7a7884": "按提供方统计的每日处理 token",
   "b29e1856c4aab31f": "本机",
   "b29e8a539f3e812e": [["seconds"], " 秒"],
   "b29f24537a1881ef": "设备来源",
@@ -17206,7 +17208,6 @@
   "c0fc97d53012261d": "粘贴登录码",
   "c10045b02d70533f": "移除所有条目",
   "c1063e828b48acfd": "无法强制停止智能体",
-  "c11edf3b18611877": "按提供方统计的每小时费用",
   "c1239f4991e5cfc4": "已复制议题链接",
   "c12888742e7bd0ce": "你标记已查看后，此文件有新的推送。",
   "c12d7e8b5a746d3f": "要启动的包名",
@@ -17576,6 +17577,7 @@
   "c5b11890aa7f406f": "我们来做些什么？",
   "c5b1b4324df9fc99": "测试截图并继续",
   "c5c5c5ea46bb3f8d": "将此快捷键添加到 Hyprland 配置，然后保存。按需更改按键。",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "原始消息",
   "c5d0ed9208bcdd3f": [
     [
@@ -21786,6 +21788,7 @@
   ],
   "f376b78c2218f894": "打开提供方设置进行登录。",
   "f37e463f2a53cc01": "下载该主题包期间已安装的主题发生了变化，请重试。",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "侧聊",
   "f3884f4e29e50718": "使用 GitHub 登录",
   "f38cfff76578bff1": "查找我的项目",
@@ -22788,6 +22791,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "在分组中新建会话",
-  "fffe0c4762768026": "全部重置",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "全部重置"
 }

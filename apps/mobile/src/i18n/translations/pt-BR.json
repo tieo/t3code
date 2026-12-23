@@ -6959,6 +6959,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "Nas mensagens",
   "7b0aa21dde485b57": "Abrir",
   "7b0f8e7797f72fc3": ["Restaura a conversa como estava antes de ", ["time"]],
@@ -9506,6 +9507,7 @@
   "a20baba0c6f9c47f": "Conectar um ambiente",
   "a2195e7a986c1341": "Pendente",
   "a21dc78925a16ea3": "O app para desktop voltou sem instalar a atualização preparada.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "a23040dd4c83ab42": [
     [
@@ -14443,7 +14445,6 @@
       }
     ]
   ],
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "f82afa7fcd46d6f0": "Não foi possível fixar a thread",
   "f83fff3235bb65ae": ["A resposta não chegou ao thread: ", ["reason"]],
   "f85063dff043ecce": ["Endereço ", ["url"], ". Mostrar os controles do navegador"],
@@ -14920,7 +14921,5 @@
   ],
   "fff1c3d17603f394": "Este provedor aceita um ID de revisor, mas não consegue listar candidatos.",
   "fffe0c4762768026": "Redefinir tudo",
-  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles."
 }
