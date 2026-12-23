@@ -2,8 +2,6 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
-import { useState } from "react";
-
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
