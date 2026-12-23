@@ -1,10 +1,58 @@
+import type { ServerProviderUsageLimits } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { clampPercent } from "@t3tools/provider-core/server/usageLimits";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 
 import { LATEST_DATE_MS, type MuseSubscriptionUsage } from "./protocol.ts";
 
 const isoMillis = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+const MuseUsageWindow = Schema.Struct({
+  usedPercent: Schema.Number,
+  resetsAtMs: Schema.Number,
+});
+const MuseUsageJson = Schema.Struct({
+  allowance: Schema.Struct({
+    tier: Schema.optional(Schema.String),
+    window: MuseUsageWindow,
+    weekly: MuseUsageWindow,
+  }),
+});
+const decodeMuseUsageJson = Schema.decodeUnknownOption(MuseUsageJson);
+
+/**
+ * `muse usage --json` (the signed-in account's own answer) as Limits windows,
+ * for instances no running CLI reports usage for. Meta exposes only the
+ * session and weekly windows here — no per-model percent — so the probe
+ * carries exactly those two; null where the answer holds neither.
+ */
+export function museUsageJsonToLimits(
+  out: string,
+  checkedAt: string,
+): ServerProviderUsageLimits | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(out) as unknown;
+  } catch {
+    return null;
+  }
+  const decoded = decodeMuseUsageJson(parsed);
+  if (decoded._tag !== "Some") return null;
+  const { allowance } = decoded.value;
+  const window = (id: "session" | "weekly", w: { usedPercent: number; resetsAtMs: number }) => ({
+    id,
+    kind: id,
+    label: id === "session" ? "Session" : "Weekly",
+    usedPercent: clampPercent(w.usedPercent),
+    resetsAt: isoMillis(w.resetsAtMs),
+    windowDurationMins: id === "session" ? 300 : 7 * 24 * 60,
+  });
+  return {
+    checkedAt,
+    windows: [window("session", allowance.window), window("weekly", allowance.weekly)],
+  };
+}
 
 /** Muse's account-wide report as Limits windows, with its tier as the plan. */
 export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLimitsReport {

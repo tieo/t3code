@@ -217,7 +217,7 @@ describe("parseFxUsageOutput", () => {
       },
       {
         id: "codex_cloud_tasks_primary",
-        kind: "other",
+        kind: "daily",
         label: "Codex · Cloud Tasks · Daily",
         usedPercent: 50,
         windowDurationMins: 1440,

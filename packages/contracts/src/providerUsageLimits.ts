@@ -12,7 +12,7 @@ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
   id: TrimmedNonEmptyString,
-  kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+  kind: Schema.Literals(["session", "weekly", "monthly", "daily", "other"]),
   label: TrimmedNonEmptyString,
   /** When present, this limit applies only to these provider model IDs. */
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -90,13 +90,21 @@ export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  /** The T3 driver the account runs on and its sign-in: how an account without an instance id binds to a thread's instance. */
+  driver: Schema.optional(ProviderDriverKind),
+  email: Schema.optional(TrimmedNonEmptyString),
+  plan: Schema.optional(TrimmedNonEmptyString),
   windows: Schema.Array(
     Schema.Struct({
       id: ServerProviderUsageWindow.fields.id,
       kind: ServerProviderUsageWindow.fields.kind,
       label: ServerProviderUsageWindow.fields.label,
+      /** When present, this limit applies only to these models (a per-model scoped window). */
+      modelIds: ServerProviderUsageWindow.fields.modelIds,
+      providerIds: ServerProviderUsageWindow.fields.providerIds,
       usedPercent: ServerProviderUsageWindow.fields.usedPercent,
       resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+      windowDurationMins: ServerProviderUsageWindow.fields.windowDurationMins,
     }),
   ),
 });

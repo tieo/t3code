@@ -9,6 +9,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
+import * as DateTime from "effect/DateTime";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -27,7 +30,11 @@ import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
-import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
+import { museUsageJsonToLimits } from "./usageLimits.ts";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
@@ -158,6 +165,50 @@ export const MuseDriver: ProviderDriver<
           : undefined;
       return latestVersion !== undefined ? { ...capabilities, latestVersion } : capabilities;
     });
+    // An idle instance's limits come from `muse usage --json` under the
+    // instance's own environment, so a seat nobody runs still reads.
+    const checkUsageLimits = Effect.gen(function* () {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(effectiveConfig.binaryPath, ["usage", "--json"], {
+          env: processEnvironment,
+        }),
+      );
+      const [out] = yield* Effect.all(
+        [
+          child.stdout.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (text, chunk) => `${text}${chunk}`.slice(-65_536),
+            ),
+          ),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* child.kill().pipe(Effect.ignore);
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      return (
+        museUsageJsonToLimits(out, checkedAt) ??
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Muse's usage answer held no session and weekly windows.",
+        })
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("30 seconds"),
+      Effect.catchCause(() =>
+        Effect.succeed(
+          makeUnavailableUsageLimits({
+            checkedAt: new Date().toISOString(),
+            reason: "probeFailed",
+            message: "Reading Muse's usage failed.",
+          }),
+        ),
+      ),
+    );
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<MuseSettings>>({
       // Status refresh respects update checks; explicit updates use the resolver below.
       resolveMaintenance: (options) =>
@@ -174,6 +225,7 @@ export const MuseDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
+      checkUsageLimits,
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
         Effect.map(stampIdentity),
         Effect.flatMap(withLatestUsage),

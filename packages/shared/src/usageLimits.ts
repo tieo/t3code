@@ -159,10 +159,13 @@ export const SEAT_READINGS_FRESH_MS = 15 * MINUTE;
  * apart, such as an aggregate of per-model spend, so they may meter any of them.
  */
 function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+  // A scoped window names its model as a display name ("Fable") where the
+  // routed model is a slug ("claude-fable-5"): token containment is the match.
+  const modelToken = scopeToken(model);
   return (
     (window.modelIds === undefined ||
       window.modelIds.length === 0 ||
-      window.modelIds.includes(model)) &&
+      window.modelIds.some((id) => id === model || modelToken.includes(scopeToken(id)))) &&
     (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
   );
 }
@@ -1086,9 +1089,10 @@ export function displayLimitWindows(pool: LimitPool) {
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
-  weekly: 1,
-  monthly: 2,
-  other: 3,
+  daily: 1,
+  weekly: 2,
+  monthly: 3,
+  other: 4,
 };
 
 function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "label">): {

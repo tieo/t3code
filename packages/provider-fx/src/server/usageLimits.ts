@@ -217,7 +217,7 @@ const codexWindowDescriptor = (
     return { kind: "monthly", label: "Monthly" };
   }
   if (windowSeconds === DAY_SECONDS) {
-    return { kind: "other", label: "Daily" };
+    return { kind: "daily", label: "Daily" };
   }
   if (windowSeconds > DAY_SECONDS && windowSeconds % DAY_SECONDS === 0) {
     return { kind: "other", label: `${windowSeconds / DAY_SECONDS}d` };
