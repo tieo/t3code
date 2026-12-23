@@ -616,7 +616,7 @@ it.effect("t3_queue list and read stay within maxBytes and page without gaps", (
     const readPages: Array<string> = [];
     let textOffset: number | null | undefined = 0;
     while (textOffset !== null && textOffset !== undefined) {
-      const entry: typeof OrchestratorMcpQueueEntry.Type = yield* call({
+      const entry: OrchestratorMcpQueueEntry = yield* call({
         action: "read",
         queuedRunId: runs[0]!.id,
         ...(textOffset === 0 ? {} : { textOffset }),
