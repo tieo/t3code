@@ -214,6 +214,42 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "a repeat ask adds no line another open item already owns, identical or overlapping",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* setup;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,
+            start_offset,end_offset,status,status_at,status_by)
+          VALUES ('shadow:real',1,'please fix the sidebar','thread-a','msg-user',0,22,'open','2026-12-17T09:00:00Z','assistant:test')`;
+        // Another open item owns the whole sentence of msg-user.
+        yield* sql`INSERT INTO agenda_assistant_shadow_items (item_id,origin,state,thread_id,source_message_id,created_at)
+        VALUES ('shadow:other:0','assistant','open','thread-a','msg-user','2026-12-17T09:00:00Z')`;
+        yield* sql`INSERT INTO agenda_assistant_shadow_lines (item_id,line_id,quote,source_thread_id,source_message_id,
+          start_offset,end_offset,status,status_at,status_by)
+        VALUES ('shadow:other:0',1,${userText},'thread-a','msg-user',0,47,'open','2026-12-17T09:00:00Z','assistant:test')`;
+        // A repeat on shadow:real quoting the same span, then a sub-span of it: neither lands.
+        yield* apply({
+          requests: [
+            {
+              match: { itemId: "shadow:real", relation: "refines" as const },
+              kind: "work" as const,
+              messageId: "msg-user",
+              lines: [
+                { start: 0, end: 47 },
+                { start: 7, end: 22 },
+                { start: 27, end: 47 },
+              ],
+            },
+          ],
+        });
+        assert.deepStrictEqual(
+          yield* sql`SELECT line_id AS id FROM agenda_assistant_shadow_lines WHERE item_id='shadow:real' ORDER BY line_id`,
+          [{ id: 1 }],
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("counts a repeat on a stored item, and a reopen writes a close miss", () =>
     Effect.gen(function* () {
       const sql = yield* setup;
