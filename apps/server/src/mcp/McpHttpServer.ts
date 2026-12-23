@@ -1803,7 +1803,7 @@ const layerPreviewControlsRegistration = servedToolkitRegistration(
   PreviewControlsHandlers.layer,
 );
 
-const layerEnvironmentToolkit = servedToolkitRegistration(
+export const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
