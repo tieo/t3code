@@ -223,6 +223,7 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -933,12 +934,22 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
 
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
   "ClaudeMcpRegistrationTimeoutError",
-  { phase: Schema.Literals(["initialize", "setMcpServers"]) },
+  {
+    phase: Schema.Literals(["initialize", "setMcpServers"]),
+    // The machine's memory pressure when the deadline ran out, when it was not calm.
+    memoryPressure: Schema.optional(Schema.Literals(["elevated", "severe"])),
+  },
 ) {
   override get message(): string {
-    return this.phase === "initialize"
-      ? "Claude timed out while starting up. Retry the turn; if it keeps failing, check Claude and the server logs."
-      : "Claude timed out while registering its MCP tools. Retry the turn; if it keeps failing, check Claude and the server logs.";
+    const base =
+      this.phase === "initialize"
+        ? "Claude timed out while starting up."
+        : "Claude timed out while registering its MCP tools.";
+    const memory =
+      this.memoryPressure === undefined
+        ? ""
+        : ` This machine is under ${this.memoryPressure} memory pressure, which can stall Claude's start while agents are throttled or swapped; free memory or stop the heaviest agent (see the machine-load warning), then retry.`;
+    return `${base}${memory} Retry the turn; if it keeps failing, check Claude and the server logs.`;
   }
 }
 
@@ -2060,17 +2071,33 @@ export const makeClaudeQueryRunner = (
               Effect.gen(function* () {
                 if (mcpServers !== undefined) {
                   const timedOut = (phase: ClaudeMcpRegistrationTimeoutError["phase"]) => () =>
-                    Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
-                      threadId: input.threadId,
-                      providerSessionId: input.providerSessionId,
-                      phase,
-                    }).pipe(
-                      Effect.andThen(
-                        Effect.fail(
-                          queryRunnerError(new ClaudeMcpRegistrationTimeoutError({ phase }), phase),
-                        ),
-                      ),
-                    );
+                    Effect.gen(function* () {
+                      // A start stalled by memory pressure reads the same from inside
+                      // Claude as a hung one; name the hold-up when the host reports it.
+                      const hostResources = yield* Effect.serviceOption(
+                        HostResources.HostResources,
+                      );
+                      const pressure = Option.isNone(hostResources)
+                        ? undefined
+                        : yield* hostResources.value.readPressure.pipe(
+                            Effect.timeout("2 seconds"),
+                            Effect.orElseSucceed(() => undefined),
+                          );
+                      const memoryPressure =
+                        pressure?.memory === "elevated" || pressure?.memory === "severe"
+                          ? pressure.memory
+                          : undefined;
+                      yield* Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
+                        threadId: input.threadId,
+                        providerSessionId: input.providerSessionId,
+                        phase,
+                        memoryPressure,
+                      });
+                      return yield* queryRunnerError(
+                        new ClaudeMcpRegistrationTimeoutError({ phase, memoryPressure }),
+                        phase,
+                      );
+                    });
                   // The SDK leaves query() boot unbounded, and it takes about a minute on a host
                   // with CPUs 12x oversubscribed, so it gets its own, longer deadline.
                   yield* Effect.promise(() =>

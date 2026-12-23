@@ -133,6 +133,23 @@ function agentSliceMemoryLimits(totalBytes: number, hasSwap: boolean) {
   };
 }
 
+/**
+ * One owned scope's share: two thirds of the slice limits, so a runaway throttles
+ * and dies in its own scope instead of filling the shared slice. Without swap the
+ * scope still throttles below its max, above which only it is slowed.
+ */
+export function agentScopeMemoryLimits(totalBytes: number, hasSwap: boolean) {
+  const slice = agentSliceMemoryLimits(totalBytes, hasSwap);
+  const max = Math.floor(slice.max * (2 / 3));
+  return {
+    high:
+      hasSwap && typeof slice.high === "number"
+        ? Math.floor(slice.high * (2 / 3))
+        : Math.floor(max * 0.75),
+    max,
+  };
+}
+
 export interface ScopeState {
   readonly loadState: string;
   readonly activeState: string;
@@ -455,6 +472,9 @@ export const make = Effect.gen(function* () {
         ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
       });
+      const scopeMemoryLimits = Effect.gen(function* () {
+        return agentScopeMemoryLimits(totalMemoryBytes(), yield* readHasSwap);
+      });
       return {
         systemdRun,
         systemctl,
@@ -462,6 +482,7 @@ export const make = Effect.gen(function* () {
         supportsOomPolicy,
         applyMemoryLimits,
         awaitManager,
+        scopeMemoryLimits,
       };
     }),
   );
@@ -812,6 +833,7 @@ export const make = Effect.gen(function* () {
       // Clear the launch thread's previous scope instead.
       const continuing = shared === true && scope.supportsOomPolicy;
       const owned = threadId !== undefined && !continuing;
+      const limits = owned ? yield* scope.scopeMemoryLimits : undefined;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
       const systemdScope: AgentSystemdScope = {
@@ -826,6 +848,11 @@ export const make = Effect.gen(function* () {
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
             : []),
+          // An owned scope gets its own share of the slice limits (see
+          // agentScopeMemoryLimits); shared and unowned scopes keep the slice's.
+          ...(limits === undefined
+            ? []
+            : [`--property=MemoryHigh=${limits.high}`, `--property=MemoryMax=${limits.max}`]),
           ...(owned ? [] : ["--collect"]),
         ],
       };

@@ -20,7 +20,14 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { HANDOVER_FILE, make, ownedAgentSlice, parseProcStat, planHandover } from "./agentScope.ts";
+import {
+  agentScopeMemoryLimits,
+  HANDOVER_FILE,
+  make,
+  ownedAgentSlice,
+  parseProcStat,
+  planHandover,
+} from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -329,6 +336,42 @@ describe("AgentScope service", () => {
         memory.swapKb = 0;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
+      }),
+    ),
+  );
+
+  it("caps one owned scope inside its slice share, even without swap", () => {
+    // 16 GiB host: slice is MemoryHigh=10 GiB / MemoryMax=12 GiB with swap.
+    expect(agentScopeMemoryLimits(16 * GiB, true)).toEqual({
+      high: Math.floor(10 * GiB * (2 / 3)),
+      max: 8 * GiB,
+    });
+    // Without swap the slice leaves MemoryHigh open; the scope still throttles
+    // below its own max so a runaway slows before it can fill the slice.
+    expect(agentScopeMemoryLimits(16 * GiB, false)).toEqual({
+      high: Math.floor(8 * GiB * 0.75),
+      max: 8 * GiB,
+    });
+  });
+
+  it.effect("gives an owned scope its own memory limits, not a shared or unowned one", () =>
+    withFakeSystemd(({ scope }) =>
+      Effect.gen(function* () {
+        const owned = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        expect(owned.args).toContain(`--property=MemoryHigh=${Math.floor(10 * GiB * (2 / 3))}`);
+        expect(owned.args).toContain(`--property=MemoryMax=${8 * GiB}`);
+
+        const shared = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "t",
+          threadId: "b",
+          shared: true,
+        });
+        expect(shared.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
+
+        const unowned = yield* scope.wrap({ command: "agent", args: [], name: "t" });
+        expect(unowned.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
       }),
     ),
   );
