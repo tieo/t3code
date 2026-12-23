@@ -2184,9 +2184,9 @@ describe("buildThreadFeed", () => {
       outcome: "completed",
       summary: "Command finished",
     };
+    // Zen shows a notification only when it failed; a completed one stays hidden.
     expect(rows([user, step, passed, commandNotice], "zen", running)).toEqual([
       "user",
-      "command-notice",
       "thinking:step",
     ]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);

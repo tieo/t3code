@@ -2540,7 +2540,9 @@ export function deriveThreadFeedPresentation(
     } else if (
       zenAnswerIds !== null &&
       entry.type === "message" &&
-      messageIsMachineAuthored(entry.message)
+      messageIsMachineAuthored(entry.message) &&
+      // Turn-check prompts stay available in their disclosure fold; the fold hides them.
+      !isTurnCheckPrompt(entry.message)
     ) {
       continue;
     }
