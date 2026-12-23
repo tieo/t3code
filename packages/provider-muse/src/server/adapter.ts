@@ -2414,7 +2414,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   }
                   // The host fell away while the write was in flight; teardown owns it.
                   if (closed || broken || active !== turn) return;
-                  return yield* Effect.fail(cause);
+                  return yield* cause;
                 }),
               ),
             );
