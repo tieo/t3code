@@ -1757,7 +1757,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? props.resolvedSnoozePresets
       : resolveThreadListSnoozePresets(
           {
-            secondary: swipeActions.secondary,
+            secondary: swipeActions.secondary === "snooze" ? "snooze" : null,
             now: props.snoozePresetMinute ?? snoozeGateNow,
             presets: props.snoozePresets,
           },
@@ -1977,7 +1977,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          direct: [
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            ...(props.settlementSupported ? [localized(CARD_MENU_ACTIONS[0]!)] : []),
+            ...quickTail,
+          ],
           organize: organizeBase,
           trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
@@ -2246,6 +2250,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
             })),
           ),
+      };
+    }
+    if (id === "settle") {
+      return {
+        label: gt({ context: "verb, thread action" })`Settle`,
+        icon: "checkmark" as const,
+        accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
+        onPress: handleSettle,
       };
     }
     const [label, icon] =

@@ -13,6 +13,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   partitionThreadList,
   resolveThreadGroupHeadingAction,
+  resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadTitleActions,
@@ -32,6 +33,37 @@ it("offers the matching pin action in the title menu only for eligible threads",
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+});
+
+it("keeps Settle beside Wake for a snoozed thread in the title menu and swipes", () => {
+  const thread = active!;
+  const snoozed = {
+    ...thread,
+    snoozedUntil: "2026-06-03T00:00:00.000Z",
+    // A raised hand would wake the thread early, so it would not read as snoozed.
+    snoozeWakesOnRequest: false,
+    limitRecovery: null,
+  };
+  expect(threadTitleActions(snoozed, NOW)).toMatchObject({
+    primary: "unsnoozeThread",
+    settle: "settleThread",
+    snooze: false,
+  });
+  expect(threadTitleActions(thread, NOW)?.settle).toBeNull();
+  const swipe = {
+    variant: "card" as const,
+    snoozeSupported: true,
+    snoozable: false,
+    snoozed: true,
+  };
+  expect(resolveThreadListSwipeActions({ ...swipe, settlementSupported: true })).toEqual({
+    primary: "unsnooze",
+    secondary: "settle",
+  });
+  expect(resolveThreadListSwipeActions({ ...swipe, settlementSupported: false })).toEqual({
+    primary: "unsnooze",
+    secondary: null,
+  });
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

@@ -129,6 +129,14 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (menu.settle) {
+      titleMenu.push({
+        id: menu.settle,
+        title: gt({ context: "verb, thread action" })`Settle`,
+        icon: "checkmark",
+        onPress: () => void triage.settleThread(thread),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

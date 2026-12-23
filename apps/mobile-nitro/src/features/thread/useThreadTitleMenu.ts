@@ -45,12 +45,16 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
+  const settle = menu.settle
+    ? { id: menu.settle, title: m(msg({ context: "verb, thread action" })`Settle`) }
+    : null;
+  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary, ...(settle ? [settle] : [])];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
+      if (settle && id === settle.id) return void Actions.settleThread(thread);
       if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [

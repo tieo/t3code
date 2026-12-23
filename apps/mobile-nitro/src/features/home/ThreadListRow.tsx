@@ -2194,7 +2194,19 @@ function threadRowMenu(input: {
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(context.settlementSupported
+          ? [
+              {
+                id: "settle",
+                title: m(msg({ context: "verb, thread action" })`Settle`),
+                image: "checkmark",
+              } satisfies RowMenuAction,
+            ]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });
