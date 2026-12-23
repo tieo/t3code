@@ -295,6 +295,7 @@ it.effect("an ask whose projection timestamp is after the row cutoff is still re
       assert.strictEqual((yield* rowOf)?.state, "done");
       const [row] = yield* sql<{ error: string | null }>`
         SELECT error FROM agenda_assistant_queue WHERE thread_id=${thread} AND pass='ask' AND key='m1'`;
+      assert.ok(row);
       assert.isNull(row.error);
       const all = yield* Ref.get(prompts);
       assert.isTrue(all.some((prompt) => prompt.includes("please fix the sidebar")));

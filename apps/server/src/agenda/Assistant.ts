@@ -970,7 +970,7 @@ const make = Effect.gen(function* () {
       // carry a later created_at (observed 12 s later), which a hard cutoff
       // here would exclude own message and lose the ask as "nothing to read".
       // Widen the window; the own-index filter below keeps only +-2 around it.
-      const until = new Date(Date.parse(row.uptoAt) + 5 * 60e3).toISOString();
+      const until = isoPlus(row.uptoAt, 5 * 60e3);
       const messages = (yield* threadMessages(row.threadId, {
         since: since[0]?.at ?? "",
         until,
