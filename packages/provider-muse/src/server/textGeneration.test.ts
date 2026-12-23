@@ -155,6 +155,57 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect("resolves the default sentinel to the cheapest model, never the catalog default", () =>
+    Effect.gen(function* () {
+      const catalog: ReadonlyArray<ServerProviderModel> = [
+        {
+          slug: "muse-wonder-1.0",
+          name: "Wonder",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+        { slug: "muse-ember-1.1", name: "Ember", isCustom: false, capabilities: null },
+      ];
+      const test = fixture(finish('{"title":"Fix login form"}'), true, Effect.succeed(catalog));
+      const service = yield* test.make;
+      expect(
+        yield* service.generateThreadTitle({
+          ...titleInput,
+          modelSelection: createModelSelection(ProviderInstanceId.make("muse"), "default", []),
+        }),
+      ).toEqual({ title: "Fix login form" });
+      expect(test.host.connection.command).toHaveBeenCalledWith(
+        "session/start",
+        expect.objectContaining({ modelId: "muse-ember-1.1" }),
+      );
+    }),
+  );
+
+  it.effect("refuses the catalog default when the cheapest model is absent", () =>
+    Effect.gen(function* () {
+      const catalog: ReadonlyArray<ServerProviderModel> = [
+        {
+          slug: "muse-wonder-1.0",
+          name: "Wonder",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+      ];
+      const test = fixture(finish('{"title":"Fix login form"}'), true, Effect.succeed(catalog));
+      const service = yield* test.make;
+      const failure = yield* Effect.flip(
+        service.generateThreadTitle({
+          ...titleInput,
+          modelSelection: createModelSelection(ProviderInstanceId.make("muse"), "default", []),
+        }),
+      );
+      expect(failure.detail).toContain("refusing the catalog default");
+      expect(test.createHost).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();
