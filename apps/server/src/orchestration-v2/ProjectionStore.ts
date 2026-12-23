@@ -13211,6 +13211,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+      -- Harness-backgrounded commands complete their items while still running; their polls
+      -- report background_running in the output. Recent ones only: older polls carry no wake.
+      UNION ALL
+      SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
+        0 AS owed_delivery
+      FROM orchestration_v2_projection_turn_items i
+        LEFT JOIN orchestration_v2_projection_runs r
+          ON r.run_id = i.run_id
+      WHERE i.type = 'command_execution'
+        AND i.status = 'completed'
+        AND (i.run_id IS NULL OR r.status <> 'rolled_back')
+        AND i.updated_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours')
+        AND CASE WHEN json_valid(json_extract(i.payload_json, '$.output'))
+          THEN json_extract(json_extract(i.payload_json, '$.output'), '$.execution_state')
+        END = 'background_running'
+        ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends
       -- before the next delivery is claimed, so an owed task holds the parent while its open
       -- cohort has a delivery reserved. Without an owning instance it holds completion, not
