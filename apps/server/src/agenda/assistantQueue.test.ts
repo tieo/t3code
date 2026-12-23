@@ -28,14 +28,30 @@ describe("Agenda assistant queue", () => {
     assert.deepStrictEqual(afterRowFailure(3, now), { state: "failed", attempts: 4 });
   });
 
-  it("retries an invalid answer once after 1 min, then fails it", () => {
+  it("budgets invalid answers by their own count, apart from row failures", () => {
     const now = "2026-12-17T12:00:00.000Z";
-    assert.deepStrictEqual(afterInvalidAnswer(0, now), {
+    assert.deepStrictEqual(afterInvalidAnswer(0, 0, now), {
       state: "waiting",
       attempts: 1,
       nextAt: "2026-12-17T12:01:00.000Z",
     });
-    assert.deepStrictEqual(afterInvalidAnswer(1, now), { state: "failed", attempts: 2 });
+    // A timeout spent a row attempt first; the first invalid still gets its retry.
+    assert.deepStrictEqual(afterInvalidAnswer(1, 0, now), {
+      state: "waiting",
+      attempts: 2,
+      nextAt: "2026-12-17T12:01:00.000Z",
+    });
+    assert.deepStrictEqual(afterInvalidAnswer(2, 1, now), {
+      state: "waiting",
+      attempts: 3,
+      nextAt: "2026-12-17T12:10:00.000Z",
+    });
+    assert.deepStrictEqual(afterInvalidAnswer(3, 2, now), {
+      state: "waiting",
+      attempts: 4,
+      nextAt: "2026-12-17T13:00:00.000Z",
+    });
+    assert.deepStrictEqual(afterInvalidAnswer(4, 3, now), { state: "failed", attempts: 5 });
   });
 
   it.each([

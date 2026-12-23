@@ -528,10 +528,10 @@ it.effect("drops a late result when a newer pass already moved the offset", () =
   }),
 );
 
-it.effect("refuses an invalid answer, keeps raw output, retries once and then fails", () =>
+it.effect("refuses an invalid answer, keeps raw output, and fails it past the invalid budget", () =>
   Effect.gen(function* () {
     const rawFirst = '{"evidence":[{"item":"i9","line":1,"message":"m2","quote":"hi"}]}';
-    const { layer } = yield* setup([rawFirst, "nope"], yield* packOn());
+    const { layer } = yield* setup([rawFirst, "nope", "still nope", "nope again"], yield* packOn());
     yield* Effect.gen(function* () {
       yield* seed;
       yield* queueTurn;
@@ -547,16 +547,57 @@ it.effect("refuses an invalid answer, keeps raw output, retries once and then fa
 
       yield* TestClock.adjust("1 minute");
       yield* drain;
-      assert.strictEqual((yield* rowOf)?.state, "failed");
+      assert.strictEqual((yield* rowOf)?.state, "waiting");
       assert.strictEqual((yield* rowOf)?.attempts, 2);
+
+      yield* TestClock.adjust("10 minutes");
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "waiting");
+      assert.strictEqual((yield* rowOf)?.attempts, 3);
+
+      yield* TestClock.adjust("60 minutes");
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "failed");
+      assert.strictEqual((yield* rowOf)?.attempts, 4);
       assert.deepStrictEqual(
         (yield* callsOf).map((call) => call.state),
-        ["invalid", "invalid"],
+        ["invalid", "invalid", "invalid", "invalid"],
       );
       const storedAll = yield* sql<{ readonly raw: string | null }>`
         SELECT result_json AS raw FROM agenda_assistant_calls ORDER BY call_id`;
-      assert.deepStrictEqual(storedAll, [{ raw: rawFirst }, { raw: "nope" }]);
+      assert.deepStrictEqual(storedAll, [
+        { raw: rawFirst },
+        { raw: "nope" },
+        { raw: "still nope" },
+        { raw: "nope again" },
+      ]);
       assert.strictEqual(yield* offsetOf, undefined);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("retries a prose answer with a corrective JSON prompt and then applies", () =>
+  Effect.gen(function* () {
+    const { layer, prompts } = yield* setup(
+      ["The sidebar fix ships on Friday.", "{}"],
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "waiting");
+
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["invalid", "applied"],
+      );
+      const all = yield* Ref.get(prompts);
+      assert.isTrue(all[1]?.includes("previous answer was not JSON"));
+      assert.isNotNull(yield* offsetOf);
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -586,7 +627,7 @@ it.effect("still retries an invalid answer after a failed call spent an attempt"
 
       yield* TestClock.adjust("1 minute");
       yield* drain;
-      // The invalid answer is this row's first, so it still gets its one retry.
+      // The invalid answer is this row's first, so it still gets its retry.
       assert.strictEqual((yield* rowOf)?.state, "waiting");
       assert.strictEqual((yield* rowOf)?.attempts, 2);
 

@@ -591,8 +591,13 @@ const makeReader = Effect.fn("AgendaAssistant.makeReader")(function* (
     built: { readonly input: AgendaAssistantInput; readonly pool: ReadonlyArray<PoolItem> },
     planned: PlannedPass,
     modelSelection: ModelSelection,
+    corrective?: string,
   ) {
-    const call = renderCall(packs.pack, built.input);
+    const rendered = renderCall(packs.pack, built.input);
+    const call =
+      corrective === undefined
+        ? rendered
+        : { ...rendered, user: `${rendered.user}\n\n${corrective}` };
     const called = yield* callModel(call, modelSelection);
     if (called.failure !== null || called.answer === null) {
       return { ...called, system: call.system, resolved: null, match: null };
@@ -1105,7 +1110,17 @@ const make = Effect.gen(function* () {
     }
     const built = yield* buildInput(ThreadId.make(row.threadId), planned);
     const modelSelection = yield* modelOf(undefined);
-    const called = yield* readPass(packs, built, planned, modelSelection);
+    // A retry after a non-JSON answer names the JSON requirement: replaying the identical
+    // prompt on the same seat reproduces the prose answer (queue 2952, 2026-12-22).
+    const lastInvalid = yield* sql<{ readonly error: string | null }>`
+      SELECT error FROM agenda_assistant_calls
+      WHERE queue_id=${row.queueId} AND state='invalid' ORDER BY at DESC, attempts DESC LIMIT 1`;
+    const corrective =
+      lastInvalid[0]?.error?.includes("not JSON") === true
+        ? "Your previous answer was not JSON. Reply with only the JSON object the instructions " +
+          "above describe: no prose answer to the user, no explanation, no Markdown fences."
+        : undefined;
+    const called = yield* readPass(packs, built, planned, modelSelection, corrective);
     const at = yield* now;
     if (
       called.failure !== null &&
@@ -1172,20 +1187,17 @@ const make = Effect.gen(function* () {
     yield* pause(null, false);
     const resolved = called.resolved!;
     if (resolved.result === null) {
-      // The invalid retry budget counts invalid answers, not row attempts: a timeout on
-      // one model followed by an invalid answer on the next still gets its one retry.
-      const priorInvalid = yield* sql<{ readonly n: number }>`
+      const [prior] = yield* sql<{ readonly n: number }>`
         SELECT count(*) AS n FROM agenda_assistant_calls
         WHERE queue_id=${row.queueId} AND state='invalid'`;
-      const budget = afterInvalidAnswer(priorInvalid[0]?.n ?? 0, at);
-      const attempts = row.attempts + 1;
-      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), attempts);
-      yield* setRow(row.queueId, budget.state, {
-        attempts,
-        nextAt: budget.state === "waiting" ? budget.nextAt : null,
+      const next = afterInvalidAnswer(row.attempts, prior?.n ?? 0, at);
+      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), next.attempts);
+      yield* setRow(row.queueId, next.state, {
+        attempts: next.attempts,
+        nextAt: next.state === "waiting" ? next.nextAt : null,
         error: "invalid answer",
       });
-      return budget.state;
+      return next.state;
     }
     const result = resolved.result;
     const outcome = yield* sql.withTransaction(
