@@ -170,6 +170,71 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("adds the thread's resolved external MCP servers next to the T3 bridge", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer [REDACTED]",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "neubuy",
+              transport: {
+                type: "http",
+                url: "https://example.test/mcp",
+                headers: [{ name: "Authorization", value: "Basic x", sensitive: true }],
+              },
+            },
+            {
+              name: "local",
+              transport: {
+                type: "stdio",
+                command: "/bin/local",
+                args: ["mcp"],
+                env: [{ name: "A", value: "1", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+      });
+      const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      yield* makeHarness(fake, INSTANCE_ID, undefined);
+      const call = yield* fake.takeCall("session/start");
+      assert.deepStrictEqual(call.params.config, {
+        mcpServers: {
+          neubuy: {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "https://example.test/mcp",
+            headers: { Authorization: "Basic x" },
+          },
+          local: {
+            transport: "stdio",
+            mode: "optional",
+            command: "/bin/local",
+            args: ["mcp"],
+            env: { A: "1" },
+          },
+          "t3-code": {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "http://127.0.0.1:43210/mcp",
+            headers: { Authorization: "Bearer [REDACTED]" },
+          },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [
