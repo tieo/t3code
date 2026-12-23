@@ -2208,6 +2208,7 @@
   "18f26fa9b4f77e2a": "The workspace folder could not be accessed.",
   "19002185afc9bed1": "Publishing repository",
   "19074843c7d134dc": "No transcript yet.",
+  "191733cdbbea0571": "More",
   "19180f7cff28da58": "Failed to settle thread",
   "191adbb054026bc0": "Read-aloud voice",
   "191fa21f1cfda1ef": "The host refused this device's sign-in. Pair this address again with Add route.",
@@ -6081,6 +6082,7 @@
   ],
   "417e75621733422e": [["count"], " answered"],
   "4187799b9263e070": "Could not copy diagnostics",
+  "418e2469982384ee": "Daily tokens by model",
   "41997756eb5309f0": "Diff options",
   "419f0d628cf40808": "Branch",
   "41a2829acf1b4b06": ["From ", ["source"]],
@@ -6917,6 +6919,7 @@
   "4a29bb29589a92c0": "Browser connection was refused.",
   "4a3e39e3a6861334": "Could not add the route.",
   "4a429c57c9be8024": "Could not set up Tailscale HTTPS",
+  "4a448cdae19fcfc1": "Daily cost by model",
   "4a474a930795b92a": "command menu dollar $ slash /",
   "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
   "4a5012f148aa9326": [
@@ -8185,7 +8188,6 @@
   "576dfa37e05731fb": "Open fork",
   "5776b3425f054285": "Navigate the preview browser",
   "578398896f46bdc1": "Theme color",
-  "5785fd3d7b2b3e8d": "Daily cost by provider",
   "5788fa069068d1f3": "Select Sign in for it under Settings → MCP.",
   "578d93cf12c118e9": "Enter a positive duration.",
   "5792186af998d39a": [
@@ -8784,7 +8786,6 @@
   "5e9af86ca862bfd6": "Downloading relay client",
   "5e9c9a38a3605adb": "Checking which languages the model supports…",
   "5ea3a4a338f8afe5": [["met"], " of ", ["total"], " lines met"],
-  "5ea59c69eab27009": "Hourly processed tokens by provider",
   "5ea671b718c8311f": ["Expand ", ["name"]],
   "5eb790ca0f90e09a": "Allow the preview tunnel",
   "5eb8c8980296dbfb": "Next",
@@ -15149,6 +15150,7 @@
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
   "a21b972592cbd8b3": "typography text grayscale anti aliasing macos thin",
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
@@ -15568,6 +15570,7 @@
   "a64cd4ce499fb678": "Enabled",
   "a64fc1719e73c34e": "Read from here",
   "a6528cf818473317": [["environment"], " is reconnecting"],
+  "a65ad03dda72be9a": "All",
   "a65b3d08581f3b91": [
     [
       "term",
@@ -16840,7 +16843,6 @@
   "b2675ee5ea01ae82": "Unknown IndexedDB read error",
   "b26e42117423d690": "Retrying in",
   "b288326dbc315f0e": ["On ", ["labels"]],
-  "b29c533ced7a7884": "Daily processed tokens by provider",
   "b29e1856c4aab31f": "This machine",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29f24537a1881ef": "Device sources",
@@ -18169,7 +18171,6 @@
   "c0fc97d53012261d": "Paste a code",
   "c10045b02d70533f": "Remove all entries",
   "c1063e828b48acfd": "Could not force stop the agent",
-  "c11edf3b18611877": "Hourly cost by provider",
   "c1239f4991e5cfc4": "Issue link copied",
   "c12888742e7bd0ce": "This file has been pushed to since you marked it viewed.",
   "c12d7e8b5a746d3f": "Package name to launch",
@@ -18561,6 +18562,7 @@
   "c5b11890aa7f406f": "What should we work on?",
   "c5b1b4324df9fc99": "Test capture and continue",
   "c5c5c5ea46bb3f8d": "Add this binding to your Hyprland config, then save. Change the keys if needed.",
+  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "c5cef962664c63f1": "Original message",
   "c5d0ed9208bcdd3f": [
     [
@@ -23034,6 +23036,7 @@
   ],
   "f376b78c2218f894": "Open provider setup to sign in.",
   "f37e463f2a53cc01": "Your installed themes changed while this package was downloading. Try again.",
+  "f383322752d4d79b": "Hourly tokens by model",
   "f3867dc4375508d8": "Side chats",
   "f3884f4e29e50718": "Sign in with GitHub",
   "f38cfff76578bff1": "Find my projects",
@@ -24063,6 +24066,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "New thread in group",
-  "fffe0c4762768026": "Reset all",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "Reset all"
 }
