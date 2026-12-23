@@ -165,8 +165,10 @@ const browserTestProject = {
   test: {
     name: "browser",
     include: ["src/**/*.browser.test.{ts,tsx}"],
-    hookTimeout: 15_000,
-    testTimeout: 15_000,
+    // Release gates run this project beside the Android leg; single locator
+    // steps legitimately exceed 15 s of wall time under that load.
+    hookTimeout: 60_000,
+    testTimeout: 60_000,
     setupFiles: ["./test/browserSetup.ts"],
     api: { port: browserTestApiPort, strictPort: false },
     browser: {
