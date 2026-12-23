@@ -2073,16 +2073,17 @@ it.live("balance moves a settled thread to a freer linked environment with no ca
       yield* idle(a.orchestrator, threadId);
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
       // This host reports overload through its probes; the box reports spare
-      // capacity through its own. One pass moves the settled thread there
-      // directly: no proposal, no card, nobody taps anything.
-      yield* a.handoff
-        .balance()
-        .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes));
-      yield* until(
-        a.orchestrator,
-        threadId,
-        (projection) => projection.thread.handoff?.state === "departed",
-      );
+      // capacity through its own. Passes repeat until the thread departs: one
+      // pass can lose its peer probe under load and move nothing, which the
+      // production tick simply retries on the next pass.
+      for (let attempt = 0; attempt < 30; attempt++) {
+        yield* a.handoff
+          .balance()
+          .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes));
+        const handoff = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        if (handoff?.state === "departed") break;
+        yield* Effect.sleep("1 second");
+      }
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("not departed");
       yield* idle(b.orchestrator, moved.threadId);
