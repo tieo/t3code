@@ -407,7 +407,12 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
       release: options.release,
       ...(options.environment === undefined ? {} : { environment: options.environment }),
       ...(options.serverName === undefined ? {} : { server_name: options.serverName }),
-      tags: { ...options.tags, kind: input.kind, ...input.tags },
+      tags: Object.fromEntries(
+        Object.entries({ ...options.tags, kind: input.kind, ...input.tags }).map(([key, value]) => [
+          key,
+          scrubReportText(value, sensitive),
+        ]),
+      ),
       fingerprint: [fingerprint],
       ...(input.message === undefined
         ? {}

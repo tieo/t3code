@@ -200,6 +200,28 @@ describe("createErrorReporter", () => {
     ]);
   });
 
+  it("scrubs sensitive values out of tags as well as messages", async () => {
+    const { posted, reporter } = harness({ sensitive: ["/home/marius"] });
+    reporter.report({
+      kind: "logged",
+      message: "preview snapshot failed",
+      tags: {
+        operation: "snapshot",
+        errorTag: "PreviewAutomationTimeoutError",
+        cwd: "/home/marius/work",
+      },
+    });
+    await reporter.flush();
+    expect(posted[0]?.event.tags).toEqual({
+      surface: "server",
+      kind: "logged",
+      operation: "snapshot",
+      errorTag: "PreviewAutomationTimeoutError",
+      cwd: "[redacted]",
+    });
+    expect(JSON.stringify(posted)).not.toContain("/home/marius");
+  });
+
   it("names an Effect tagged error by its tag", async () => {
     const { posted, reporter } = harness();
     reporter.report({ kind: "rpc", error: { _tag: "ProviderSessionError", message: "gone" } });

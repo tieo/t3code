@@ -130,6 +130,46 @@ function logText(message: unknown): string | undefined {
   return text;
 }
 
+const MAX_LOG_TAGS = 20;
+
+/**
+ * Fields logged beside the message (`Effect.logWarning(msg, { operation, errorTag })` and
+ * `Effect.annotateLogs`) arrive as plain-object message parts or annotations. Forward their
+ * primitive values as tags, so an intake event keeps the context the log line carried
+ * instead of only its first sentence; the reporter scrubs tag values before sending.
+ */
+function logTags(message: unknown, annotations: unknown): Record<string, string> | undefined {
+  const sources: Array<Record<string, unknown>> = [];
+  if (typeof annotations === "object" && annotations !== null) {
+    sources.push(annotations as Record<string, unknown>);
+  }
+  for (const part of Array.isArray(message) ? message : [message]) {
+    if (typeof part !== "object" || part === null || Cause.isCause(part)) continue;
+    const prototype: unknown = Object.getPrototypeOf(part);
+    if (prototype !== Object.prototype && prototype !== null) continue;
+    sources.push(part as Record<string, unknown>);
+  }
+  const tags: Record<string, string> = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source)) {
+      if (key === "cause" || Object.keys(tags).length >= MAX_LOG_TAGS) continue;
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+        tags[key] = String(value);
+      }
+    }
+    if (Object.keys(tags).length >= MAX_LOG_TAGS) break;
+  }
+  return Object.keys(tags).length === 0 ? undefined : tags;
+}
+
+function annotationCause(annotations: unknown): Cause.Cause<unknown> | undefined {
+  if (typeof annotations !== "object" || annotations === null || !("cause" in annotations)) {
+    return undefined;
+  }
+  const nested = (annotations as { readonly cause: unknown }).cause;
+  return isCause(nested) ? nested : Cause.fail(nested);
+}
+
 /** Reports every log at `minLevel` or above, a defect as `defect`. */
 export const logger = (
   reporting: ErrorReporting["Service"],
@@ -137,18 +177,23 @@ export const logger = (
 ): Logger.Logger<unknown, void> =>
   Logger.make((options) => {
     if (!LogLevel.isGreaterThanOrEqualTo(options.logLevel, minLevel)) return;
-    const cause = firstCause(options.message, options.cause);
+    const annotations: unknown = (options as { readonly annotations?: unknown }).annotations;
+    const fromMessage = firstCause(options.message, options.cause);
+    const cause =
+      fromMessage.reasons.length > 0 ? fromMessage : (annotationCause(annotations) ?? fromMessage);
     if (isInterruption(cause)) return;
     const defect = cause.reasons.find(Cause.isDieReason);
     const failure = cause.reasons.find(Cause.isFailReason);
     const error = defect?.defect ?? failure?.error;
     const message = logText(options.message);
+    const tags = logTags(options.message, annotations);
     reporting.report({
       kind: defect !== undefined ? "defect" : "logged",
       level:
         options.logLevel === "Fatal" ? "fatal" : options.logLevel === "Error" ? "error" : "warning",
       ...(error === undefined ? {} : { error }),
       ...(message === undefined ? {} : { message }),
+      ...(tags === undefined ? {} : { tags }),
     });
   });
 
