@@ -1922,7 +1922,7 @@ const make = Effect.gen(function* () {
       const latest = records.runs.at(-1);
       if (
         latest !== undefined &&
-        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.includes(latest.status)
+        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === latest.status)
       ) {
         continue;
       }
