@@ -1,5 +1,4 @@
 import { ChatConversation } from "./chat/ChatConversation";
-import { AgendaButton } from "./agenda/AgendaButton";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -4052,7 +4051,6 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <div className="flex h-full shrink-0 items-center gap-1">
       {deniedOperate ? conversationControl : null}
-      {!embedded && !rightPanelMaximized ? <AgendaButton /> : null}
       <PanelLayoutControls
         {...panelToggleControlProps}
         showThreadPanelControl={!inlineRightPanelOwnsTitleBar}

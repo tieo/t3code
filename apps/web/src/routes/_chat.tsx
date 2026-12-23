@@ -38,6 +38,10 @@ function ChatRouteLayout() {
       {shownTarget?.kind === "server" && !modalOpen && !zenVoiceOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
+      <Agenda
+        draft={draft}
+        current={shownTarget?.kind === "server" ? shownTarget.threadRef : null}
+      />
       {shownTarget ? (
         <ThreadRouteView target={shownTarget} background={modalOpen || zenVoiceOpen} />
       ) : modalOpen ? (
@@ -46,10 +50,6 @@ function ChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
-      <Agenda
-        draft={draft}
-        current={shownTarget?.kind === "server" ? shownTarget.threadRef : null}
-      />
       {zenVoiceOpen ? (
         <section
           data-zen=""

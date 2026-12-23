@@ -1,4 +1,3 @@
-import { readOptionLabel, type ZenOptionLabel } from "@t3tools/client-runtime/state/agenda";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import {
   absoluteFilePathMatches,
@@ -36,7 +35,30 @@ export interface ZenPin {
   readonly note: string;
 }
 
-export { readOptionLabel };
+/**
+ * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
+ * certainty when they give one: "Wait for the reset (Recommended, 80 %)". Only that mark counts as
+ * a recommendation; an option without it is shown as offered.
+ */
+const RECOMMENDED_MARK = /\s*\((?:recommended|empfohlen)(?:\s*[,:;]\s*(\d{1,3})\s*%)?\)\s*$/i;
+
+export interface ZenOptionLabel {
+  readonly label: string;
+  readonly recommended: boolean;
+  /** Percent, or null when the agent gave no certainty. */
+  readonly certainty: number | null;
+}
+
+export function readOptionLabel(label: string): ZenOptionLabel {
+  const match = RECOMMENDED_MARK.exec(label);
+  if (match === null) return { label, recommended: false, certainty: null };
+  const percent = match[1] === undefined ? null : Number.parseInt(match[1], 10);
+  return {
+    label: label.slice(0, match.index).trimEnd() || label,
+    recommended: true,
+    certainty: percent !== null && percent >= 0 && percent <= 100 ? percent : null,
+  };
+}
 
 const LETTERED_OPTION = /^([A-Z]):\s+(\S.*)$/s;
 

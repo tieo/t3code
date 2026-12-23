@@ -69,7 +69,6 @@ export function ZenCertainty({ certainty }: { certainty: number | null }) {
 
 export function ZenOption({
   index,
-  compact = false,
   label,
   description,
   recommended,
@@ -80,7 +79,6 @@ export function ZenOption({
   onSelect,
 }: {
   index: number;
-  compact?: boolean;
   label: string;
   description?: string | undefined;
   recommended: boolean;
@@ -105,9 +103,7 @@ export function ZenOption({
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            compact
-              ? "grid min-h-12 w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 px-1 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              : "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 data-zen-speaking:ring-2 data-zen-speaking:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
+            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 data-zen-speaking:ring-2 data-zen-speaking:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
             recommended ? "border-border bg-foreground/[0.035]" : "border-border/60",
             state === "idle" &&
               !disabled &&
@@ -123,12 +119,9 @@ export function ZenOption({
     >
       <span
         className={cn(
-          compact
-            ? "grid size-4 place-items-center rounded-full border"
-            : "grid size-6 place-items-center border font-mono text-xs font-medium text-muted-foreground",
+          "grid size-6 place-items-center border font-mono text-xs font-medium text-muted-foreground",
           multiSelect ? "rounded-md" : "rounded-full",
           marked ? "border-success bg-success text-background" : "border-border",
-          compact && !marked && "border-dashed border-current",
           state === "sending" && "border-success/50 text-success",
           state === "queued" && "border-warning/60 text-warning",
         )}
@@ -140,16 +133,13 @@ export function ZenOption({
           <ClockIcon className="size-3.5" />
         ) : marked ? (
           <CheckIcon className="size-3.5" />
-        ) : !compact && index < 9 ? (
+        ) : index < 9 ? (
           <span className="tabular-nums">{index + 1}</span>
         ) : null}
       </span>
       <span className="min-w-0">
         <span
-          className={cn(
-            "block wrap-anywhere leading-snug text-foreground",
-            compact ? "text-sm" : "text-base",
-          )}
+          className="block wrap-anywhere text-base leading-snug text-foreground lg:text-base"
           dir={textDirection(label)}
         >
           {label}

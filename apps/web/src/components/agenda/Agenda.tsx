@@ -1,12 +1,13 @@
 import { useZenNow } from "../zen/useZenQueue";
 import { markdownLinkLabels } from "@t3tools/shared/markdownLinks";
+import { InfoTick } from "../infoItems/InfoItemParts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   agendaDetail,
-  agendaBrief,
-  agendaPreview,
+  reviewQueue,
   reviewStep,
+  agendaLabels,
   agendaScopes,
   agendaSection,
   agendaSections,
@@ -28,8 +29,8 @@ import {
   LightbulbIcon,
   PlayIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
   CircleDotIcon,
-  TriangleAlertIcon,
   CircleHelpIcon,
   ClockIcon,
   MessagesSquareIcon,
@@ -46,7 +47,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { openThreadFindOnQuery } from "../chat/threadFindStore";
-import { AgendaReview } from "./AgendaReview";
+import { AgendaReview, AgendaAction, AgendaDelivery } from "./AgendaReview";
 import { Input } from "../ui/input";
 import { CandidateReview } from "./CandidateReview";
 import { Menu, MenuTrigger, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
@@ -62,7 +63,7 @@ export function Agenda({ current, draft }: AgendaProps) {
   const open = useAgenda((s) => s.open);
   return open ? <AgendaPanel current={current} draft={draft} /> : null;
 }
-const icons = [CircleHelpIcon, MessagesSquareIcon, ClockIcon, CircleDotIcon, ClockIcon];
+const icons = [CircleHelpIcon, CircleCheckIcon, ClockIcon, CircleDotIcon, ClockIcon];
 const colors = [
   "text-amber-600 dark:text-amber-400",
   "text-emerald-600 dark:text-emerald-400",
@@ -106,9 +107,9 @@ function AgendaPanel({ current, draft }: AgendaProps) {
   const visible = filterAgenda(scoped, host, query);
   const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
   const search = useRef<HTMLButtonElement>(null);
-  const canReview = (row: AgendaRow) =>
-    row.available && agendaSection(row) <= 1 && (row.kind !== "decide" || !!source(row));
-  const ready = visible.filter(canReview);
+  const ready = visible.filter(
+    (row) => row.available && agendaSection(row) <= 1 && (row.kind !== "decide" || source(row)),
+  );
   function reset() {
     setFolded(new Set());
     setReview(null);
@@ -167,11 +168,15 @@ function AgendaPanel({ current, draft }: AgendaProps) {
           search.current?.focus();
         } else close();
       }}
-      className="fixed inset-0 z-[51] flex h-dvh min-w-0 flex-col border-l bg-background text-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
+      className="fixed inset-0 z-[51] flex h-dvh min-w-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
     >
       <div inert={!!reviewRow || !!suggestions} className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-1 border-b p-1.5 wco:pr-(--workspace-native-controls-inset) [-webkit-app-region:no-drag]">
-          <h2 className="sr-only" ref={heading} tabIndex={-1}>{gt`Agenda`}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-1 border-b border-sidebar-border p-1.5 [-webkit-app-region:no-drag]">
+          <h2
+            className="px-1 text-sm font-medium outline-none"
+            ref={heading}
+            tabIndex={-1}
+          >{gt`Agenda`}</h2>
           <div className="flex items-center gap-0.5">
             {activeKey && (
               <Button
@@ -314,7 +319,7 @@ function AgendaPanel({ current, draft }: AgendaProps) {
                 <h3>
                   <button
                     type="button"
-                    className="flex w-full items-center gap-2 bg-muted/50 px-3 py-2 text-xs font-medium text-muted-foreground"
+                    className="flex w-full items-center gap-2 bg-sidebar-row-hover px-3 py-2 text-xs text-sidebar-foreground"
                     aria-expanded={!folded.has(i)}
                     onClick={() => {
                       const next = new Set(folded);
@@ -332,117 +337,107 @@ function AgendaPanel({ current, draft }: AgendaProps) {
                   const detail = agendaDetail(row, now, locale);
                   const owner = source(row);
                   const original = source(row, true);
-                  const brief = agendaBrief(row);
-                  const secondary = agendaPreview(row, brief, detail);
-                  const actionable = canReview(row);
-                  const disclose = () => setExpanded(open ? null : row.key);
-                  const context = detail.context !== secondary ? detail.context : null;
-                  const changes = detail.changes.filter((line) => line !== secondary);
                   return (
                     <article
+                      className="mx-3 border-b border-border/60 py-1 [overflow-wrap:anywhere]"
                       key={row.key}
-                      className="mx-3 flex items-start border-b border-border/60 py-1 text-sm [overflow-wrap:anywhere]"
                     >
                       <button
                         type="button"
-                        className="-ml-2 flex size-9 shrink-0 items-center justify-center rounded hover:bg-muted/50"
-                        aria-label={gt`Details` + " · " + brief.heading}
+                        className="flex min-h-10 w-full items-start gap-2 rounded py-1.5 text-left hover:bg-muted/50"
                         aria-expanded={open}
-                        onClick={disclose}
+                        onClick={() => setExpanded(open ? null : row.key)}
                       >
-                        {open ? (
-                          <ChevronDownIcon className="size-4" />
-                        ) : row.kind === "failure" ? (
-                          <TriangleAlertIcon className="size-4 text-destructive" />
-                        ) : (
-                          <Icon className={`size-4 ${colors[i]}`} />
-                        )}
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start gap-2">
-                          <button
-                            type="button"
-                            className="min-h-9 min-w-0 flex-1 rounded py-1.5 text-left font-medium leading-5 hover:bg-muted/50"
-                            onClick={(event) => {
-                              if (actionable) {
-                                trigger.current = event.currentTarget;
-                                setReview({ keys: [row.key], index: 0 });
-                              } else if (owner) go(scopeThreadRef(row.environmentId, owner.id));
-                              else disclose();
-                            }}
-                          >
-                            <span className={open ? "whitespace-pre-wrap" : "line-clamp-2"}>
-                              {brief.heading}
+                        <Icon className={`mt-1 size-4 shrink-0 ${colors[i]}`} />{" "}
+                        <span className="min-w-0 flex-1">
+                          <span className={open ? "whitespace-pre-wrap" : "line-clamp-2"}>
+                            {markdownLinkLabels(row.text)}
+                          </span>
+                          {!open && detail.secondary && (
+                            <span className="line-clamp-1 text-xs text-muted-foreground">
+                              {markdownLinkLabels(detail.secondary)}
                             </span>
-                          </button>
-                          <time
-                            dateTime={row.at}
-                            className="shrink-0 pt-2 text-xs text-muted-foreground"
-                          >
-                            {detail.eta ?? formatRelativeTimeLabel(row.at)}
-                          </time>
-                        </div>
-                        {secondary && (
-                          <p
-                            className={`pb-1 text-xs leading-4 text-muted-foreground ${open ? "whitespace-pre-wrap" : "line-clamp-1"}`}
-                          >
-                            {markdownLinkLabels(secondary)}
-                          </p>
-                        )}
-                        {open && (
-                          <div className="space-y-1.5 pb-2 text-xs leading-4">
-                            {context && <p>{markdownLinkLabels(context)}</p>}
-                            {(!actionable ? changes : context ? [] : changes.slice(0, 1)).map(
-                              (line) => (
-                                <p key={line}>{markdownLinkLabels(line)}</p>
-                              ),
-                            )}
-                            {actionable && !context && !changes.length && (
-                              <p className="text-muted-foreground">
-                                {[owner?.title, row.host].filter(Boolean).join(" · ")}
-                              </p>
-                            )}
-                            {row.requestState === "closed" ? (
-                              <p>{gt`Closed`}</p>
-                            ) : row.requestState === "missing" ? (
-                              <p>{gt`Source unavailable`}</p>
-                            ) : null}
-                            {!actionable && (
-                              <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                                {owner ? (
-                                  <button
-                                    type="button"
-                                    className="inline-flex min-w-0 items-center gap-1 text-left hover:text-primary"
-                                    onClick={() => go(scopeThreadRef(row.environmentId, owner.id))}
-                                  >
-                                    <span className="truncate">{owner.title}</span>
-                                    <ArrowUpRightIcon className="size-3 shrink-0" />
-                                  </button>
-                                ) : (
-                                  <span>{gt`Unavailable`}</span>
-                                )}
-                                {original && row.messageId && row.requestId && (
-                                  <SourceButton
-                                    key={JSON.stringify([
-                                      row.key,
-                                      row.messageId,
-                                      row.requestThreadId,
-                                      row.sourceRevision,
-                                    ])}
-                                    row={row}
-                                    go={go}
-                                  />
-                                )}
-                              </div>
-                            )}
-                            {!actionable && detail.original && detail.original !== row.text && (
-                              <blockquote className="border-l-2 pl-2 whitespace-pre-wrap">
+                          )}
+                        </span>
+                        <time dateTime={row.at} className="pt-0.5 text-xs text-muted-foreground">
+                          {formatRelativeTimeLabel(row.at)}
+                        </time>
+                      </button>
+                      {open && (
+                        <div className="space-y-3 pb-3 pl-6 text-sm">
+                          <div className={colors[i]}>
+                            {m(agendaLabels[row.kind])}{" "}
+                            {detail.tick && <InfoTick state={detail.tick} />} {detail.eta}
+                          </div>
+                          {owner ? (
+                            <button
+                              type="button"
+                              className="flex items-center gap-1 text-left text-primary"
+                              onClick={() => go(scopeThreadRef(row.environmentId, owner.id))}
+                            >
+                              <MessagesSquareIcon className="size-4 shrink-0" />
+                              {owner.title}
+                              <ArrowUpRightIcon className="size-3 shrink-0" />
+                            </button>
+                          ) : (
+                            <span>{gt`Unavailable`}</span>
+                          )}
+                          {row.deliveryFailures !== null ? (
+                            <AgendaDelivery row={row} />
+                          ) : i === 0 ? (
+                            <Button
+                              disabled={!row.available || !owner}
+                              onClick={(event) => {
+                                trigger.current = event.currentTarget;
+                                setReview({ keys: reviewQueue(ready, row.key), index: 0 });
+                              }}
+                            >{gt`Review`}</Button>
+                          ) : i === 1 ? (
+                            <AgendaAction row={row} next={() => setExpanded(null)} />
+                          ) : row.requestState === "closed" ? (
+                            <p>{gt`Closed`}</p>
+                          ) : row.requestState === "missing" ? (
+                            <p>{gt`Source unavailable`}</p>
+                          ) : null}
+                          {detail.context && (
+                            <p className="whitespace-pre-wrap">
+                              {markdownLinkLabels(detail.context)}
+                            </p>
+                          )}
+                          {detail.changes.length > 0 && (
+                            <div className="border-t pt-3">
+                              <strong>{gt`What changed?`}</strong>
+                              <ul className="list-disc space-y-1 pl-4 pt-1">
+                                {detail.changes.map((line) => (
+                                  <li key={line}>{markdownLinkLabels(line)}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {detail.original && (
+                            <div className="border-t pt-3">
+                              <strong>{gt`Original request`}</strong>
+                              <blockquote className="my-2 border-l-2 pl-2 whitespace-pre-wrap">
                                 {detail.original}
                               </blockquote>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                              {original && row.messageId && row.requestId ? (
+                                <SourceButton
+                                  key={JSON.stringify([
+                                    row.key,
+                                    row.messageId,
+                                    row.requestThreadId,
+                                    row.sourceRevision,
+                                  ])}
+                                  row={row}
+                                  go={go}
+                                />
+                              ) : (
+                                <span className="text-muted-foreground">{gt`Source unavailable`}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </article>
                   );
                 })}
@@ -476,7 +471,6 @@ function AgendaPanel({ current, draft }: AgendaProps) {
         <AgendaReview
           key={reviewRow.key}
           row={reviewRow}
-          owner={source(reviewRow)?.title}
           source={
             source(reviewRow, true) && reviewRow.messageId && reviewRow.requestId ? (
               <SourceButton
@@ -570,7 +564,7 @@ function SourceButton({ row, go }: { row: AgendaRow; go: (ref: ScopedThreadRef) 
         <section
           role="region"
           aria-label={gt`Original message`}
-          className="fixed inset-0 z-[52] flex flex-col bg-background p-4 md:right-(--agenda-width)"
+          className="fixed inset-0 z-[52] flex flex-col bg-background p-4 md:left-(--agenda-width)"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();
