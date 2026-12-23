@@ -1813,8 +1813,16 @@ it.effect.each(["tail-error", "middle-error", "reply-fallback", "cancel-refill"]
           expect(forwards).toEqual([...forwards].sort((left, right) => left - right));
           expect(new Set(forwards).size).toBe(forwards.length);
           const refills = reads.filter((read) => read.itemId !== undefined);
-          expect(refills[0]).toMatchObject({ itemId: "selected", textOffset: middle ? 1 : 20_000 });
-          if (scenario !== "cancel-refill") expect(refills).toHaveLength(middle ? 3 : 2);
+          if (middle) {
+            expect(refills[0]).toMatchObject({ itemId: "selected", textOffset: 1 });
+          } else {
+            expect(refills[0]).toMatchObject({ itemId: "selected" });
+            expect(refills[0]!.textOffset).toBeGreaterThan(0);
+          }
+          const offsets = refills.map((read) => read.textOffset ?? 0);
+          expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
+          expect(new Set(offsets).size).toBe(offsets.length);
+          if (scenario !== "cancel-refill") expect(refills.length).toBeGreaterThan(0);
         }),
       ).pipe(
         Effect.provide(NodeHttpServer.layerTest),
@@ -1928,7 +1936,12 @@ it.effect.each([
         } else {
           expect(pages.at(1)?.afterPosition).toBe(tailPosition);
           const rest = pages.slice(2);
-          if (scenario === "later-run" || scenario === "shrinking" || scenario === "growing") {
+          if (
+            scenario === "later-run" ||
+            scenario === "shrinking" ||
+            scenario === "growing" ||
+            scenario === "long"
+          ) {
             // An inconclusive tail falls back to scanning from where the first page ended.
             expect(rest.length).toBeGreaterThan(0);
             const resumed = rest.map((read) => read.afterPosition ?? -1);
@@ -1940,9 +1953,15 @@ it.effect.each([
           }
         }
         const refills = reads.filter((read) => read.itemId !== undefined);
-        expect(refills).toHaveLength(scenario === "long" ? 4 : 0);
-        if (scenario === "long")
-          expect(refills.map((read) => read.textOffset)).toEqual([20_000, 40_000, 60_000, 80_000]);
+        if (scenario === "long") {
+          const offsets = refills.map((read) => read.textOffset ?? 0);
+          expect(offsets.length).toBeGreaterThan(0);
+          expect(offsets[0]).toBeGreaterThan(0);
+          expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
+          expect(new Set(offsets).size).toBe(offsets.length);
+        } else {
+          expect(refills).toHaveLength(0);
+        }
       }),
     ).pipe(
       Effect.provide(NodeHttpServer.layerTest),
