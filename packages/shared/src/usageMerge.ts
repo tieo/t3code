@@ -48,11 +48,21 @@ export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenT
   return { thinking, otherOutput: outputTokens - thinking };
 }
 
+export interface ModelPeriodTotals {
+  readonly provider: UsageProviderKind;
+  readonly model: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly uncachedInputTokens: number;
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  /** Per-model totals for the period, keyed `${provider} ${model}`; absent where an older merge predates it. */
+  readonly byModel?: ReadonlyMap<string, ModelPeriodTotals>;
 }
 
 export interface HourlyTotals {
@@ -61,6 +71,8 @@ export interface HourlyTotals {
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  /** Per-model totals for the hour, keyed `${provider} ${model}`; absent where an older merge predates it. */
+  readonly byModel?: ReadonlyMap<string, ModelPeriodTotals>;
 }
 
 export interface CostQuality {
@@ -443,6 +455,7 @@ export function mergeUsage(
       costUsd: number;
       totalTokens: number;
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byModel: Map<string, ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }>;
     }
   >();
   const hourlyAccumulator = new Map<
@@ -453,6 +466,7 @@ export function mergeUsage(
       costUsd: number;
       totalTokens: number;
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byModel: Map<string, ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }>;
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
@@ -552,6 +566,7 @@ export function mergeUsage(
         costUsd: 0,
         totalTokens: 0,
         byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+        byModel: new Map<string, ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }>(),
       };
       day.costUsd += bucket.costUsd;
       day.totalTokens += tokens;
@@ -559,6 +574,14 @@ export function mergeUsage(
       dayProvider.costUsd += bucket.costUsd;
       dayProvider.totalTokens += tokens;
       day.byProvider.set(bucket.provider, dayProvider);
+      const dayModelKey = `${bucket.provider} ${bucket.model}`;
+      const dayModel = day.byModel.get(dayModelKey) ?? {
+        provider: bucket.provider, model: bucket.model, costUsd: 0, totalTokens: 0, uncachedInputTokens: 0,
+      };
+      dayModel.costUsd += bucket.costUsd;
+      dayModel.totalTokens += tokens;
+      dayModel.uncachedInputTokens += bucket.totals.uncachedInputTokens;
+      day.byModel.set(dayModelKey, dayModel);
       dailyAccumulator.set(bucket.day, day);
 
       if (bucket.hourStart !== undefined) {
@@ -568,6 +591,7 @@ export function mergeUsage(
           costUsd: 0,
           totalTokens: 0,
           byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+          byModel: new Map<string, ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }>(),
         };
         hour.costUsd += bucket.costUsd;
         hour.totalTokens += tokens;
@@ -578,6 +602,14 @@ export function mergeUsage(
         hourProvider.costUsd += bucket.costUsd;
         hourProvider.totalTokens += tokens;
         hour.byProvider.set(bucket.provider, hourProvider);
+        const hourModelKey = `${bucket.provider} ${bucket.model}`;
+        const hourModel = hour.byModel.get(hourModelKey) ?? {
+          provider: bucket.provider, model: bucket.model, costUsd: 0, totalTokens: 0, uncachedInputTokens: 0,
+        };
+        hourModel.costUsd += bucket.costUsd;
+        hourModel.totalTokens += tokens;
+        hourModel.uncachedInputTokens += bucket.totals.uncachedInputTokens;
+        hour.byModel.set(hourModelKey, hourModel);
         hourlyAccumulator.set(bucket.hourStart, hour);
       }
     }
@@ -618,6 +650,7 @@ export function mergeUsage(
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       byProvider: totals.byProvider,
+      byModel: totals.byModel,
     }))
     .sort((a, b) => a.day.localeCompare(b.day));
 
