@@ -741,6 +741,7 @@ describe("delegated limit recovery sweep", () => {
           }),
           Layer.succeed(Orchestrator.OrchestratorV2, {
             streamDomainEvents: Stream.empty,
+            streamReactorEvents: () => Stream.empty,
             dispatch: (command: OrchestrationV2ServerCommand) =>
               Effect.suspend(() => {
                 dispatched.push(command);
