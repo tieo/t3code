@@ -336,6 +336,47 @@ describe("Agenda assistant shadow", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("writes no evidence for a line the item does not hold", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,source_thread_id,
+          source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES('shadow:real',1,'fix the sidebar','thread-a','msg-user',7,22,'open','2026-12-15T00:00:00Z','x')`;
+      yield* apply({
+        evidence: [
+          { itemId: "shadow:real", lineId: 99, messageId: "msg-later", start: 0, end: 11 },
+          { itemId: "shadow:real", lineId: 1, messageId: "msg-later", start: 0, end: 11 },
+        ],
+      });
+      assert.deepStrictEqual(
+        yield* sql`SELECT line_id AS line FROM agenda_assistant_shadow_evidence`,
+        [{ line: 1 }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT status FROM agenda_assistant_shadow_lines WHERE item_id='shadow:real'`,
+        [{ status: "claimed" }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("schema install drops evidence pointing at a missing line", () =>
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      yield* sql`INSERT INTO agenda_assistant_shadow_lines(item_id,line_id,quote,source_thread_id,
+          source_message_id,start_offset,end_offset,status,status_at,status_by)
+        VALUES('shadow:real',1,'fix the sidebar','thread-a','msg-user',7,22,'open','2026-12-15T00:00:00Z','x')`;
+      yield* sql`INSERT INTO agenda_assistant_shadow_evidence (item_id,line_id,kind,ref,by,at)
+        VALUES ('shadow:real',1,'statement','msg-later:0-11','assistant:test','2026-12-17T10:05:00Z'),
+               ('shadow:real',48,'statement','msg-later:0-11','assistant:test','2026-12-17T10:05:00Z')`;
+      yield* installAgendaSchema(sql);
+      yield* installAgendaSchema(sql);
+      assert.deepStrictEqual(
+        yield* sql`SELECT line_id AS line FROM agenda_assistant_shadow_evidence`,
+        [{ line: 1 }],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("holds an answer to his question as an entry until a later message ends it", () =>
     Effect.gen(function* () {
       const sql = yield* setup;

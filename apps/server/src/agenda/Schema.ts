@@ -260,6 +260,12 @@ export const installAgendaSchema = Effect.fn("Agenda.installSchema")(function* (
         for (const step of mergeSteps) yield* step;
         yield* sql`DROP TABLE IF EXISTS temp.agenda_shadow_dup_lines`;
       }
+      // Evidence written before the line guard can point at a line a later
+      // merge or dedupe removed; an orphan attaches to nothing, so drop it.
+      yield* sql`DELETE FROM agenda_assistant_shadow_evidence WHERE NOT EXISTS (
+        SELECT 1 FROM agenda_assistant_shadow_lines l
+        WHERE l.item_id=agenda_assistant_shadow_evidence.item_id
+          AND l.line_id=agenda_assistant_shadow_evidence.line_id)`;
       yield* sql`CREATE VIEW IF NOT EXISTS agenda_candidates AS
     SELECT i.thread_id,i.message_id,i.sequence,i.revision,i.role,i.run_id,i.extractor_version,
       json_extract(s.value,'$.kind') AS kind,json_extract(s.value,'$.start') AS start_offset,
