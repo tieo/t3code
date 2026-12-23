@@ -123,6 +123,8 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      /** Internal: `propose` passes this when the machine accepts the ask itself. */
+      readonly autoAccepted?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
@@ -1582,6 +1584,7 @@ const make = Effect.gen(function* () {
           environmentId: input.environmentId!,
           projectId: input.projectId,
           turnItemId: requestId,
+          autoAccepted: true,
         }).pipe(Effect.ignore);
       }
       return autoAccept ? { ...suggestion, autoAccepted: true } : suggestion;
@@ -1668,6 +1671,7 @@ const make = Effect.gen(function* () {
             state: "pending",
             ...base,
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
+            ...(input.autoAccepted === true ? { autoAccepted: true as const } : {}),
           };
           yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
           recovering.set(input.threadId, { handoffId: pending.handoffId });
@@ -1802,7 +1806,13 @@ const make = Effect.gen(function* () {
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
         const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
+          (message) =>
+            asked !== undefined &&
+            DateTime.isGreaterThan(message.createdAt, asked) &&
+            // An auto-accepted move was never the user's tap to undo: coordination an
+            // agent sends this thread while the asking turn runs is part of the asking,
+            // not new instructions. A message the user themself wrote still keeps it here.
+            (handoff.autoAccepted !== true || message.createdBy === "user"),
         );
         if (writtenSince || records.runs.some((run) => run.status === "queued")) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
@@ -1811,7 +1821,13 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+          const {
+            acceptedAt: _a,
+            autoAccepted: _aa,
+            projectId: _p,
+            continuationPrompt: _c,
+            ...failed
+          } = handoff;
           yield* failMove(threadId, "pending", {
             ...failed,
             state: "failed",
@@ -1821,7 +1837,7 @@ const make = Effect.gen(function* () {
             recovering.delete(threadId);
           return;
         }
-        const { acceptedAt: _accepted, ...moving } = handoff;
+        const { acceptedAt: _accepted, autoAccepted: _autoAccepted, ...moving } = handoff;
         yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
       const now = yield* threads.getThreadRecords(threadId, []);

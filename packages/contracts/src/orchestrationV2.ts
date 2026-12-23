@@ -206,6 +206,12 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    /**
+     * Set when this machine accepted the agent's ask itself (`handoffAutoAccept`) instead of a
+     * client answering: no user moment to undo, so only a message the user wrote keeps the
+     * thread here — coordination an agent sends mid-turn is part of the asking.
+     */
+    autoAccepted: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
