@@ -1170,14 +1170,20 @@ const make = Effect.gen(function* () {
     yield* pause(null, false);
     const resolved = called.resolved!;
     if (resolved.result === null) {
-      const next = afterInvalidAnswer(row.attempts, at);
-      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), next.attempts);
-      yield* setRow(row.queueId, next.state, {
-        attempts: next.attempts,
-        nextAt: next.state === "waiting" ? next.nextAt : null,
+      // The invalid retry budget counts invalid answers, not row attempts: a timeout on
+      // one model followed by an invalid answer on the next still gets its one retry.
+      const priorInvalid = yield* sql<{ readonly n: number }>`
+        SELECT count(*) AS n FROM agenda_assistant_calls
+        WHERE queue_id=${row.queueId} AND state='invalid'`;
+      const budget = afterInvalidAnswer(priorInvalid[0]?.n ?? 0, at);
+      const attempts = row.attempts + 1;
+      yield* record("invalid", resolved.errors.join("; ").slice(0, 2_000), attempts);
+      yield* setRow(row.queueId, budget.state, {
+        attempts,
+        nextAt: budget.state === "waiting" ? budget.nextAt : null,
         error: "invalid answer",
       });
-      return next.state;
+      return budget.state;
     }
     const result = resolved.result;
     const outcome = yield* sql.withTransaction(

@@ -561,6 +561,47 @@ it.effect("refuses an invalid answer, keeps raw output, retries once and then fa
   }),
 );
 
+it.effect("still retries an invalid answer after a failed call spent an attempt", () =>
+  Effect.gen(function* () {
+    const failed = new TextGenerationError({
+      operation: "generateAgendaText",
+      detail: "stream reset",
+    });
+    const calls = yield* Ref.make(0);
+    const { layer } = yield* setup(
+      () =>
+        Ref.getAndUpdate(calls, (n) => n + 1).pipe(
+          Effect.flatMap((n) =>
+            n === 0 ? Effect.fail(failed) : Effect.succeed(n === 1 ? "nope" : "{}"),
+          ),
+        ),
+      yield* packOn(),
+    );
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "waiting");
+      assert.strictEqual((yield* rowOf)?.attempts, 1);
+
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      // The invalid answer is this row's first, so it still gets its one retry.
+      assert.strictEqual((yield* rowOf)?.state, "waiting");
+      assert.strictEqual((yield* rowOf)?.attempts, 2);
+
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      assert.strictEqual((yield* rowOf)?.state, "done");
+      assert.strictEqual((yield* rowOf)?.attempts, 3);
+      assert.deepStrictEqual(
+        (yield* callsOf).map((call) => call.state),
+        ["error", "invalid", "applied"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("waits at the daily budget", () =>
   Effect.gen(function* () {
     const { layer, prompts } = yield* setup(["{}"], yield* packOn());
