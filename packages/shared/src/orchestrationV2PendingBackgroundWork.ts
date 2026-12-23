@@ -237,6 +237,8 @@ type PendingBackgroundWorkTurnItem = {
     readonly nativeId: string | null;
   } | null;
   readonly input?: unknown;
+  readonly output?: unknown;
+  readonly updatedAt?: unknown;
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
@@ -331,6 +333,101 @@ function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
     return nativeId;
   }
   return String(item.id);
+}
+
+/**
+ * A harness-backgrounded command (Muse bash) completes its turn item at backgrounding, then
+ * reports `background_running` in each poll's output while the work itself keeps running.
+ * The latest poll per session is the live one; a terminal poll supersedes earlier ones.
+ */
+function backgroundRunningPoll<Item extends PendingBackgroundWorkTurnItem>(
+  item: Item,
+): {
+  readonly key: string;
+  readonly command: string | null;
+  readonly at: string;
+} | null {
+  if (item.type !== "command_execution") return null;
+  let parsed: unknown = item.output;
+  if (typeof parsed === "string") {
+    if (!parsed.includes("background_running")) return null;
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.execution_state !== "background_running") return null;
+  const key =
+    typeof record.work_id === "string" && record.work_id.length > 0
+      ? record.work_id
+      : record.session_id !== undefined && record.session_id !== null
+        ? `session:${String(record.session_id)}`
+        : null;
+  if (key === null) return null;
+  return {
+    key,
+    command:
+      typeof record.command === "string" && record.command.length > 0 ? record.command : null,
+    at: String(item.updatedAt ?? ""),
+  };
+}
+
+export function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem>(
+  items: ReadonlyArray<Item>,
+): ReadonlyArray<{ readonly item: Item; readonly key: string; readonly command: string | null }> {
+  const latestByKey = new Map<
+    string,
+    {
+      readonly item: Item;
+      readonly key: string;
+      readonly command: string | null;
+      readonly at: string;
+    }
+  >();
+  for (const item of items) {
+    const poll = backgroundRunningPoll(item);
+    if (poll === null) continue;
+    const current = latestByKey.get(poll.key);
+    if (current === undefined || poll.at >= current.at) {
+      latestByKey.set(poll.key, { item, key: poll.key, command: poll.command, at: poll.at });
+    }
+  }
+  // A terminal poll output for the same session ends the work: when the latest poll overall
+  // for a session is no longer background_running, its earlier polls must not resurrect it.
+  // Detect that by re-scanning: sessions whose newest item (any output) is terminal drop out.
+  const newestByKey = new Map<string, { readonly at: string; readonly running: boolean }>();
+  for (const item of items) {
+    if (item.type !== "command_execution") continue;
+    let parsed: unknown = item.output;
+    if (typeof parsed === "string") {
+      if (!parsed.includes("execution_state")) continue;
+      try {
+        parsed = JSON.parse(parsed) as unknown;
+      } catch {
+        continue;
+      }
+    }
+    if (parsed === null || typeof parsed !== "object") continue;
+    const record = parsed as Record<string, unknown>;
+    const key =
+      typeof record.work_id === "string" && record.work_id.length > 0
+        ? record.work_id
+        : record.session_id !== undefined && record.session_id !== null
+          ? `session:${String(record.session_id)}`
+          : null;
+    if (key === null || !latestByKey.has(key)) continue;
+    const at = String(item.updatedAt ?? "");
+    const current = newestByKey.get(key);
+    if (current === undefined || at >= current.at) {
+      newestByKey.set(key, { at, running: record.execution_state === "background_running" });
+    }
+  }
+  return [...latestByKey.values()]
+    .filter((poll) => newestByKey.get(poll.key)?.running === true)
+    .map(({ item, key, command }) => ({ item, key, command }));
 }
 
 /** Items Stop ends, without the pending list's settled-run gate. */
@@ -443,6 +540,27 @@ export function derivePendingBackgroundWork(input: {
     if (childKey !== null && item.childThreadId == null) {
       remoteChildKeyByTaskId.set(taskId, childKey);
     }
+  }
+
+  // Harness-backgrounded commands report completion on their items; only their polls'
+  // background_running output shows the work is still owed.
+  const rolledBackRunIds = new Set(
+    (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
+  );
+  for (const poll of latestBackgroundRunningPolls(input.turnItems)) {
+    if (byTaskId.has(poll.key)) continue;
+    if (
+      poll.item.runId !== undefined &&
+      poll.item.runId !== null &&
+      rolledBackRunIds.has(String(poll.item.runId))
+    ) {
+      continue;
+    }
+    const task = pendingTaskFromTurnItem(poll.key, poll.item);
+    byTaskId.set(poll.key, {
+      ...task,
+      ...(poll.command !== null ? { description: poll.command } : {}),
+    });
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);

@@ -42,6 +42,52 @@ describe("derivePendingBackgroundWork", () => {
     ]);
   });
 
+  it("keeps a harness-backgrounded command pending from its latest poll", () => {
+    const poll = (id: string, at: string, state: string) => ({
+      id,
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash_input",
+      runId: RunId.make("run-1"),
+      updatedAt: at,
+      output: JSON.stringify({
+        chunk_id: id,
+        command: "./gradlew assembleDebug",
+        execution_state: state,
+        session_id: 10,
+        work_id: "work-1",
+      }),
+    });
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        poll("poll-1", "2026-12-23T00:58:36.000Z", "background_running"),
+        poll("poll-2", "2026-12-23T00:59:02.000Z", "background_running"),
+      ],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "work-1",
+        kind: "command",
+        runId: RunId.make("run-1"),
+        nativeItemId: "poll-2",
+        description: "./gradlew assembleDebug",
+      },
+    ]);
+    // A terminal poll supersedes the running ones: the work is no longer owed.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [
+          poll("poll-1", "2026-12-23T00:58:36.000Z", "background_running"),
+          poll("poll-2", "2026-12-23T01:05:00.000Z", "completed"),
+        ],
+      }),
+    ).toEqual([]);
+  });
+
   it("takes a roster subagent's instance from its owning provider thread", () => {
     const owner = ProviderInstanceId.make("claude-owner");
     const tasks = derivePendingBackgroundWork({
