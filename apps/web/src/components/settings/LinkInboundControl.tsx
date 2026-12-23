@@ -18,7 +18,7 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   Combobox,
   ComboboxEmpty,
@@ -107,7 +107,7 @@ export function LinkInboundControl({
   const lastDelivery =
     state?.lastDeliveryAt == null
       ? null
-      : formatRelativeTimeLabel(state.lastDeliveryAt, nowMs, messages);
+      : formatRelativeTimeLabel(state.lastDeliveryAt, messages, nowMs);
 
   return (
     <div className="mt-4 max-w-2xl space-y-2.5 rounded-lg border border-border/70 p-3">

@@ -37,7 +37,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatFullTimestamp } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
@@ -66,6 +67,7 @@ export type DecisionAnswer = {
 };
 
 function Age({ at }: { at: string }) {
+  const m = useMessages();
   const [absolute, setAbsolute] = useState(false);
   return (
     <Tip label={formatFullTimestamp(at, "locale")}>
@@ -75,7 +77,7 @@ function Age({ at }: { at: string }) {
         onClick={() => setAbsolute(!absolute)}
       >
         <time dateTime={at}>
-          {absolute ? formatFullTimestamp(at, "locale") : formatRelativeTimeLabel(at)}
+          {absolute ? formatFullTimestamp(at, "locale") : formatRelativeTimeLabel(at, m)}
         </time>
       </button>
     </Tip>

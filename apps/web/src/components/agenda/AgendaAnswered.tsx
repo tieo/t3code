@@ -6,13 +6,13 @@ import {
   type AgendaAnsweredList,
 } from "@t3tools/client-runtime/state/agenda-answered";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 
 /** The decisions already answered, newest first; an entry opens its thread. */
@@ -26,6 +26,7 @@ export function AgendaAnswered({
   openThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const read = useAtomCommand(serverEnvironment.agendaAnswered);
   const [{ list, phase }, setView] = useState(loadingAgendaAnswered);
   const header = useRef<HTMLButtonElement>(null);
@@ -95,7 +96,7 @@ export function AgendaAnswered({
                     className="shrink-0 text-xs text-muted-foreground"
                     dateTime={view.answeredAt}
                   >
-                    {formatRelativeTimeLabel(view.answeredAt)}
+                    {formatRelativeTimeLabel(view.answeredAt, m)}
                   </time>
                 </span>
                 {view.questions.map((question) => (

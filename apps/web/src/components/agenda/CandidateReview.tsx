@@ -19,13 +19,13 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
 
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 
 type Item = AgendaCandidatePage["items"][number];
@@ -45,6 +45,7 @@ export function CandidateReview({
   back: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
 
   const registry = useContext(RegistryContext);
   const [session] = useState(() => candidateSession(registry, serverEnvironment));
@@ -158,7 +159,7 @@ export function CandidateReview({
             )}
             <span>{kind(row)}</span>
             <time className="text-xs text-muted-foreground" dateTime={row.at}>
-              {formatRelativeTimeLabel(row.at)}
+              {formatRelativeTimeLabel(row.at, m)}
             </time>
             <span>{status(row)}</span>
           </button>

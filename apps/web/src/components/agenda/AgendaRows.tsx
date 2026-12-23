@@ -27,7 +27,7 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Tip } from "./Tip";
 
 /** Marks a row the agent promised on its own. */
@@ -208,6 +208,7 @@ export function AgendaRow({
   dismiss?: RowDismiss | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const request = row.kind === "request" ? row : null;
   const thread = request && request.thread.state !== "none" ? request.thread : null;
   const sub = [project, row.title && row.title !== project ? row.title : null].filter(Boolean);
@@ -270,7 +271,7 @@ export function AgendaRow({
             <span className="flex min-w-0 items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.subject}</span>
               <time dateTime={row.at} className="shrink-0 text-xs text-muted-foreground">
-                {formatRelativeTimeLabel(row.at)}
+                {formatRelativeTimeLabel(row.at, m)}
               </time>
             </span>
           </button>
