@@ -55,6 +55,15 @@ function lastReportedWorking(thread: WorkingThreadInput): boolean {
 }
 
 /**
+ * Placement working for the inbox tracker: a pending guest request moves a
+ * thread out of Working, but losing the connection is not a completion, so
+ * the connection gate stays at the snapshot readers instead of here.
+ */
+function placementWorking(thread: WorkingThreadInput): boolean {
+  return (thread.pendingGuestMessageCount ?? 0) === 0 && lastReportedWorking(thread);
+}
+
+/**
  * A thread its own client is launching reads as preparing until its first run lands.
  * The server commits the thread before its run, so the list would otherwise place it twice.
  */
@@ -342,7 +351,7 @@ export function createInboxReturnTracker() {
           else seenExisting += 1;
         }
         // Keep the last report for return ordering. Losing the connection is not a completion.
-        const actual = lastReportedWorking(thread);
+        const actual = placementWorking(thread);
         const hasPlacement = actual || previous?.working === true;
         const archivedAt = hasPlacement ? (thread.archivedAt ?? null) : null;
         const deletedAt = hasPlacement ? (thread.deletedAt ?? null) : null;
@@ -488,14 +497,14 @@ export function createInboxReturnTracker() {
       lastObserved = {
         isWorking: (thread) =>
           resolveThreadConnectionStatus(thread) === null &&
-          (observedWorking.get(keyOf(thread)) ?? lastReportedWorking(thread)),
+          (observedWorking.get(keyOf(thread)) ?? placementWorking(thread)),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
       return lastObserved;
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
       resolveThreadConnectionStatus(thread) === null &&
-      (states.get(keyOf(thread))?.working ?? lastReportedWorking(thread)),
+      (states.get(keyOf(thread))?.working ?? placementWorking(thread)),
     returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
   };
 }
