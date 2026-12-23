@@ -38,6 +38,10 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as Duration from "effect/Duration";
+import * as Schedule from "effect/Schedule";
+
+import { isLiveStreamBufferCause } from "../orchestration-v2/LiveStreamBudget.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -113,6 +117,14 @@ const ELSEWHERE_DECISIONS = 3;
 const OPEN_VERDICTS = new Set(["unverified", "failing", "deferred"]);
 const DAY_MS = 24 * 60 * 60_000;
 const SWEEP_EVERY = "1 minute";
+
+// A failed event subscription resubscribes, which re-reads the cursor; the cap keeps a
+// persistently failing store from retrying and warning constantly.
+const backoff = Schedule.exponential("5 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(10))),
+  ),
+);
 const decodePack = Schema.decodeEffect(Schema.fromJsonString(AgendaAssistantPack));
 const encodeResult = Schema.encodeSync(Schema.fromJsonString(AgendaAssistantResult));
 const encodeQueueIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
@@ -1499,6 +1511,15 @@ const make = Effect.gen(function* () {
                   (stored.event.type === "message.updated" && !stored.event.payload.streaming)
                 ? Queue.offer(wake, undefined)
                 : Effect.void,
+        ).pipe(
+          // A full live buffer is backpressure, not a failure: resubscribing re-reads the cursor.
+          Effect.tapCause((cause) =>
+            isLiveStreamBufferCause(cause)
+              ? Effect.void
+              : Effect.logWarning("Agenda assistant event stream failed", { cause }),
+          ),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- the supervisor retries with capped backoff until interrupted.
+          Effect.retry(backoff),
         ),
       );
       yield* forkParked(

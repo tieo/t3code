@@ -30,7 +30,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as Stream from "effect/Stream";
 
-import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import {
+  replayAndBufferProjectedLiveEvents,
+  type LiveStreamBufferError,
+} from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
 import {
@@ -38,6 +41,9 @@ import {
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
+
+/** Live streams also fail with the buffer's own overflow signal, which callers resume from — never a SQL failure. */
+type OrchestrationEventStoreStreamError = OrchestrationEventStoreError | LiveStreamBufferError;
 
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
@@ -142,12 +148,12 @@ export class OrchestrationEventStore extends Context.Service<
 
     readonly streamApplicationEvents: (input?: {
       readonly afterSequence?: number;
-    }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreError>;
+    }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreStreamError>;
     readonly streamProjectedApplicationEvents: <A extends { readonly sequence: number }>(input: {
       readonly afterSequence?: number;
       readonly project: (event: ApplicationStoredEvent) => A;
       readonly filter?: (event: ApplicationStoredEvent) => boolean;
-    }) => Stream.Stream<A, OrchestrationEventStoreError>;
+    }) => Stream.Stream<A, OrchestrationEventStoreStreamError>;
   }
 >()("t3/persistence/OrchestrationEventStore") {}
 
@@ -930,13 +936,7 @@ const makeEventStore = Effect.gen(function* () {
             afterSequence: input?.afterSequence ?? 0,
             throughSequence,
           }),
-      }).pipe(
-        Stream.catchTag("LiveStreamBufferError", (cause) =>
-          Stream.fail(
-            toPersistenceSqlError("OrchestrationEventStore.streamApplicationEvents:buffer")(cause),
-          ),
-        ),
-      );
+      });
 
   const streamApplicationEvents: OrchestrationEventStore["Service"]["streamApplicationEvents"] = (
     input,

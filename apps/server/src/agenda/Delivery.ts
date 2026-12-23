@@ -1,17 +1,27 @@
 // Wakes Agenda subscribers on the events that change what they show, and prunes what the Agenda
 // keeps beyond its use.
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { isLiveStreamBufferCause } from "../orchestration-v2/LiveStreamBudget.ts";
 import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Notices from "./Notices.ts";
 
 const PRUNE_EVERY = "1 hour";
+
+// A failed wake subscription resubscribes, which re-reads the cursor; the cap keeps a
+// persistently failing store from retrying and warning constantly.
+const backoff = Schedule.exponential("5 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(10))),
+  ),
+);
 
 export class Delivery extends Context.Service<
   Delivery,
@@ -55,7 +65,14 @@ const make = Effect.gen(function* () {
           return wake ? Effect.asVoid(infos.notifyAgenda()) : Effect.void;
         },
       ).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Agenda wake stream failed", { cause })),
+        // A full live buffer is backpressure, not a failure: resubscribing re-reads the cursor.
+        Effect.tapCause((cause) =>
+          isLiveStreamBufferCause(cause)
+            ? Effect.void
+            : Effect.logWarning("Agenda wake stream failed", { cause }),
+        ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the supervisor retries with capped backoff until interrupted.
+        Effect.retry(backoff),
       ),
     );
     yield* forkParked(

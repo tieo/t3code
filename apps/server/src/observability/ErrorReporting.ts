@@ -17,6 +17,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { isLiveStreamBufferCause } from "../orchestration-v2/LiveStreamBudget.ts";
 
 /** Sends unexpected failures to the operator's Sentry-protocol intake, when one is configured. */
 export class ErrorReporting extends Context.Service<
@@ -182,6 +183,8 @@ export const logger = (
     const cause =
       fromMessage.reasons.length > 0 ? fromMessage : (annotationCause(annotations) ?? fromMessage);
     if (isInterruption(cause)) return;
+    // A full live buffer is expected backpressure; its owner resubscribes from its last sequence.
+    if (isLiveStreamBufferCause(cause)) return;
     const defect = cause.reasons.find(Cause.isDieReason);
     const failure = cause.reasons.find(Cause.isFailReason);
     const error = defect?.defect ?? failure?.error;
