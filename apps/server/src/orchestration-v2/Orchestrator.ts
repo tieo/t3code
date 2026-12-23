@@ -3621,7 +3621,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 );
                 return (
                   run.queueHeld !== true &&
-                  run.queueHeld !== true &&
                   ((oversized && run.freshContext === true) ||
                     (message !== undefined &&
                       (isBufferedProviderNotification(message) ||
@@ -11381,7 +11380,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : stoppedFollowUp ||
                   (heldRunsToRelease.length === 0 &&
                     queueIsHeld &&
-                    !wakeSkipsHold &&
+                    !skipsInheritedHold &&
                     queuedRunStop?.skipsHeldQueue !== true)
                 ? {
                     queueHeld: true as const,
@@ -21344,7 +21343,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))).has(command.messageId)
       ) {
         const rotateCommandId = yield* idAllocator.allocate
-          .command({ fixtureName: "usage-limit-recovery", commandName: "rotate-archive" })
+          .command({ family: "usage-limit-recovery", commandName: "rotate-archive" })
           .pipe(mapDispatchError(command));
         yield* dispatchCommandWithReceipt({
           type: "thread.metadata.update",

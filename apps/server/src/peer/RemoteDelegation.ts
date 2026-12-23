@@ -392,11 +392,16 @@ const make = Effect.gen(function* () {
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
           // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
-          // No project gives each thread its own folder, with no repository to branch.
-          workspaceStrategy:
-            input.isolation === "worktree" && projectId !== SCRATCH
-              ? { type: "worktree" as const, startFromOrigin: true }
-              : { type: "root" as const },
+          // No project gives each thread its own folder, with no repository to branch, and
+          // scratch:true picks its own project and folder, so no strategy rides along there.
+          ...(projectId === SCRATCH
+            ? {}
+            : {
+                workspaceStrategy:
+                  input.isolation === "worktree"
+                    ? { type: "worktree" as const, startFromOrigin: true }
+                    : { type: "root" as const },
+              }),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.

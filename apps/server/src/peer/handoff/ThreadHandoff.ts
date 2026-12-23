@@ -1670,7 +1670,7 @@ const make = Effect.gen(function* () {
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
           };
           yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
-          recovering.set(input.threadId, pending.handoffId);
+          recovering.set(input.threadId, { handoffId: pending.handoffId });
           // The turn may have ended while the other machine was asked about its projects.
           yield* settle(input.threadId);
           const settled = yield* threads
@@ -1790,7 +1790,7 @@ const make = Effect.gen(function* () {
         // a pending move must register here or it waits for a turn that may
         // never come.
         if (live) {
-          recovering.set(threadId, handoff.handoffId);
+          recovering.set(threadId, { handoffId: handoff.handoffId });
           return;
         }
         // Someone wrote after the user accepted, steered into the turn or queued
@@ -1806,7 +1806,8 @@ const make = Effect.gen(function* () {
         );
         if (writtenSince || records.runs.some((run) => run.status === "queued")) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
-          if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
+          if (recovering.get(threadId)?.handoffId === handoff.handoffId)
+            recovering.delete(threadId);
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
@@ -1816,7 +1817,8 @@ const make = Effect.gen(function* () {
             state: "failed",
             lastError: SUBAGENTS_STILL_WORK,
           });
-          if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
+          if (recovering.get(threadId)?.handoffId === handoff.handoffId)
+            recovering.delete(threadId);
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
