@@ -375,7 +375,7 @@ function backgroundRunningPoll<Item extends PendingBackgroundWorkTurnItem>(
   };
 }
 
-export function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem>(
+function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem>(
   items: ReadonlyArray<Item>,
 ): ReadonlyArray<{ readonly item: Item; readonly key: string; readonly command: string | null }> {
   const latestByKey = new Map<
