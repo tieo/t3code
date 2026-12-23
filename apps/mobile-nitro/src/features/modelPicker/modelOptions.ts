@@ -22,6 +22,8 @@ import {
 export type ModelOption = {
   readonly key: string;
   readonly label: string;
+  /** Sub-provider name, or the provider's own model description when it publishes one. */
+  readonly subtitle: string;
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
@@ -151,6 +153,7 @@ function computeModelOptions(
       options.set(key, {
         key,
         label: model.name,
+        subtitle: model.subProvider ?? model.description ?? "",
         shortName:
           resolveModelShortName(
             model,

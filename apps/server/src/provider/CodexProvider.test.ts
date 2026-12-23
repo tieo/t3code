@@ -21,6 +21,7 @@ import {
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
+  parseCodexModelListResponse,
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
@@ -209,6 +210,40 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
     assert.strictEqual(helpers[1]!.closed, true);
   }).pipe(Effect.provide(NodeServices.layer), Effect.provideService(HostProcess.Platform, "linux")),
 );
+
+it("keeps the catalog description on the model and omits an empty one", () => {
+  const catalogModel = {
+    additionalSpeedTiers: [],
+    defaultReasoningEffort: "medium",
+    displayName: "GPT Test",
+    hidden: false,
+    id: "gpt-test",
+    isDefault: true,
+    model: "gpt-test",
+    supportedReasoningEfforts: [],
+  };
+  const models = parseCodexModelListResponse({
+    data: [
+      { ...catalogModel, description: "  Fastest with tools  " },
+      { ...catalogModel, description: "", model: "gpt-plain", id: "gpt-plain" },
+    ],
+  });
+  assert.deepStrictEqual(models[0], {
+    slug: "gpt-test",
+    name: "GPT Test",
+    description: "Fastest with tools",
+    isCustom: false,
+    isDefault: true,
+    capabilities: { optionDescriptors: [] },
+  });
+  assert.deepStrictEqual(models[1], {
+    slug: "gpt-plain",
+    name: "GPT Test",
+    isCustom: false,
+    isDefault: true,
+    capabilities: { optionDescriptors: [] },
+  });
+});
 
 it("maps current Codex model capability fields", () => {
   const capabilities = mapCodexModelCapabilities({

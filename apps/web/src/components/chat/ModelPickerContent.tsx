@@ -88,6 +88,7 @@ import { hasRuntimeModelCatalog } from "../../providerModels";
 type ModelPickerItem = {
   slug: string;
   name: string;
+  description?: string;
   shortName?: string;
   subProvider?: string;
   badge?: "new";
@@ -560,6 +561,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         out.push({
           slug: model.slug,
           name: model.name,
+          ...(model.description ? { description: model.description } : {}),
           ...(model.shortName ? { shortName: model.shortName } : {}),
           ...(model.subProvider ? { subProvider: model.subProvider } : {}),
           ...(model.badge ? { badge: model.badge } : {}),
@@ -1344,6 +1346,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     index={index}
                     slug={model.slug}
                     name={model.name}
+                    description={model.description}
                     subProvider={model.subProvider}
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}

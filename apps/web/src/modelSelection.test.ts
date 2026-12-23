@@ -72,6 +72,19 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("carries the provider's model description onto the picker option", () => {
+    const base = provider({ instanceId: "codex_main", models: ["gpt-test"] });
+    const described: ServerProvider = {
+      ...base,
+      models: [{ ...base.models[0]!, description: "Fastest with tools" }],
+    };
+    const entry = deriveProviderInstanceEntries([described])[0]!;
+    const options = getAppModelOptionsForInstance(settingsWithProviderInstances(), entry, null);
+    expect(options).toEqual([
+      expect.objectContaining({ slug: "gpt-test", description: "Fastest with tools" }),
+    ]);
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

@@ -9,7 +9,11 @@ import { CursorSettings as CursorSettingsSchema } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
 
-import { buildCursorCapabilitiesFromSdkModel, checkCursorProviderStatus } from "./status.ts";
+import {
+  buildCursorCapabilitiesFromSdkModel,
+  buildCursorDiscoveredModelsFromSdk,
+  checkCursorProviderStatus,
+} from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
@@ -110,6 +114,15 @@ describe("Cursor SDK model discovery", () => {
         ],
       }),
     );
+  });
+
+  it("carries the SDK model's description onto the discovered model", () => {
+    const models = buildCursorDiscoveredModelsFromSdk([
+      { id: "grok-test", displayName: "Grok Test", description: "  Fast with tools  " },
+      { id: "grok-plain", displayName: "Grok Plain", description: "   " },
+    ]);
+    expect(models[0]).toMatchObject({ slug: "grok-test", description: "Fast with tools" });
+    expect(models[1]).not.toHaveProperty("description");
   });
 });
 

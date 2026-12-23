@@ -17,6 +17,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
   slug: string;
   name: string;
+  description?: string | undefined;
   subProvider?: string | undefined;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
@@ -84,6 +85,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <span className="min-w-0 max-w-full text-xs wrap-anywhere text-muted-foreground/70">
             {props.subProvider}
           </span>
+        ) : null}
+        {props.description ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="min-w-0 basis-full truncate text-xs text-muted-foreground/70">
+                {props.description}
+              </span>
+            }
+            label={props.description}
+            align="start"
+          />
         ) : null}
         {props.showNewBadge ? (
           <span

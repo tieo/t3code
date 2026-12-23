@@ -354,17 +354,29 @@ function ModelRowView(props: MainRowMap["model"]) {
         }}
       >
         {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
-        <Text
-          fontSize={16}
-          fontWeight={props.selected ? "semibold" : "medium"}
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="label"
-          ellipsizeMode="tail"
-          layout={{ flexShrink: 1 }}
-        >
-          {props.option.label}
-        </Text>
+        <View layout={{ flexDirection: "column", flexShrink: 1 }}>
+          <Text
+            fontSize={16}
+            fontWeight={props.selected ? "semibold" : "medium"}
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+          >
+            {props.option.label}
+          </Text>
+          {props.option.subtitle ? (
+            <Text
+              fontSize={12}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="label"
+              ellipsizeMode="tail"
+            >
+              {props.option.subtitle}
+            </Text>
+          ) : null}
+        </View>
         {props.option.isDefault ? (
           <View
             layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}

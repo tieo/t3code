@@ -600,6 +600,11 @@ const ProviderModelRow = memo(function ProviderModelRow({
               {model.name !== model.slug ? (
                 <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
               ) : null}
+              {model.description ? (
+                <div dir="auto" className="max-w-xs text-2xs text-muted-foreground">
+                  {model.description}
+                </div>
+              ) : null}
             </>
           }
           align="start"

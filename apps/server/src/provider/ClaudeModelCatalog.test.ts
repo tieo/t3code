@@ -228,6 +228,30 @@ describe("Claude model catalog", () => {
     });
   });
 
+  it("carries the reported model's description onto the discovered model", () => {
+    const catalog = catalogFromManifest(manifest());
+    const reported = [
+      {
+        value: "gateway/described",
+        resolvedModel: "gateway/described",
+        displayName: "Described",
+        description: "  Best with tools  ",
+      },
+    ];
+
+    const models = claudeReportedModels(catalog, [], reported).models;
+
+    assert.deepStrictEqual(models, [
+      {
+        slug: "gateway/described",
+        name: "Described",
+        description: "Best with tools",
+        isCustom: false,
+        capabilities: { optionDescriptors: [] },
+      },
+    ]);
+  });
+
   it("lists a modelPicker model that the family aliases resolve to", () => {
     // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
     const reported = [

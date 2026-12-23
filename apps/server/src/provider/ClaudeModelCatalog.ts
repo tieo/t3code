@@ -230,9 +230,11 @@ export function claudeReportedModels(
     if (rowIds.some((id) => known.has(id))) continue;
     for (const id of rowIds) known.add(id);
     const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
+    const description = info.description?.trim().slice(0, 1_024);
     models.push({
       slug: routedModel ?? slug,
       name: routedModel ?? (info.displayName.trim() || slug),
+      ...(description ? { description } : {}),
       isCustom: false,
       capabilities: {
         optionDescriptors: efforts.length

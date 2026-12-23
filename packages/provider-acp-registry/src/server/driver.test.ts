@@ -231,7 +231,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       currentValue: "ask",
     };
     const twoModelList = [
-      { id: "glm", name: "GLM", description: null },
+      { id: "glm", name: "GLM", description: "GLM flagship" },
       { id: "opus", name: "Opus", description: null },
     ];
     const afterGlm = applyAcpRegistryLiveConfiguration(
@@ -246,8 +246,10 @@ describe("acpRegistrySnapshotReadiness", () => {
     );
     const twoModels = afterGlm.models;
     expect(twoModels.find((model) => model.slug === "glm")).toMatchObject({
+      description: "GLM flagship",
       capabilities: { optionDescriptors: [{ id: "effort" }, { id: "mode" }] },
     });
+    expect(twoModels.find((model) => model.slug === "opus")?.description).toBeUndefined();
     expect(
       twoModels.find((model) => model.slug === "opus")?.capabilities?.optionDescriptors ?? [],
     ).toEqual([sharedMode]);
