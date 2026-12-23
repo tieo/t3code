@@ -88,6 +88,41 @@ describe("derivePendingBackgroundWork", () => {
     ).toEqual([]);
   });
 
+  it("merges a poll's runId into a provider task that has none", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      output: JSON.stringify({
+        chunk_id: "exec-1",
+        command: "./gradlew assembleDebug",
+        execution_state: "background_running",
+        work_id: "work-1",
+      }),
+    };
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-1"),
+          pendingBackgroundTasks: [{ taskId: "work-1", kind: "command" }],
+        },
+      ],
+      turnItems: [poll],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "work-1",
+        kind: "command",
+        runId: RunId.make("run-1"),
+        description: "./gradlew assembleDebug",
+      },
+    ]);
+  });
+
   it("takes a roster subagent's instance from its owning provider thread", () => {
     const owner = ProviderInstanceId.make("claude-owner");
     const tasks = derivePendingBackgroundWork({

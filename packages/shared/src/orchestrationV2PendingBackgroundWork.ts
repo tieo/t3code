@@ -548,7 +548,6 @@ export function derivePendingBackgroundWork(input: {
     (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
   );
   for (const poll of latestBackgroundRunningPolls(input.turnItems)) {
-    if (byTaskId.has(poll.key)) continue;
     if (
       poll.item.runId !== undefined &&
       poll.item.runId !== null &&
@@ -557,6 +556,19 @@ export function derivePendingBackgroundWork(input: {
       continue;
     }
     const task = pendingTaskFromTurnItem(poll.key, poll.item);
+    const existing = byTaskId.get(poll.key);
+    if (existing !== undefined) {
+      // A provider-thread task for the same work may carry no runId; without
+      // the poll's, owesWake cannot tie it to the last turn and the wait is lost.
+      byTaskId.set(poll.key, {
+        ...existing,
+        ...(existing.runId === undefined && task.runId !== undefined ? { runId: task.runId } : {}),
+        ...(existing.description === undefined && poll.command !== null
+          ? { description: poll.command }
+          : {}),
+      });
+      continue;
+    }
     byTaskId.set(poll.key, {
       ...task,
       ...(poll.command !== null ? { description: poll.command } : {}),
