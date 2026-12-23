@@ -16,7 +16,7 @@
   # Chrome for Testing's headless shell, which T3 would otherwise download
   # on first use of its preview.
   previewBrowser = {
-    version = "158.0.8127.88";
-    sha256 = "63401333cc587645bfaeea7f0c90958b327d249251e23954a47f30112ca23d5b";
+    version = "159.0.8154.112";
+    sha256 = "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802";
   };
 }

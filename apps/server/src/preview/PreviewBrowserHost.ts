@@ -62,12 +62,32 @@ export class PreviewBrowserSandboxError extends Schema.TaggedError<PreviewBrowse
 
 export class PreviewBrowserLibrariesError extends Schema.TaggedError<PreviewBrowserLibrariesError>()(
   "PreviewBrowserLibrariesError",
-  { setupCommand: Schema.String, libraries: Schema.Array(Schema.String) },
+  {
+    setupCommand: Schema.String,
+    libraries: Schema.Array(Schema.String),
+    nixos: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
+    if (this.nixos === true) {
+      const command = this.setupCommand.replace(/^sudo /, "");
+      return `This host is missing libraries T3's browser needs (${this.libraries.join(", ")}). This is NixOS, where they come from T3's Nix browser package, not apt or sudo: rebuild the host configuration so the package matching this T3 version is installed, then run \`${command}\` to check.`;
+    }
     return `This host is missing libraries T3's browser needs (${this.libraries.join(", ")}). Run \`${this.setupCommand}\` on the host to install them, then try again.`;
   }
 }
+
+/** Written on every NixOS system; apt and /lib64 libraries do not exist there. */
+export const NIXOS_MARKER = "/etc/NIXOS";
+
+export const onNixOS = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "linux") return false;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const exitCode = yield* spawner
+    .exitCode(ChildProcess.make("test", ["-e", NIXOS_MARKER], { stdin: "ignore" }))
+    .pipe(Effect.orElseSucceed(() => -1));
+  return exitCode === 0;
+}).pipe(Effect.withSpan("PreviewBrowserHost.onNixOS"));
 
 /** Chrome will not start its sandbox as root (crbug.com/638180), which no host setup fixes. */
 export class PreviewBrowserRootError extends Schema.TaggedError<PreviewBrowserRootError>()(
@@ -103,9 +123,12 @@ export const diagnoseLaunchFailure = Effect.fn("PreviewBrowserHost.diagnoseLaunc
     }
     if ((yield* HostProcess.Platform) !== "linux") return undefined;
     const libraries = yield* missingLibraries(input.executable);
-    return libraries.length === 0
-      ? undefined
-      : new PreviewBrowserLibrariesError({ setupCommand, libraries });
+    if (libraries.length === 0) return undefined;
+    return new PreviewBrowserLibrariesError({
+      setupCommand,
+      libraries,
+      nixos: yield* onNixOS,
+    });
   },
 );
 

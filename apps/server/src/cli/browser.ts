@@ -106,10 +106,11 @@ const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: Readon
   return offered;
 });
 
-const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
+const installedBrowsers = Effect.fn("browserSetup.installedBrowsers")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(baseDir, "tools", "chrome-headless-shell");
+  const executables: Array<{ readonly version: string; readonly executable: string }> = [];
   for (const platform of yield* fs.readDirectoryEntries(root).pipe(
     Effect.map(directoryCandidateNames),
     Effect.orElseSucceed(() => []),
@@ -120,11 +121,13 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
     )) {
       const executable = path.join(root, platform, version, "chrome-headless-shell");
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
-        return Option.some(executable);
+        executables.push({ version, executable });
       }
     }
   }
-  return Option.none<string>();
+  return executables.toSorted((left, right) =>
+    right.version.localeCompare(left.version, "en", { numeric: true }),
+  );
 });
 
 /**
@@ -181,21 +184,41 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         restricted && !isRoot
           ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
           : "";
-      const browser = yield* installedBrowser(baseDirPath);
-      const missing = Option.isSome(browser)
-        ? yield* PreviewBrowserHost.missingLibraries(browser.value)
-        : [];
+      const browsers = yield* installedBrowsers(baseDirPath);
+      // The newest installed shell that runs wins: a patched Nix package shell counts even when
+      // the downloaded pinned shell cannot start here.
+      let missing: ReadonlyArray<string> = [];
+      for (const { executable } of browsers) {
+        const libs = yield* PreviewBrowserHost.missingLibraries(executable);
+        missing = libs;
+        if (libs.length === 0) break;
+      }
+      const nixos = yield* PreviewBrowserHost.onNixOS;
       const needsFonts = !(yield* fontAvailable);
       const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
+      const nixHint =
+        "\nThis is NixOS, where the browser's libraries come from T3's Nix browser package, not apt or sudo. Rebuild the host configuration so the package matching this T3 version is installed, then run setup again.\n";
 
       if (!needsProfile && missing.length === 0 && !needsFonts) {
         return yield* Console.log(
           rootWarning ??
-            (Option.isSome(browser)
+            (browsers.length > 0
               ? "This host is ready for T3's browser."
               : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.") +
               reloadHint,
         );
+      }
+
+      if (!isRoot && nixos && !needsProfile) {
+        if (missing.length > 0) {
+          yield* Console.log(
+            `T3's browser is missing ${missing.join(", ")} in every installed copy.${nixHint}`,
+          );
+        }
+        if (needsFonts) {
+          yield* Console.log(`T3's browser needs fontconfig and system fonts.${nixHint}`);
+        }
+        return yield* Console.log(`Run:\n\n  ${setupCommand.replace(/^sudo /, "")}\n`);
       }
 
       if (!isRoot) {
@@ -248,6 +271,12 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if ((missing.length > 0 || needsFonts) && !hasApt) {
+        if (nixos) {
+          yield* Console.log(
+            `T3's browser is missing ${missing.join(", ") || "its libraries"} in every installed copy.${nixHint}`,
+          );
+          return;
+        }
         if (missing.length > 0) {
           yield* Console.log(
             `T3's browser is missing ${missing.join(", ")}. Install them with your package manager, then run this again.`,
