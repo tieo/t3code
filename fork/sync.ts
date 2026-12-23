@@ -127,11 +127,19 @@ function env(name: string): string {
   return value;
 }
 
+/**
+ * Spawn buffer for gh and git output. Node's 1 MiB default truncates the watch
+ * GraphQL answer (full comment bodies for every watched URL), so its JSON no
+ * longer parses.
+ */
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
 /** Runs gh, once more after a failure: a single dropped request must not become a report. */
 function gh(args: string[]): string {
   const run = () =>
     NodeChildProcess.execFileSync("gh", args, {
       encoding: "utf8",
+      maxBuffer: MAX_OUTPUT_BYTES,
       stdio: ["ignore", "pipe", "pipe"],
     });
   try {
@@ -346,17 +354,25 @@ function graphql(query: string, variables: Record<string, string> = {}): { data?
   }
 }
 
-/** Snapshots keyed by URL; an unreadable item is absent from the result. */
+/**
+ * Snapshots keyed by URL; an unreadable item is absent from the result.
+ * Five URLs per request: one answer for every URL carries each item's full
+ * comment bodies and outgrows the spawn buffer as the watch list grows.
+ */
 export function fetchWatchSnapshots(urls: ReadonlyArray<string>): Map<string, WatchSnapshot> {
   const result = new Map<string, WatchSnapshot>();
   const readable = urls.filter((url) => parseUpstreamUrl(url) !== null);
-  const answer = graphql(buildWatchQuery(readable)) as {
-    data?: { repository?: Record<string, RawItem | null> };
-  };
-  readable.forEach((url, index) => {
-    const item = answer.data?.repository?.[`u${index}`];
-    if (item) result.set(url, toSnapshot(item));
-  });
+  const CHUNK = 5;
+  for (let from = 0; from < readable.length; from += CHUNK) {
+    const chunk = readable.slice(from, from + CHUNK);
+    const answer = graphql(buildWatchQuery(chunk)) as {
+      data?: { repository?: Record<string, RawItem | null> };
+    };
+    chunk.forEach((url, index) => {
+      const item = answer.data?.repository?.[`u${index}`];
+      if (item) result.set(url, toSnapshot(item));
+    });
+  }
   return result;
 }
 
@@ -459,6 +475,7 @@ function main(): void {
     NodeChildProcess.execFileSync("git", args, {
       cwd: repo,
       encoding: "utf8",
+      maxBuffer: MAX_OUTPUT_BYTES,
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   const gitOk = (...args: string[]) => {
