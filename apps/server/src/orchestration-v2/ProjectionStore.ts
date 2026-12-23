@@ -7269,7 +7269,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
             CASE WHEN ${refusedContinuation}
-              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
+              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL) + (c3.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
             (
@@ -7340,6 +7340,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                 AND julianday(r.completed_at) + ${UNKNOWN_RESET_HOLD_MS / 86_400_000} > julianday(${DateTime.formatIso(options.now)})
+                -- An exhausted refused chain gave up; it is no longer a candidate for anything.
+                AND NOT (${refusedContinuation} AND c3.run_id IS NOT NULL)
               )
               OR (${refusedContinuation} AND c3.run_id IS NULL)
               OR (
@@ -7376,7 +7378,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
               OR (
-                json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                  -- A refused continuation retries on its backoff deadline, with no reset of its own.
+                  OR ${refusedContinuation}
+                )
                 AND (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR (
