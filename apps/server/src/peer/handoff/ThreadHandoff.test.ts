@@ -2076,14 +2076,24 @@ it.live("balance moves a settled thread to a freer linked environment with no ca
       // capacity through its own. Passes repeat until the thread departs: one
       // pass can lose its peer probe under load and move nothing, which the
       // production tick simply retries on the next pass.
-      for (let attempt = 0; attempt < 30; attempt++) {
-        yield* a.handoff
-          .balance()
-          .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes));
-        const handoff = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-        if (handoff?.state === "departed") break;
-        yield* Effect.sleep("1 second");
-      }
+      yield* Effect.promise(async () => {
+        await expect
+          .poll(
+            async () => {
+              await Effect.runPromise(
+                a.handoff
+                  .balance()
+                  .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes)),
+              );
+              const projection = await Effect.runPromise(
+                a.orchestrator.getThreadProjection(threadId),
+              );
+              return projection.thread.handoff?.state;
+            },
+            { timeout: 90_000, interval: 1_000 },
+          )
+          .toBe("departed");
+      });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("not departed");
       yield* idle(b.orchestrator, moved.threadId);
