@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ErrorReport } from "@t3tools/shared/errorReporting";
 import * as Effect from "effect/Effect";
+import * as LogLevel from "effect/LogLevel";
 import * as Logger from "effect/Logger";
 
 import * as ErrorReporting from "./ErrorReporting.ts";
@@ -26,7 +27,7 @@ describe("ErrorReporting.logger", () => {
         cause: error,
       }).pipe(
         Effect.provide(
-          Logger.layer([ErrorReporting.logger(capture(reports), "Warning")], {
+          Logger.layer([ErrorReporting.logger(capture(reports), LogLevel.Warning)], {
             mergeWithExisting: false,
           }),
         ),
@@ -52,7 +53,7 @@ describe("ErrorReporting.logger", () => {
         cause: new Error("boom"),
       }).pipe(
         Effect.provide(
-          Logger.layer([ErrorReporting.logger(capture(reports), "Warning")], {
+          Logger.layer([ErrorReporting.logger(capture(reports), LogLevel.Warning)], {
             mergeWithExisting: false,
           }),
         ),
