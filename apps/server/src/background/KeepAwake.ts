@@ -16,6 +16,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { isLiveStreamBufferCause } from "../orchestration-v2/LiveStreamBudget.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "../orchestration-v2/pullRequestWatch.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
@@ -285,7 +286,8 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
     Stream.mapEffect(() => hasWork),
     // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
     Stream.tapCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
+      // A full live buffer is backpressure, not a failure: resubscribing re-reads the cursor.
+      Cause.hasInterruptsOnly(cause) || isLiveStreamBufferCause(cause)
         ? Effect.void
         : Effect.logWarning("keep-awake event stream failed", { cause }),
     ),

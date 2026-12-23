@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -15,6 +15,14 @@ export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferEr
   "LiveStreamBufferError",
   { message: Schema.String },
 ) {}
+
+const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
+
+/** Overflow is expected backpressure: the caller resubscribes from its last sequence, so it is never an error to report. */
+export const isLiveStreamBufferCause = (cause: Cause.Cause<unknown>): boolean =>
+  cause.reasons.some(
+    (reason) => Cause.isFailReason(reason) && isLiveStreamBufferError(reason.error),
+  );
 
 export const LIVE_STREAM_MAX_ITEMS = 1_000;
 const LIVE_STREAM_MAX_SERIALIZED_BYTES = 8 * 1024 * 1024;
