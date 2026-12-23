@@ -493,6 +493,7 @@ describe("seatMoveCommands", () => {
       driver: ProviderDriverKind.make("claudeAgent"),
       enabled: true,
       status: "ready",
+      auth: { status: "authenticated" },
       models: [
         { slug: "claude-opus", name: "Opus", isCustom: false },
         { slug: "claude-haiku", name: "Haiku", isCustom: false, isDefault: true },
