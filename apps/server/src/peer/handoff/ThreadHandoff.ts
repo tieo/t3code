@@ -27,6 +27,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1589,8 +1590,7 @@ const make = Effect.gen(function* () {
       // start() validates the link and defers to turn end exactly as a
       // client-confirmed move does, and any refusal leaves the card pending for
       // the user. Fails closed — no settings service or no flag, no move.
-      const autoAccept =
-        input.environmentId !== undefined && (yield* autoAcceptEnabled());
+      const autoAccept = input.environmentId !== undefined && (yield* autoAcceptEnabled());
       if (autoAccept) {
         yield* start({
           threadId,
@@ -1870,26 +1870,18 @@ const make = Effect.gen(function* () {
   let lastPlacementAt = 0;
   const placementAttempts = new Map<ThreadId, number>();
 
-  /**
-   * One placement pass. This host overloaded (load per core or free memory)
-   * moves its longest-settled thread to the linked environment reporting
-   * spare capacity (`t3_environment_read` machine load). The move goes
-   * through `start` with no request card: a settled thread departs at once,
-   * and a refusal (no matching project there, fenced origin) is remembered
-   * for an hour so the same thread is not retried every tick. One departure
-   * per cooldown, so a recovering host is not stampeded and an overloaded
-   * target is discovered by its next probe, not by piling onto it.
-   */
+  // One placement pass: an overloaded host moves its longest-settled thread
+  // to the linked environment with spare capacity, via `start` with no card.
+  // Refusals are remembered an hour; departures are one per cooldown.
   const balance = Effect.fn("ThreadHandoff.balance")(function* () {
     if (!(yield* autoAcceptEnabled())) return;
-    const nowMs = Date.now();
+    const nowMs = yield* Clock.currentTimeMillis;
     for (const [threadId, at] of placementAttempts) {
       if (nowMs - at > PLACEMENT_ATTEMPT_TTL_MS) placementAttempts.delete(threadId);
     }
     if (nowMs - lastPlacementAt < PLACEMENT_COOLDOWN_MS) return;
     const probes = yield* HostResources.HostSystemProbes;
-    const loadRatio =
-      (probes.loadavg()[0] ?? 0) / Math.max(1, probes.availableParallelism());
+    const loadRatio = (probes.loadavg()[0] ?? 0) / Math.max(1, probes.availableParallelism());
     const freeRatio = probes.freemem() / Math.max(1, probes.totalmem());
     if (loadRatio < PLACEMENT_LOAD_RATIO && freeRatio > PLACEMENT_FREE_RATIO) return;
     const linked = yield* links.list.pipe(Effect.orElseSucceed(() => []));
@@ -1905,13 +1897,12 @@ const make = Effect.gen(function* () {
         (entry) =>
           entry.settledOverride !== "active" &&
           !placementAttempts.has(entry.id) &&
-          (entry.snoozedUntil === null ||
-            DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
+          (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
       )
-      .sort(
-        (a, b) => DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt),
-      );
-    let probed: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly cpuPercent: number | null }> | undefined;
+      .sort((a, b) => DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt));
+    let probed:
+      | ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly cpuPercent: number | null }>
+      | undefined;
     for (const entry of candidates.slice(0, 25)) {
       const shell = yield* projections
         .getThreadShell(entry.id)
@@ -1925,9 +1916,9 @@ const make = Effect.gen(function* () {
       ) {
         continue;
       }
-      const records = yield* getThreadRecords(entry.id, ["runs"]).pipe(
-        Effect.orElseSucceed(() => ({ runs: [] })),
-      );
+      const records = yield* threads
+        .getThreadRecords(entry.id, ["runs"], { messageRoles: [] })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
       const latest = records.runs.at(-1);
       if (
         latest !== undefined &&
@@ -1952,9 +1943,7 @@ const make = Effect.gen(function* () {
                 const machine = read.machine;
                 if (machine === undefined) return null;
                 const free =
-                  machine.memoryTotalGb > 0
-                    ? machine.memoryAvailableGb / machine.memoryTotalGb
-                    : 0;
+                  machine.memoryTotalGb > 0 ? machine.memoryAvailableGb / machine.memoryTotalGb : 0;
                 const calm =
                   machine.pressure.cpu !== "severe" &&
                   machine.pressure.memory !== "severe" &&
@@ -1969,9 +1958,8 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(Effect.map((results) => results.filter((result) => result !== null)));
       if (probed.length === 0) return;
-      const target = [...probed].sort(
-        (a, b) => (a.cpuPercent ?? 0) - (b.cpuPercent ?? 0),
-      )[0]!.environmentId;
+      const target = [...probed].sort((a, b) => (a.cpuPercent ?? 0) - (b.cpuPercent ?? 0))[0]!
+        .environmentId;
       placementAttempts.set(entry.id, nowMs);
       const started = yield* start({
         threadId: entry.id,
@@ -1979,7 +1967,7 @@ const make = Effect.gen(function* () {
         autoAccepted: true,
       }).pipe(Effect.exit);
       if (started._tag === "Success") {
-        lastPlacementAt = Date.now();
+        lastPlacementAt = yield* Clock.currentTimeMillis;
         yield* Effect.log(
           `ThreadHandoff.balance moved settled thread ${entry.id} to ${target} (local load ratio ${Math.round(loadRatio * 100) / 100})`,
         );
@@ -2032,7 +2020,17 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ answerPull, options, propose, start, cancel, adopt, start_, settle, balance });
+  return ThreadHandoff.of({
+    answerPull,
+    options,
+    propose,
+    start,
+    cancel,
+    adopt,
+    start_,
+    settle,
+    balance,
+  });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

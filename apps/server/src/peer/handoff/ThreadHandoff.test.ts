@@ -230,9 +230,21 @@ const layerOrchestration = (
 };
 
 type FakeHostProbes = {
-  readonly statfs: (path: string) => Promise<HostResources.HostStatfsSample>;
+  readonly statfs: (path: string) => Promise<{
+    readonly blocks: number;
+    readonly bsize: number;
+    readonly bavail: number;
+  }>;
   readonly realpath: (path: string) => Promise<string>;
-  readonly cpus: () => ReadonlyArray<HostResources.HostCpuSample>;
+  readonly cpus: () => ReadonlyArray<{
+    readonly times: {
+      readonly user: number;
+      readonly nice: number;
+      readonly sys: number;
+      readonly idle: number;
+      readonly irq: number;
+    };
+  }>;
   readonly totalmem: () => number;
   readonly freemem: () => number;
   readonly loadavg: () => ReadonlyArray<number>;
@@ -2063,9 +2075,9 @@ it.live("balance moves a settled thread to a freer linked environment with no ca
       // This host reports overload through its probes; the box reports spare
       // capacity through its own. One pass moves the settled thread there
       // directly: no proposal, no card, nobody taps anything.
-      yield* a.handoff.balance().pipe(
-        Effect.provide(Layer.succeed(HostResources.HostSystemProbes, overloadedProbes)),
-      );
+      yield* a.handoff
+        .balance()
+        .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes));
       yield* until(
         a.orchestrator,
         threadId,
