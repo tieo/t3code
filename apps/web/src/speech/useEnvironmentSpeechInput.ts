@@ -189,7 +189,7 @@ export function useVoiceTranscriptionDestination() {
       : environmentPresentations.presentationAtom(environmentId);
   const environmentLabel = useAtomValue(
     environmentPresentationAtom,
-    (presentation) => presentation?.entry.target.label ?? null,
+    (presentation) => presentation?.entry?.target.label ?? null,
   );
   const clientHost = useIsClientHostEnvironment(environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -215,7 +215,7 @@ export function useVoiceTranscriptionDestination() {
   );
   const phase = useAtomValue(
     environmentPresentationAtom,
-    (presentation) => presentation?.connection.phase ?? null,
+    (presentation) => presentation?.connection?.phase ?? null,
   );
   // A connection still opening is not unreachable; it counts once it has stayed down a while.
   const unreachable = useSettledFor(
