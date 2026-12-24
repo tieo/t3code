@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  formatUnsentPendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
   type PendingUserInputDraftAnswer,
   type PendingUserInputQuestion,
@@ -381,8 +382,22 @@ function pruneResolvedQuestionAttachmentDrafts(
   }
 }
 
+const intentionallyDismissedRequests = new Set<string>();
+
 /**
- * Stop cancels an open question and a provider timeout expires it; neither sent
+ * A deliberate dismiss declines the question: its typed draft is discarded with it,
+ * unlike a timeout or Stop, which rescue the text into the thread draft.
+ */
+export function discardUnsentAnswersForDismissedRequest(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+): void {
+  intentionallyDismissedRequests.add(userInputDraftKey(environmentId, threadId, requestId));
+}
+
+/**
+ * Stop or a provider timeout closes an open question without sending
  * the typed answers, so they move to the thread's own draft (not a queued-message
  * edit the composer may be showing) with the thread chips they reference and
  * every file or image attached to them.
@@ -392,16 +407,24 @@ function returnUnsentAnswersToThreadDraft(
   threadId: ThreadId,
   unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
 ): void {
+  const rescuedRequestIds = unansweredRequestIds.filter((requestId) => {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    return !intentionallyDismissedRequests.delete(key);
+  });
   const answers = usePendingUserInputAnswers.getState();
   const store = useComposerDraftStore.getState();
   const target = scopeThreadRef(environmentId, threadId);
   const currentPrompt = store.getComposerDraft(target)?.prompt ?? "";
   let prompt = currentPrompt;
   const threadContexts: ThreadContextRecord[] = [];
-  for (const requestId of unansweredRequestIds) {
+  for (const requestId of rescuedRequestIds) {
     const drafts = answers[userInputDraftKey(environmentId, threadId, requestId)] ?? {};
-    for (const [questionId, { customAnswer }] of Object.entries(drafts)) {
-      const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(prompt, customAnswer);
+    for (const [questionId, draft] of Object.entries(drafts)) {
+      const { customAnswer } = draft;
+      const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(
+        prompt,
+        formatUnsentPendingUserInputAnswer(draft) ?? undefined,
+      );
       if (nextPrompt === prompt) continue;
       prompt = nextPrompt;
       const questionDraft = store.getComposerDraft(
@@ -427,7 +450,7 @@ function returnUnsentAnswersToThreadDraft(
     resolvedQuestionDraftKeys(
       [...preparingKeys, ...keyOwners, ...Object.keys(store.draftsByThreadKey)],
       threadPrefix,
-      unansweredRequestIds,
+      rescuedRequestIds,
     ),
   );
   const wasUnanswered = (key: string) => key.startsWith(threadPrefix) && !otherRequestKeys.has(key);

@@ -153,6 +153,22 @@ describe("returning unsent answers", () => {
     expect(unsentCustomAnswers(drafts, "env", "thread", ["stopped"])).toEqual(["Deep teal"]);
   });
 
+  it("puts each rescued answer under its question", () => {
+    const drafts = {
+      [userInputDraftKey("env", "thread", "timed-out")]: {
+        color: { customAnswer: "Deep teal", questionText: "Which color?" },
+        size: { customAnswer: "Large", questionText: "Which size?" },
+      },
+    };
+    expect(unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])).toEqual([
+      "Which color?\nDeep teal",
+      "Which size?\nLarge",
+    ]);
+    expect(
+      appendUnsentAnswers("", unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])),
+    ).toBe("Which color?\nDeep teal\n\nWhich size?\nLarge");
+  });
+
   it("puts them after the composer's own text", () => {
     expect(appendUnsentAnswers("", ["Deep teal"])).toBe("Deep teal");
     expect(appendUnsentAnswers("my draft\n", ["Deep teal", "Large"])).toBe(
@@ -190,7 +206,33 @@ describe("announcing resolved thread requests", () => {
     expect(recorder.events).toEqual([
       { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
       { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
-      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
+      // Second settled resolved with no answers recorded (a provider timeout or a
+      // dismiss), so it too closed unanswered; first is still cancelled in the snapshot.
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second, first] },
+    ]);
+  });
+
+  it("leaves a request answered with recorded answers alone, and returns one that vanishes", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+
+    const pending = (id: RuntimeRequestId) => ({ id, status: "pending" as const });
+    announce([pending(first), pending(second)]);
+    announce([
+      { id: first, status: "resolved" as const, answers: { q1: "Deep teal" } },
+      pending(second),
+    ]);
+    announce([{ id: first, status: "resolved" as const, answers: { q1: "Deep teal" } }]);
+
+    expect(recorder.events).toEqual([
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [first, second],
+        unansweredRequestIds: [],
+      },
+      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [] },
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second] },
     ]);
   });
 });
