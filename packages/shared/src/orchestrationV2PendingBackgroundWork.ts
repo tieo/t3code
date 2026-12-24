@@ -158,9 +158,10 @@ export function shellLastTurn(
 }
 
 /**
- * The agent expects to hear back from this work: it said it waits on it, or the turn that started
- * it ended less than LAST_TURN_WAIT_HOLD_MS ago with it still running, which the provider's own
- * completion notice would have answered.
+ * The agent expects to hear back from this work: it said it waits on it, or a command or
+ * monitor is still reported pending within LAST_TURN_WAIT_HOLD_MS of the last turn ending —
+ * its own turn's, or an earlier turn's reminder wakes moved past, where the pending report
+ * itself is the remaining evidence and its completion notice would answer it.
  */
 export function backgroundTaskOwesWake(
   task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
@@ -168,13 +169,16 @@ export function backgroundTaskOwesWake(
   nowMs: number,
 ): boolean {
   if (backgroundWorkHoldsCompletion([task])) return true;
-  return (
-    lastTurn !== undefined &&
-    task.runId !== undefined &&
-    task.runId === lastTurn.runId &&
-    !isPullRequestWatchTask(task) &&
-    (lastTurn.endedAtMs === null || nowMs - lastTurn.endedAtMs < LAST_TURN_WAIT_HOLD_MS)
-  );
+  if (
+    lastTurn === undefined ||
+    task.runId === undefined ||
+    isPullRequestWatchTask(task) ||
+    (lastTurn.endedAtMs !== null && nowMs - lastTurn.endedAtMs >= LAST_TURN_WAIT_HOLD_MS)
+  ) {
+    return false;
+  }
+  if (task.runId === lastTurn.runId) return true;
+  return task.kind === "command" || task.kind === "monitor";
 }
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
