@@ -842,13 +842,19 @@ const forwardableArguments = (tool: Tool.Any) => {
   const record = Schema.Record(Schema.String, Schema.Unknown);
   return Schema.decodeTo(
     record,
-    SchemaTransformation.transformEffect({
-      decode: (input: { readonly [key: string]: unknown }) =>
-        Schema.decodeUnknownEffect(codec)(input).pipe(
-          Effect.map((known) => ({ ...input, ...(known as Record<string, unknown>) })),
-          Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
-        ) as Effect.Effect<Record<string, unknown>, SchemaIssue.InvalidValue>,
-      encode: (value) => Effect.succeed(value),
+    SchemaTransformation.transformEffect<
+      { readonly [key: string]: unknown },
+      Record<string, unknown>
+    >({
+      decode: (input) =>
+        Effect.try({
+          try: () => ({
+            ...input,
+            ...(Schema.decodeUnknownSync(codec)(input) as Record<string, unknown>),
+          }),
+          catch: (error) => new SchemaIssue.InvalidValue({ message: String(error) }),
+        }),
+      encode: (value) => Effect.succeed({ ...value }),
     }),
   )(record);
 };
