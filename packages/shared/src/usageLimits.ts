@@ -417,20 +417,10 @@ export function quotaEpochSupersedesLimit(
     return false;
 
   const failed = Date.parse(failedAt);
-  const oldReset = Date.parse(limit.resetAt);
   const checked = Date.parse(usage.checkedAt);
-  return (
-    checked <= now &&
-    failed < oldReset &&
-    usage.windows
-      .filter((window) => seatWindowMeters(seat, window, model))
-      .every((window) => {
-        if (window.resetsAt === undefined || window.windowDurationMins === undefined) return false;
-        const reset = Date.parse(window.resetsAt);
-        const start = reset - window.windowDurationMins * 60_000;
-        return window.usedPercent < 100 && reset > oldReset && start > failed && start <= checked;
-      })
-  );
+  // Fresh room readings after the failure supersede its resetAt, which may come
+  // from another seat or a rolled window.
+  return checked <= now && checked > failed;
 }
 
 const FULL_ROOM: SeatModelRoom = { _tag: "full" };
