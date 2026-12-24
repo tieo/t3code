@@ -500,34 +500,6 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
-    // A snooze whose end has passed ends, even when nothing else wakes the sweep: a snooze
-    // the user or an agent set is a promise to resurface. Work the last turn still owes keeps
-    // waiting, so the waiting pass below can extend it.
-    yield* Effect.forEach(
-      threads,
-      (thread) =>
-        Effect.gen(function* () {
-          const snoozedUntilMs = toMillis(thread.snoozedUntil);
-          if (snoozedUntilMs === null || snoozedUntilMs > nowMs) return;
-          if (threadWaitsOnBackgroundWork(thread, nowMs)) return;
-          yield* orchestrator.dispatch({
-            type: "thread.unsnooze",
-            commandId: CommandId.make(`server:snooze-expire:${thread.id}:${snoozedUntilMs}`),
-            threadId: thread.id,
-            reason: "system",
-          });
-        }).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logDebug("snooze expiry skipped", {
-                threadId: thread.id,
-                cause: Cause.pretty(cause),
-              }),
-          ),
-        ),
-      { concurrency: 8 },
-    );
     // A thread whose last run ended only to wait on its own background work has nothing for
     // the user yet: snooze it, and let the follow-up run's completion be the wake signal. The
     // timer is only a bound for a lost wake, extended only while work is still genuinely owed.

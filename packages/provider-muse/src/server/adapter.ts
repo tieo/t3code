@@ -114,6 +114,10 @@ import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPrese
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 import { MuseProviderCapabilities } from "./capabilities.ts";
 
+// session/start and session/resume spawn every configured MCP server before
+// replying, so on a loaded host they legitimately outlive ordinary requests.
+const SESSION_START_TIMEOUT_MS = 120_000;
+
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
@@ -344,7 +348,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               cause,
             ),
         }).pipe(
-          Effect.timeout(options.requestTimeoutMs ?? 30_000),
+          Effect.timeout(
+            method === "session/start" || method === "session/resume"
+              ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
+              : (options.requestTimeoutMs ?? 30_000),
+          ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {

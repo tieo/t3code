@@ -265,6 +265,25 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("waits longer than the per-request timeout for a slow session/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const start = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("session/start", start.promise);
+      const opening = yield* openMuse(fake).pipe(Effect.forkScoped);
+      yield* fake.takeCall("session/start");
+      // A loaded host, or one spawning every configured MCP server, can hold
+      // session/start open well past the budget that bounds ordinary requests.
+      yield* TestClock.adjust("60 seconds");
+      start.resolve({
+        session: { sessionId: fake.sessionId(), modelId: MODEL, activeTurnId: null },
+        history: { items: [] },
+      });
+      const { thread } = yield* Fiber.join(opening);
+      assert.isDefined(thread.currentProviderThread());
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("retries a missing native session with a cleared ref on the same healthy host", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

@@ -1,5 +1,4 @@
 import { CommandId } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -58,11 +57,6 @@ const makeSweep = Effect.gen(function* () {
     }
   });
 });
-
-export class WorkspacePreparationRecoveryWorker extends Context.Service<
-  WorkspacePreparationRecoveryWorker,
-  Record<string, never>
->()("t3/orchestration-v2/WorkspacePreparationRecoveryWorker") {}
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
