@@ -315,6 +315,20 @@ function shouldCancelSupersededRelease({
   return otherIsAncestorOfNew || !otherIsAncestorOfMain;
 }
 
+// A starter is stale when a newer same-kind unit for a descendant rev on main
+// is already active: starting anyway would run two tip builds at once.
+function isStaleReleaseStarter({ sameRev, newIsAncestorOfOther, otherIsAncestorOfMain }) {
+  return !sameRev && newIsAncestorOfOther && otherIsAncestorOfMain;
+}
+
+function releasePriority(value) {
+  const priority = value ?? "normal";
+  if (priority !== "normal" && priority !== "p0") {
+    throw new Error("--priority must be p0 or normal");
+  }
+  return priority;
+}
+
 function releaseUnitRev(unitName) {
   const match =
     /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?\.service$/.exec(unitName) ??
@@ -324,23 +338,151 @@ function releaseUnitRev(unitName) {
     kind: match[1] === undefined ? "release" : "connector",
     short: match[2],
     trial: unitName.includes("-trial"),
+    priority: unitName
+      .replace(/\.service$/, "")
+      .split("-")
+      .includes("p0")
+      ? "p0"
+      : "normal",
   };
+}
+
+// Queued heavy-queue jobs of lower priority (or of a superseded rev) may be
+// preempted by a p0/tip build; a running job never is.
+function shouldPreemptPendingReleaseJob({ state, otherPriority, newPriority, superseded }) {
+  if (state === "running") return false;
+  if (superseded) return true;
+  return newPriority === "p0" && otherPriority !== "p0";
+}
+
+function pendingReleaseJobsToCancel(jobs, { supersededShas = [], newPriority = "normal" } = {}) {
+  if (!Array.isArray(jobs)) return [];
+  const cancelled = [];
+  for (const job of jobs) {
+    if (!job || typeof job.id !== "string" || typeof job.label !== "string") continue;
+    if (!job.label.startsWith("fork-")) continue;
+    const sha = /--sha ([a-f0-9]{7,40})/.exec(typeof job.cmd === "string" ? job.cmd : "")?.[1];
+    const superseded =
+      sha !== undefined &&
+      supersededShas.some((other) => other.startsWith(sha) || sha.startsWith(other));
+    if (
+      shouldPreemptPendingReleaseJob({
+        state: job.state,
+        otherPriority: job.priority === "p0" ? "p0" : "normal",
+        newPriority,
+        superseded,
+      })
+    ) {
+      cancelled.push(job.id);
+    }
+  }
+  return cancelled;
+}
+
+// `systemctl --user list-jobs --no-legend` lines: "<id> <unit> <type> <state>".
+// Queued-but-not-started units sit here, invisible to list-units --state=active.
+function systemdJobsForUnits(text) {
+  const jobs = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const [id, unit] = line.trim().split(/\s+/);
+    if (/^\d+$/.test(id ?? "") && unit?.startsWith("fork-release-")) jobs.push({ id, unit });
+  }
+  return jobs;
+}
+
+/**
+ * Gate-failure taxonomy for check:changed and the workspace suites, so an
+ * orchestrator stops guessing whether a red gate is worth a retry. FAIL
+ * outcomes and assertion failures are real reds (stop, files named); timeouts,
+ * queue starvation, OOM kills and transport failures are flakes (retry once).
+ * Anything else is unknown and stops without a retry.
+ */
+function classifyGateFailure({ exitCode, logText } = {}) {
+  const text = String(logText ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  const steps = [];
+  const summary = text.split("check:changed summary")[1] ?? "";
+  for (const line of summary.split("\n")) {
+    const [outcome, step, time] = line.trim().split(/\s{2,}/);
+    if (outcome === "FAIL" || outcome === "TIMEOUT") {
+      steps.push({ step: step ?? "unknown", outcome, time: time ?? "" });
+    }
+  }
+  const files = [
+    ...new Set(
+      text
+        .split("\n")
+        .filter((line) => /FAIL|AssertionError|✗|×/.test(line))
+        .flatMap((line) =>
+          [...line.matchAll(/[\w/@][\w/@.-]*\.(?:test|spec)\.[tj]sx?/g)].map((m) => m[0]),
+        ),
+    ),
+  ];
+  const failedSteps = steps.filter((step) => step.outcome === "FAIL").map((step) => step.step);
+  const flakeSignal = steps.find((step) => step.outcome === "TIMEOUT")
+    ? `check:changed step timed out: ${steps.find((step) => step.outcome === "TIMEOUT").step}`
+    : /heavy-queue had no room|QUEUE_GAVE_UP/.test(text)
+      ? "heavy-queue had no room"
+      : exitCode === 124 || exitCode === 137
+        ? `killed or timed out (exit ${exitCode})`
+        : /\bOOMKilled\b|Out of memory|Killed process|signal SIG(KILL|TERM)\b/.test(text)
+          ? "out of memory"
+          : /\b(?:ETIMEDOUT|ECONNRESET|ENOSPC|EAI_AGAIN)\b|timed out|TimeoutError|fetch failed|network/i.test(
+                text,
+              )
+            ? "timeout or transport failure"
+            : undefined;
+  const red = failedSteps.length > 0 || files.length > 0 || /AssertionError/.test(text);
+  const kind = red ? "red" : flakeSignal ? "flake" : "unknown";
+  return {
+    kind,
+    retry: kind === "flake",
+    steps: steps.map((step) => `${step.step}: ${step.outcome} ${step.time}`.trim()),
+    files,
+    reason: red
+      ? failedSteps.length > 0
+        ? `check:changed failed: ${failedSteps.join(", ")}`
+        : "assertion failures in the gate log"
+      : (flakeSignal ?? "no FAIL, assertion, or infra signal in the gate log"),
+  };
+}
+
+const GATE_FAILURE_PREFIX = "FORK_GATE_FAILURE ";
+
+/** The last taxonomy line a release log published, or undefined when it published none. */
+function lastGateFailure(logText) {
+  const lines = String(logText ?? "")
+    .split("\n")
+    .filter((line) => line.includes(GATE_FAILURE_PREFIX));
+  const last = lines[lines.length - 1];
+  if (last === undefined) return undefined;
+  try {
+    return JSON.parse(last.slice(last.indexOf(GATE_FAILURE_PREFIX) + GATE_FAILURE_PREFIX.length));
+  } catch {
+    return undefined;
+  }
 }
 
 module.exports = {
   androidInputsChanged,
   askCeiling,
   archiveFromReceipts,
+  classifyGateFailure,
+  isStaleReleaseStarter,
+  lastGateFailure,
   latestAndroidReleaseBase,
   matchingReleaseImage,
+  pendingReleaseJobsToCancel,
   publishedCliCheckBase,
+  releasePriority,
   releaseProfile,
   reusableAndroid,
   selectSuites,
   stepMem,
+  systemdJobsForUnits,
   validationSuites,
   releaseUnitRev,
   shouldCancelSupersededRelease,
+  shouldPreemptPendingReleaseJob,
   smallValidationKey,
   validationKeyMem,
 };

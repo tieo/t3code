@@ -108,6 +108,16 @@ session that started it; the command follows its log (`~/.cache/fork-release/`) 
 ends with its result. Running the command again for the same commit follows the unit
 already running. `--foreground` runs it in the calling process instead.
 
+One tip build runs at a time per host: starting a release for a rev on `main`
+cancels older same-kind units (ancestors of the new rev, diverged revs, queued
+systemd jobs, and loaded inactive units), and a starter superseded by an active
+newer descendant unit refuses to start. Trial units are never cancelled. Pass
+`--priority p0` for parity/photos-class builds: they cancel queued (never
+running) lower-priority fork jobs on the heavy host before starting. A failed
+`check:changed` publishes a `FORK_GATE_FAILURE` taxonomy line in the unit log:
+`red` (FAIL/assertion failures, files named; stop) or `flake` (timeout, queue
+starvation, OOM, transport; the checks retry once with the reason recorded).
+
 `--host` (or `FORK_RELEASE_HOST`) names the SSH host that runs the release
 workers through `heavy-queue`. The archive and checks use separate checkouts of
 the requested commit in the same Ubuntu 24.04 release image. Fast releases can use a separate archive worker through `--archive-host` or

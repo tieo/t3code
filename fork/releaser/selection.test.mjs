@@ -336,13 +336,145 @@ test("release coalescing cancels ancestors and diverged revs, never from off-mai
     kind: "release",
     short: "6f1f37f",
     trial: false,
+    priority: "normal",
   });
   NodeAssert.deepEqual(releaseUnitRev("fork-release-connector-abc1234.service"), {
     kind: "connector",
     short: "abc1234",
     trial: false,
+    priority: "normal",
   });
   NodeAssert.equal(releaseUnitRev("fork-release-79b818b-fast-trial.service")?.trial, true);
+  NodeAssert.equal(releaseUnitRev("fork-release-79b818b-p0.service")?.priority, "p0");
+  NodeAssert.equal(releaseUnitRev("fork-release-79b818b-safe-p0-trial.service")?.priority, "p0");
   NodeAssert.equal(releaseUnitRev("session-watch.service"), null);
   NodeAssert.equal(releaseUnitRev("fork-release-notasha.service"), null);
+});
+
+test("a stale starter is blocked only by a newer descendant on main", () => {
+  const { isStaleReleaseStarter } = selection;
+  const decide = (over) =>
+    isStaleReleaseStarter({
+      sameRev: false,
+      newIsAncestorOfOther: true,
+      otherIsAncestorOfMain: true,
+      ...over,
+    });
+  NodeAssert.equal(decide({}), true);
+  NodeAssert.equal(decide({ sameRev: true }), false);
+  NodeAssert.equal(decide({ newIsAncestorOfOther: false }), false);
+  NodeAssert.equal(decide({ otherIsAncestorOfMain: false }), false);
+});
+
+test("p0 builds preempt queued lower-priority jobs, never running ones", () => {
+  const { pendingReleaseJobsToCancel, releasePriority, shouldPreemptPendingReleaseJob } = selection;
+  NodeAssert.equal(releasePriority(undefined), "normal");
+  NodeAssert.equal(releasePriority("p0"), "p0");
+  NodeAssert.throws(() => releasePriority("urgent"), /--priority/);
+  const preempt = (over) =>
+    shouldPreemptPendingReleaseJob({
+      state: "pending",
+      otherPriority: "normal",
+      newPriority: "p0",
+      superseded: false,
+      ...over,
+    });
+  NodeAssert.equal(preempt({}), true);
+  NodeAssert.equal(preempt({ state: "queued" }), true);
+  NodeAssert.equal(preempt({ state: "running" }), false);
+  NodeAssert.equal(preempt({ otherPriority: "p0" }), false);
+  NodeAssert.equal(preempt({ newPriority: "normal" }), false);
+  NodeAssert.equal(preempt({ newPriority: "normal", superseded: true }), true);
+  NodeAssert.equal(preempt({ state: "running", superseded: true }), false);
+
+  const sha = "a".repeat(40);
+  const job = (over) => ({
+    id: "job1",
+    label: "fork-checks",
+    state: "pending",
+    priority: "release",
+    cmd: `remote-run --label fork-checks -- node tool/release.ts build --sha ${sha}`,
+    ...over,
+  });
+  NodeAssert.deepEqual(pendingReleaseJobsToCancel([job({})], { newPriority: "p0" }), ["job1"]);
+  NodeAssert.deepEqual(pendingReleaseJobsToCancel([job({})], {}), []);
+  NodeAssert.deepEqual(
+    pendingReleaseJobsToCancel([job({ state: "running" })], { newPriority: "p0" }),
+    [],
+  );
+  NodeAssert.deepEqual(
+    pendingReleaseJobsToCancel([job({ priority: "p0" })], { newPriority: "p0" }),
+    [],
+  );
+  NodeAssert.deepEqual(pendingReleaseJobsToCancel([job({})], { supersededShas: [sha] }), ["job1"]);
+  NodeAssert.deepEqual(
+    pendingReleaseJobsToCancel([job({ label: "nix build", priority: "release" })], {
+      newPriority: "p0",
+    }),
+    [],
+  );
+  NodeAssert.deepEqual(pendingReleaseJobsToCancel(undefined, { newPriority: "p0" }), []);
+});
+
+test("queued systemd jobs for release units are listed for cancellation", () => {
+  const { systemdJobsForUnits } = selection;
+  NodeAssert.deepEqual(
+    systemdJobsForUnits(
+      "42 fork-release-a71ead5.service start waiting\n43 other.service start running\n\n44 fork-release-6f1f37f.service restart waiting",
+    ),
+    [
+      { id: "42", unit: "fork-release-a71ead5.service" },
+      { id: "44", unit: "fork-release-6f1f37f.service" },
+    ],
+  );
+  NodeAssert.deepEqual(systemdJobsForUnits(""), []);
+});
+
+test("gate failures classify as red (named files) or flake (retry once)", () => {
+  const { classifyGateFailure, lastGateFailure } = selection;
+  const summary = (lines) => `check:changed summary\n${lines.join("\n")}`;
+  const red = classifyGateFailure({
+    exitCode: 1,
+    logText: [
+      summary(["  FAIL  test  12.30s", "  PASS  typecheck  3.00s"]),
+      "FAIL apps/web/src/components/ChatView.test.tsx > queue settles",
+      "AssertionError: expected 1 to be 2",
+    ].join("\n"),
+  });
+  NodeAssert.equal(red.kind, "red");
+  NodeAssert.equal(red.retry, false);
+  NodeAssert.deepEqual(red.files, ["apps/web/src/components/ChatView.test.tsx"]);
+  NodeAssert.deepEqual(red.steps, ["test: FAIL 12.30s"]);
+
+  const flakeTimeout = classifyGateFailure({
+    exitCode: 1,
+    logText: summary(["  TIMEOUT  test  120.00s"]),
+  });
+  NodeAssert.equal(flakeTimeout.kind, "flake");
+  NodeAssert.equal(flakeTimeout.retry, true);
+
+  const flakeQueue = classifyGateFailure({
+    exitCode: 75,
+    logText: "the heavy host's heavy-queue had no room for 90 minutes; nothing was built",
+  });
+  NodeAssert.equal(flakeQueue.kind, "flake");
+
+  const flakeOom = classifyGateFailure({ exitCode: 137, logText: "Killed process 123 (vp)" });
+  NodeAssert.equal(flakeOom.kind, "flake");
+
+  // A FAIL alongside a timeout is a real red: stop and name it.
+  const mixed = classifyGateFailure({
+    exitCode: 1,
+    logText: summary(["  FAIL  lint  1.00s", "  TIMEOUT  test  120.00s"]),
+  });
+  NodeAssert.equal(mixed.kind, "red");
+  NodeAssert.equal(mixed.retry, false);
+
+  const unknown = classifyGateFailure({ exitCode: 1, logText: "something odd happened" });
+  NodeAssert.equal(unknown.kind, "unknown");
+  NodeAssert.equal(unknown.retry, false);
+
+  const published = `FORK_GATE_FAILURE ${JSON.stringify(red)}\nnoise\n`;
+  NodeAssert.equal(lastGateFailure(published)?.kind, "red");
+  NodeAssert.equal(lastGateFailure("no taxonomy here"), undefined);
 });
