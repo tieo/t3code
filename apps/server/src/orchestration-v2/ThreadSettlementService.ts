@@ -335,7 +335,7 @@ export const QUEUE_RETRY_SNOOZE_BUFFER_MS = 60 * 1_000;
  * threads are the forgotten pile. The wake timestamp counts as activity, so a thread the
  * sweep just woke stays visible for another day instead of flapping each sweep.
  */
-export const IDLE_DEFAULT_SNOOZE_AFTER_MS = DAY_MS;
+const IDLE_DEFAULT_SNOOZE_AFTER_MS = DAY_MS;
 export const IDLE_DEFAULT_SNOOZE_MS = DAY_MS;
 
 /**
