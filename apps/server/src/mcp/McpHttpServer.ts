@@ -839,9 +839,14 @@ const forwardableArguments = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
   const codec = Schema.toCodecJson(tool.parametersSchema) as Schema.Schema<
-    Record<string, unknown>
+    Record<string, unknown>,
+    Record<string, unknown>,
+    never
   >;
-  const record = Schema.Record(Schema.String, Schema.Unknown);
+  const record: Schema.Schema<{ readonly [key: string]: unknown }> = Schema.Record(
+    Schema.String,
+    Schema.Unknown,
+  );
   return Schema.decodeTo(
     record,
     SchemaTransformation.transformEffect<
@@ -849,7 +854,7 @@ const forwardableArguments = (tool: Tool.Any) => {
       { readonly [key: string]: unknown }
     >({
       decode: (input) =>
-        Schema.decodeUnknownEffect(codec)(input).pipe(
+        Schema.decodeEffect(codec)({ ...input }).pipe(
           Effect.map((known) => ({ ...input, ...known })),
           Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
         ),
