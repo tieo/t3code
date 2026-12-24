@@ -51,6 +51,7 @@ export function attach({
   let channel;
   let socket;
   let sending = 0;
+  let lastActivity = Date.now();
 
   let ended = false;
   let remoteEnded = false;
@@ -114,6 +115,7 @@ export function attach({
       sending += chunk.length;
       stats.peakOutstanding = Math.max(stats.peakOutstanding, sending);
       stats.bytes += chunk.length;
+      lastActivity = Date.now();
       send(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.length));
     }
   }
@@ -140,7 +142,12 @@ export function attach({
     socket.on("readable", pump);
     socket.on("end", () => {
       ended = true;
-      if (phase === "ready") send("fin");
+      if (phase === "ready") {
+        send("fin");
+        // A half-closed stream whose peer never finishes its side is dead weight:
+        // reap it on the progress deadline instead of holding a stream slot forever.
+        if (!remoteEnded) arm();
+      }
     });
     socket.on("close", () => {
       socketClosed = true;
@@ -154,9 +161,12 @@ export function attach({
   function accept() {
     clearTimeout(timer);
     phase = "ready";
+    lastActivity = Date.now();
     ready.resolve();
-    if (ended) send("fin");
-    else pump();
+    if (ended) {
+      send("fin");
+      arm();
+    } else pump();
   }
   async function message(data) {
     if (phase === "closed") return;
@@ -196,6 +206,7 @@ export function attach({
         return;
       }
       if (phase !== "ready") throw Error("unexpected before readiness");
+      lastActivity = Date.now();
       if (typeof data === "string" && /^ack:([1-9]|1[0-6])$/.test(data)) {
         const count = Number(data.slice(4));
         if (count > inFlight.length) throw Error("excess credit");
@@ -207,6 +218,9 @@ export function attach({
       } else if (data === "fin" && !remoteEnded) {
         remoteEnded = true;
         socket.end();
+        acknowledge();
+        finishIfDrained();
+        if (phase !== "closed") arm();
       } else if (
         data instanceof ArrayBuffer &&
         data.byteLength > 0 &&
@@ -239,6 +253,10 @@ export function attach({
   return {
     message,
     close,
+    // For cap eviction in the connector: a stream with nothing in flight can be
+    // closed to admit a new one; lastActiveAt picks the stalest such stream.
+    busy: () => sending > 0 || writes > 0 || inFlight.length > 0,
+    lastActiveAt: () => lastActivity,
     ready: ready.promise,
     closed: closed.promise,
     stats,
