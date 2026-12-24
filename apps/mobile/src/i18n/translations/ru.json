@@ -7418,7 +7418,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "В сообщениях",
   "7b0aa21dde485b57": "Открыть",
   "7b0f8e7797f72fc3": ["Возвращает разговор к состоянию до ", ["time"]],
@@ -9555,6 +9554,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "префикс веток",
   "99bc9942d9be21fe": "Установите ntfy, чтобы получать уведомления",
   "99cbd8bf436ad5dd": "Показывать в активности",
@@ -10159,7 +10159,6 @@
   "a20baba0c6f9c47f": "Подключить окружение",
   "a2195e7a986c1341": "Ожидает отправки",
   "a21dc78925a16ea3": "Десктопное приложение возобновило работу, не установив подготовленное обновление.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": ["Это устройство ещё не подтверждено на ", ["target"], "."],
   "a23040dd4c83ab42": [
     [
@@ -14678,6 +14677,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Введите название представления.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "Неполный дифф",
   "ea32f6cc2405afb2": "Выбрать папку на диске",
   "ea335a9d9bd63e36": ["Автоматизация: ", ["summary"]],

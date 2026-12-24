@@ -545,6 +545,64 @@ export function messageIsMachineAuthored(message: {
   );
 }
 
+export interface MachineTurnMessageFields {
+  readonly id: string;
+  readonly role: string;
+  readonly runId?: string | null | undefined;
+  readonly createdBy?: OrchestrationV2Actor | undefined;
+  readonly creationSource?: string | undefined;
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly inputIntent?: string | undefined;
+}
+
+/** A server turn-end check continues the user's own turn; it does not start a machine turn. */
+export function messageIsTurnCheckPrompt(message: MachineTurnMessageFields): boolean {
+  return (
+    message.role === "user" &&
+    message.createdBy === "agent" &&
+    message.creationSource === "server" &&
+    message.id.startsWith("message:turn-end-check:")
+  );
+}
+
+function messageStartsMachineTurn(message: MachineTurnMessageFields): boolean {
+  return (
+    message.role !== "assistant" &&
+    !messageIsTurnCheckPrompt(message) &&
+    messageIsMachineAuthored(message)
+  );
+}
+
+/**
+ * Answers to machine-started turns (hook, scheduled, system, or another session's prompt).
+ * Final-answers-only hides the prompt, so the answer goes with it rather than showing alone.
+ * Errors, questions, and approvals are work rows and still break through.
+ */
+export function machineAuthoredAnswerIds(
+  messages: ReadonlyArray<MachineTurnMessageFields>,
+): ReadonlySet<string> {
+  const latestPromptByRunId = new Map<string, MachineTurnMessageFields>();
+  const answerIds = new Set<string>();
+  let awaitingPrompt: MachineTurnMessageFields | null = null;
+  for (const message of messages) {
+    if (message.role !== "assistant") {
+      const isSteer =
+        message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
+      if (isSteer) continue;
+      if (message.runId != null) latestPromptByRunId.set(message.runId, message);
+      if (!messageIsTurnCheckPrompt(message)) awaitingPrompt = message;
+      continue;
+    }
+    const initiator =
+      (message.runId == null ? undefined : latestPromptByRunId.get(message.runId)) ??
+      awaitingPrompt;
+    if (initiator !== null && initiator !== undefined && messageStartsMachineTurn(initiator)) {
+      answerIds.add(message.id);
+    }
+  }
+  return answerIds;
+}
+
 function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {
   return (
     entry.itemType === "file_search" ||
