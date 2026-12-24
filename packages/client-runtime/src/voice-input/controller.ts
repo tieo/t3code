@@ -1022,7 +1022,9 @@ export class VoiceInputController {
     try {
       await this.dependencies.releaseRecording();
       this.recordingConfigured = false;
-    } catch {}
+    } catch (error) {
+      reportClientError({ kind: "voice-release-failed", error });
+    }
   }
 
   private invalidateOperation(): void {
