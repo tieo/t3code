@@ -253,6 +253,10 @@ export function isAutoSettlementCandidate(
   if (pendingTasks.some((task) => backgroundTaskOwesWake(task, lastTurn, nowMs))) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  // A held queued run still owns the thread's next turn; the waiting pass hides it instead.
+  if (thread.status === "queued" && thread.latestRunQueueHeld === true) return false;
+  // A waiting run is blocked on its card; settling would hide the question.
+  if (thread.status === "waiting") return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
@@ -313,6 +317,90 @@ export function threadWaitsOnBackgroundWork(
   return (thread.pendingBackgroundTasks ?? []).some((task) =>
     backgroundTaskOwesWake(task, lastTurn, nowMs),
   );
+}
+
+/**
+ * A decide card snoozes until it is answered, not until a clock time: the answer and the
+ * follow-up run it resumes are the wake, so the bound only guards a card nobody ever answers.
+ */
+export const DECIDE_CARD_SNOOZE_UNTIL_MS = Date.parse("9999-12-31T23:59:59.000Z");
+
+/** Grace after a provider-reported usage-limit reset before the thread resurfaces. */
+export const USAGE_LIMIT_SNOOZE_BUFFER_MS = 5 * 60 * 1_000;
+/** Grace after a held run's scheduled retry before the thread resurfaces. */
+export const QUEUE_RETRY_SNOOZE_BUFFER_MS = 60 * 1_000;
+/**
+ * Idle time with no wait signal at all before the sweep hides a finished thread. A day keeps
+ * same-day Done visibility intact (the settle timer's horizon is days); older signal-less
+ * threads are the forgotten pile. The wake timestamp counts as activity, so a thread the
+ * sweep just woke stays visible for another day instead of flapping each sweep.
+ */
+export const IDLE_DEFAULT_SNOOZE_AFTER_MS = DAY_MS;
+export const IDLE_DEFAULT_SNOOZE_MS = DAY_MS;
+
+/**
+ * The machine wait signal on a thread, as the resurface instant, or null when it owes the user
+ * an answer now: blocking decide card, usage-limit reset, held-run retry, background work owed
+ * a wake, PR watch, then a 24h-idle finish. Approvals, pins, reset-less failures, imports, and
+ * stop-held runs never wait here.
+ */
+export function threadWaitSnoozeUntil(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+): number | null {
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return null;
+  if (thread.historyOrigin === "v1_import") return null;
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
+  // A decide card is the whole blocker: the card carries the question, options and
+  // consequences, and answering it resumes the thread. Any other owed work keeps it visible.
+  if (thread.pendingRuntimeRequest?.kind === "user_input") {
+    return thread.pendingRuntimeRequest.blocking !== false &&
+      (thread.pendingBackgroundTasks ?? []).length === 0 &&
+      thread.latestRunQueueHeld !== true &&
+      (thread.pendingGuestMessageCount ?? 0) === 0
+      ? DECIDE_CARD_SNOOZE_UNTIL_MS
+      : null;
+  }
+  if (thread.pendingRuntimeRequest !== null) return null;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return null;
+  if (thread.activityRunStatus != null) return null;
+  if (thread.lastErrorClass === "usage_limit" && thread.usageLimitResetAt != null) {
+    const resetMs = Date.parse(thread.usageLimitResetAt);
+    if (Number.isFinite(resetMs) && resetMs > nowMs) return resetMs + USAGE_LIMIT_SNOOZE_BUFFER_MS;
+  }
+  if (
+    thread.status === "queued" &&
+    thread.latestRunQueueHeld === true &&
+    thread.latestRunQueueHoldReason !== "stop"
+  ) {
+    const retryMs = toMillis(thread.latestRunQueueRetryAt);
+    return retryMs !== null && retryMs > nowMs
+      ? retryMs + QUEUE_RETRY_SNOOZE_BUFFER_MS
+      : nowMs + WAITING_SNOOZE_TOTAL_MS;
+  }
+  if (threadWaitsOnBackgroundWork(thread, nowMs)) return nowMs + WAITING_SNOOZE_TOTAL_MS;
+  const pendingTasks = thread.pendingBackgroundTasks ?? [];
+  if (
+    thread.status !== "failed" &&
+    thread.latestRunCompletedAt !== null &&
+    pendingTasks.some(isPullRequestWatchTask)
+  ) {
+    return nowMs + WAITING_SNOOZE_TOTAL_MS;
+  }
+  const completedMs = toMillis(thread.latestRunCompletedAt);
+  if (
+    thread.status === "completed" &&
+    pendingTasks.length === 0 &&
+    completedMs !== null &&
+    nowMs - completedMs >= IDLE_DEFAULT_SNOOZE_AFTER_MS &&
+    nowMs - Math.max(completedMs, toMillis(thread.lastSnoozeWakeAt) ?? 0) >=
+      IDLE_DEFAULT_SNOOZE_AFTER_MS &&
+    !isDelegatedAppThread(thread) &&
+    thread.lineage.parentThreadId === null
+  ) {
+    return nowMs + IDLE_DEFAULT_SNOOZE_MS;
+  }
+  return null;
 }
 
 /**
@@ -500,6 +588,34 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    // A snooze whose end has passed ends, even when nothing else wakes the sweep: a snooze
+    // the user or an agent set is a promise to resurface. A thread with a live wait signal
+    // keeps waiting, so the waiting pass below can extend it instead of flapping.
+    yield* Effect.forEach(
+      threads,
+      (thread) =>
+        Effect.gen(function* () {
+          const snoozedUntilMs = toMillis(thread.snoozedUntil);
+          if (snoozedUntilMs === null || snoozedUntilMs > nowMs) return;
+          if (threadWaitSnoozeUntil(thread, nowMs) !== null) return;
+          yield* orchestrator.dispatch({
+            type: "thread.unsnooze",
+            commandId: CommandId.make(`server:snooze-expire:${thread.id}:${snoozedUntilMs}`),
+            threadId: thread.id,
+            reason: "system",
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logDebug("snooze expiry skipped", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { concurrency: 8 },
+    );
     // A thread whose last run ended only to wait on its own background work has nothing for
     // the user yet: snooze it, and let the follow-up run's completion be the wake signal. The
     // timer is only a bound for a lost wake, extended only while work is still genuinely owed.
@@ -526,7 +642,8 @@ export const make = Effect.gen(function* () {
             const snoozedAtMs = toMillis(thread.snoozedAt);
             const followUpCompleted =
               completedMs !== null && snoozedAtMs !== null && completedMs > snoozedAtMs;
-            const waiting = threadWaitsOnBackgroundWork(thread, nowMs);
+            const waitUntilMs = threadWaitSnoozeUntil(thread, nowMs);
+            const waiting = waitUntilMs !== null;
             if (marked && marker !== undefined && snoozedUntilMs !== null) {
               // The follow-up run is the wake signal: a visible answer surfaces the thread
               // now, and a failure surfaces too instead of hiding behind the bound.
@@ -546,16 +663,20 @@ export const make = Effect.gen(function* () {
               }
               // Still genuinely owed work near the bound starts a new bound cycle; work that
               // ended without a follow-up run surfaces when the bound expires.
-              if (waiting && snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
-                const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
+              if (
+                waiting &&
+                waitUntilMs !== null &&
+                snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS
+              ) {
+                const untilMs = Math.max(waitUntilMs, nowMs + WAITING_SNOOZE_TOTAL_MS);
                 yield* snoozeWaiting(thread.id, untilMs);
                 waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
                 waitingSnoozedIds.add(thread.id);
               }
               return;
             }
-            if ((snoozedUntilMs !== null && snoozedUntilMs > nowMs) || !waiting) return;
-            const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
+            if ((snoozedUntilMs !== null && snoozedUntilMs > nowMs) || waitUntilMs === null) return;
+            const untilMs = waitUntilMs;
             yield* snoozeWaiting(thread.id, untilMs);
             waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
             waitingSnoozedIds.add(thread.id);

@@ -704,6 +704,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           let command: OrchestrationV2Command;
           switch (input.action) {
             case "snooze":
+              // An agent-declared snooze must never hide a thread the user still owes an answer,
+              // with one exception: a blocking decide card that is the only blocker snoozes until
+              // answered, because the card itself carries the question and answering wakes it.
+              const shell = yield* threads
+                .getThreadShell(projection.thread.id)
+                .pipe(Effect.orElseSucceed(() => null));
+              const decideOnly =
+                shell?.pendingRuntimeRequest?.kind === "user_input" &&
+                shell.pendingRuntimeRequest.blocking !== false &&
+                (shell.pendingBackgroundTasks ?? []).length === 0;
+              if (
+                shell !== null &&
+                ((shell.pendingRuntimeRequest !== null && !decideOnly) ||
+                  (shell.pendingGuestMessageCount ?? 0) > 0)
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has a pending request for the user; snooze refused so the question stays visible.",
+                });
+              }
               command = {
                 ...common,
                 type: "thread.snooze",
