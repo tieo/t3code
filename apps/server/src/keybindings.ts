@@ -282,13 +282,10 @@ function describeInvalidKeybindingEntry(entry: unknown, fallbackDetail: string):
   return collapsedFallback.length > 0 ? collapsedFallback : "invalid keybinding entry";
 }
 
-// An otherwise well-formed entry naming a command this build does not have is
-// version skew, not a user error in this build: keybindings.json is shared
-// across builds and worktrees, and undecodable entries are deliberately
-// preserved on write-back for the build that does know them. Such entries are
-// logged and kept, but emit no issue, so switching builds does not re-toast
-// the same foreign entries on every snapshot. Genuinely malformed entries
-// (bad key, missing fields, unparseable shortcut) still report an issue.
+// An entry naming a command this build does not have is version skew, not a user
+// error: keybindings.json is shared across builds, and undecodable entries are
+// preserved on write-back for the build that knows them. Such entries are logged
+// and kept, but emit no issue; genuinely malformed entries still report an issue.
 function unknownKeybindingCommand(entry: unknown): string | null {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
     return null;
