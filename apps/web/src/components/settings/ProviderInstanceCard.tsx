@@ -18,7 +18,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, msg } from "gt-react";
 import {
   isProviderDriverKind,
   resolveProviderInstanceEnabled,
@@ -957,7 +957,7 @@ export function ProviderInstanceCard({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy ${{ provider: providerName }} update command`,
-          description: thrownErrorMessage(error, m) ?? error.message,
+          description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
         }),
       );
     },

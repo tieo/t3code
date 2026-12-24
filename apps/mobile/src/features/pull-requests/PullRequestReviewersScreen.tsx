@@ -147,7 +147,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
       const cause = squashAtomCommandFailure(response);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
           : gt`Couldn't update this review request. Try again.`,
       );
       return;
@@ -188,7 +188,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               ? gt`Couldn't request a review from ${{ logins }}`
               : gt`Couldn't remove the review request from ${{ logins }}`,
             cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
               : gt`The provider refused the change.`,
           );
         };

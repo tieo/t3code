@@ -154,7 +154,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           stackedThreadToast({
             type: "error",
             title: m(msg("Unable to open browser")),
-            description: errorDisplayMessage(error, m) ?? error.message,
+            description: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           }),
         );
       }

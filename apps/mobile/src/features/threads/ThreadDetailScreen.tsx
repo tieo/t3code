@@ -1,5 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
@@ -860,7 +860,7 @@ function ThreadDetailBody(
     } catch (error) {
       Dialog.alert(
         gt`Could not update goal`,
-        error instanceof Error ? error.message : gt`Try again.`,
+        thrownErrorMessage(error, messages) ?? gt`Try again.`,
       );
     }
     setGoalCommandPending(false);

@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -108,7 +109,9 @@ function CheckoutWorktreeLayout({
       toastManager.add({
         type: "error",
         title: approved ? gt`Could not approve the command` : gt`Could not revoke the approval`,
-        ...(error instanceof Error ? { description: error.message } : {}),
+        ...(error instanceof Error && !isEffectInterruptError(error)
+          ? { description: error.message }
+          : {}),
       });
     }
     query.refresh();

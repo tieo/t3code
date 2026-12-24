@@ -315,7 +315,9 @@ export function formatDesktopSshConnectionError(
 ): string {
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
-    error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
+    error instanceof Error
+      ? (thrownErrorMessage(error, resolve) ?? resolve(msg("Try again.")))
+      : fallback;
   const withoutIpcPrefix = rawMessage.replace(
     /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
     "",

@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { AsyncResult } from "effect/reactivity";
-import { useMessages, useGT, select } from "gt-react-native";
+import { useMessages, useGT, select, msg } from "gt-react-native";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -193,7 +193,9 @@ export function usePullRequestThreads(
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Couldn't open a thread`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
     }
   };

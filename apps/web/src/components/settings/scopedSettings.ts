@@ -824,7 +824,7 @@ async function persistScopedSettingsPlan(
         ...environment,
         message:
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The save failed. Try reconnecting and saving again.")),
       },
     ];

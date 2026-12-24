@@ -958,7 +958,7 @@ export function ThemeEditorPanel({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : isEditing
             ? gt`Could not save the theme.`
             : gt`Could not create the theme.`,

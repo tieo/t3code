@@ -127,7 +127,7 @@ export function ProviderAuthenticationSection({
         const failure = squashAtomCommandFailure(result);
         setError(
           failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
+            ? (thrownErrorMessage(failure, m) ?? m(msg("Try again.")))
             : gt`Provider sign-in failed. Try again.`,
         );
       }

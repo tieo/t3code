@@ -261,7 +261,7 @@ export function AddEnvironmentDialog({
     } catch (error) {
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to add backend.`;
       onErrorChange(message);
       toastManager.add(
@@ -283,7 +283,7 @@ export function AddEnvironmentDialog({
         (cause: unknown) => {
           onErrorChange(
             cause instanceof Error
-              ? (thrownErrorMessage(cause, m) ?? cause.message)
+              ? (thrownErrorMessage(cause, m) ?? m(msg("Try again.")))
               : gt`Failed to add backend.`,
           );
           return false;
@@ -326,7 +326,7 @@ export function AddEnvironmentDialog({
         const error = squashAtomCommandFailure(result);
         const message =
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Failed to add backend.`;
         onErrorChange(message);
         toastManager.add(
@@ -562,7 +562,7 @@ export function AddEnvironmentDialog({
         const error = squashAtomCommandFailure(result);
         onErrorChange(
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not add the route.`,
         );
       }

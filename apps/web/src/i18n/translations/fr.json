@@ -14659,6 +14659,7 @@
   ],
   "99d8416db9c14812": "Afficher les bordures",
   "99e00c68ff416064": "Installation...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Exécutable sur cet environnement. Pour les agents du registre, il remplace l’exécutable de la distribution tout en conservant ses arguments et son environnement.",
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "9a12ec418f919ea5": "Chemin du binaire",
@@ -15393,6 +15394,7 @@
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
   "a21b972592cbd8b3": "typographie texte niveaux de gris anticrénelage macos fin",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
@@ -24483,6 +24485,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
-  "fffe0c4762768026": "Tout réinitialiser",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "Tout réinitialiser"
 }

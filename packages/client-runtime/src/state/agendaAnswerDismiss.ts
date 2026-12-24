@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- The undo window runs from UI event handlers, outside an Effect runtime.
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { M } from "gt-i18n";
-import { thrownErrorMessage } from "../errors/translatable.ts";
+import { errorText } from "../errors/translatable.ts";
 import { squashAtomCommandFailure, type SettledAsyncResult } from "./runtime.ts";
 
 /**
@@ -186,7 +186,7 @@ export function answerDismissResult(
 ): AnswerDismissResult {
   if (result._tag === "Success") return { ok: true, updated: result.value.updated };
   const error = squashAtomCommandFailure(result);
-  return { ok: false, error: thrownErrorMessage(error, resolve) ?? String(error) };
+  return { ok: false, error: errorText(error, resolve) };
 }
 
 export type AnswerDismissController = {
@@ -232,7 +232,7 @@ export function createAnswerDismissController(options: {
         dispatch({
           type: "failed",
           key,
-          error: cause instanceof Error ? cause.message : String(cause),
+          error: errorText(cause),
         }),
     );
   };

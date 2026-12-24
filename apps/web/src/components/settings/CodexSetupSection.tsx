@@ -20,7 +20,7 @@ import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
@@ -267,7 +267,7 @@ function ManagedCodexSetup({
           const failure = squashAtomCommandFailure(result);
           setError(
             failure instanceof Error
-              ? (thrownErrorMessage(failure, resolveMessage) ?? failure.message)
+              ? (thrownErrorMessage(failure, resolveMessage) ?? resolveMessage(msg("Try again.")))
               : gt`Codex setup failed. Try again.`,
           );
         }

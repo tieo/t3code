@@ -14598,6 +14598,7 @@
   ],
   "99d8416db9c14812": "Mostrar bordas",
   "99e00c68ff416064": "Instalando...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Executável neste ambiente. Para agentes do registro, substitui o executável da distribuição mantendo os argumentos e o ambiente dele.",
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "9a12ec418f919ea5": "Caminho do binário",
@@ -15336,6 +15337,7 @@
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
   "a21b972592cbd8b3": "tipografia texto tons de cinza antialiasing macos fino",
   "a21dc78925a16ea3": "O app para desktop voltou sem instalar a atualização preparada.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
@@ -24379,6 +24381,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nova thread no grupo",
-  "fffe0c4762768026": "Redefinir tudo",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "Redefinir tudo"
 }

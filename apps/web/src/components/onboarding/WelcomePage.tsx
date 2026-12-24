@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -673,7 +674,9 @@ function AgentsSection({
         toastManager.add({
           type: "error",
           title: gt`Could not turn on ${{ agent: agentName(provider) }}`,
-          ...(cause instanceof Error ? { description: cause.message } : {}),
+          ...(cause instanceof Error && !isEffectInterruptError(cause)
+            ? { description: cause.message }
+            : {}),
         });
       }
       return false;

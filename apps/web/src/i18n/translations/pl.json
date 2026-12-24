@@ -15522,6 +15522,7 @@
   ],
   "99d8416db9c14812": "Pokaż obramowania",
   "99e00c68ff416064": "Instalowanie...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Plik wykonywalny na tym środowisku. Dla agentów z rejestru nadpisuje to plik wykonywalny dystrybucji, zachowując jego argumenty i środowisko.",
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
@@ -16307,6 +16308,7 @@
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
   "a21b972592cbd8b3": "typografia tekst skala szarości wygładzanie macos cienkie",
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez instalowania przygotowanej aktualizacji.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Usypiaj wątki do zresetowania ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
@@ -26065,6 +26067,5 @@
     ]
   ],
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
-  "fffe0c4762768026": "Zresetuj wszystkie",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "Zresetuj wszystkie"
 }

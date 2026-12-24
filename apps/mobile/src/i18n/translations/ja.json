@@ -6656,6 +6656,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "メッセージ内",
   "7b0aa21dde485b57": "開く",
   "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"],
@@ -8549,6 +8550,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [
     ["environment"],
     " は ",
@@ -9044,6 +9046,7 @@
   "a20baba0c6f9c47f": "環境を接続",
   "a2195e7a986c1341": "送信待ち",
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "a23040dd4c83ab42": [
     [
@@ -14153,7 +14156,5 @@
   ],
   "fff1c3d17603f394": "このプロバイダーはレビュアー ID を受け付けますが、候補を一覧表示できません。",
   "fffe0c4762768026": "すべてリセット",
-  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。"
 }

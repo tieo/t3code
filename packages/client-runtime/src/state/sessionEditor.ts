@@ -1,3 +1,4 @@
+import { errorText } from "../errors/translatable.ts";
 import { msg, type M } from "gt-i18n";
 import {
   WS_METHODS,
@@ -183,8 +184,7 @@ export function createNativeSessionEditor<R, E>(
         drafts.delete(key);
       }
     };
-    const error = (cause: unknown) =>
-      update({ busy: false, error: cause instanceof Error ? cause.message : String(cause) });
+    const error = (cause: unknown) => update({ busy: false, error: errorText(cause) });
     const run = async <A>(
       action: (signal?: AbortSignal) => Promise<AtomCommandResult<A, unknown>>,
       success: (

@@ -45,7 +45,7 @@ function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, m: M) 
       title: m(msg("Failed to save project actions")),
       description:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("An error occurred.")),
     });
   }

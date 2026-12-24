@@ -6,6 +6,7 @@ import {
   thrownErrorMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
+import { squashCause } from "../errors/interrupts.ts";
 import {
   type AgendaItem,
   type DesktopUpdateChannel,
@@ -570,7 +571,7 @@ function serverUpdateStateForServerVersion(
 
 function serverUpdateFailureMessage(error: unknown, resolve: M = mSource): string {
   return error instanceof Error
-    ? (thrownErrorMessage(error, resolve) ?? error.message)
+    ? (thrownErrorMessage(error, resolve) ?? resolve(msg("Try again.")))
     : resolve(msg("Server update failed."));
 }
 
@@ -947,7 +948,7 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
         stage: currentStage,
         fromVersion,
         targetVersion,
-        ...serverUpdateFailure(Cause.squash(exit.cause)),
+        ...serverUpdateFailure(squashCause(exit.cause)),
       });
     }),
   );

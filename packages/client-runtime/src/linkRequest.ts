@@ -547,7 +547,7 @@ export function linkRequestFailureMessage(failure: unknown, resolve: M = mSource
     typeof failure.message === "string" &&
     failure.message.trim().length > 0
   ) {
-    return errorDisplayMessage(failure, resolve) ?? failure.message;
+    return errorDisplayMessage(failure, resolve) ?? resolve(msg("Try again."));
   }
   return resolve(msg("Could not answer the request. Try again."));
 }

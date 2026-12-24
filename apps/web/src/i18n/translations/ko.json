@@ -13910,6 +13910,7 @@
   ],
   "99d8416db9c14812": "테두리 표시",
   "99e00c68ff416064": "설치 중...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "이 환경의 실행 파일입니다. 레지스트리 에이전트의 경우 인수와 환경은 유지하면서 배포판 실행 파일을 재정의합니다.",
   "9a0dec0467a9d35e": [["target"], "에 연결할 수 없습니다."],
   "9a12ec418f919ea5": "바이너리 경로",
@@ -14614,6 +14615,7 @@
   "a21254b9f28477f8": [["repository"], "에 대한 ", ["label"], " 계정"],
   "a21b972592cbd8b3": "타이포그래피 텍스트 그레이스케일 안티 앨리어싱 macOS 얇게",
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "사용량 한도가 초기화될 때까지 스레드를 미룹니다. 초기화 후 에이전트를 계속하려면 자동 재개를 사용하세요.",
@@ -23146,6 +23148,5 @@
     " 설명"
   ],
   "fff4e0dabbb7668d": "그룹에 새 스레드",
-  "fffe0c4762768026": "모두 재설정",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffe0c4762768026": "모두 재설정"
 }

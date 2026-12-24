@@ -6993,6 +6993,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "Dans les messages",
   "7b0aa21dde485b57": "Ouvrir",
   "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]],
@@ -9023,6 +9024,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [
     ["environment"],
     " va télécharger ",
@@ -9540,6 +9542,7 @@
   "a20baba0c6f9c47f": "Connecter un environnement",
   "a2195e7a986c1341": "En attente",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a23040dd4c83ab42": [
     [
@@ -14973,7 +14976,5 @@
   ],
   "fff1c3d17603f394": "Ce fournisseur accepte un ID de relecteur mais ne peut pas lister les candidats.",
   "fffe0c4762768026": "Tout réinitialiser",
-  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer."
 }

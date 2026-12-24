@@ -1,6 +1,6 @@
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, useGT } from "gt-react-native";
+import { useMessages, useGT, msg } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   isAtomCommandInterrupted,
@@ -57,7 +57,7 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
-          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          ? (errorDisplayMessage(failure, m) ?? m(msg("Try again.")))
           : gt`Could not save the ${{ provider: "Claude" }} account.`,
       );
     }

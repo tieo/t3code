@@ -133,7 +133,7 @@ export function ReadyMark() {
 function commandFailureMessage(result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const cause = squashAtomCommandFailure(result);
-  return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : null;
+  return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? m(msg("Try again."))) : null;
 }
 
 /**

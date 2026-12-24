@@ -1791,7 +1791,7 @@ function ScheduledTaskEditorForm({
         title,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
+            ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
             : String(error),
       }),
     );

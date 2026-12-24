@@ -1,5 +1,7 @@
-import { isMsg, mSource, type M, type Msg } from "gt-i18n";
+import { isMsg, mSource, msg, type M, type Msg } from "gt-i18n";
+import type * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
+import { isEffectInterruptError, squashCause } from "./interrupts.ts";
 
 /** What `msg()` returns: plain text, or an object that carries the text's values or context. */
 export type Marked = string | Msg;
@@ -46,9 +48,10 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
 
 /**
  * What to show for an error: its marked text in the active language when it has one,
- * otherwise its non-empty `message`, otherwise null.
+ * otherwise its non-empty `message`, otherwise null. Effect's interrupt stand-in has no text.
  */
 export function errorDisplayMessage(error: unknown, resolve: M = mSource): string | null {
+  if (isEffectInterruptError(error)) return null;
   const text = errorI18nMessage(error);
   if (text !== undefined) return resolveMarkedText(text, resolve);
   if (typeof error !== "object" || error === null || !("message" in error)) return null;
@@ -61,14 +64,27 @@ export function errorDisplayMessage(error: unknown, resolve: M = mSource): strin
  * A thrown `Error`'s text in the active language, its plain `message` (even empty) when it has no
  * marked text, and null for anything that is not an `Error`.
  */
+/** What to show for a failed result's cause; null when it only interrupted, or has no text. */
+export function causeDisplayMessage(
+  cause: Cause.Cause<unknown>,
+  resolve: M = mSource,
+): string | null {
+  return errorDisplayMessage(squashCause(cause), resolve);
+}
+
+/** `causeDisplayMessage`, or "Try again." beside a title that already names what failed. */
+export function causeDisplayText(cause: Cause.Cause<unknown>, resolve: M = mSource): string {
+  return causeDisplayMessage(cause, resolve) ?? resolve(msg("Try again."));
+}
+
 export function thrownErrorMessage(error: unknown, resolve: M = mSource): string | null {
-  if (!(error instanceof Error)) return null;
+  if (!(error instanceof Error) || isEffectInterruptError(error)) return null;
   const text = errorI18nMessage(error);
   return text === undefined ? error.message : resolveMarkedText(text, resolve);
 }
 
 /** What to show for anything thrown: `thrownErrorMessage`, a thrown string, or "Try again.". */
-export function errorText(error: unknown, resolve: M = mFallback): string {
+export function errorText(error: unknown, resolve: M = mSource): string {
   const message = thrownErrorMessage(error, resolve);
   if (message !== null && message.trim().length > 0) return message;
   return typeof error === "string" && error.trim().length > 0 ? error : resolve(msg("Try again."));

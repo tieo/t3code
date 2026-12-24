@@ -300,7 +300,7 @@ function ThemeImportBody({
         });
       } catch (cause) {
         failures.push(
-          `${file.name}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : gt`not a theme file`}`,
+          `${file.name}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? m(msg("Try again."))) : gt`not a theme file`}`,
         );
       }
     }
@@ -317,7 +317,7 @@ function ThemeImportBody({
         installed.push(installCustomTheme(theme));
       } catch (cause) {
         failures.push(
-          `${theme.label}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : gt`could not install`}`,
+          `${theme.label}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? m(msg("Try again."))) : gt`could not install`}`,
         );
       }
     }
@@ -414,7 +414,7 @@ function ThemeImportBody({
         );
       } catch (cause) {
         failures.push(
-          `${theme.label}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : gt({ context: "theme import result" })`failed`}`,
+          `${theme.label}: ${cause instanceof Error ? (thrownErrorMessage(cause, m) ?? m(msg("Try again."))) : gt({ context: "theme import result" })`failed`}`,
         );
       }
     }
@@ -455,7 +455,7 @@ function ThemeImportBody({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (thrownErrorMessage(cause, m) ?? cause.message)
+          ? (thrownErrorMessage(cause, m) ?? m(msg("Try again.")))
           : gt`That theme file is invalid.`,
       );
     }

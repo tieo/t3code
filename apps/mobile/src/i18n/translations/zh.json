@@ -6453,6 +6453,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "消息内容",
   "7b0aa21dde485b57": "打开",
   "7b0f8e7797f72fc3": ["将对话恢复到 ", ["time"], " 之前的状态"],
@@ -8323,6 +8324,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [["environment"], " 将下载 ", ["size"], " 并将其用作转写模型。"],
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["无法连接到 ", ["target"], "。"],
@@ -8802,6 +8804,7 @@
   "a20baba0c6f9c47f": "连接环境",
   "a2195e7a986c1341": "待发送",
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "a23040dd4c83ab42": [
     [
@@ -13745,7 +13748,5 @@
   ],
   "fff1c3d17603f394": "此提供方接受审查者 ID，但无法列出候选人。",
   "fffe0c4762768026": "全部重置",
-  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。"
 }

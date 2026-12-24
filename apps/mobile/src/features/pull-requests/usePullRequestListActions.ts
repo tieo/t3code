@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { useGT, useMessages, select as gtSelect } from "gt-react-native";
+import { useGT, useMessages, select as gtSelect, msg } from "gt-react-native";
 import { use, useRef, useState } from "react";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuProps } from "../../components/ui/Menu.types";
@@ -142,7 +142,9 @@ export function usePullRequestListActions(
             other: "pull request",
           },
         )}`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
     }
   };

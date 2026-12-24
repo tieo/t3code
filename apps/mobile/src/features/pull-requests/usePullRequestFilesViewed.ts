@@ -83,7 +83,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
         presses: rest,
         error:
           cause instanceof Error
-            ? (errorDisplayMessage(cause, m) ?? cause.message)
+            ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
             : m(msg("Could not update viewed files.")),
       };
     });

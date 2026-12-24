@@ -25,7 +25,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -1581,7 +1581,7 @@ export function KeybindingsSettingsPanel() {
         title: gt`Unable to open keybindings file`,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`The keybindings file was not opened.`,
         type: "error",
       });
@@ -1622,7 +1622,7 @@ export function KeybindingsSettingsPanel() {
           title: gt`Unable to save keybinding`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : gt`The keybinding was not saved.`,
           type: "error",
         });
@@ -1656,7 +1656,7 @@ export function KeybindingsSettingsPanel() {
           title: gt`Unable to remove keybinding`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : gt`The keybinding was not removed.`,
           type: "error",
         });

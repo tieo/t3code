@@ -1,7 +1,7 @@
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var, msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -14,7 +14,6 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
-import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
@@ -131,7 +130,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : gt`The action could not be completed. Try again.`,
       );
     }
@@ -345,7 +344,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         void run("check", async () => {
                           const exit = await checkRelease(async () => fromVersion);
                           // `run` owns the error message, so a failed lookup rethrows to it.
-                          if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+                          if (Exit.isFailure(exit)) throw squashCause(exit.cause);
                         });
                       }}
                     />

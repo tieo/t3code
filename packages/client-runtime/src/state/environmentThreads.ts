@@ -1,4 +1,5 @@
 import { mSource, msg } from "gt-i18n";
+import { squashCause } from "../errors/interrupts.ts";
 import type { M } from "gt-i18n";
 import {
   EnvironmentAuthorizationError,
@@ -133,7 +134,7 @@ const isServerThreadSyncError = Schema.is(
 );
 
 function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   if (isServerThreadSyncError(error)) {
     const detail = error.message.trim();
     if (detail.length > 0) return new ThreadSyncError({ detail, cause: error });
@@ -1999,7 +2000,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
           : Effect.logWarning("Thread subscription failed; resubscribing.", {
-              ...safeErrorLogAttributes(Cause.squash(cause)),
+              ...safeErrorLogAttributes(squashCause(cause)),
               environmentId,
               threadId,
             }).pipe(

@@ -741,7 +741,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
           title: gt`Could not load transcription models`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : String(error),
         });
       }
@@ -788,7 +788,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
           title: label,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : String(error),
           ...(speechModelDownloadErrorDetail(error) !== undefined
             ? { data: { fullDescription: true } }

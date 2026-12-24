@@ -30,7 +30,7 @@ export function availableCloudEnvironmentPresentation(
       ? null
       : orchestrationProtocolCompatibilityError(input.status.descriptor);
   if (compatibilityError !== null) {
-    const message = errorDisplayMessage(compatibilityError, resolve) ?? compatibilityError.message;
+    const message = errorDisplayMessage(compatibilityError, resolve) ?? resolve(msg("Try again."));
     return {
       connectionError: message,
       connectionErrorTraceId: null,

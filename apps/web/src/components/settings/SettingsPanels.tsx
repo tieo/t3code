@@ -281,7 +281,7 @@ function AboutVersionSection() {
             title: gt`Could not check for updates`,
             description:
               error instanceof Error
-                ? (thrownErrorMessage(error, messages) ?? error.message)
+                ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
                 : gt`Update check failed.`,
           }),
         );

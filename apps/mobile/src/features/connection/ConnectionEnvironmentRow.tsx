@@ -105,7 +105,7 @@ export function ConnectionEnvironmentRow(props: {
     Dialog.alert(
       gt`Could not update environment`,
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : gt`The environment could not be updated.`,
     );
   };

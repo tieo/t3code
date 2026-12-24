@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
+import { useMessages, T, useGT, useLocale, Var, msg } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -72,7 +72,9 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     } catch (error) {
       Dialog.alert(
         title,
-        error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error),
+        error instanceof Error
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
+          : String(error),
       );
     }
     if (downloadId) setRequested(null);

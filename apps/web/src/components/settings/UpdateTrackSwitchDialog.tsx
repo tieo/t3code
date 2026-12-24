@@ -5,7 +5,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { useState } from "react";
 import { AsyncResult } from "effect/reactivity";
 
@@ -186,7 +186,7 @@ function SwitchPlan({
       const error = squashAtomCommandFailure(result);
       fail(
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`An unexpected error occurred.`,
       );
     }

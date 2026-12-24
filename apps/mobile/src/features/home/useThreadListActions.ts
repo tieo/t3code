@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { causeDisplayText, squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -68,7 +68,7 @@ const ACTION_FAILURES: Record<ThreadListAction, string> = {
 };
 
 function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>, m: M): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message;
   }
@@ -111,7 +111,7 @@ function checkThreadOperationPermission(
 }
 
 function causeErrorText(cause: Cause.Cause<unknown>, fallback: string, m: M): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error
     ? (errorDisplayMessage(error, m) ?? (error.message.trim() || fallback))
     : fallback;
@@ -372,7 +372,7 @@ export function useThreadListActions(): {
               environmentId: thread.environmentId,
               input: { threadId: thread.id, orderKey: step.orderKey },
             });
-            if (result._tag === "Failure") throw Cause.squash(result.cause);
+            if (result._tag === "Failure") throw squashCause(result.cause);
             return true;
           }
           case "snooze": {
@@ -391,14 +391,14 @@ export function useThreadListActions(): {
               input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
             });
             if (result._tag === "Failure") {
-              const error = Cause.squash(result.cause);
+              const error = squashCause(result.cause);
               if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
                 return action === "Snoozed" ? unsnoozeThread(thread) : true;
               }
               Dialog.alert(
                 m(msg("Could not restore snooze")),
                 error instanceof Error
-                  ? (errorDisplayMessage(error, m) ?? error.message)
+                  ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
                   : m(msg("The thread could not be snoozed.")),
               );
               return false;
@@ -428,7 +428,7 @@ export function useThreadListActions(): {
           Dialog.alert(
             m(msg("Could not undo thread action")),
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("Try again.")),
           );
         }
@@ -472,7 +472,7 @@ export function useThreadListActions(): {
           Dialog.alert(
             m(msg("Could not undo thread action")),
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("Try again.")),
           );
         }
@@ -551,11 +551,11 @@ export function useThreadListActions(): {
       );
       if (result._tag === "Failure") {
         claim.finish();
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           m(msg("Could not snooze thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The thread could not be snoozed.")),
         );
         return false;
@@ -600,11 +600,11 @@ export function useThreadListActions(): {
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           m(msg("Could not wake thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The thread could not be woken.")),
         );
         return false;
@@ -658,11 +658,11 @@ export function useThreadListActions(): {
       (result) => result._tag === "Success",
     );
     if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         m(msg("Could not pin thread")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("The thread could not be pinned.")),
       );
       return false;
@@ -697,11 +697,11 @@ export function useThreadListActions(): {
     );
     if (result._tag === "Failure") {
       claim.finish();
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         m(msg("Could not unpin thread")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("The thread could not be unpinned.")),
       );
       return false;
@@ -727,11 +727,11 @@ export function useThreadListActions(): {
       input: { threadId: thread.id, enabled },
     });
     if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         m(msg("Could not update auto-settle")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("The auto-settle setting could not be changed.")),
       );
       return false;
@@ -765,11 +765,11 @@ export function useThreadListActions(): {
         input: { threadId: thread.id },
       });
       if (result._tag === "Failure") {
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           m(msg("Could not regenerate title")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The thread title could not be regenerated.")),
         );
         return false;
@@ -800,11 +800,11 @@ export function useThreadListActions(): {
         input: { threadId: thread.id, title: resolution.title },
       }).then((result) => {
         if (result._tag === "Success") return;
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           m(msg("Could not rename thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The thread could not be renamed.")),
         );
       });
@@ -939,7 +939,7 @@ export function useThreadListActions(): {
             input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
           });
           if (result._tag === "Failure") {
-            Dialog.alert(m(msg("Could not pin thread")), String(Cause.squash(result.cause)));
+            Dialog.alert(m(msg("Could not pin thread")), causeDisplayText(result.cause, m));
             return false;
           }
         } else {
@@ -967,11 +967,11 @@ export function useThreadListActions(): {
           input: { threadId: target.id, orderKey: assignment.orderKey },
         });
         if (result._tag === "Failure") {
-          const error = Cause.squash(result.cause);
+          const error = squashCause(result.cause);
           Dialog.alert(
             m(msg("Could not move thread")),
             error instanceof Error && errorDisplayMessage(error, m) !== null
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("The thread could not be moved.")),
           );
           return false;

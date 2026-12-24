@@ -1,5 +1,6 @@
 import { mSource, msg, type M } from "gt-i18n";
 import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
+import { isEffectInterruptError, isInterruptedCause, squashCause } from "../errors/interrupts.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -408,7 +409,7 @@ export function mapAtomCommandResult<A, E, B>(
 }
 
 export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unknown>): boolean {
-  return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
+  return result._tag === "Failure" && isInterruptedCause(result.cause);
 }
 
 /** The command may have been applied even though its reply was lost with the socket. */
@@ -416,21 +417,25 @@ export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, u
   return result._tag === "Failure" && isLostTransportCause(result.cause);
 }
 
+/** See `squashCause`: an interrupted command has no text to show. */
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
-  const squashed = Cause.squash(result.cause);
-  // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
-  return typeof squashed === "string" ? new Error(squashed) : squashed;
+  return squashCause(result.cause);
 }
 
 export function atomCommandFailureMessage(
   result: { readonly cause: Cause.Cause<unknown> },
   resolve: M = mSource,
 ): string {
+  if (isInterruptedCause(result.cause)) return resolve(msg("Try again."));
   const error = squashAtomCommandFailure(result);
   return errorDisplayMessage(error, resolve) ?? String(error);
 }
+
+/** A rejection from an interrupted `runPromise` stays an interrupt instead of becoming a defect. */
+const rejectionCause = (rejection: unknown): Cause.Cause<never> =>
+  isEffectInterruptError(rejection) ? Cause.interrupt() : Cause.die(rejection);
 
 export async function settleAsyncResult<A, E>(
   execute: () => Promise<Exit.Exit<A, E>>,
@@ -438,7 +443,7 @@ export async function settleAsyncResult<A, E>(
   try {
     return AsyncResult.fromExit(await execute());
   } catch (defect) {
-    return AsyncResult.failure(Cause.die(defect));
+    return AsyncResult.failure(rejectionCause(defect));
   }
 }
 
@@ -548,7 +553,7 @@ export async function settlePromise<A>(
   try {
     return AsyncResult.success(await execute());
   } catch (defect) {
-    return AsyncResult.failure(Cause.die(defect));
+    return AsyncResult.failure(rejectionCause(defect));
   }
 }
 

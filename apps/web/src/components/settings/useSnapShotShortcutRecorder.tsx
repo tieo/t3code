@@ -6,7 +6,7 @@ import {
   type SnapShotShortcut,
 } from "@t3tools/contracts";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { useMessages, useGT } from "gt-react";
+import { useMessages, useGT, msg } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import {
@@ -84,7 +84,7 @@ export function useSnapShotShortcutRecorder({
       requests.clear();
       onError(
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Could not start shortcut recording.`,
       );
     }
