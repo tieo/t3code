@@ -6,7 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
+  queueHoldReasonChip,
   queuedRunMoves,
+  type QueueHoldReasonChip,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
@@ -35,9 +37,12 @@ import {
   CalendarClockIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  CircleStopIcon,
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
@@ -55,6 +60,7 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
+import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
@@ -79,6 +85,8 @@ export interface EditQueuedRunRequest {
 const QUEUE_VISIBLE_ROWS = 3;
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
+const selectUsageLimitResetAt = (shell: EnvironmentThreadShell | null) =>
+  shell?.runtime?.usageLimitResetAt ?? null;
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -131,6 +139,10 @@ export function QueuedRunsControl({
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
+  const usageLimitResetAt = useQuietThreadShellSelector(
+    scopeThreadRef(props.environmentId, props.threadId),
+    selectUsageLimitResetAt,
+  );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
@@ -186,6 +198,12 @@ export function QueuedRunsControl({
         };
       }),
       pending: false,
+      holdChip: queueHoldReasonChip({
+        run,
+        usageLimitResetAt,
+        formatClock: (iso) => formatShortTimestamp(iso, props.timestampFormat),
+        resolve: messages,
+      }),
     })),
     ...optimisticQueued.map((message) => ({
       key: message.id,
@@ -200,6 +218,7 @@ export function QueuedRunsControl({
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
+      holdChip: null,
     })),
   ];
 
@@ -397,6 +416,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
+                {item.holdChip ? <QueuedHoldReasonChip chip={item.holdChip} /> : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
@@ -567,6 +587,36 @@ export function QueuedRunsControl({
 }
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
+
+const HOLD_CHIP_TONE_CLASS: Record<QueueHoldReasonChip["tone"], string> = {
+  quiet: "border-muted-foreground/30 text-muted-foreground",
+  warning: "border-warning-foreground/40 text-warning-foreground",
+  error: "border-error-foreground/40 text-error-foreground",
+};
+
+/** Why this queued message is held, on its own bubble instead of in a separate tray. */
+function QueuedHoldReasonChip(props: { readonly chip: QueueHoldReasonChip }) {
+  const { chip } = props;
+  const Icon =
+    chip.reason === "restart"
+      ? RotateCcwIcon
+      : chip.reason === "stop"
+        ? CircleStopIcon
+        : chip.reason === "failure"
+          ? TriangleAlertIcon
+          : Clock3Icon;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-2xs font-medium",
+        HOLD_CHIP_TONE_CLASS[chip.tone],
+      )}
+    >
+      <Icon aria-hidden className="size-3 shrink-0" />
+      {chip.label}
+    </span>
+  );
+}
 
 function QueuedMessageText(props: {
   readonly text: string;

@@ -2,14 +2,18 @@ import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2QueueHoldReason,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import * as DateTime from "effect/DateTime";
+
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
+import { formatLimitClock, limitResetAhead, limitedThreadStatusLabel } from "./threadStatus.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -251,6 +255,93 @@ export function deriveThreadQueueWorkflowState(
       (hasSteerableProviderTurn && canSteer),
     promoteSkipsCompaction,
   };
+}
+
+export type QueueHoldChipTone = "quiet" | "warning" | "error";
+
+export interface QueueHoldReasonChip {
+  readonly label: string;
+  readonly tone: QueueHoldChipTone;
+  readonly reason: OrchestrationV2QueueHoldReason | null;
+}
+
+function heldAtIso(heldAt: DateTime.Utc | string | null | undefined): string | null {
+  if (heldAt == null) return null;
+  return typeof heldAt === "string" ? heldAt : DateTime.formatIso(heldAt);
+}
+
+/**
+ * The reason a queued run is held, as the chip on its queued bubble or queue row.
+ * Colour is only for what needs the user: a failure is an error, a usage limit
+ * resolves by itself and stays quiet, the rest warn.
+ */
+export function queueHoldReasonChip(input: {
+  readonly run: {
+    readonly queueHeld?: boolean | undefined;
+    readonly queueHoldReason?: OrchestrationV2QueueHoldReason | undefined;
+    readonly queueHeldAt?: DateTime.Utc | string | null | undefined;
+  };
+  readonly usageLimitResetAt?: string | null | undefined;
+  readonly formatClock?: ((iso: string) => string) | undefined;
+  readonly nowMs?: number | undefined;
+  readonly resolve?: M | undefined;
+}): QueueHoldReasonChip | null {
+  const { run } = input;
+  if (run.queueHeld !== true) return null;
+  const resolve = input.resolve ?? mSource;
+  // oxlint-disable-next-line effecttsgo/global-date -- presentation helper defaults to the wall clock when callers omit nowMs
+  const nowMs = input.nowMs ?? Date.now();
+  const formatClock = input.formatClock ?? ((iso: string) => formatLimitClock(iso, nowMs));
+  const reason = run.queueHoldReason ?? null;
+  switch (reason) {
+    case "restart": {
+      const heldAt = heldAtIso(run.queueHeldAt);
+      const clock = heldAt ? formatClock(heldAt) : "";
+      return {
+        tone: "warning",
+        reason,
+        label: clock
+          ? resolve(
+              msg({
+                context: "queued message hold reason: server restarted at time",
+              })`Restarted ${{ time: clock }}`,
+            )
+          : resolve(msg({ context: "queued message hold reason: server restarted" })`Restarted`),
+      };
+    }
+    case "stop":
+      return {
+        tone: "warning",
+        reason,
+        label: resolve(msg({ context: "queued message hold reason: turn stopped" })`Stopped`),
+      };
+    case "failure":
+      return {
+        tone: "error",
+        reason,
+        label: resolve(
+          msg({ context: "queued message hold reason: provider failed" })`Provider failed`,
+        ),
+      };
+    case "usageLimit": {
+      const resetAt = input.usageLimitResetAt ?? null;
+      return {
+        tone: "quiet",
+        reason,
+        label: limitedThreadStatusLabel({
+          resetAheadAt: resetAt !== null && limitResetAhead(resetAt, nowMs) ? resetAt : null,
+          formatClock,
+          resolve,
+        }),
+      };
+    }
+    default:
+      return {
+        tone: "warning",
+        reason,
+        label: resolve(msg({ context: "queued message hold reason: held" })`Held`),
+      };
+  }
 }
 
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
