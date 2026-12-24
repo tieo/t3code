@@ -53,6 +53,9 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// A blocked route re-probes on this cadence instead of parking until a wakeup: the
+// forward it waits on can come back (its relay restarted) while nobody touches the app.
+const BLOCKED_REPROBE_DELAY_MS = RETRY_MAX_DELAY_MS;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -1874,7 +1877,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         latestFailure = error;
       }
       // A saved local forward may have been retired. Once retries hit the delay cap,
-      // wait for a wakeup or manual retry without disabling the registration.
+      // park without disabling the registration, then re-probe on a cadence (below).
       const savedForwardFailure =
         options?.persisted === true &&
         !outcome.established &&
@@ -1901,10 +1904,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
-          resetRetryLadder();
-        }
+        // Signals wake the wait early; the delay bounds it, so a forward that
+        // recovers is retried even if nobody focuses the app. Disconnect and
+        // offline intents are re-read at the top of the loop either way.
+        yield* waitForRetrySignal(BLOCKED_REPROBE_DELAY_MS);
+        resetRetryLadder();
         continue;
       }
 
