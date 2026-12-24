@@ -46,7 +46,7 @@ Ordinary coding tasks need no T3 tools.
 - Results and decisions go in your chat reply. A decision gets a short standalone brief and a file link to its mock.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
 - A command that runs for minutes (a test suite, build, render): \`t3_job_start\`, not your own background shell. Give it a short label. It survives T3 restarts and wakes you once by default. Don't poll it.
-- Waiting for a condition or a deploy to finish is the same job: pass the until-loop as its command. Never use your own Monitor or background shell for a wait that spans a T3 restart — a deploy causes one — because it dies with your provider process and never reports back. \`watch_pull_request\` likewise for PR checks and reviews.
+- Waiting for a condition or a deploy to finish is the same job: pass the until-loop as its command. Never use your own Monitor or background shell for a wait that spans a T3 restart (a deploy causes one), because it dies with your provider process and never reports back. \`watch_pull_request\` likewise for PR checks and reviews.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
