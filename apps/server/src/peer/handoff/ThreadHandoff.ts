@@ -27,7 +27,6 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -450,15 +449,14 @@ const make = Effect.gen(function* () {
     if (requested !== undefined) return requested;
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
-    // An auto-accepted move (this machine accepts its own agents' moves, or the
-    // balancer placing a settled thread) must never bounce back to the user as
-    // a card just because the target has no project for this repository yet:
-    // register the same project there server-side, then match again. An
-    // ambiguous repository (several projects there) still needs a choice.
+    // An auto-accepted move must not bounce back as a user card when the
+    // target has no project for this repository: register it there, then
+    // re-match. Ambiguous repositories still need a choice.
     if (registerIfMissing && !("projectChoices" in match)) {
-      const here = yield* projects
-        .getById(thread.projectId)
-        .pipe(Effect.map(Option.getOrUndefined), Effect.orElseSucceed(() => undefined));
+      const here = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
       if (here !== undefined) {
         yield* forwarding
           .call(scope, ProjectToolkit.tools.t3_project_create, environmentId, {
@@ -804,13 +802,7 @@ const make = Effect.gen(function* () {
         handoff.sentScratch !== undefined
           ? undefined
           : (handoff.projectId ??
-            (yield* remoteProject(
-              scope,
-              handoff.environmentId,
-              thread,
-              undefined,
-              handoff.autoAccepted === true,
-            )));
+            (yield* remoteProject(scope, handoff.environmentId, thread, undefined, false)));
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -1614,31 +1606,25 @@ const make = Effect.gen(function* () {
         continuationPrompt: input.continuationPrompt,
       };
       yield* recordRequest(request, "pending");
-      // This machine may accept its own agents' moves without a client answering:
-      // start() validates the link and defers to turn end exactly as a
-      // client-confirmed move does. Fails closed — no settings service or no
-      // flag, no move. A failed auto-started move declines its own card so the
-      // user is never asked to rescue an agent-initiated move, and the refusal
-      // reaches the asking agent instead of a false autoAccepted.
+      // Auto-accept: start server-side as a client-confirmed move would.
+      // On failure decline our own card; the refusal reaches the agent.
       const autoAccept = input.environmentId !== undefined && (yield* autoAcceptEnabled());
       if (autoAccept) {
-        const started = yield* start({
+        return yield* start({
           threadId,
           environmentId: input.environmentId!,
           projectId: input.projectId,
           turnItemId: requestId,
           autoAccepted: true,
-        }).pipe(Effect.exit);
-        if (started._tag === "Failure") {
-          yield* recordRequest(request, "declined").pipe(Effect.ignore);
-          const failure = Cause.failureOption(started.cause);
-          if (Option.isSome(failure)) return yield* failure.value;
-          return yield* new ThreadHandoffError({
-            reason: "refused",
-            message: "The move could not start.",
-          });
-        }
-        return { ...suggestion, autoAccepted: true };
+        }).pipe(
+          Effect.catch((error) =>
+            recordRequest(request, "declined").pipe(
+              Effect.ignore,
+              Effect.andThen(Effect.fail(error)),
+            ),
+          ),
+          Effect.as({ ...suggestion, autoAccepted: true }),
+        );
       }
       return suggestion;
     },
