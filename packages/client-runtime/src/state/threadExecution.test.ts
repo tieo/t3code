@@ -274,6 +274,61 @@ describe("thread execution presentation", () => {
     );
   });
 
+  it("does not keep one provider's limit presented once the queue moves to another", () => {
+    const failed = {
+      ...run("limited", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const item = {
+      id: TurnItemId.make("limit-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Usage limit reached",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "usage_limit" as const,
+        message: "Plan limit reached",
+        code: "usageLimitExceeded",
+        retryable: null,
+      },
+    };
+    const movedQueue = {
+      ...run("moved-queued", 2, "queued"),
+      providerInstanceId: ProviderInstanceId.make("other-seat"),
+    };
+    const projection = { ...v2Projection, runs: [failed, movedQueue], turnItems: [item] };
+    expect(deriveLatestThreadRun(projection)?.runId).toBe(movedQueue.id);
+    expect(deriveThreadRuntime(projection)).toMatchObject({
+      status: "queued",
+      lastErrorClass: null,
+    });
+    // A later run on the other seat that was cancelled before it started never
+    // executed there, so the limit still presents.
+    const cancelledMoved = {
+      ...movedQueue,
+      id: RunId.make("moved-cancelled"),
+      ordinal: 2,
+      status: "cancelled" as const,
+      startedAt: null,
+      completedAt: now,
+    };
+    expect(deriveThreadRuntime({ ...projection, runs: [failed, cancelledMoved] })).toMatchObject({
+      status: "failed",
+      lastErrorClass: "usage_limit",
+    });
+  });
+
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
     const runningRun = run("run-running", 1, "running");
     const queuedRun = run("run-queued", 2, "queued");
