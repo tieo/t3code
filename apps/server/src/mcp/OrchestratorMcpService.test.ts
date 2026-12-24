@@ -2409,7 +2409,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }));
 
     it.effect(
-      "skips legacy models, lists the first 8 of large catalogs, and keeps pinned models",
+      "skips legacy models, lists small catalogs in full whatever the driver, and keeps pinned models",
       () =>
         Effect.gen(function* () {
           assert.deepEqual(listing(yield* capabilitiesWith()), [
@@ -2427,9 +2427,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 "oc/m08",
                 "oc/m09",
                 "oc/m10",
+                "oc/m11",
                 "oc-custom",
               ],
-              omitted: 2,
+              omitted: 1,
             },
           ]);
         }),
