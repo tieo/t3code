@@ -345,6 +345,42 @@ describe("Git output collection", () => {
     ),
   );
 
+  it.effect("names the signal when Git is killed instead of failing to read the exit code", () =>
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                exitCode: Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "ChildProcess",
+                    method: "exitCode",
+                  }),
+                ),
+                exitStatus: Effect.succeed({ _tag: "Signaled", signal: "SIGKILL" }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const error = yield* driver
+        .execute({ operation: "test.signaledGit", cwd: "/repo", args: ["worktree", "add"] })
+        .pipe(Effect.flip);
+      assert.equal(error.reason, "killed_by_signal");
+      assert.include(error.detail, "killed by signal SIGKILL");
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
     Effect.gen(function* () {
       const driver = yield* makeGitVcsDriverCore();
