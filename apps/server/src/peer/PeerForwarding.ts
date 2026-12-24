@@ -300,6 +300,19 @@ const make = Effect.gen(function* () {
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    // Forwarded arguments are not validated against this environment's schema
+    // alone: fields a newer target knows and this build does not (say
+    // snoozedReason against a snoozedUntil-only build) must reach it
+    // untouched — it validates with its own schema on arrival. Known fields
+    // keep their locally encoded form above; unknown top-level fields from
+    // the caller pass through verbatim.
+    const raw =
+      typeof params === "object" && params !== null && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (key !== "environmentId" && value !== undefined && !(key in encoded)) encoded[key] = value;
+    }
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     if (typeof args.clientRequestId === "string") {

@@ -1134,6 +1134,28 @@ it.effect("runs any tool that takes a linked environment there", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("forwards fields this build does not know to a linked environment untouched", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("auto");
+
+      // Neither field is in every build's t3_thread_organize schema: older
+      // builds expose only snoozedUntil, newer ones require snoozeReason.
+      // Whichever side lags, this environment must neither reject nor strip
+      // fields it does not know — the target validates with its own schema.
+      const snoozed = yield* a.call("thread:laptop-full", "t3_thread_organize", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        action: "snooze",
+        snoozeReason: "waiting on the review",
+        futureFieldForParityTest: "pass me through",
+      });
+      expect(snoozed.isError).toBe(false);
+      expect((yield* Ref.get(seen)).stops).toEqual([`thread.snooze ${boxThread}`]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("refuses what a linked environment cannot take before anything leaves", () =>
   Effect.scoped(
     Effect.gen(function* () {
