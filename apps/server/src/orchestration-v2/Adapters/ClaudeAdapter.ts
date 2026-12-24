@@ -293,6 +293,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
+  ClaudeSeatUnavailableError,
   isProviderStartFailure,
   makeProviderFailure,
   makeProviderRetryTurnItem,
@@ -536,7 +537,7 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
-  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin:/run/current-system/sw/bin; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
   'cd -P -- "$1" || exit 125',
   "shift",
   'exec "$@" 3<&-',
@@ -936,6 +937,18 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   override get message(): string {
     return `${this.status} before it started. ${this.guidance}`;
   }
+}
+
+export function claudeStartupFailure(status: string, stderr: string, cause: unknown) {
+  // The launcher lists private account names after the refusal. Keep them out of the cause chain.
+  if (/^(?:claude: )?no seat can take a claude here:/mu.test(stderr)) {
+    return new ClaudeSeatUnavailableError();
+  }
+  return new ClaudeCodeStartupExitError({
+    status,
+    guidance: providerProcessExitGuidance(stderr),
+    cause,
+  });
 }
 
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
@@ -2164,12 +2177,19 @@ export const makeClaudeQueryRunner = (
                 }
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
                 const startupExit = answered ? undefined : claudeProcessExit(cause);
+                const startupFailure =
+                  startupExit === undefined
+                    ? undefined
+                    : claudeStartupFailure(startupExit.status, stderrTail, cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
                   yield* logFailure("Warning")("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
                     status: startupExit.status,
-                    stderr: stderrTail,
+                    stderr:
+                      startupFailure?._tag === "ClaudeSeatUnavailableError"
+                        ? startupFailure.message
+                        : stderrTail,
                   });
                 }
                 return yield* queryRunnerError(
@@ -2178,13 +2198,7 @@ export const makeClaudeQueryRunner = (
                     : conversationMissing ||
                         (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                       ? new ClaudeConversationNotFoundError({ cause })
-                      : startupExit !== undefined
-                        ? new ClaudeCodeStartupExitError({
-                            status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
-                            cause,
-                          })
-                        : cause,
+                      : (startupFailure ?? cause),
                   "fromAsyncIterable",
                 );
               }),

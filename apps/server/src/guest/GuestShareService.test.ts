@@ -951,6 +951,17 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+// A guest's message reaches a model only once the owner sends it through the owner's send path,
+// which picks the model for every send; the guest's own request starts nothing.
+it.effect("a guest's message starts no turn until the owner sends it", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+    yield* guestShares.submit(session, { shareId, text: "Run this" }, []);
+    assert.lengthOf(yield* waitingMessages, 1);
+    assert.lengthOf((yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs, 0);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 it.effect("deletes a waiting message's files when the owner dismisses it or stops sharing", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;

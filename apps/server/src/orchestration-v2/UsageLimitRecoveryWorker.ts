@@ -33,6 +33,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as RunStopNotice from "./RunStopNotice.ts";
 import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -44,23 +45,6 @@ import {
   delegateLimitNotice,
   limitedWindowLabel,
 } from "./DelegatedLimitWait.ts";
-
-/** The chat post that says no live seat can run a thread; one per failed run, so a replay is the same message. */
-const seatFailurePost = (
-  threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
-  runId: NonNullable<ProjectionStore.ProjectionLimitRecoveryCandidate["latestRunId"]>,
-  text: string,
-): OrchestrationV2Command => ({
-  type: "message.dispatch",
-  commandId: CommandId.make(`seat-failure-notice:${threadId}:${runId}`),
-  messageId: MessageId.make(`seat-failure-notice:${threadId}:${runId}`),
-  threadId,
-  text: `[T3 Code, not the user] ${text}`,
-  attachments: [],
-  dispatchMode: { type: "queue_after_active" },
-  createdBy: "agent",
-  creationSource: "server",
-});
 
 const seatReady = (provider: ServerProvider) =>
   provider.enabled &&
@@ -604,6 +588,15 @@ export function seatFailureCommands(
       return null;
     return { type: "continue", commands: continues };
   }
+  // A person's pick of another model on the failed seat is theirs to try: the thread continues once.
+  if (
+    context.failedModel !== undefined &&
+    current.model !== context.failedModel &&
+    context.movedByServer !== true
+  ) {
+    if (currentSeat === undefined || !seatReady(currentSeat)) return null;
+    return { type: "continue", commands: continues };
+  }
   const group =
     currentSeat === undefined
       ? removedSeatGroup(context, seatGroups)
@@ -693,6 +686,7 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const hubPools = yield* HubPoolReadings;
+  const recordStopNotice = yield* RunStopNotice.make;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
@@ -767,7 +761,7 @@ const makeSweep = Effect.gen(function* () {
 
   /**
    * Moves a thread whose seat is unusable to the next live seat and continues it. Returns true when
-   * it acted; a thread with nowhere to go is told to the user once per failed run.
+   * it acted; a thread with nowhere to go gets a notice under its failed run, once.
    */
   const exhaustedRuns = new Set<string>();
   const recoverDeadSeat = Effect.fn("UsageLimitRecoveryWorker.recoverDeadSeat")(
@@ -797,19 +791,22 @@ const makeSweep = Effect.gen(function* () {
       if (plan.type !== "continue") {
         const runKey = `${thread.id}:${thread.latestRunId}`;
         if (exhaustedRuns.has(runKey)) return false;
-        exhaustedRuns.add(runKey);
         const seat = providers.find((provider) => provider.instanceId === context.failedInstanceId);
         const record = yield* projections.getThreadRecords(thread.id, []);
-        const post = seatFailurePost(
-          thread.id,
-          thread.latestRunId,
-          plan.type === "unknown-group"
-            ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
-            : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
-        );
-        yield* threads.dispatch(post).pipe(
+        yield* recordStopNotice({
+          threadId: thread.id,
+          runId: thread.latestRunId,
+          signal: "seat-failure-stop",
+          title: "Thread stopped",
+          message:
+            plan.type === "unknown-group"
+              ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
+              : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
+        }).pipe(
+          Effect.andThen(() => Effect.sync(() => exhaustedRuns.add(runKey))),
+          // A failed write is tried again on the next sweep.
           Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.limit-recovery.seat-failure-post-failed", {
+            Effect.logWarning("orchestration-v2.limit-recovery.seat-failure-notice-failed", {
               threadId: thread.id,
               cause,
             }),

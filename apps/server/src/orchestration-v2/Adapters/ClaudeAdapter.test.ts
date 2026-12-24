@@ -50,7 +50,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  isProviderStartFailure,
+  makeProviderFailure,
+  providerStartReportCause,
+} from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -63,6 +67,7 @@ import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeComp
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
 import { McpSchema, Tool } from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -9116,6 +9121,35 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(Exit.isFailure(resumedNext));
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it("stops automatic starts after a launcher seat refusal and keeps ordinary exits retryable", () => {
+    const failure = (stderr: string) =>
+      new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+        method: "fromAsyncIterable",
+        cause: ClaudeAdapter.claudeStartupFailure(
+          "Claude Code process exited with code 1",
+          stderr,
+          new Error(stderr),
+        ),
+      });
+    const refused = failure(
+      "claude: no seat can take a claude here: /private/account: not signed in, another: no plan\n",
+    );
+    assert.isFalse(isProviderStartFailure(refused));
+    const wrapped = Cause.fail(new Error("run:thread:private", { cause: Cause.fail(refused) }));
+    assert.equal(
+      makeProviderFailure({ cause: wrapped, class: "provider_error" }).class,
+      "seat_unavailable",
+    );
+    assert.strictEqual(providerStartReportCause(wrapped), refused.cause);
+    const transient = Cause.fail(failure("Connection refused"));
+    assert.strictEqual(providerStartReportCause(transient), transient);
+    const message = makeProviderFailure({ cause: refused, class: "transport_error" }).message;
+    assert.include(message, "no eligible account");
+    assert.notInclude(message, "/private/account");
+    assert.isTrue(isProviderStartFailure(failure("Connection refused")));
+    assert.isTrue(isProviderStartFailure(failure("")));
+  });
 
   it.effect(
     "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",

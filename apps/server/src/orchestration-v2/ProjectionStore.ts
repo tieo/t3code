@@ -1096,7 +1096,7 @@ export interface ProjectionStoreV2Shape {
     readonly runId: RunId;
     readonly now: DateTime.Utc;
   }) => Effect.Effect<ProjectionSeatMoveContext | null, ProjectionStoreV2Error>;
-  /** Seats and models a usage-limit failure of the thread reported limited until a reset ahead. */
+  /** Seats and models the thread cannot use yet: a usage limit with a reset ahead, or a seat that refused it lately. */
   readonly getThreadUsageLimits: (input: {
     readonly threadId: ThreadId;
     readonly now: DateTime.Utc;
@@ -7661,6 +7661,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         runId: RunId.make(row.run_id),
       }));
     });
+    /** Seats that refused the thread within the seat-failure window and ran none of its turns since, each with its latest refusal. */
+    const readThreadSeatFailures = Effect.fn("ProjectionStore.readThreadSeatFailures")(
+      function* (input: { readonly threadId: ThreadId; readonly now: DateTime.Utc }) {
+        return yield* sql<{
+          readonly instance_id: string | null;
+          readonly completed_at: string | null;
+        }>`
+          SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
+            MAX(run.completed_at) AS completed_at
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+            -- A turn the seat completed for the thread afterwards shows it takes the thread again.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs later
+              WHERE later.thread_id = failure.thread_id
+                AND later.status = 'completed'
+                AND later.completed_at > run.completed_at
+                AND json_extract(later.payload_json, '$.providerInstanceId')
+                  = json_extract(run.payload_json, '$.providerInstanceId')
+            )
+          GROUP BY instance_id
+        `;
+      },
+    );
 
     const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
       function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
@@ -7681,20 +7714,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (row === undefined || row.failed_instance_id === null) return null;
         const thread = yield* decodeThreadPayload(row.payload_json);
         const limitedInstances = yield* readThreadUsageLimits(input);
-        const deadRows = yield* sql<{ readonly instance_id: string | null }>`
-          SELECT DISTINCT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id
-          FROM orchestration_v2_projection_turn_items failure
-          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
-          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
-          WHERE failure.type = 'error' AND failure.status = 'failed'
-            AND CASE WHEN json_valid(failure.payload_json) THEN
-              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
-              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
-                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
-              ELSE 0 END
-            AND failure.thread_id = ${input.threadId}
-            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
-        `;
+        const deadRows = yield* readThreadSeatFailures(input);
         const instanceRows = yield* sql<{ readonly instance_id: string | null }>`
           SELECT DISTINCT json_extract(payload_json, '$.providerInstanceId') AS instance_id
           FROM orchestration_v2_projection_runs
@@ -7786,10 +7806,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
-    const getThreadUsageLimits: ProjectionStoreV2Shape["getThreadUsageLimits"] = (input) =>
-      readThreadUsageLimits(input).pipe(
-        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
-      );
+    // A seat that refused the thread has no room for it whatever its readings show, so a send
+    // routed by the thread's limits never lands on it while the refusal stands.
+    const getThreadUsageLimits = Effect.fn("ProjectionStore.getThreadUsageLimits")(
+      function* (input: Parameters<ProjectionStoreV2Shape["getThreadUsageLimits"]>[0]) {
+        const limited = yield* readThreadUsageLimits(input);
+        const refused = yield* readThreadSeatFailures(input);
+        return [
+          ...limited,
+          ...refused.flatMap((row) =>
+            row.instance_id === null || row.completed_at === null
+              ? []
+              : [
+                  {
+                    instanceId: ProviderInstanceId.make(row.instance_id),
+                    resetAt: DateTime.formatIso(
+                      DateTime.makeUnsafe(Date.parse(row.completed_at) + SEAT_FAILURE_WINDOW_MS),
+                    ),
+                  },
+                ],
+          ),
+        ];
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
 
     const getLimitRecoveryWakeAt = Effect.fn("ProjectionStore.getLimitRecoveryWakeAt")(
       function* (now: DateTime.Utc) {

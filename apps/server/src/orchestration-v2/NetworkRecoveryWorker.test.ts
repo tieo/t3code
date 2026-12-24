@@ -2,9 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as EventSink from "./EventSink.ts";
 import * as NetworkProbe from "./NetworkProbe.ts";
 import * as NetworkRecoveryWorker from "./NetworkRecoveryWorker.ts";
 import {
@@ -53,8 +56,16 @@ const failedThread = (
   ...extra,
 });
 
+interface StopNotice {
+  readonly id: string;
+  readonly threadId: ThreadId;
+  readonly runId: string;
+  readonly message: string;
+}
+
 interface Harness {
   readonly commands: Queue.Queue<OrchestrationV2Command>;
+  readonly notices: ReadonlyArray<StopNotice>;
   readonly rows: Map<string, NetworkResumeRow>;
   readonly probeCalls: Ref.Ref<number>;
   readonly layer: Layer.Layer<never>;
@@ -69,6 +80,7 @@ const makeHarness = (input: {
 }): Effect.Effect<Harness> =>
   Effect.gen(function* () {
     const commands = yield* Queue.unbounded<OrchestrationV2Command>();
+    const notices: Array<StopNotice> = [];
     const probeCalls = yield* Ref.make(0);
     const rows = input.rows ?? new Map<string, NetworkResumeRow>();
     const records = (threadId: string) => ({
@@ -83,7 +95,9 @@ const makeHarness = (input: {
       },
       runs: [run(`run:${threadId.slice(7)}`, 1, "failed", T0)],
       runtimeRequests: [],
-      turnItems: [],
+      turnItems: notices
+        .filter((notice) => notice.threadId === threadId)
+        .map((notice) => ({ id: notice.id })),
       subagents: [],
       ...input.threadRecords?.(threadId),
     });
@@ -107,6 +121,31 @@ const makeHarness = (input: {
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThreadRecords: ((threadId: string) => Effect.succeed(records(threadId))) as never,
           }),
+          Layer.mock(EventSink.EventSinkV2)({
+            write: (batch) =>
+              Effect.sync(() => {
+                for (const event of batch.events) {
+                  if (
+                    event.type === "turn-item.updated" &&
+                    event.payload.type === "system_notice"
+                  ) {
+                    notices.push({
+                      id: event.payload.id,
+                      threadId: event.payload.threadId,
+                      runId: event.payload.runId ?? "",
+                      message: event.payload.message,
+                    });
+                  }
+                }
+              }) as never,
+          }),
+          Layer.mock(IdAllocator.IdAllocatorV2)({
+            derive: {
+              runSignalTurnItem: ({ runId, signal }: { runId: string; signal: string }) =>
+                TurnItemId.make(`${runId}:${signal}`),
+            } as never,
+            allocate: { event: () => Effect.succeed("event:notice") } as never,
+          }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: ((command: OrchestrationV2Command) =>
               Queue.offer(commands, command).pipe(Effect.as({}))) as never,
@@ -123,7 +162,7 @@ const makeHarness = (input: {
         ),
       ),
     ) as Layer.Layer<never>;
-    return { commands, rows, probeCalls, layer };
+    return { commands, notices, rows, probeCalls, layer };
   });
 
 const resumedThreads = (commands: Queue.Queue<OrchestrationV2Command>) =>
@@ -171,18 +210,13 @@ describe("NetworkRecoveryWorker", () => {
         const row = harness.rows.get("thread:1");
         assert.equal(row?.attempts, 6);
         assert.isNotNull(row?.gaveUpAtMs);
-        assert.equal(yield* Queue.size(harness.commands), 1, "only the give-up post");
+        assert.equal(yield* Queue.size(harness.commands), 0, "no give-up prompt message");
         assert.equal(yield* Ref.get(harness.probeCalls), 6, "six probes, none after giving up");
-        const posts = yield* Queue.clear(harness.commands);
-        assert.equal(posts.length, 1);
-        const post = posts[0];
-        assert.equal(post?.type, "message.dispatch");
-        if (post?.type !== "message.dispatch") return;
-        assert.equal(post.threadId, ThreadId.make("thread:1"));
-        assert.equal(post.createdBy, "agent");
-        assert.equal(post.creationSource, "server");
-        assert.deepEqual(post.dispatchMode, { type: "queue_after_active" });
-        assert.include(post.text, "tried 6 times");
+        assert.equal(harness.notices.length, 1, "only the give-up notice");
+        const notice = harness.notices[0];
+        assert.equal(notice?.threadId, ThreadId.make("thread:1"));
+        assert.equal(notice?.runId, "run:1");
+        assert.include(notice?.message ?? "", "tried 6 times");
       }).pipe(Effect.provide(harness.layer));
     }),
   );
