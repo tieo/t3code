@@ -32,6 +32,7 @@
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "check": "node scripts/check.ts",
     "check:changed": "node scripts/check-changed.ts",
+    "audit:stranded": "node scripts/stranded-audit.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",
     "report:client": "node scripts/metrics/web/client-metrics.ts",
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
