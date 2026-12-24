@@ -178,13 +178,9 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
-// OOMScoreAdjust=800: agents first OOM victims, above desktop apps' inherited
-// 200 (tabs ~300) that survived while tabs were killed at the same score (pc0).
-const SCOPE_OPTIONS = [
-  "--property=TimeoutStopSec=10s",
-  "--property=Delegate=yes",
-  "--property=OOMScoreAdjust=800",
-];
+// The OOM score is set at exec by AgentScope's launch wrapper: the Unit
+// property never reaches systemd-run --scope processes (not spawned by PID1).
+const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";

@@ -70,6 +70,7 @@
   "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
   "009cca2f3dd7fb4d": "Czat",
   "00a81a460be9ba18": ["Otwórz zatwierdzenie od ", ["title"]],
+  "00c20f2da77fb89d": "Przejdź na konto z wolnym limitem",
   "00c7d74fcc606d43": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "00e01016036ec853": "Uwagi o tym punkcie",
@@ -2617,6 +2618,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Przenieś wątek, który osiągnął limit użycia, na inne konto z tej samej grupy z wolnym limitem i kontynuuj tam.",
   "2d6ab186583e49a7": "w kolejce, jako następne",
   "2d6b4e67d9dec4b0": "Brak diffów przeglądu",
   "2d70e3b344c65591": "Nie udało się wyświetlić rozmowy",

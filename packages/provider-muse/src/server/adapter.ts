@@ -22,6 +22,7 @@ import {
   type RuntimeRequestId,
   type ServerProviderModel,
   type ThreadId,
+  mcpServerVariableRecord,
 } from "@t3tools/contracts";
 import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
@@ -1913,9 +1914,38 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
+          // Resolved external servers ride next to the bridge: serve mode reads
+          // none of Muse's own files. Optional like the bridge, so one dead
+          // server cannot fail the run.
+          const externalMcpServers = Object.fromEntries(
+            (mcpSession?.tools?.servers ?? []).flatMap((server) => {
+              if (server.name === "t3-code") return [];
+              const { transport } = server;
+              return [
+                [
+                  server.name,
+                  transport.type === "http"
+                    ? {
+                        transport: "streamableHttp",
+                        mode: "optional",
+                        url: transport.url,
+                        headers: mcpServerVariableRecord(transport.headers),
+                      }
+                    : {
+                        transport: "stdio",
+                        mode: "optional",
+                        command: transport.command,
+                        args: [...transport.args],
+                        env: mcpServerVariableRecord(transport.env),
+                      },
+                ],
+              ];
+            }),
+          );
           const config = mcpSession
             ? {
                 mcpServers: {
+                  ...externalMcpServers,
                   // Muse's required default fails runs if T3 tools are unreachable; make them optional.
                   "t3-code": {
                     transport: "streamableHttp",
@@ -2414,7 +2444,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   }
                   // The host fell away while the write was in flight; teardown owns it.
                   if (closed || broken || active !== turn) return;
-                  return yield* Effect.fail(cause);
+                  return yield* cause;
                 }),
               ),
             );

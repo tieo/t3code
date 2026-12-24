@@ -1200,6 +1200,8 @@ function legacyPullRequestLink(
 
 // A queue a provider failure held is retried this long after each failed run, then held.
 const FAILURE_RETRY_DELAYS_MINUTES = [1, 5, 15] as const;
+/** Held queued runs past this refuse further agent/system sends until cleared. */
+const MAX_HELD_QUEUED_RUNS = 100;
 const failureRetryNotice = (retry: number) => ({
   title: "Retrying automatically",
   message: `T3 sends the waiting messages again in ${FAILURE_RETRY_DELAYS_MINUTES[retry - 1]} ${
@@ -11207,6 +11209,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (shouldQueue) {
+      // A held queue must not grow without bound: every agent or system send while a
+      // failure or usage-limit hold lasts used to append another run, and overnight
+      // backlogs reached hundreds. Past the cap, non-user sends are refused until the
+      // queue is cleared (t3_queue cancel_all) or a person's send releases it.
+      const heldQueuedCount = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld === true,
+      ).length;
+      if (
+        heldQueuedCount >= MAX_HELD_QUEUED_RUNS &&
+        !sentByUserFromClient &&
+        command.usageLimitContinuationOfRunId === undefined &&
+        command.manualContinuationOfRunId === undefined &&
+        !isBufferedProviderNotification(incomingMessage)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} already has ${heldQueuedCount} held queued messages; refusing to queue more until the backlog is cleared (t3_queue cancel_all) or a person sends.`,
+        });
+      }
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

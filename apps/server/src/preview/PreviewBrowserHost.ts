@@ -78,7 +78,7 @@ export class PreviewBrowserLibrariesError extends Schema.TaggedError<PreviewBrow
 }
 
 /** Written on every NixOS system; apt and /lib64 libraries do not exist there. */
-export const NIXOS_MARKER = "/etc/NIXOS";
+const NIXOS_MARKER = "/etc/NIXOS";
 
 export const onNixOS = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) !== "linux") return false;

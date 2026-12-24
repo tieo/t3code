@@ -166,7 +166,7 @@ describe("isAutoSettlementCandidate", () => {
         }),
         NOW_MS,
       ),
-    ).toBe(true);
+    ).toBe(false);
     // A task that never ends, such as a dev server, holds only for the bound after its turn.
     const finishedAgo = (hours: number) =>
       ThreadSettlementService.isAutoSettlementCandidate(
@@ -245,7 +245,24 @@ describe("threadWaitsOnBackgroundWork", () => {
         }),
         NOW_MS,
       ),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("waits on earlier-run commands still pending with no poll evidence", () => {
+    expect(
+      ThreadSettlementService.threadWaitsOnBackgroundWork(
+        shell({
+          ...base,
+          pendingBackgroundTasks: ["run:2", "run:3", "run:6"].map((run) => ({
+            taskId: `task-${run}`,
+            kind: "command" as const,
+            description: "earlier command",
+            runId: RunId.make(run),
+          })),
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
   });
 
   it("waits on a subagent still running for the thread", () => {

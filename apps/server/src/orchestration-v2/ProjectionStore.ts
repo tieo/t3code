@@ -1105,6 +1105,16 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  /**
+   * Threads whose latest executed run failed worktree preparation before starting, have no
+   * worktree bound, and hold queued messages behind that failure.
+   */
+  readonly getWorkspacePreparationRetryCandidates: (options: {
+    readonly limit: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -7607,6 +7617,50 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return [...limited, ...seatFailed];
       },
     );
+
+    const getWorkspacePreparationRetryCandidates = Effect.fn(
+      "ProjectionStore.getWorkspacePreparationRetryCandidates",
+    )(function* (
+      options: Parameters<ProjectionStoreV2Shape["getWorkspacePreparationRetryCandidates"]>[0],
+    ) {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly run_id: string;
+      }>`
+        SELECT t.thread_id, r.run_id
+        FROM orchestration_v2_projection_threads t
+        INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = t.thread_id
+            AND latest.status <> 'queued'
+            AND NOT (
+              latest.status = 'cancelled'
+              AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+            )
+          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+            latest.ordinal DESC, latest.run_id DESC
+          LIMIT 1
+        )
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+          AND r.status = 'failed'
+          AND json_extract(r.payload_json, '$.startedAt') IS NULL
+          AND json_extract(r.payload_json, '$.workspacePreparation.type') = 'worktree'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs held
+            WHERE held.thread_id = t.thread_id
+              AND held.status = 'queued'
+              AND json_extract(held.payload_json, '$.queueHeld') IS 1
+          )
+        ORDER BY r.requested_at DESC
+        LIMIT ${options.limit}
+      `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
+      return rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        runId: RunId.make(row.run_id),
+      }));
+    });
 
     const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
       function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
@@ -15163,6 +15217,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getWorkspacePreparationRetryCandidates: readOnReader(getWorkspacePreparationRetryCandidates),
       getSeatMoveContext: readOnReader(getSeatMoveContext),
       getThreadUsageLimits: readOnReader(getThreadUsageLimits),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),

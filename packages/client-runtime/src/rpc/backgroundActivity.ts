@@ -15,6 +15,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { reportClientError } from "../errorReporting.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   EnvironmentRpcSubscriptionObserver,
@@ -144,7 +145,9 @@ export function makeBackgroundActivity<R>(options: {
     for (const listener of listeners) {
       try {
         listener();
-      } catch {}
+      } catch (error) {
+        reportClientError({ kind: "background-activity-listener-failed", error });
+      }
     }
   };
 

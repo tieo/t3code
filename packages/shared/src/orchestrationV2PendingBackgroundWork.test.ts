@@ -71,6 +71,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "work-1",
         kind: "command",
         runId: RunId.make("run-1"),
+        awaited: true,
         nativeItemId: "poll-2",
         description: "./gradlew assembleDebug",
       },
@@ -118,6 +119,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "work-1",
         kind: "command",
         runId: RunId.make("run-1"),
+        awaited: true,
         description: "./gradlew assembleDebug",
       },
     ]);
@@ -750,9 +752,11 @@ describe("backgroundTaskOwesWake", () => {
     expect(backgroundTaskOwesWake(command, { runId, endedAtMs: null }, endedAt * 100)).toBe(true);
   });
 
-  it("owes nothing for an earlier turn's command or a pull request watch, unless awaited", () => {
+  it("owes a wake for an earlier turn's command still pending, within the bound", () => {
     const earlier = { ...command, runId: RunId.make("run:earlier") };
-    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt)).toBe(false);
+    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt)).toBe(true);
+    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS)).toBe(false);
+    expect(backgroundTaskOwesWake(earlier, undefined, endedAt)).toBe(false);
     expect(backgroundTaskOwesWake({ ...earlier, awaited: true }, undefined, endedAt)).toBe(true);
     expect(
       backgroundTaskOwesWake(
@@ -760,6 +764,24 @@ describe("backgroundTaskOwesWake", () => {
         lastTurn,
         endedAt,
       ),
+    ).toBe(false);
+  });
+
+  // A wake run ends with only earlier runs' commands still pending and no poll has ever
+  // tied them to a turn: the provider still reporting them pending is the wait.
+  it("owes a wake for earlier-run commands with no poll evidence", () => {
+    const last = { runId: RunId.make("run:7"), endedAtMs: endedAt };
+    for (const run of ["run:2", "run:3", "run:6"]) {
+      expect(
+        backgroundTaskOwesWake(
+          { taskId: `task-${run}`, kind: "command", runId: RunId.make(run) },
+          last,
+          endedAt + 60_000,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      backgroundTaskOwesWake({ taskId: "untied", kind: "command" }, last, endedAt + 60_000),
     ).toBe(false);
   });
 });

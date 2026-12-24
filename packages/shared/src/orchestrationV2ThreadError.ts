@@ -204,14 +204,26 @@ export function usageLimitNoticeResetAt(input: {
   return armed && retryMs > stoppedAtMs ? recovery.resetAt : (resetAt ?? null);
 }
 
-/** Retains a limited run's outcome when higher-ordinal runs never started. */
+/**
+ * Retains a limited run's outcome when higher-ordinal runs never started on its provider.
+ * Once the next run belongs to another provider instance the thread has moved on (handoff
+ * or model-chain move), so the old provider's limit no longer presents as current.
+ */
 export function usageLimitRunPresentedAsLatest(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
-  return blocked !== null && runs.some((run) => run.ordinal > blocked.ordinal) ? blocked : null;
+  if (blocked === null) return null;
+  const next = runs
+    .filter(
+      (run) =>
+        run.ordinal > blocked.ordinal && !(run.status === "cancelled" && run.startedAt === null),
+    )
+    .sort((left, right) => left.ordinal - right.ordinal)[0];
+  if (next === undefined) return null;
+  return next.providerInstanceId === blocked.providerInstanceId ? blocked : null;
 }
 
 export function latestUnheldRun(

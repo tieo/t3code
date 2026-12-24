@@ -180,7 +180,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { useThreadIntentPrefetch, useThreadSettledPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1246,6 +1246,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
+  // A finished thread's near-viewport row loads its detail in the background, so reading
+  // it on click does not wait on the host. Running threads are left to subscription on open.
+  useThreadSettledPrefetch(
+    threadRef,
+    leaseLiveStatus &&
+      !props.preview &&
+      !props.isActive &&
+      (status === "ready" || status === "failed" || status === "limited"),
+  );
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {

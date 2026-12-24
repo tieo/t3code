@@ -744,6 +744,13 @@ export const OrchestratorMcpQueueList = Schema.Struct({
 });
 export type OrchestratorMcpQueueList = typeof OrchestratorMcpQueueList.Type;
 
+/** The result of `t3_queue` with `cancel_all`: every queued message cancelled. */
+export const OrchestratorMcpQueueCancelAllResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  cancelled: NonNegativeInt,
+});
+export type OrchestratorMcpQueueCancelAllResult = typeof OrchestratorMcpQueueCancelAllResult.Type;
+
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,

@@ -599,6 +599,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(Effect.mapError(dispatchFailure));
           return { sequence: result.sequence };
         }
+        if (input.action === "cancel_all") {
+          const { threads, projection: shell } = yield* readThread(input.threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const messages = yield* threads
+            .getMessagesById(
+              shell.thread.id,
+              shell.runs.map((run) => run.userMessageId),
+            )
+            .pipe(Effect.mapError(unavailable));
+          const queued = queuedRunsInDeliveryOrder({
+            runs: shell.runs,
+            messages: [...messages.values()],
+          });
+          let sequence = 0;
+          for (const run of queued) {
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: yield* newCommandId(),
+                threadId: shell.thread.id,
+                runId: run.id,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            sequence = result.sequence;
+          }
+          return { sequence, cancelled: queued.length };
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {

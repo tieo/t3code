@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import * as ProcessRunner from "../processRunner.ts";
 import { DatabaseInUseError, lockExclusively } from "./DatabaseMaintenance.ts";
 
 /** One folder that moved: every stored path equal to `from` or below it now lives under `to`. */
@@ -76,6 +77,20 @@ export interface PathMigrationResult {
   /** Moves whose target the collision rule changed, with the project that owns the folder. */
   readonly renamed: ReadonlyArray<RenamedMove>;
   readonly backupDir: string | null;
+  /** Every moved checkout that is a git worktree, or whose folder is missing, by its new path. */
+  readonly worktrees: ReadonlyArray<WorktreeRepair>;
+}
+
+/**
+ * A moved git worktree after `git worktree repair`: git keeps the repository's link to a
+ * worktree in `.git/worktrees/<name>/gitdir`, and `git worktree prune` deletes it once that
+ * names a folder that is gone.
+ */
+export interface WorktreeRepair {
+  readonly path: string;
+  readonly outcome: "would repair" | "repaired" | "fine" | "missing" | "failed";
+  /** Git's own words for a repair or a failure. */
+  readonly detail: string | null;
 }
 
 // Transcript text quotes paths as the agent saw them; rewriting it would change what was said.
@@ -366,6 +381,47 @@ const readProjects = Effect.fn("PathMigration.readProjects")(function* () {
   `.pipe(Effect.orElseSucceed((): ReadonlyArray<ProjectRow> => []));
 });
 
+const tableColumns = Effect.fn("PathMigration.tableColumns")(function* (table: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const info = yield* sql.unsafe<{ readonly name: string }>(`PRAGMA table_info(${quote(table)})`);
+  return new Set(info.map((column) => column.name));
+});
+
+/** Every folder T3 stored as a checkout: project folders, thread worktrees, task folder repositories. */
+const readCheckoutPaths = Effect.fn("PathMigration.readCheckoutPaths")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const paths: Array<string | null> = [];
+  if ((yield* tableColumns("projection_projects")).has("workspace_root")) {
+    const rows = yield* sql<{ readonly path: string | null }>`
+      SELECT workspace_root AS path FROM projection_projects
+    `;
+    paths.push(...rows.map((row) => row.path));
+  }
+  if ((yield* tableColumns("orchestration_v2_projection_threads")).has("payload_json")) {
+    const rows = yield* sql<{ readonly path: string | null }>`
+      SELECT json_extract(payload_json, '$.worktreePath') AS path
+      FROM orchestration_v2_projection_threads WHERE json_valid(payload_json)
+    `;
+    paths.push(...rows.map((row) => row.path));
+  }
+  const taskFolders = yield* tableColumns("task_folders");
+  if (taskFolders.has("project_path")) {
+    const rows = yield* sql<{ readonly path: string | null }>`
+      SELECT project_path AS path FROM task_folders
+    `;
+    paths.push(...rows.map((row) => row.path));
+  }
+  if (taskFolders.has("repositories_json")) {
+    const rows = yield* sql<{ readonly path: string | null }>`
+      SELECT json_extract(repository.value, '$.worktreePath') AS path
+      FROM task_folders, json_each(task_folders.repositories_json) AS repository
+      WHERE json_valid(task_folders.repositories_json)
+    `;
+    paths.push(...rows.map((row) => row.path));
+  }
+  return paths.filter((value): value is string => typeof value === "string");
+});
+
 /** A lower-case, filesystem-safe name for a project title; empty when nothing usable is left. */
 export const titleSlug = (title: string) =>
   title
@@ -488,6 +544,103 @@ export class PathMigration extends Context.Service<
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const processes = yield* ProcessRunner.ProcessRunner;
+
+  /**
+   * The moved checkouts that hold a `.git` file, as a linked worktree does, or are gone. A
+   * checkout that stayed put still counts when its repository moved: its `.git` file then
+   * names an admin folder that is gone.
+   */
+  const movedWorktrees = Effect.fn("PathMigration.movedWorktrees")(function* (
+    stored: ReadonlyArray<string>,
+    moves: ReadonlyArray<PathMove>,
+  ) {
+    const found: Array<{ readonly path: string; readonly gitFile: string | null }> = [];
+    const seen = new Set<string>();
+    for (const value of stored) {
+      const current = trimSlash(value);
+      // A path already under a target is checked again, so a rerun finishes an interrupted one.
+      const moved =
+        movedPath(moves, current) ??
+        (moves.some((move) => current === move.to || current.startsWith(`${move.to}/`))
+          ? current
+          : undefined);
+      const candidate = moved ?? current;
+      if (seen.has(candidate)) continue;
+      if (moved !== undefined) seen.add(moved);
+      const folder = yield* fs.stat(candidate).pipe(Effect.option);
+      if (folder._tag === "None" || folder.value.type !== "Directory") {
+        if (moved !== undefined) found.push({ path: moved, gitFile: null });
+        continue;
+      }
+      const dotGit = yield* fs.stat(path.join(candidate, ".git")).pipe(Effect.option);
+      if (dotGit._tag !== "Some" || dotGit.value.type !== "File") continue;
+      const gitFile = path.join(candidate, ".git");
+      if (moved !== undefined) {
+        found.push({ path: moved, gitFile });
+        continue;
+      }
+      const pointer = yield* fs.readFileString(gitFile).pipe(Effect.option);
+      const adminDir =
+        pointer._tag === "Some" ? /^gitdir:\s*(.+?)\s*$/m.exec(pointer.value)?.[1] : undefined;
+      const movedAdminDir = adminDir === undefined ? undefined : movedPath(moves, adminDir);
+      if (
+        movedAdminDir !== undefined &&
+        !(yield* fs.exists(adminDir!).pipe(Effect.orElseSucceed(() => false))) &&
+        (yield* fs.exists(movedAdminDir).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        seen.add(candidate);
+        found.push({ path: candidate, gitFile });
+      }
+    }
+    return found.toSorted((a, b) => a.path.localeCompare(b.path));
+  });
+
+  const git = (args: ReadonlyArray<string>) =>
+    processes.run({ command: "git", args }).pipe(
+      Effect.map((output) => ({
+        ok: output.code === 0,
+        text: `${output.stderr}\n${output.stdout}`.trim(),
+      })),
+      Effect.catch((error) => Effect.succeed({ ok: false, text: error.message })),
+    );
+
+  /**
+   * Runs `git worktree repair` for a moved worktree. Where the repository moved too, the
+   * worktree's `.git` file names a folder that is gone, so the repair runs from the moved
+   * repository and names the worktree instead.
+   */
+  const repairWorktree = Effect.fn("PathMigration.repairWorktree")(function* (
+    worktree: string,
+    gitFile: string,
+    moves: ReadonlyArray<PathMove>,
+  ) {
+    const pointer = yield* fs.readFileString(gitFile).pipe(Effect.option);
+    const adminDir =
+      pointer._tag === "Some" ? /^gitdir:\s*(.+?)\s*$/m.exec(pointer.value)?.[1] : undefined;
+    const movedAdminDir = adminDir === undefined ? undefined : movedPath(moves, adminDir);
+    const repositoryMoved =
+      adminDir !== undefined &&
+      movedAdminDir !== undefined &&
+      !(yield* fs.exists(adminDir).pipe(Effect.orElseSucceed(() => false))) &&
+      (yield* fs.exists(movedAdminDir).pipe(Effect.orElseSucceed(() => false)));
+    const commonDir =
+      repositoryMoved && movedAdminDir !== undefined
+        ? yield* fs.readFileString(path.join(movedAdminDir, "commondir")).pipe(
+            Effect.map((relative) => path.resolve(movedAdminDir, relative.trim())),
+            Effect.orElseSucceed(() => path.dirname(path.dirname(movedAdminDir))),
+          )
+        : undefined;
+    const result =
+      commonDir === undefined
+        ? yield* git(["-C", worktree, "worktree", "repair"])
+        : yield* git(["-C", commonDir, "worktree", "repair", worktree]);
+    return {
+      path: worktree,
+      outcome: !result.ok ? "failed" : result.text === "" ? "fine" : "repaired",
+      detail: result.text === "" ? null : result.text,
+    } satisfies WorktreeRepair;
+  });
 
   const stateFiles = Effect.fn("PathMigration.stateFiles")(function* (stateDir: string) {
     const files = STATE_FILES.map((name) => path.join(stateDir, name));
@@ -526,13 +679,17 @@ const make = Effect.gen(function* () {
     const toMigrationError = (stage: "read" | "write") => (cause: unknown) =>
       isDomainError(cause) ? cause : fail(stage, input.databasePath)(cause);
     const resolve = (moves: ReadonlyArray<PathMove>) =>
-      readProjects().pipe(
-        Effect.flatMap((projects) => {
-          const resolved = resolveCollisions(moves, projects);
-          return normalizeMoves(resolved.moves).pipe(
-            Effect.map((normalized) => ({ ...resolved, moves: normalized })),
-          );
-        }),
+      Effect.zipWith(
+        readProjects().pipe(
+          Effect.flatMap((projects) => {
+            const resolved = resolveCollisions(moves, projects);
+            return normalizeMoves(resolved.moves).pipe(
+              Effect.map((normalized) => ({ ...resolved, moves: normalized })),
+            );
+          }),
+        ),
+        readCheckoutPaths(),
+        (resolved, checkouts) => ({ ...resolved, checkouts }),
       );
     const migrateTables = Effect.fn("PathMigration.migrateTables")(function* (
       moves: ReadonlyArray<PathMove>,
@@ -569,8 +726,9 @@ const make = Effect.gen(function* () {
             ),
             Effect.mapError(toMigrationError("read")),
           )
-        : { moves: requested, renamed: [], collisions: [] };
+        : { moves: requested, renamed: [], collisions: [], checkouts: [] };
       yield* rewriteFiles(resolution.moves);
+      const worktrees = yield* movedWorktrees(resolution.checkouts, resolution.moves);
       return {
         changed: tally.changed,
         mentionsLeft: tally.mentionsLeft,
@@ -578,6 +736,11 @@ const make = Effect.gen(function* () {
         moves: resolution.moves,
         renamed: resolution.renamed,
         backupDir: null,
+        worktrees: worktrees.map((worktree) => ({
+          path: worktree.path,
+          outcome: worktree.gitFile === null ? "missing" : "would repair",
+          detail: null,
+        })),
       } satisfies PathMigrationResult;
     }
 
@@ -586,7 +749,7 @@ const make = Effect.gen(function* () {
           Effect.provide(NodeSqliteClient.layer({ filename: input.databasePath, readonly: true })),
           Effect.mapError(toMigrationError("read")),
         )
-      : { moves: requested, renamed: [], collisions: [] };
+      : { moves: requested, renamed: [], collisions: [], checkouts: [] };
     const [collision] = resolution.collisions;
     if (collision !== undefined) return yield* new PathMoveCollisionError(collision);
     const moves = resolution.moves;
@@ -643,6 +806,15 @@ const make = Effect.gen(function* () {
           Effect.mapError(fail("write", file.path)),
         );
     }
+    // After the database: a worktree git cannot repair still has its stored path moved.
+    const worktrees: Array<WorktreeRepair> = [];
+    for (const worktree of yield* movedWorktrees(resolution.checkouts, moves)) {
+      worktrees.push(
+        worktree.gitFile === null
+          ? { path: worktree.path, outcome: "missing", detail: null }
+          : yield* repairWorktree(worktree.path, worktree.gitFile, moves),
+      );
+    }
     return {
       changed: tally.changed,
       mentionsLeft: tally.mentionsLeft,
@@ -650,10 +822,11 @@ const make = Effect.gen(function* () {
       moves,
       renamed: resolution.renamed,
       backupDir,
+      worktrees,
     } satisfies PathMigrationResult;
   });
 
   return PathMigration.of({ migrate });
 });
 
-export const layer = Layer.effect(PathMigration, make);
+export const layer = Layer.effect(PathMigration, make).pipe(Layer.provide(ProcessRunner.layer));

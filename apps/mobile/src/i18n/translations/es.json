@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
   "009cca2f3dd7fb4d": "Chat",
   "00a81a460be9ba18": ["Abrir la aprobación de ", ["title"]],
+  "00c20f2da77fb89d": "Cambiar a una cuenta con espacio",
   "00c7d74fcc606d43": "El proceso del proveedor de esta solicitud ya no está disponible. Interrumpe o reinicia la ejecución para continuar.",
   "00dc6c25d399e444": "No se pudo detener el agente",
   "00e01016036ec853": "Notas de esta parada",
@@ -2538,6 +2539,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Mover un hilo que alcanzó su límite de uso a otra cuenta del mismo grupo con espacio y continuar allí.",
   "2d6ab186583e49a7": "en cola, el siguiente",
   "2d6b4e67d9dec4b0": "No hay diffs de revisión",
   "2d70e3b344c65591": "No se pudo mostrar la conversación",
