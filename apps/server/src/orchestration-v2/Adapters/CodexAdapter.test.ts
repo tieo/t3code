@@ -1381,6 +1381,57 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks MCP form fields as questions and returns the typed answers as content", () =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-elicitation-form",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "deploys",
+                mode: "form",
+                message: "Where should this deploy?",
+                requestedSchema: {
+                  type: "object",
+                  properties: {
+                    target: { type: "string", title: "Target", description: "Environment" },
+                    replicas: { type: "integer", title: "Replicas" },
+                  },
+                  required: ["target"],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Deploy web.", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "user_input");
+      const item = harness
+        .turnItems()
+        .findLast((entry) => entry.type === "user_input_request" && entry.requestId === request.id);
+      assert.deepEqual(item?.type === "user_input_request" ? item.questions.map((q) => q.id) : [], [
+        "target",
+        "replicas",
+      ]);
+      yield* turn.respond({
+        requestId: request.id,
+        answers: { target: "production", replicas: "3" },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(reply, {
+        action: "accept",
+        content: { target: "production", replicas: 3 },
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

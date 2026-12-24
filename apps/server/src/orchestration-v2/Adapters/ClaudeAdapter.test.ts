@@ -5511,18 +5511,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // URL forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
             { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
-            {
-              ...approvalOnly,
-              requestedSchema: {
-                type: "object",
-                properties: { reason: { type: "string" } },
-                required: ["reason"],
-              },
-            },
           ] satisfies ReadonlyArray<ElicitationRequest>) {
             assert.deepEqual(yield* h.claude.requestElicitation(unsupported), { action: "cancel" });
           }
@@ -5549,6 +5541,58 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("asks form fields as questions and returns the typed answers as content", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Deploy web.");
+        const formRequest: ElicitationRequest = {
+          serverName: "deploys",
+          message: "Where should this deploy?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              target: { type: "string", title: "Target", description: "Environment" },
+              replicas: { type: "integer", title: "Replicas" },
+            },
+            required: ["target"],
+          },
+        };
+
+        const asked = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req = yield* h.harness.awaitRequest((r) => r.kind === "user_input");
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "user_input_request",
+        );
+        assert.deepEqual(
+          card.turnItem.type === "user_input_request"
+            ? card.turnItem.questions.map((question) => question.id)
+            : [],
+          ["target", "replicas"],
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req.id,
+          answers: { target: "production", replicas: "3" },
+        });
+        assert.deepEqual(yield* Fiber.join(asked), {
+          action: "accept",
+          content: { target: "production", replicas: 3 },
+        });
+
+        // Leaving a required field unanswered cancels instead of sending a partial form.
+        const skipped = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req2 = yield* h.harness.awaitRequest(
+          (r) => r.kind === "user_input" && r.id !== req.id,
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req2.id,
+          answers: { replicas: 2 },
+        });
+        assert.deepEqual(yield* Fiber.join(skipped), { action: "cancel" });
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>

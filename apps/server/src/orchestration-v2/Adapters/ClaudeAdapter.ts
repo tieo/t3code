@@ -64,6 +64,7 @@ import {
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import {
   mcpElicitationOffersSessionApproval,
+  mcpElicitationQuestionForm,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -15487,20 +15488,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           if (callbackOptions.signal.aborted)
             return { action: "cancel" } satisfies ElicitationResult;
-          const acceptance = claudeMcpElicitationAcceptance(request);
           const context = yield* Ref.get(activeTurn);
-          if (acceptance === undefined || context === null) {
+          if (context === null) {
             yield* Effect.logWarning(
               "Cancelled an MCP elicitation the approval card cannot answer.",
               {
                 serverName: request.serverName,
                 mode: request.mode,
-                activeTurn: context !== null,
+                activeTurn: false,
               },
             );
-            // No card was shown, so the user made no choice. MCP reserves
-            // "decline" for an explicit no; "cancel" tells the server the
-            // request was dismissed and may be asked another way.
             return { action: "cancel" } satisfies ElicitationResult;
           }
           // T3's own tools leave what they ask with the thread's MCP session while they wait.
@@ -15509,6 +15506,97 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             request.serverName === CLAUDE_T3_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
+          // A form with real fields is asked as questions, like the ACP adapters
+          // do; the consent card below only answers persistence choices.
+          const questionForm =
+            ownRequest === undefined
+              ? mcpElicitationQuestionForm({
+                  mode: request.mode ?? "form",
+                  requestedSchema: request.requestedSchema,
+                  message: request.message,
+                })
+              : undefined;
+          if (questionForm !== undefined) {
+            if (context.heldRootFrames.length > 0) {
+              yield* releaseHeldRootFrames(context);
+            }
+            const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
+            const artifacts = yield* buildApprovalRequestArtifacts({
+              context,
+              nativeItemId: nativeRequestId,
+              nativeRequestId,
+              requestKind: "user_input",
+              questions: questionForm.questions,
+            });
+            const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+            yield* Ref.update(pendingRuntimeRequests, (current) => {
+              const updated = new Map(current);
+              updated.set(String(artifacts.request.id), {
+                type: "user_input",
+                answers,
+              });
+              return updated;
+            });
+            yield* Effect.all(
+              [
+                emitProviderEvent({
+                  type: "node.updated",
+                  driver: CLAUDE_PROVIDER,
+                  node: artifacts.node,
+                }),
+                emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CLAUDE_PROVIDER,
+                  runtimeRequest: artifacts.request,
+                }),
+                emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CLAUDE_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                }),
+              ],
+              { concurrency: 1 },
+            );
+            const resolvedAnswers = yield* awaitClaudeUserInputAnswers(
+              answers,
+              callbackOptions.signal,
+            ).pipe(
+              Effect.ensuring(
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(String(artifacts.request.id));
+                  return updated;
+                }),
+              ),
+            );
+            if (!(yield* Deferred.isDone(answers))) yield* cancelWithdrawnRequest(artifacts);
+            if (callbackOptions.signal.aborted)
+              return { action: "cancel" } satisfies ElicitationResult;
+            const filled = questionForm.content(resolvedAnswers);
+            if (filled === undefined) return { action: "cancel" } satisfies ElicitationResult;
+            const content: ClaudeMcpElicitationContent = {};
+            for (const [key, value] of Object.entries(filled)) {
+              if (!isClaudeMcpElicitationValue(value))
+                return { action: "cancel" } satisfies ElicitationResult;
+              content[key] = value;
+            }
+            return { action: "accept", content } satisfies ElicitationResult;
+          }
+          const acceptance = claudeMcpElicitationAcceptance(request);
+          if (acceptance === undefined) {
+            yield* Effect.logWarning(
+              "Cancelled an MCP elicitation the approval card cannot answer.",
+              {
+                serverName: request.serverName,
+                mode: request.mode,
+                activeTurn: true,
+              },
+            );
+            // No card was shown, so the user made no choice. MCP reserves
+            // "decline" for an explicit no; "cancel" tells the server the
+            // request was dismissed and may be asked another way.
+            return { action: "cancel" } satisfies ElicitationResult;
+          }
           const grantKey = `${request.serverName}\u0000${request.message}`;
           const sessionGrantOffered =
             ownRequest === undefined &&

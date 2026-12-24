@@ -103,6 +103,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
   ProviderUserInputAnswers,
   ProviderApprovalDecision,
   ProviderApprovalOption,
@@ -170,6 +171,7 @@ import {
 } from "@t3tools/provider-core/server/userInstructions";
 import {
   describeMcpElicitation,
+  mcpElicitationQuestionForm,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -6112,7 +6114,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly context: ActiveCodexTurnContext;
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
-          readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputParams__ToolRequestUserInputQuestion>;
+          readonly questions?: ReadonlyArray<CodexSchema.ToolRequestUserInputParams__ToolRequestUserInputQuestion>;
+          // Already-contract questions (MCP elicitation forms) keep their
+          // option values and selection rules, which Codex's own lack.
+          readonly contractQuestions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
           readonly responseMode?: "message";
         }) {
           const createdAt = yield* DateTime.now;
@@ -6128,21 +6133,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             );
           }
           const nativeQuestionIds = new Map(
-            input.questions.map((question, index) => [
+            (input.contractQuestions ?? input.questions ?? []).map((question, index) => [
               nonEmptyText(question.id, `question-${index + 1}`),
               question.id,
             ]),
           );
-          const questions = input.questions.map((question, index) => ({
-            id: nonEmptyText(question.id, `question-${index + 1}`),
-            header: nonEmptyText(question.header, "Question"),
-            question: nonEmptyText(question.question, "Choose an answer."),
-            options:
-              question.options?.map((option, optionIndex) => ({
-                label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
-                description: nonEmptyText(option.description, option.label),
-              })) ?? [],
-          }));
+          const questions =
+            input.contractQuestions ??
+            (input.questions ?? []).map((question, index) => ({
+              id: nonEmptyText(question.id, `question-${index + 1}`),
+              header: nonEmptyText(question.header, "Question"),
+              question: nonEmptyText(question.question, "Choose an answer."),
+              options:
+                question.options?.map((option, optionIndex) => ({
+                  label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
+                  description: nonEmptyText(option.description, option.label),
+                })) ?? [],
+            }));
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CODEX_PROVIDER,
             nativeItemId: input.nativeItemId,
@@ -7683,7 +7690,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
+            // A form with real fields is asked as questions below, so the
+            // consent answer failing to fill it must not cancel it outright.
+            const questionForm = mcpElicitationQuestionForm(payload);
+            if (acceptance.action !== "accept" && questionForm === undefined) {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -7715,9 +7725,63 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
+              questionForm === undefined &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
+            }
+
+            // A form with real fields is asked as questions, like the ACP
+            // adapters do; the consent card below only answers persistence.
+            if (ownRequest === undefined && questionForm !== undefined) {
+              const nativeId = `mcp-elicitation:${payload.serverName}:${payload.message}`;
+              const artifacts = yield* buildUserInputRequestArtifacts({
+                context,
+                nativeItemId: nativeId,
+                nativeRequestId: nativeId,
+                contractQuestions: questionForm.questions,
+              });
+              const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), {
+                  type: "user_input",
+                  answers,
+                });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
+              const resolved = yield* Deferred.await(answers).pipe(
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
+              const content = questionForm.content(resolved);
+              return content === undefined
+                ? ({ action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse)
+                : ({
+                    action: "accept",
+                    content,
+                  } satisfies CodexSchema.McpServerElicitationRequestResponse);
             }
 
             const nativeRequestId =
