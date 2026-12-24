@@ -206,6 +206,51 @@ describe("waiting snooze bound", () => {
   });
 });
 
+describe("shouldSnoozeForDecision", () => {
+  const eligible = {
+    waiting: false,
+    snoozed: false,
+    settled: false,
+    hasPendingRequest: false,
+    latestRunCompletedAtMs: NOW_MS,
+    latestAssistantText: "All checks pass. Should I deploy now or hold?",
+  };
+
+  it("snoozes only a finished turn ending in a decision question", () => {
+    expect(ThreadSettlementService.shouldSnoozeForDecision(eligible)).toBe(true);
+    expect(
+      ThreadSettlementService.shouldSnoozeForDecision({
+        ...eligible,
+        latestAssistantText: "All checks pass.",
+      }),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, latestAssistantText: null }),
+    ).toBe(false);
+  });
+
+  it("never snoozes over work, a pending card, settlement, or an open snooze", () => {
+    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, waiting: true })).toBe(
+      false,
+    );
+    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, snoozed: true })).toBe(
+      false,
+    );
+    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, settled: true })).toBe(
+      false,
+    );
+    expect(
+      ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, hasPendingRequest: true }),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.shouldSnoozeForDecision({
+        ...eligible,
+        latestRunCompletedAtMs: null,
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("threadWaitsOnBackgroundWork", () => {
   const latestRunId = RunId.make("run:latest");
   const base = {

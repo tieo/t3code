@@ -1,9 +1,9 @@
 // Offsets use the same UTF-16 units as the source editor. No transcript text is stored.
-export const extractionVersion = 2;
+export const extractionVersion = 3;
 export const extractionLimit = 4096;
 const spanLimit = 16;
 type Candidate = {
-  kind: "request" | "instruction" | "promise";
+  kind: "request" | "instruction" | "promise" | "decision";
   start: number;
   end: number;
 };
@@ -32,7 +32,11 @@ function classify(role: "user" | "assistant", text: string): Candidate["kind"] |
   if (role === "assistant") {
     if (promise.test(text)) return "promise";
     const announced = nextAction.test(text) && !/\b(?:you|your|yourself)\b/iu.test(text);
-    if (!announced && !underway.test(text)) return;
+    if (!announced && !underway.test(text)) {
+      // A turn that ends asking the user to decide is waiting on the user, not idle:
+      // surface it as a decision candidate instead of dropping the question.
+      return isDecisionSentence(text) ? "decision" : undefined;
+    }
     if (text.endsWith("?") || /^running\s+(?:jobs?|tasks?|checks?|tests?)\s*:/iu.test(text)) return;
     const clause = text.split(clauseBoundary, 1)[0]!;
     if (report.test(clause) && !/^(?:i['’]m|we['’]re|i am|we are)\s/iu.test(text)) return;
@@ -43,6 +47,28 @@ function classify(role: "user" | "assistant", text: string): Candidate["kind"] |
   if (instruction.test(text)) return "instruction";
   if (request.test(text) || question.test(text) || (text.endsWith("?") && /\p{L}/u.test(text)))
     return "request";
+}
+
+/** One sentence that only asks the user to decide: a question with no work announced in it. */
+function isDecisionSentence(text: string): boolean {
+  const sentence = text.trim();
+  if (!sentence.endsWith("?") || !/\p{L}/u.test(sentence)) return false;
+  if (underway.test(sentence) || promise.test(sentence)) return false;
+  return question.test(sentence) || /\byou\b/iu.test(sentence);
+}
+
+/**
+ * Whether a finished turn's last word waits on a user decision: the final
+ * sentence is a decision question and announces no work of its own.
+ */
+export function isDecisionQuestion(text: string): boolean {
+  const sentences = text
+    .trim()
+    .split(/(?<=[.!?;])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  const last = sentences.at(-1);
+  return last !== undefined && isDecisionSentence(last);
 }
 
 export function extractAgenda(role: "user" | "assistant", text: string) {
