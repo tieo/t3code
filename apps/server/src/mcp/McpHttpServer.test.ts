@@ -606,16 +606,14 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
 it.effect("rejects arguments a tool does not declare instead of dropping them", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
-    const launch = yield* Effect.flip(
-      callTool("t3_thread_launch", { title: "Repro", scratch: true, prompt: "say hi" }),
-    );
-    const wait = yield* Effect.flip(
-      callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
-    );
+    // A tool that cannot forward to a linked environment rejects unknown
+    // arguments locally. Tools taking an environmentId pass them through
+    // instead (the target validates), covered by PeerForwarding's
+    // unknown-fields test.
+    const preview = yield* Effect.flip(callTool("t3_preview_list", { bogus: true }));
 
     expect(calls).toEqual([]);
-    expect(launch.message).toContain('Unknown argument "prompt"');
-    expect(wait.message).toContain('Unknown argument "timeout"');
+    expect(preview.message).toContain('Unknown argument "bogus"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 

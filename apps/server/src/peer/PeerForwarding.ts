@@ -300,6 +300,15 @@ const make = Effect.gen(function* () {
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    // Fields this build does not know pass through verbatim: the target
+    // validates with its own schema. Known fields keep the encoded form.
+    const raw =
+      typeof params === "object" && params !== null && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (key !== "environmentId" && value !== undefined && !(key in encoded)) encoded[key] = value;
+    }
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     if (typeof args.clientRequestId === "string") {

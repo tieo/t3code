@@ -16,6 +16,8 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -827,6 +829,41 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   );
 };
 
+/**
+ * Forwardable tools (they take an environmentId) must not reject or strip
+ * fields this build does not know: a newer target validates its own schema.
+ * Known fields still decode through the advertised codec; the rest pass
+ * through untouched. Local handlers read only the fields they know.
+ */
+const forwardableArguments = (tool: Tool.Any) => {
+  const { properties } = advertisedJsonSchema(tool);
+  if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
+  const codec = Schema.toCodecJson(tool.parametersSchema) as unknown as Schema.Codec<
+    Record<string, unknown>,
+    Record<string, unknown>,
+    never,
+    never
+  >;
+  const record: Schema.Schema<{ readonly [key: string]: unknown }> = Schema.Record(
+    Schema.String,
+    Schema.Unknown,
+  );
+  return Schema.decodeTo(
+    record,
+    SchemaTransformation.transformEffect<
+      Record<string, unknown>,
+      { readonly [key: string]: unknown }
+    >({
+      decode: (input) =>
+        Schema.decodeEffect(codec)({ ...input }).pipe(
+          Effect.map((known) => ({ ...input, ...known })),
+          Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
+        ),
+      encode: (value) => Effect.succeed({ ...value }),
+    }) as never,
+  )(record);
+};
+
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -834,9 +871,10 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
-          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
-        ),
+        forwardableArguments(tool) ??
+          advertisedArgumentsOnly(tool).pipe(
+            Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
+          ),
       ),
     ),
   ) as unknown as Toolkit.Toolkit<Tools>;
