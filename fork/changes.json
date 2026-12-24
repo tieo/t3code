@@ -2,12 +2,14 @@
   "changes": [
     {
       "id": "final-answers-machine-prompts",
-      "summary": "Final answers only also hides machine-sent prompts (hooks, scheduled tasks, turn-end checks) and completed notifications",
+      "summary": "Final answers only also hides machine-sent prompts (hooks, scheduled tasks, turn-end checks, other agents) together with their replies, and completed notifications",
       "terms": [
         "hide machine sent prompts",
         "final answers only hooks",
         "scheduled task prompts in chat",
-        "turn end check message hide"
+        "turn end check message hide",
+        "final answers only other session replies",
+        "orphaned final answer no prompt context"
       ],
       "upstream": []
     },

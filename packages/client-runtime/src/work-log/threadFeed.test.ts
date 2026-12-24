@@ -2220,7 +2220,8 @@ describe("buildThreadFeed", () => {
       text: "hook",
       createdBy: "system",
     };
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    // The answer to a machine-started turn goes with its hidden prompt, not after it.
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
     const scheduledPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(7)),
       id: TurnItemId.make("scheduled"),
@@ -2228,7 +2229,37 @@ describe("buildThreadFeed", () => {
       text: "scheduled",
       scheduledTaskId: ScheduledTaskId.make("task-1"),
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
+    const otherSessionPrompt: OrchestrationV2TurnItem = {
+      ...userMessage(at(8)),
+      id: TurnItemId.make("other-session"),
+      messageId: MessageId.make("other-session"),
+      text: "other-session",
+      createdBy: "agent",
+      senderThreadId: ThreadId.make("thread-other"),
+    };
+    const otherAnswer: OrchestrationV2TurnItem = {
+      ...assistantMessage(at(9)),
+      id: TurnItemId.make("other-answer"),
+      messageId: MessageId.make("other-answer"),
+      text: "other-answer",
+      runId: RunId.make("other-run"),
+    };
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    const turnCheckPrompt: OrchestrationV2TurnItem = {
+      ...userMessage(at(10)),
+      id: TurnItemId.make("turn-check"),
+      messageId: MessageId.make("message:turn-end-check:1"),
+      text: "turn-check",
+      createdBy: "agent",
+      creationSource: "server",
+    };
+    // A turn-check prompt stays reachable in its fold; its continuation answer still shows.
+    expect(rows([user, turnCheckPrompt, final], "zen")).toEqual([
+      "user",
+      "message:turn-end-check:1",
+      "final",
+    ]);
   });
 });
 

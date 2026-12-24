@@ -6537,7 +6537,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "消息内容",
   "7b0aa21dde485b57": "打开",
   "7b0f8e7797f72fc3": ["将对话恢复到 ", ["time"], " 之前的状态"],
@@ -8412,6 +8411,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "分支前缀",
   "99bc9942d9be21fe": "安装 ntfy 以接收提醒",
   "99cbd8bf436ad5dd": "在活动中显示",
@@ -8947,7 +8947,6 @@
   "a20baba0c6f9c47f": "连接环境",
   "a2195e7a986c1341": "待发送",
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "a23040dd4c83ab42": [
     [
@@ -12779,6 +12778,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "请输入此视图的名称。",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "部分差异",
   "ea32f6cc2405afb2": "浏览磁盘上的文件夹",
   "ea335a9d9bd63e36": ["自动化：", ["summary"]],

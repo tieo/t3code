@@ -6690,7 +6690,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "메시지 내",
   "7b0aa21dde485b57": "열기",
   "7b0f8e7797f72fc3": ["대화를 ", ["time"], " 이전 상태로 되돌립니다"],
@@ -8607,6 +8606,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "브랜치 접두사",
   "99bc9942d9be21fe": "알림을 받으려면 ntfy 설치",
   "99cbd8bf436ad5dd": "활동에 표시",
@@ -9163,7 +9163,6 @@
   "a20baba0c6f9c47f": "환경 연결",
   "a2195e7a986c1341": "전송 대기 중",
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "a23040dd4c83ab42": [
     [
@@ -13080,6 +13079,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "이 보기의 이름을 입력하세요.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "일부 변경 사항",
   "ea32f6cc2405afb2": "디스크의 폴더 탐색",
   "ea335a9d9bd63e36": ["자동화: ", ["summary"]],

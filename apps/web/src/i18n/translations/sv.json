@@ -15343,7 +15343,6 @@
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
   "a21b972592cbd8b3": "typografi text gråskala kantutjämning macos tunn",
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
@@ -22392,6 +22391,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea2aa53884b638f2": "länkar standardwebbläsare inbyggd webbläsare extern öppna",
   "ea2c2eef08b6ce84": "Inga händelser än.",
   "ea32f6cc2405afb2": "Bläddra till en mapp på disken",
