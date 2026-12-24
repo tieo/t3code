@@ -284,6 +284,24 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("waits longer than the per-request timeout for a slow turn/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const admitted = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("turn/start", admitted.promise);
+      const starting = yield* thread.startTurn("Hello Muse").pipe(Effect.forkScoped);
+      const call = yield* fake.takeCall("turn/start");
+      // turn/start queues behind the same cold start as session/start, so a
+      // loaded host can hold admission past the ordinary request budget.
+      yield* TestClock.adjust("60 seconds");
+      admitted.resolve({ turnId: call.commandId! });
+      const turn = yield* Fiber.join(starting);
+      const providerTurn = yield* turn.awaitStarted();
+      assert.isDefined(providerTurn);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("retries a missing native session with a cleared ref on the same healthy host", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

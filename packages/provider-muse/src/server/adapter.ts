@@ -119,8 +119,10 @@ const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 import { MuseProviderCapabilities } from "./capabilities.ts";
 
 // session/start and session/resume spawn every configured MCP server before
-// replying, so on a loaded host they legitimately outlive ordinary requests.
+// replying, and the turn/start right behind them queues behind the same cold
+// start, so all three legitimately outlive ordinary requests on a loaded host.
 const SESSION_START_TIMEOUT_MS = 120_000;
+const COLD_START_METHODS = new Set(["session/start", "session/resume", "turn/start"]);
 
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
@@ -355,7 +357,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ),
         }).pipe(
           Effect.timeout(
-            method === "session/start" || method === "session/resume"
+            COLD_START_METHODS.has(method)
               ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
               : (options.requestTimeoutMs ?? 30_000),
           ),
@@ -1788,6 +1790,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               launchArgs: launch.args,
               cwd,
               environment,
+              startupTimeoutMs: SESSION_START_TIMEOUT_MS,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
