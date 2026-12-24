@@ -397,7 +397,6 @@
   "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
   "03f150efa96ec728": "Switch to Windows",
   "03f60bfa49fac05f": [["environment"], " is offline"],
-  "040a4a8ceb796aed": "Failed to send the pinned notes",
   "040f1a995e264cab": "Resize browser viewport from bottom-right corner",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "041b79d69a47936f": "Steer with a queued message",
@@ -1210,7 +1209,6 @@
   "0cb3ef0a31d378bd": [["count"], "h"],
   "0cb5a221e9e13a4e": "The agent reads T3 Code's logs and source here, and asks before it applies a fix or posts anything.",
   "0cb6a967590dccb3": ["Environment variable name ", ["number"]],
-  "0cb7dcee8d3bfa94": "It waited more than a day.",
   "0cba1f5dd57f69fe": "I understand",
   "0cbc5e6e10555c6d": "Met",
   "0cc7fef8947a1735": "Try reinstalling the capture helper, then check again.",
@@ -2124,7 +2122,6 @@
   "17cac761b50ad02a": "Misspelling",
   "17cd422cc04c96ad": [["name"], " is low on memory"],
   "17d60a07476eb42f": "Reviewers",
-  "17d816f9f12bebda": "This device could not store what waits to be sent",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Some tasks are waiting for disk reads or writes.",
   "1802ae99e5708939": ["Use ", ["name"], " for dictation?"],
@@ -2364,7 +2361,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "Pinned notes were not sent",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "1b2f5a8deec6762f": "simulator support xcode android studio sdk avd runtime",
   "1b394c980ee7868d": "Checking permissions…",
@@ -3643,7 +3639,6 @@
     }
   ],
   "29996e99c60908c9": "Context compacted before sending",
-  "29a12371719f5c37": "This device cannot store changes right now. Try again in a moment.",
   "29a18fcd5f9d57b0": [["serverLabel"], " updated"],
   "29b296900c01419b": "Invalid webhook settings",
   "29b733563e67f413": "Automatic capture isn't available here. Choose a window instead.",
@@ -4331,7 +4326,6 @@
       }
     ]
   ],
-  "309df65050a67025": "It stays in this window and goes out from here. Keep the window open.",
   "30a1e6aebc984cc5": [
     "Counted as ",
     {
@@ -4567,7 +4561,6 @@
   "335f16c766b675f9": "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
   "336454176dc64618": "Draft",
   "336b538d6e55ed78": "Restarting…",
-  "3372d09908f4443c": "A message written offline could not be sent",
   "33822b085993c953": "CPU average",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Save current view…",
@@ -9825,7 +9818,6 @@
     ["branch"],
     "\". You can continue on this ref or create a feature ref and run the same action there."
   ],
-  "69985f3257490105": "Failed to send the message",
   "699cbc0e36dd2d82": [["host"], " could not establish a WebSocket connection."],
   "69a369f4b19909de": "Screen Recording",
   "69ab232e17f6e4b2": "Deregister",
@@ -13231,7 +13223,6 @@
   "8bab2d861adc005b": "Ready to merge",
   "8babdbdd84de9c84": "Ready to save.",
   "8bae99285e3f8243": "Default viewport width",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Client registration",
   "8bcb2174415df170": "Result",
   "8bd361a5eab11ad6": [
@@ -14194,7 +14185,6 @@
   "9687446be04c134d": "Connection checks passed",
   "9689a1f05388dacc": "This browser cannot play this device's WebRTC stream.",
   "968e6c674606ef15": "Reset screen reader announcements to default",
-  "9696ea5ac782776a": "Could not change what waits to be sent",
   "9698567b5b6edd9d": ["Expand ", ["path"]],
   "9699d255b374e215": "What it may do",
   "969a58ef2619f301": [
@@ -14579,7 +14569,6 @@
   "9b1681b19080b539": "Memory unavailable",
   "9b207e808b17bba9": "Unlink pull requests by state",
   "9b20df3e21a3d401": "Rename",
-  "9b2273a9a2920122": "An answer given offline could not be sent",
   "9b2c37550a7641c3": "Upload could not start",
   "9b383f94f8f2773c": ["Weekdays at ", ["time"]],
   "9b43664a04147b5d": "The ACP could not be prepared.",
@@ -16943,7 +16932,6 @@
   "b22224bfce87b5d0": "Attachment still uploading",
   "b2278352631abb42": "Changes requested",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Leave Zen",
   "b2343e2cb2022cae": "Failing",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Loading archived threads",
@@ -19006,7 +18994,6 @@
     ]
   ],
   "c8c340250b01324a": ["Updated ", ["ref"], " from upstream"],
-  "c8cb96b82fb1d2f3": "Another window sent its own answer first.",
   "c8cd74c7315ff2e9": ["Unavailable context, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21215,7 +21202,6 @@
   "de5331276861cb54": "Copy message",
   "de57709b5c104ab0": "Needs a project and the Replay (dev) provider, which dev servers start.",
   "de5c52c3f47ff209": "Sent by T3 Code",
-  "de5dd95927ea9cdb": "Send again",
   "de704e778acd2c95": "Use terminals",
   "de72b84d2f8f75a2": "No warnings or errors found.",
   "de748d475a22455f": [["count"], " MB"],
@@ -21404,7 +21390,6 @@
   ],
   "e092f36585c645c5": "Type a port number to forward it",
   "e09777ac514010b6": "Loading thread context…",
-  "e09b5c2a7aed376f": "Their request ended. They are in the thread's message box.",
   "e0aa6fd386bfdbbc": "New thread each run",
   "e0b62c22a23eb272": "Only invited people",
   "e0b808b15d869b20": "Search matches",
@@ -22646,7 +22631,6 @@
   "ed2bb78baf496744": "Hosted app pairing link",
   "ed33043f6024489c": "Connect an environment to see diagnostics.",
   "ed3ad83cd5f9a146": "Couldn't search users on the host",
-  "ed3e38074ae85052": "Could not undo",
   "ed3e5bfacce01990": "Review dismissed, before the latest commits",
   "ed41217140d59b44": "Snooze until reset",
   "ed540e076c53684e": "Read themes",
@@ -22996,7 +22980,6 @@
     ["label"],
     " release in this environment's npm registry."
   ],
-  "f188695fee2dba31": "Open the thread",
   "f18898795b277134": "Answer or dismiss the question first, then add it to chat.",
   "f192df1431dc553d": ["viewed in ", ["app"]],
   "f196ae267ebfc28d": "Read throughput",

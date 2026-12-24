@@ -210,7 +210,7 @@ function refreshNotice() {
       const refused: UndoOptions[] = [];
       await Promise.all(
         current.map(async (entry) => {
-          const { undo, failureTitle, claim, target } = entry;
+          const { undo, failureTitle, claim } = entry;
           const m = await getMessages();
           const reportFailure = (error: unknown) => {
             toastManager.add(
@@ -235,7 +235,6 @@ function refreshNotice() {
             claim.finish();
             if (result._tag === "Success") {
               undone++;
-              if (target !== undefined) for (const listener of undoListeners) listener(target);
             } else if (!isAtomCommandInterrupted(result)) {
               reportFailure(squashAtomCommandFailure(result));
             }
@@ -270,16 +269,6 @@ function refreshNotice() {
 }
 
 ThreadUndo.subscribe(refreshNotice);
-
-const undoListeners = new Set<(target: ScopedThreadRef) => void>();
-
-/** Runs `listener` for each thread whose action an undo restored, until the returned stop runs. */
-export function onThreadUndo(listener: (target: ScopedThreadRef) => void): () => void {
-  undoListeners.add(listener);
-  return () => {
-    undoListeners.delete(listener);
-  };
-}
 
 export function undoLatestThreadAction(): boolean {
   const notice = useThreadUndoNotice.getState().notice;

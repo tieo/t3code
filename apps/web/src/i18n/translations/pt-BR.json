@@ -391,7 +391,6 @@
   "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
   "03f150efa96ec728": "Mudar para o Windows",
   "03f60bfa49fac05f": [["environment"], " está offline"],
-  "040a4a8ceb796aed": "Não foi possível enviar as notas fixadas",
   "040f1a995e264cab": "Redimensionar a viewport do navegador pelo canto inferior direito",
   "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
   "041b79d69a47936f": "Direcionar com uma mensagem na fila",
@@ -1208,7 +1207,6 @@
   "0cb3ef0a31d378bd": [["count"], "h"],
   "0cb5a221e9e13a4e": "O agente lê os logs e o código-fonte do T3 Code aqui e pergunta antes de aplicar uma correção ou publicar qualquer coisa.",
   "0cb6a967590dccb3": ["Nome da variável de ambiente ", ["number"]],
-  "0cb7dcee8d3bfa94": "Ficou esperando mais de um dia.",
   "0cba1f5dd57f69fe": "Entendi",
   "0cbc5e6e10555c6d": "Atendido",
   "0cc7fef8947a1735": "Tente reinstalar o assistente de captura e verifique novamente.",
@@ -2140,7 +2138,6 @@
   "17cac761b50ad02a": "Erro de grafia",
   "17cd422cc04c96ad": [["name"], " está com pouca memória"],
   "17d60a07476eb42f": "Revisores",
-  "17d816f9f12bebda": "Este dispositivo não conseguiu guardar o que aguarda envio",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Algumas tarefas aguardam a conclusão de leituras ou gravações em disco.",
   "1802ae99e5708939": ["Usar ", ["name"], " para ditado?"],
@@ -2380,7 +2377,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "As notas fixadas não foram enviadas",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "1b2f5a8deec6762f": "simulador suporte xcode android studio sdk avd runtime",
   "1b394c980ee7868d": "Verificando permissões…",
@@ -3681,7 +3677,6 @@
     }
   ],
   "29996e99c60908c9": "Contexto compactado antes do envio",
-  "29a12371719f5c37": "Este dispositivo não consegue guardar alterações agora. Tente novamente em instantes.",
   "29a18fcd5f9d57b0": [["serverLabel"], " atualizado"],
   "29b296900c01419b": "Configurações de webhook inválidas",
   "29b733563e67f413": "A captura automática não está disponível aqui. Escolha uma janela.",
@@ -4368,7 +4363,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Fica nesta janela e é enviado daqui. Mantenha a janela aberta.",
   "30a1e6aebc984cc5": [
     "Contado como ",
     {
@@ -4604,7 +4598,6 @@
   "335f16c766b675f9": "Os hosts foram pesquisados. Tente menos palavras ou pesquise por número, autor ou branch.",
   "336454176dc64618": "Rascunho",
   "336b538d6e55ed78": "Reiniciando…",
-  "3372d09908f4443c": "Não foi possível enviar uma mensagem escrita offline",
   "33822b085993c953": "CPU média",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Salvar visualização atual…",
@@ -9923,7 +9916,6 @@
     ["branch"],
     "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
   ],
-  "69985f3257490105": "Não foi possível enviar a mensagem",
   "699cbc0e36dd2d82": [["host"], " não conseguiu estabelecer uma conexão WebSocket."],
   "69a369f4b19909de": "Gravação de Tela",
   "69ab232e17f6e4b2": "Cancelar registro",
@@ -13390,7 +13382,6 @@
   "8bab2d861adc005b": "Pronto para mesclar",
   "8babdbdd84de9c84": "Pronto para salvar.",
   "8bae99285e3f8243": "Largura padrão do viewport",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Registro do cliente",
   "8bcb2174415df170": "Resultado",
   "8bd361a5eab11ad6": [
@@ -14361,7 +14352,6 @@
   "9687446be04c134d": "Verificações de conexão aprovadas",
   "9689a1f05388dacc": "Este navegador não consegue reproduzir o stream WebRTC deste dispositivo.",
   "968e6c674606ef15": "Redefinir os anúncios do leitor de tela para o padrão",
-  "9696ea5ac782776a": "Não foi possível alterar o que aguarda envio",
   "9698567b5b6edd9d": ["Expandir ", ["path"]],
   "9699d255b374e215": "O que ele pode fazer",
   "969a58ef2619f301": [
@@ -14746,7 +14736,6 @@
   "9b1681b19080b539": "Memória indisponível",
   "9b207e808b17bba9": "Desvincular pull requests por estado",
   "9b20df3e21a3d401": "Renomear",
-  "9b2273a9a2920122": "Não foi possível enviar uma resposta dada offline",
   "9b2c37550a7641c3": "Não foi possível iniciar o upload",
   "9b383f94f8f2773c": ["Dias úteis às ", ["time"]],
   "9b43664a04147b5d": "Não foi possível preparar o ACP.",
@@ -17148,7 +17137,6 @@
   "b22224bfce87b5d0": "O anexo ainda está sendo enviado",
   "b2278352631abb42": "Alterações solicitadas",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Sair do Zen",
   "b2343e2cb2022cae": "Falhando",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Carregando as threads arquivadas",
@@ -19231,7 +19219,6 @@
     ]
   ],
   "c8c340250b01324a": [["ref"], " atualizada a partir do upstream"],
-  "c8cb96b82fb1d2f3": "Outra janela enviou primeiro a própria resposta.",
   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21464,7 +21451,6 @@
   "de5331276861cb54": "Copiar mensagem",
   "de57709b5c104ab0": "Precisa de um projeto e do provedor Replay (dev), que os servidores de desenvolvimento iniciam.",
   "de5c52c3f47ff209": "Enviado pelo T3 Code",
-  "de5dd95927ea9cdb": "Enviar novamente",
   "de704e778acd2c95": "Usar terminais",
   "de72b84d2f8f75a2": "Nenhum aviso ou erro encontrado.",
   "de748d475a22455f": [["count"], " MB"],
@@ -21652,7 +21638,6 @@
   ],
   "e092f36585c645c5": "Digite um número de porta para encaminhá-la",
   "e09777ac514010b6": "Carregando o contexto da thread…",
-  "e09b5c2a7aed376f": "A solicitação delas terminou. Elas estão na caixa de mensagem da conversa.",
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "e0b62c22a23eb272": "Só pessoas convidadas",
   "e0b808b15d869b20": "Resultados da pesquisa",
@@ -22904,7 +22889,6 @@
   "ed2bb78baf496744": "Link de pareamento do app hospedado",
   "ed33043f6024489c": "Conecte um ambiente para ver o diagnóstico.",
   "ed3ad83cd5f9a146": "Não foi possível pesquisar usuários no host",
-  "ed3e38074ae85052": "Não foi possível desfazer",
   "ed3e5bfacce01990": "Revisão descartada, antes dos commits mais recentes",
   "ed41217140d59b44": "Adiar até a renovação",
   "ed540e076c53684e": "Ler os temas",
@@ -23258,7 +23242,6 @@
     ["label"],
     " no registro npm deste ambiente."
   ],
-  "f188695fee2dba31": "Abrir a conversa",
   "f18898795b277134": "Responda ou dispense a pergunta primeiro e depois adicione ao chat.",
   "f192df1431dc553d": ["vistos no ", ["app"]],
   "f196ae267ebfc28d": "Taxa de leitura",
