@@ -1313,11 +1313,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threads =
     excludedEnvironmentIds.size === 0
       ? allThreads
-      : allThreads.filter(
-          (thread) =>
-            !excludedEnvironmentIds.has(thread.environmentId) ||
-            threadShellKey(thread) === routeRowThreadKey,
-        );
+      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1351,8 +1347,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ].join("\n")
     : null;
 
-  // History, the palette and links can open a thread the filter hides; it stays listed and
-  // marked, and the saved filter is left as the user set it.
+  // History, the palette and links can open a thread the project filter hides; it stays listed
+  // and marked, and the saved filter is left as the user set it. A deselected environment
+  // hides its threads outright, open or not.
   const routeThread =
     routeRowThreadKey === null
       ? undefined
