@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { reportClientError } from "../errorReporting.ts";
+
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
   { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
@@ -130,13 +132,19 @@ export function createAttachmentUploadRegistry<Request>(options: {
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
       Effect.tapError((error) =>
-        Effect.sync(() =>
+        Effect.sync(() => {
+          // A handled failure that only sets composer state never reaches the intake;
+          // the reporter dedupes repeats for a day, so retries stay one issue.
+          reportClientError(
+            { kind: "attachment-upload", error: error.cause },
+            options.environmentId(request),
+          );
           setOwnStatus(owner, key.id, {
             status: "failed",
             reason: error.message,
             ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
-          }),
-        ),
+          });
+        }),
       ),
     );
   };

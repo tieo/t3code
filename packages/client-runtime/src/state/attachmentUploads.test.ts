@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
 import { translatableError } from "../errors/translatable.ts";
+import { installClientErrorReporting } from "../errorReporting.ts";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
 
 import {
   attachmentUploadError,
@@ -198,6 +200,30 @@ describe("attachment upload registry", () => {
     await queue.settled();
     expect(states[uploadKey(environmentId, "file")]).toEqual({ status: "ready" });
     queue.dispose();
+  });
+
+  it("reports a failed upload to the environment's error intake", async () => {
+    const reports: Array<{ report: ErrorReport; environmentId: EnvironmentId | undefined }> = [];
+    installClientErrorReporting({
+      enabled: () => true,
+      setActive: () => {},
+      observe: () => {},
+      report: (report, env) => reports.push({ report, environmentId: env }),
+    });
+    const upload = vi.fn(async () => {
+      throw new Error("Upload failed for 'shot.png' (413).");
+    });
+    const queue = createQueue({ upload, onChange: () => {} });
+    queue.sync([request("shot")]);
+    await queue.settled();
+    queue.dispose();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.environmentId).toBe(environmentId);
+    expect(reports[0]?.report.kind).toBe("attachment-upload");
+    const error = reports[0]?.report.error;
+    expect(error).toBeInstanceOf(Error);
+    if (!(error instanceof Error)) throw new Error("expected the upload cause to be reported");
+    expect(error.message).toContain("413");
   });
 
   it.effect("joins a send to the running upload instead of uploading again", () =>
