@@ -16,7 +16,8 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SchemaGetter from "effect/SchemaGetter";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -829,30 +830,27 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
 };
 
 /**
- * Arguments for a tool that may forward to a linked environment. Such a call
- * must not be validated against this environment's schema alone: a newer
- * target may require fields this build does not know yet (snoozedReason
- * against a build that only exposes snoozedUntil), and rejecting or stripping
- * them here made cross-host calls impossible until every host ran the same
- * build. Known fields still decode through the advertised codec (null for
- * optionals included); unknown top-level fields pass through untouched for
- * the target to validate with its own schema. Local execution is unaffected:
- * handlers read only the fields they know.
+ * Forwardable tools (they take an environmentId) must not reject or strip
+ * fields this build does not know: a newer target validates its own schema.
+ * Known fields still decode through the advertised codec; the rest pass
+ * through untouched. Local handlers read only the fields they know.
  */
 const forwardableArguments = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
   const codec = Schema.toCodecJson(tool.parametersSchema);
   const record = Schema.Record(Schema.String, Schema.Unknown);
-  return Schema.decodeTo(record, {
-    decode: SchemaGetter.transformEffect((input: Record<string, unknown>) =>
-      Effect.gen(function* () {
-        const known = (yield* Schema.decodeUnknownEffect(codec)(input)) as Record<string, unknown>;
-        return { ...input, ...known };
-      }),
-    ),
-    encode: SchemaGetter.transform((value: Record<string, unknown>) => value),
-  })(record);
+  return Schema.decodeTo(
+    record,
+    SchemaTransformation.transformEffect({
+      decode: (input) =>
+        Schema.decodeUnknownEffect(codec)(input).pipe(
+          Effect.map((known) => ({ ...input, ...(known as Record<string, unknown>) })),
+          Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
+        ),
+      encode: (value) => Effect.succeed(value),
+    }),
+  )(record);
 };
 
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
