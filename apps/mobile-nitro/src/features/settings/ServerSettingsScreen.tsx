@@ -771,6 +771,15 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+                {toggle(
+                  "moveLimitedThreads",
+                  m(msg("Move to an account with room")),
+                  m(
+                    msg(
+                      "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+                    ),
+                  ),
+                )}
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (

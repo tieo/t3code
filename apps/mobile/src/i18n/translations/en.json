@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Stop workflow ", ["label"]],
   "009cca2f3dd7fb4d": "Chat",
   "00a81a460be9ba18": ["Open approval from ", ["title"]],
+  "00c20f2da77fb89d": "Move to an account with room",
   "00c7d74fcc606d43": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "00dc6c25d399e444": "Could not stop agent",
   "00e01016036ec853": "Notes on this stop",
@@ -2490,6 +2491,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
   "2d6ab186583e49a7": "queued, next in line",
   "2d6b4e67d9dec4b0": "No review diffs",
   "2d70e3b344c65591": "The conversation couldn't be displayed",
