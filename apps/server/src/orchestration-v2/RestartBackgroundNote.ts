@@ -221,12 +221,20 @@ export function restartCancelledBackgroundWorkNote(
     kept && (entry.kind === "shell" || entry.kind === "monitor")
       ? `${entry.kind} (kept running)`
       : entry.kind;
+  const hasCancelled = work.some(
+    (entry) => !kept || (entry.kind !== "shell" && entry.kind !== "monitor"),
+  );
   return [
     kept
       ? "Note: the T3 server restarted. Shells marked kept running are still running, but their own completion reports will not arrive and they cannot be read by id: T3 wakes this thread once all of them have ended, naming their output files. Do not start them again. Everything else listed was cancelled before it finished: read the output it wrote where its start said it goes, then resume or restart only what you still need and wait for its result:"
       : `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${kind(entry)}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+    ...(hasCancelled
+      ? [
+          "For anything cancelled above that you still need to wait on, re-register the wait as a T3 job (`t3_job_start`; an until-loop for a condition or deploy) or a pull-request watch, not as a Monitor/background shell: those die at the next restart too and never report back.",
+        ]
+      : []),
   ].join("\n");
 }
 
