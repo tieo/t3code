@@ -843,11 +843,11 @@ const forwardableArguments = (tool: Tool.Any) => {
   return Schema.decodeTo(
     record,
     SchemaTransformation.transformEffect({
-      decode: (input) =>
+      decode: (input: { readonly [key: string]: unknown }) =>
         Schema.decodeUnknownEffect(codec)(input).pipe(
           Effect.map((known) => ({ ...input, ...(known as Record<string, unknown>) })),
           Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
-        ),
+        ) as Effect.Effect<Record<string, unknown>, SchemaIssue.InvalidValue>,
       encode: (value) => Effect.succeed(value),
     }),
   )(record);
