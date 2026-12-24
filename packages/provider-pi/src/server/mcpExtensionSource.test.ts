@@ -1054,6 +1054,74 @@ describe("Pi skill references", () => {
     }
   });
 
+  it("does not connect a resolved external server T3 turns off", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-off-"));
+    try {
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "ext",
+            transport: { type: "http", url: "http://external.invalid/mcp" },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath, disabledMcpServers: ["ext"] });
+      assert.isUndefined(bridge.tools.find((candidate) => candidate.name === "mcp__ext__ext_tool"));
+      assert.isUndefined(
+        bridge.transports.find((candidate) => candidate.url === "http://external.invalid/mcp"),
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("hides Pi's own disabled-server tools from the active loadout", async () => {
+    const bridge = await loadMcpBridge({
+      disabledMcpServers: ["figma"],
+      initialActiveTools: ["read", "mcp__figma__draw", "mcp__ext__ext_tool"],
+    });
+    const sessionStart = bridge.handlers.get("session_start") as unknown as (
+      event: unknown,
+      ctx: { ui: { notify: (message: string, level: string) => void } },
+    ) => Promise<void>;
+    await sessionStart({}, { ui: { notify: () => {} } });
+    assert.deepEqual(bridge.getActiveTools(), ["read", "mcp__ext__ext_tool"]);
+  });
+
+  it("strips disabled skills from the prompt and its skills section", async () => {
+    const bridge = await loadMcpBridge({ disabledSkills: ["alpha"] });
+    const hook = bridge.handlers.get("before_agent_start")!;
+    const skills = [
+      "<available_skills>",
+      "  <skill>",
+      "    <name>alpha</name>",
+      "    <description>Off skill.</description>",
+      "    <location>/skills/alpha/SKILL.md</location>",
+      "  </skill>",
+      "  <skill>",
+      "    <name>beta</name>",
+      "    <description>On skill.</description>",
+      "    <location>/skills/beta/SKILL.md</location>",
+      "  </skill>",
+      "</available_skills>",
+    ].join("\n");
+    const prompt = `base\n\n${skills}`;
+    const result = await hook({ systemPrompt: prompt }, { ui: { notify: assert.fail } });
+    assert.isDefined(result);
+    assert.notInclude(result!.systemPrompt, "<name>alpha</name>");
+    assert.include(result!.systemPrompt, "<name>beta</name>");
+
+    const sections: Record<string, string> = { skills };
+    await hook(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(sections.skills!, "<name>alpha</name>");
+    assert.include(sections.skills!, "<name>beta</name>");
+  });
+
   it("connects stdio external servers from the session file", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-stdio-"));
     try {

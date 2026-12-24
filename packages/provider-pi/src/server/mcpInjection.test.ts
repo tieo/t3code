@@ -6,6 +6,8 @@ import {
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
+  T3_PI_DISABLED_MCP_SERVERS_ENV,
+  T3_PI_DISABLED_SKILLS_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
   T3_PI_MCP_SERVERS_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -51,6 +53,38 @@ describe("pi T3 MCP injection", () => {
       extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
     });
     assert.isUndefined(without.env[T3_PI_MCP_SERVERS_PATH_ENV]);
+  });
+
+  it("passes the session's disabled servers and skills to the extension and drops inherited ones", () => {
+    const launch = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        PATH: "/usr/bin",
+        [T3_PI_DISABLED_MCP_SERVERS_ENV]: '["stale"]',
+        [T3_PI_DISABLED_SKILLS_ENV]: '["stale"]',
+      },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      disabledAgentMcpServers: ["figma"],
+      disabledSkills: ["grill-me"],
+    });
+    assert.equal(launch.env[T3_PI_DISABLED_MCP_SERVERS_ENV], '["figma"]');
+    assert.equal(launch.env[T3_PI_DISABLED_SKILLS_ENV], '["grill-me"]');
+
+    const without = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {
+        PATH: "/usr/bin",
+        [T3_PI_DISABLED_MCP_SERVERS_ENV]: '["stale"]',
+        [T3_PI_DISABLED_SKILLS_ENV]: '["stale"]',
+      },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      disabledAgentMcpServers: [],
+      disabledSkills: [],
+    });
+    assert.isUndefined(without.env[T3_PI_DISABLED_MCP_SERVERS_ENV]);
+    assert.isUndefined(without.env[T3_PI_DISABLED_SKILLS_ENV]);
   });
 
   it("always adds the permission bridge and configures MCP when available", () => {

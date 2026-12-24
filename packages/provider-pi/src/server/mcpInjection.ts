@@ -12,6 +12,8 @@ import {
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_MODE_ENV,
+  T3_PI_DISABLED_MCP_SERVERS_ENV,
+  T3_PI_DISABLED_SKILLS_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
   T3_PI_MCP_SERVERS_PATH_ENV,
   T3_PI_USER_INSTRUCTIONS_PATH_ENV,
@@ -272,6 +274,10 @@ export function buildPiRpcLaunch(input: {
   readonly userInstructionsPath?: string | undefined;
   /** The thread's resolved external MCP servers, read by T3's extension. */
   readonly mcpServersPath?: string | undefined;
+  /** The user's agent-own MCP servers T3 turns off; Pi's own mcp.json must not load them. */
+  readonly disabledAgentMcpServers?: ReadonlyArray<string> | undefined;
+  /** Skills T3 turns off for this session. */
+  readonly disabledSkills?: ReadonlyArray<string> | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -314,6 +320,8 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_PI_TOOL_GUARDS_ENV];
   delete environment[T3_PI_USER_INSTRUCTIONS_PATH_ENV];
   delete environment[T3_PI_MCP_SERVERS_PATH_ENV];
+  delete environment[T3_PI_DISABLED_MCP_SERVERS_ENV];
+  delete environment[T3_PI_DISABLED_SKILLS_ENV];
 
   return {
     args,
@@ -334,6 +342,16 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasT3Extension && input.mcpServersPath !== undefined
         ? { [T3_PI_MCP_SERVERS_PATH_ENV]: input.mcpServersPath }
+        : {}),
+      ...(hasT3Extension &&
+      input.disabledAgentMcpServers !== undefined &&
+      input.disabledAgentMcpServers.length > 0
+        ? {
+            [T3_PI_DISABLED_MCP_SERVERS_ENV]: JSON.stringify([...input.disabledAgentMcpServers]),
+          }
+        : {}),
+      ...(hasT3Extension && input.disabledSkills !== undefined && input.disabledSkills.length > 0
+        ? { [T3_PI_DISABLED_SKILLS_ENV]: JSON.stringify([...input.disabledSkills]) }
         : {}),
       ...(hasT3Mcp && input.mcpSession !== undefined
         ? {

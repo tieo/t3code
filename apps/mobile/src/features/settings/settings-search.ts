@@ -1,9 +1,14 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
+
+const PROVIDER_SEARCH_TERMS: ReadonlyArray<string> = Object.entries(PROVIDER_DISPLAY_NAMES).flatMap(
+  ([driver, label]) => (label === undefined ? [driver] : [driver, label]),
+);
 
 /** What each page holds besides its row's label, so search finds a setting by its own name. */
 const SETTINGS_SEARCH_TERMS = {
@@ -190,10 +195,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsProviderAccounts: [
     msg({ context: "settings search keyword" })`provider accounts`,
-    "codex",
-    "claude",
-    "cursor",
-    "opencode",
+    ...PROVIDER_SEARCH_TERMS,
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,

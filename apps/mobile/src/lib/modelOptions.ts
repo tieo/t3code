@@ -18,6 +18,7 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  PROVIDER_DISPLAY_NAMES,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
@@ -88,9 +89,10 @@ function providerDisplayLabel(provider: {
   readonly instanceId: string;
 }): string {
   if (provider.displayName) return provider.displayName;
-  if (provider.driver === "codex") return "Codex";
-  if (provider.driver === "claudeAgent") return "Claude";
-  if (provider.driver === "pi") return "Pi";
+  if (isProviderDriverKind(provider.driver)) {
+    const label = PROVIDER_DISPLAY_NAMES[provider.driver];
+    if (label) return label;
+  }
   return provider.instanceId;
 }
 

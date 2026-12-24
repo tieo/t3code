@@ -74,12 +74,17 @@ export async function loadMcpBridge(
     readonly inputSchema?: Record<string, unknown>;
     /** Path of the per-session external MCP servers file T3 writes for the extension. */
     readonly serversPath?: string;
+    /** Agent-own MCP servers T3 turns off for this session. */
+    readonly disabledMcpServers?: ReadonlyArray<string>;
+    /** Skills T3 turns off for this session. */
+    readonly disabledSkills?: ReadonlyArray<string>;
+    readonly initialActiveTools?: ReadonlyArray<string>;
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
-  let activeTools = ["read"];
+  let activeTools = [...(options.initialActiveTools ?? ["read"])];
   let bridgeSourcePath = "/fixture/pi-t3-extension.ts";
   const transports: Array<{
     readonly url: string;
@@ -114,6 +119,12 @@ export async function loadMcpBridge(
         T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
         T3_PI_RUNTIME_MODE: options.runtimeMode,
         T3_PI_MCP_SERVERS_PATH: options.serversPath,
+        T3_PI_DISABLED_MCP_SERVERS:
+          options.disabledMcpServers === undefined
+            ? undefined
+            : JSON.stringify(options.disabledMcpServers),
+        T3_PI_DISABLED_SKILLS:
+          options.disabledSkills === undefined ? undefined : JSON.stringify(options.disabledSkills),
       },
     },
     AbortSignal,

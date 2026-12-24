@@ -55,6 +55,8 @@ describe("filterSettingsSections", () => {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
+    { query: "kiro", expected: [["Server settings", ["Provider accounts"]]] },
+    { query: "muse code", expected: [["Server settings", ["Provider accounts"]]] },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
   });

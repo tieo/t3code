@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -37,6 +38,10 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+
+const PROVIDER_SEARCH_TERMS: ReadonlyArray<string> = Object.entries(PROVIDER_DISPLAY_NAMES).flatMap(
+  ([driver, label]) => (label === undefined ? [driver] : [driver, label]),
+);
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -377,10 +382,7 @@ function settingsSections(input: {
           disabled: noServer,
           terms: [
             msg({ context: "settings search keyword" })`provider accounts`,
-            "codex",
-            "claude",
-            "cursor",
-            "opencode",
+            ...PROVIDER_SEARCH_TERMS,
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
           ],

@@ -648,6 +648,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             toolGuards: toolCallPolicy?.enabled === true,
             userInstructionsPath,
             mcpServersPath,
+            disabledAgentMcpServers: mcpSession?.tools?.disabledAgentMcpServers,
+            disabledSkills: mcpSession?.tools?.disabledSkills,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",

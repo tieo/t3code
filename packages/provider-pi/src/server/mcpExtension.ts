@@ -46,6 +46,33 @@ function env(name: string): string | undefined {
   return value && value.length > 0 ? value : undefined;
 }
 
+function envStringList(name: string): Set<string> {
+  const raw = env(name);
+  if (raw === undefined) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((entry): entry is string => typeof entry === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+// T3 turns these off for the session; Pi's own mcp.json and skill scan stay
+// the user's files, so the extension filters what Pi would otherwise load.
+const disabledMcpServers = (): Set<string> => envStringList(piMcpConfig.DISABLED_SERVERS_ENV);
+const disabledSkills = (): Set<string> => envStringList(piMcpConfig.DISABLED_SKILLS_ENV);
+
+function stripDisabledSkills(prompt: string, off: ReadonlySet<string>): string {
+  if (off.size === 0) return prompt;
+  return prompt.replace(/<skill>\s*<name>([^<]*)<\/name>[\s\S]*?<\/skill>\s*/g, (block, name) =>
+    off.has(String(name).trim()) ? "" : block,
+  );
+}
+
 function runtimeMode(): RuntimeMode {
   const value = env(piMcpConfig.RUNTIME_MODE_ENV);
   return value === "approval-required" ||
@@ -444,6 +471,22 @@ function createStdioMcpClient(command: string, args: string[], extraEnv: Record<
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const offMcpServers = disabledMcpServers();
+  const offSkills = disabledSkills();
+  // Pi loads its own mcp.json beside this extension; a server T3 turns off
+  // stays out of the active loadout even when that file configures it.
+  const hideDisabledServerTools = () => {
+    if (
+      offMcpServers.size === 0 ||
+      typeof pi.getActiveTools !== "function" ||
+      typeof pi.setActiveTools !== "function"
+    )
+      return;
+    const prefixes = [...offMcpServers].map((name) => "mcp__" + name + "__");
+    const active = pi.getActiveTools();
+    const kept = active.filter((name) => !prefixes.some((prefix) => name.startsWith(prefix)));
+    if (kept.length !== active.length) pi.setActiveTools(kept);
+  };
   const userInstructionsPath = env(piMcpConfig.USER_INSTRUCTIONS_PATH_ENV);
   let userInstructions = "";
   let userInstructionsError: string | undefined;
@@ -486,7 +529,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      if (
+        name === "" ||
+        seen.has(name) ||
+        offSkills.has(name) ||
+        PI_CURRENCY_NAME_PATTERN.test(name)
+      )
+        continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -781,10 +830,26 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const token = env(piMcpConfig.TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
+      hideDisabledServerTools();
       ctx.ui.notify(
         "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
         "warning",
       );
+    });
+    pi.on("before_agent_start", (event) => {
+      hideDisabledServerTools();
+      const sections = event.systemPromptOptions?.sections;
+      if (
+        sections &&
+        typeof sections === "object" &&
+        event.systemPromptOptions?.forceSystemPrompt === undefined &&
+        typeof sections.skills === "string"
+      ) {
+        sections.skills = stripDisabledSkills(sections.skills, offSkills);
+        return undefined;
+      }
+      const stripped = stripDisabledSkills(event.systemPrompt, offSkills);
+      return stripped === event.systemPrompt ? undefined : { systemPrompt: stripped };
     });
     return;
   }
@@ -915,7 +980,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const server = raw as { name?: unknown; transport?: Record<string, unknown> } | null;
       const name = typeof server?.name === "string" ? server.name : undefined;
       const transport = server?.transport;
-      if (name === undefined || name === "t3-code" || name === "t3_code" || transport === undefined)
+      if (
+        name === undefined ||
+        name === "t3-code" ||
+        name === "t3_code" ||
+        offMcpServers.has(name) ||
+        transport === undefined
+      )
         continue;
       const stringRecord = (value: unknown): Record<string, string> => {
         const out: Record<string, string> = {};
@@ -1002,6 +1073,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   await registerExternalServers().catch(() => undefined);
 
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
+    hideDisabledServerTools();
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -1098,8 +1170,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     ) {
       // A full prompt override bypasses Pi's later section rendering.
       sections.t3_code_orchestration = instructions;
+      if (typeof sections.skills === "string")
+        sections.skills = stripDisabledSkills(sections.skills, offSkills);
       return undefined;
     }
-    return { systemPrompt: event.systemPrompt + "\n\n" + instructions };
+    return {
+      systemPrompt: stripDisabledSkills(event.systemPrompt, offSkills) + "\n\n" + instructions,
+    };
   });
 }
