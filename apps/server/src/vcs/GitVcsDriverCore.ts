@@ -9445,6 +9445,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
+  // Under host saturation a spawn can fail to fork or its exit code cannot be read back;
+  // no reliable Git result exists yet, so repeating the command is safe where the caller
+  // chose a repeatable one (worktree add).
+  const isTransientGitSpawnFailure = (error: GitCommandError) =>
+    error.detail === "Failed to spawn Git process." ||
+    error.detail === "Failed to read Git process exit code." ||
+    error.detail === "Failed to read Git process output.";
+  const retryTransientGitFailure = <A>(
+    effect: Effect.Effect<A, GitCommandError>,
+  ): Effect.Effect<A, GitCommandError> =>
+    effect.pipe(
+      Effect.retry({
+        while: isTransientGitSpawnFailure,
+        times: 3,
+        schedule: Schedule.spaced("250 millis"),
+      }),
+    );
+
   const writeConfigValue: GitVcsDriver.GitVcsDriver["Service"]["writeConfigValue"] = Effect.fn(
     "writeConfigValue",
   )(function* (input) {
@@ -10570,7 +10588,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             keepLineCallbacksAfterTruncation: true,
             ...(sparsePatterns === null ? checkoutProgressOptions : {}),
           },
-        );
+        ).pipe(retryTransientGitFailure);
         const sparseCheckout =
           sparsePatterns === null
             ? Effect.void

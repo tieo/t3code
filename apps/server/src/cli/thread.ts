@@ -4,6 +4,7 @@ import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpQueueCancelAllResult,
   OrchestratorMcpQueueList,
   OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadListResult,
@@ -1691,6 +1692,35 @@ const threadStopRetryingCommand = Command.make("stop-retrying", {
   ),
 );
 
+const threadClearQueueCommand = Command.make("clear-queue", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Cancel every queued message on a thread, including a held backlog. The active turn keeps running.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.clearQueue")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "cancel_all" },
+            OrchestratorMcpQueueCancelAllResult,
+          );
+          yield* flags.json
+            ? printJson(result)
+            : Console.log(`Cancelled ${result.cancelled} queued message(s).`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const ThreadConfigured = Schema.Struct({
   sequence: NonNegativeInt,
   // A busy thread keeps the change pending until it is free.
@@ -1802,6 +1832,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadShowCommand,
     threadConfigureCommand,
     threadQueueCommand,
+    threadClearQueueCommand,
     threadRenameCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,

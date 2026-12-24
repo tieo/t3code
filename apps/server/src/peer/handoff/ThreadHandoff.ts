@@ -27,11 +27,13 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1554,21 +1556,17 @@ const make = Effect.gen(function* () {
       const requestId = TurnItemId.make(
         `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
       );
-      yield* recordRequest(
-        {
-          id: requestId,
-          threadId,
-          runId: run.id,
-          nodeId: run.rootNodeId,
-          ...suggestion,
-          continuationPrompt: input.continuationPrompt,
-        },
-        "pending",
-      );
-      // This machine may accept its own agents' moves without a client answering:
-      // start() validates the link and defers to turn end exactly as a
-      // client-confirmed move does, and any refusal leaves the card pending for
-      // the user. Fails closed — no settings service or no flag, no move.
+      const card = {
+        id: requestId,
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        ...suggestion,
+        continuationPrompt: input.continuationPrompt,
+      };
+      yield* recordRequest(card, "pending");
+      // Auto-accept fails closed; a failed start closes the card rather than
+      // leaving it answerable — agent moves complete unconfirmed or not at all.
       const autoAccept =
         input.environmentId !== undefined &&
         serverSettings._tag === "Some" &&
@@ -1577,12 +1575,25 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         ));
       if (autoAccept) {
-        yield* start({
+        const started = yield* start({
           threadId,
           environmentId: input.environmentId!,
           projectId: input.projectId,
           turnItemId: requestId,
-        }).pipe(Effect.ignore);
+        }).pipe(Effect.exit);
+        if (Exit.isFailure(started)) {
+          yield* recordRequest(card, "cancelled").pipe(Effect.ignore);
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: `This machine's handoffAutoAccept setting accepted the move, but it could not start: ${Cause.pretty(started.cause)} The thread stays here; fix the cause and propose the move again.`,
+          });
+        }
+        if (started.value.state === "failed") {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: `This machine's handoffAutoAccept setting accepted the move, but it failed: ${started.value.lastError} The thread stays here.`,
+          });
+        }
       }
       return autoAccept ? { ...suggestion, autoAccepted: true } : suggestion;
     },
