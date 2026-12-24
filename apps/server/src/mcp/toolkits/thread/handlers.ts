@@ -689,6 +689,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
           .pipe(Effect.mapError(dispatchFailure));
       }
+      if (input.action === "delete" && caller?.id === projection.thread.id) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "A thread cannot delete itself from inside it. Delete it with `t3 thread delete` from another session.",
+        });
+      }
       let command: OrchestrationV2Command;
       switch (input.action) {
         case "snooze":

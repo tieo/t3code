@@ -530,6 +530,46 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
   );
 });
 
+it.effect("deletes another thread through organize", () => {
+  const dispatched: Array<unknown> = [];
+  const otherThreadId = ThreadId.make("mcp-core-other-thread");
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    // A client caller (the CLI) deletes other threads; a thread-scoped caller
+    // without an active run of its own is refused writes to other threads.
+    const deleted = yield* server
+      .callTool({
+        name: "t3_thread_organize",
+        arguments: { action: "delete", threadId: otherThreadId },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(deleted.isError).not.toBe(true);
+    expect(dispatched).toMatchObject([{ type: "thread.delete", threadId: otherThreadId }]);
+    expect(dispatched).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId),
+          McpToolAccessTestkit.liveThreadShell(otherThreadId),
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

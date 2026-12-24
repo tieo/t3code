@@ -1665,6 +1665,33 @@ const threadUnsettleCommand = Command.make("unsettle", {
   ),
 );
 
+const threadDeleteCommand = Command.make("delete", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Permanently delete a thread and its history; archiving only hides a thread.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.delete")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_thread_organize",
+            { threadId, action: "delete" },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log("Deleted.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const threadStopRetryingCommand = Command.make("stop-retrying", {
   ...projectLocationFlags,
   environment: environmentFlag,
@@ -1836,5 +1863,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadRenameCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
+    threadDeleteCommand,
   ]),
 );
