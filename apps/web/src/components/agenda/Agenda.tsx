@@ -51,7 +51,7 @@ import { observeResize } from "~/lib/observeResize";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { openThreadFindOnQuery } from "../chat/threadFindStore";
 import { useOpenItemUrl } from "./useOpenItemUrl";
-import { useZenNow } from "../zen/useZenQueue";
+import { useAgendaNow } from "./useAgendaNow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
@@ -115,7 +115,7 @@ const readFile = (file: File) =>
 function AgendaPanel({ current }: AgendaProps) {
   const gt = useGT();
   const navigate = useNavigate();
-  const now = Date.parse(useZenNow());
+  const now = Date.parse(useAgendaNow());
   const data = useAtomValue(agendaAtom);
   const shells = useVisibleThreadShells();
   const projects = useProjects();

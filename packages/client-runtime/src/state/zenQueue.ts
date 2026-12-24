@@ -32,24 +32,6 @@ export interface ZenOpenItem {
   readonly waitHistory?: OrchestratorMcpOpenItem["waitHistory"];
 }
 
-/** An open item from the server's live list, as Zen holds it. */
-export const zenOpenItemFromWire = (
-  environmentId: EnvironmentId,
-  item: OrchestratorMcpOpenItem,
-): ZenOpenItem => ({
-  environmentId,
-  itemId: item.itemId,
-  text: item.text,
-  askerThreadId: item.askerThreadId,
-  blockedOnThreadId: item.blockedOnThreadId,
-  createdAt: item.createdAt,
-  lastProgressAt: item.lastProgressAt,
-  lastNote: item.lastNote,
-  waitUntil: item.waitUntil ?? null,
-  waitingFor: item.waitingFor ?? null,
-  ...(item.waitHistory === undefined ? {} : { waitHistory: item.waitHistory }),
-});
-
 export interface ZenItem {
   /** Stable across queue changes, so the item in view stays in view while others come and go. */
   readonly key: string;

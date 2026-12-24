@@ -6,7 +6,7 @@ import type { MessageId, OrchestrationV2Run, ProjectId, ScopedThreadRef } from "
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import { useAssistantMessageText } from "~/state/entities";
 import { Button } from "../ui/button";
-import { ZenConversation } from "../zen/ZenConversation";
+import { ZenConversation } from "./ZenConversation";
 import { ChatHandsFree } from "./ChatHandsFree";
 import { handsFreeReply } from "./chatHandsFree.logic";
 
