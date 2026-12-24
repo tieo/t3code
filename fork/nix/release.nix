@@ -10,8 +10,8 @@
   };
   # fork/relay bundled into one file, released as connector-<fork commit>.
   connector = {
-    release = "connector-1c4da47";
-    sha256 = "9fdfa889caf89085df75f422d57c499476d171462de2ac9dd266f0f3868c6164";
+    release = "connector-7b12155";
+    sha256 = "71f7e3f9b2161a09e6b02b7306b37b7179c8cb007305a620d6c2bab548009b13";
   };
   # Chrome for Testing's headless shell, which T3 would otherwise download
   # on first use of its preview.
