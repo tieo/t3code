@@ -40,7 +40,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, delete, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active. `delete` permanently removes the named thread and its history (archive only hides it); a thread cannot delete itself from inside it. `threadIds` (up to 100) applies the action to many threads in one call instead of `threadId`, answering per-thread results so one refusal does not stop the rest.",
+    "Pin, snooze, settle, archive, delete, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Snoozing requires `snoozeReason` naming the external wait (a quota reset, a running job, a user decision); a snooze without one is refused. Settling this thread applies at turn end. A failed turn or queued message leaves it active. `delete` permanently removes the named thread and its history (archive only hides it); a thread cannot delete itself from inside it. `threadIds` (up to 100) applies the action to many threads in one call instead of `threadId`, answering per-thread results so one refusal does not stop the rest.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -58,6 +58,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    snoozeReason: Schema.optional(Schema.String),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,

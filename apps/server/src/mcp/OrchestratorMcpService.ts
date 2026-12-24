@@ -1066,15 +1066,16 @@ function threadSettlement(
 }
 
 function threadSnooze(
-  thread: Parameters<typeof isSnoozed>[0],
+  thread: OrchestrationV2ThreadShell,
   nowMs: number,
   childAsks: boolean,
-): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil"> {
+): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil" | "snoozeReason"> {
   const snoozed = isSnoozed(thread, nowMs, childAsks);
   return {
     snoozed,
     snoozedUntil:
       snoozed && thread.snoozedUntil != null ? DateTime.formatIso(thread.snoozedUntil) : null,
+    snoozeReason: snoozed ? (thread.snoozeReason ?? null) : null,
   };
 }
 

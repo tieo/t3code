@@ -507,36 +507,57 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
-it.effect("snoozes a thread indefinitely when an agent gives no wake time", () => {
-  const dispatched: Array<unknown> = [];
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({ name: "t3_thread_organize", arguments: { action: "snooze" } })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(result.content).toEqual([
-      { type: "text", text: expect.not.stringContaining("snooze requires snoozedUntil") },
-    ]);
-    expect(dispatched).toMatchObject([
-      { type: "thread.snooze", snoozedUntil: "9999-12-31T23:59:59.000Z" },
-    ]);
-  }).pipe(
-    Effect.provide(
-      layerThreadServer({
-        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
-        wrapThreads: (real) => ({
-          dispatch: (command) =>
-            Effect.sync(() => {
-              dispatched.push(command);
-            }).pipe(Effect.andThen(real.dispatch(command))),
+it.effect(
+  "refuses a snooze without a reason and snoozes with one when no wake time is given",
+  () => {
+    const dispatched: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const refused = yield* server
+        .callTool({ name: "t3_thread_organize", arguments: { action: "snooze" } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toEqual([
+        { type: "text", text: expect.stringContaining("Snooze requires snoozeReason") },
+      ]);
+      expect(dispatched).toEqual([]);
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: { action: "snooze", snoozeReason: "signal:usage-limit-reset" },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.content).toEqual([
+        { type: "text", text: expect.not.stringContaining("snooze requires snoozedUntil") },
+      ]);
+      expect(dispatched).toMatchObject([
+        {
+          type: "thread.snooze",
+          snoozedUntil: "9999-12-31T23:59:59.000Z",
+          snoozeReason: "signal:usage-limit-reset",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+          wrapThreads: (real) => ({
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+              }).pipe(Effect.andThen(real.dispatch(command))),
+          }),
         }),
-      }),
-    ),
-  );
-});
+      ),
+    );
+  },
+);
 
 it.effect("deletes another thread through organize", () => {
   const dispatched: Array<unknown> = [];

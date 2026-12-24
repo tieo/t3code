@@ -375,6 +375,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "snoozeReason"
   | "snoozeWakesOnRequest"
   | "latestRunId"
   | "latestRunRequestedAt"
@@ -401,6 +402,8 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestRunQueueHeld?: boolean;
     readonly latestRunQueueHoldReason?: OrchestrationV2QueueHoldReason;
     readonly latestRunQueueRetryAt?: DateTime.Utc | null;
+    /** Tail of the latest run's final assistant text; only the actionable-next-step scan reads it. */
+    readonly latestAssistantTextTail?: string;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1962,6 +1965,7 @@ type SettlementThreadRow = Pick<
   readonly pending_request_kind: string | null;
   readonly pending_request_created_at: string | null;
   readonly pending_request_blocking: number | null;
+  readonly latest_assistant_text_tail: string | null;
 };
 
 type ShellItemCountRow = {
@@ -13735,6 +13739,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_request_blocking,
               (
+                SELECT substr(json_extract(item.payload_json, '$.text'), -2000)
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = t.thread_id AND item.run_id = r.run_id
+                  AND item.type = 'assistant_message'
+                ORDER BY item.ordinal DESC
+                LIMIT 1
+              ) AS latest_assistant_text_tail,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
@@ -13929,6 +13941,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_run_queue_retry_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_queue_retry_at),
+                  ...(row.latest_assistant_text_tail === null
+                    ? {}
+                    : { latestAssistantTextTail: row.latest_assistant_text_tail }),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

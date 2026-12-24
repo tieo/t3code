@@ -47,6 +47,7 @@ type SettlementShell = OrchestrationV2ThreadShell &
     | "latestRunQueueHeld"
     | "latestRunQueueHoldReason"
     | "latestRunQueueRetryAt"
+    | "latestAssistantTextTail"
   >;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
@@ -384,7 +385,11 @@ describe("threadWaitSnoozeUntil", () => {
         }),
         NOW_MS,
       ),
-    ).toBe(NOW_MS + 60 * 60 * 1_000 + ThreadSettlementService.USAGE_LIMIT_SNOOZE_BUFFER_MS);
+    ).toEqual({
+      untilMs: NOW_MS + 60 * 60 * 1_000 + ThreadSettlementService.USAGE_LIMIT_SNOOZE_BUFFER_MS,
+      signal: "usage-limit-reset",
+      eventBound: true,
+    });
   });
 
   it("never snoozes a failure without a future reset", () => {
@@ -414,9 +419,11 @@ describe("threadWaitSnoozeUntil", () => {
       latestRunQueueHoldReason: "failure" as const,
       latestRunQueueRetryAt: at(10 * 60 * 1_000),
     };
-    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(held), NOW_MS)).toBe(
-      NOW_MS + 10 * 60 * 1_000 + ThreadSettlementService.QUEUE_RETRY_SNOOZE_BUFFER_MS,
-    );
+    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(held), NOW_MS)).toEqual({
+      untilMs: NOW_MS + 10 * 60 * 1_000 + ThreadSettlementService.QUEUE_RETRY_SNOOZE_BUFFER_MS,
+      signal: "queue-retry",
+      eventBound: true,
+    });
     expect(
       ThreadSettlementService.threadWaitSnoozeUntil(
         shell({ ...held, latestRunQueueHoldReason: "stop" as const }),
@@ -428,7 +435,11 @@ describe("threadWaitSnoozeUntil", () => {
         shell({ ...held, latestRunQueueRetryAt: null }),
         NOW_MS,
       ),
-    ).toBe(NOW_MS + ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS);
+    ).toEqual({
+      untilMs: NOW_MS + ThreadSettlementService.CLOCK_WAIT_SNOOZE_MS,
+      signal: "queue-held",
+      eventBound: false,
+    });
   });
 
   it("snoozes a completed thread waiting only on a pull-request watch", () => {
@@ -444,7 +455,36 @@ describe("threadWaitSnoozeUntil", () => {
         }),
         NOW_MS,
       ),
-    ).toBe(NOW_MS + ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS);
+    ).toEqual({
+      untilMs: NOW_MS + ThreadSettlementService.CLOCK_WAIT_SNOOZE_MS,
+      signal: "pr-watch",
+      eventBound: false,
+    });
+  });
+
+  it("never clock-snoozes a thread whose last message hands the agent its next step", () => {
+    const waiting = {
+      status: "completed" as const,
+      latestRunId: RunId.make("run-watch"),
+      latestRunCompletedAt: at(-60_000),
+      pendingBackgroundTasks: [
+        { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" as const },
+      ],
+      latestAssistantTextTail:
+        "Fix is committed. Next step: merge it and rerun the release when capacity allows.",
+    };
+    expect(ThreadSettlementService.hasActionableNextStep(shell(waiting))).toBe(true);
+    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(waiting), NOW_MS)).toBeNull();
+    // Verification after an external wait is not an agent move: it still snoozes.
+    expect(
+      ThreadSettlementService.threadWaitSnoozeUntil(
+        shell({
+          ...waiting,
+          latestAssistantTextTail: "Deployed. Next step: verify the deployed rev.",
+        }),
+        NOW_MS,
+      )?.signal,
+    ).toBe("pr-watch");
   });
 
   it("snoozes a signal-less finished thread only after a full idle day", () => {
@@ -453,9 +493,11 @@ describe("threadWaitSnoozeUntil", () => {
       latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-2 * DAY_MS),
     };
-    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(finished), NOW_MS)).toBe(
-      NOW_MS + ThreadSettlementService.IDLE_DEFAULT_SNOOZE_MS,
-    );
+    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(finished), NOW_MS)).toEqual({
+      untilMs: NOW_MS + ThreadSettlementService.IDLE_DEFAULT_SNOOZE_MS,
+      signal: "idle-default",
+      eventBound: true,
+    });
     expect(
       ThreadSettlementService.threadWaitSnoozeUntil(
         shell({ ...finished, latestRunCompletedAt: at(-60 * 60 * 1_000) }),
@@ -488,7 +530,11 @@ describe("threadWaitSnoozeUntil", () => {
         shell({ ...finished, pendingRuntimeRequest: decide }),
         NOW_MS,
       ),
-    ).toBe(ThreadSettlementService.DECIDE_CARD_SNOOZE_UNTIL_MS);
+    ).toEqual({
+      untilMs: ThreadSettlementService.DECIDE_CARD_SNOOZE_UNTIL_MS,
+      signal: "decide-card",
+      eventBound: true,
+    });
     // The same card beside other owed work, or an async (non-blocking) question, stays visible.
     expect(
       ThreadSettlementService.threadWaitSnoozeUntil(

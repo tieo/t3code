@@ -493,6 +493,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
@@ -627,6 +629,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),

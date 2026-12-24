@@ -725,10 +725,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     "Thread has a pending request for the user; snooze refused so the question stays visible.",
                 });
               }
+              const snoozeReason = input.snoozeReason?.trim();
+              if (!snoozeReason) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozeReason naming the external wait it sleeps on (quota reset, running job, user decision). Threads doing agent-solvable work stay visible.",
+                });
+              }
               command = {
                 ...common,
                 type: "thread.snooze",
                 snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+                snoozeReason,
               };
               break;
             case "unsnooze":
