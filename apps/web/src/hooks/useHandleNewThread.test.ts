@@ -29,6 +29,7 @@ const testState = vi.hoisted(() => {
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  let threadShells: Array<Record<string, unknown>> = [];
   const router = {
     state: {
       location: { href: "/" },
@@ -92,6 +93,12 @@ const testState = vi.hoisted(() => {
     get draftHasExplicitModelPick() {
       return draftHasExplicitModelPick;
     },
+    seedThreadShells(shells: Array<Record<string, unknown>>) {
+      threadShells = shells;
+    },
+    get threadShells() {
+      return threadShells;
+    },
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
@@ -116,6 +123,7 @@ const testState = vi.hoisted(() => {
       openDraftRoute = null;
       openDraftGroup = undefined;
       draftHasExplicitModelPick = false;
+      threadShells = [];
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -255,7 +263,7 @@ vi.mock("../state/entities", () => {
   return {
     readProjects: () => [project],
     readThreadShell: () => null,
-    readThreadShells: () => [],
+    readThreadShells: () => testState.threadShells,
     useProjects: () => [],
     useThread: () => null,
   };
@@ -325,6 +333,79 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  const previousWorktreeShells = () => [
+    {
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      branch: "t3/older",
+      worktreePath: "/remote/worktrees/older",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      archivedAt: null,
+    },
+    {
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      branch: "t3/agenda-revert",
+      worktreePath: "/remote/worktrees/agenda",
+      updatedAt: "2026-01-05T00:00:00.000Z",
+      archivedAt: null,
+    },
+    {
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      branch: "t3/archived",
+      worktreePath: "/remote/worktrees/archived",
+      updatedAt: "2026-01-09T00:00:00.000Z",
+      archivedAt: "2026-01-10T00:00:00.000Z",
+    },
+    {
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      branch: "main",
+      worktreePath: null,
+      updatedAt: "2026-01-12T00:00:00.000Z",
+      archivedAt: null,
+    },
+  ];
+
+  it("opens a new draft in the most recent thread's worktree instead of the current checkout", async () => {
+    testState.reset(null);
+    testState.seedThreadShells(previousWorktreeShells());
+
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        branch: "t3/agenda-revert",
+        worktreePath: "/remote/worktrees/agenda",
+        envMode: "worktree",
+      }),
+    );
+  });
+
+  it("keeps an explicitly requested workspace over the previous worktree", async () => {
+    testState.reset(null);
+    testState.seedThreadShells(previousWorktreeShells());
+
+    await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { envMode: "local" },
+    );
+
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ worktreePath: null, envMode: "local" }),
+    );
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
