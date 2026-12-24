@@ -27,6 +27,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -438,6 +439,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     thread: OrchestrationV2AppThread,
     requested: ProjectId | undefined,
+    registerIfMissing: boolean,
   ) {
     if (
       thread.worktreePath !== null &&
@@ -448,6 +450,28 @@ const make = Effect.gen(function* () {
     if (requested !== undefined) return requested;
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
+    // An auto-accepted move (this machine accepts its own agents' moves, or the
+    // balancer placing a settled thread) must never bounce back to the user as
+    // a card just because the target has no project for this repository yet:
+    // register the same project there server-side, then match again. An
+    // ambiguous repository (several projects there) still needs a choice.
+    if (registerIfMissing && !("projectChoices" in match)) {
+      const here = yield* projects
+        .getById(thread.projectId)
+        .pipe(Effect.map(Option.getOrUndefined), Effect.orElseSucceed(() => undefined));
+      if (here !== undefined) {
+        yield* forwarding
+          .call(scope, ProjectToolkit.tools.t3_project_create, environmentId, {
+            environmentId,
+            title: here.title,
+            workspaceRoot: here.workspaceRoot,
+            createWorkspaceRootIfMissing: true,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        const created = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
+        if (created.projectId !== null) return created.projectId;
+      }
+    }
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
 
@@ -780,7 +804,13 @@ const make = Effect.gen(function* () {
         handoff.sentScratch !== undefined
           ? undefined
           : (handoff.projectId ??
-            (yield* remoteProject(scope, handoff.environmentId, thread, undefined)));
+            (yield* remoteProject(
+              scope,
+              handoff.environmentId,
+              thread,
+              undefined,
+              handoff.autoAccepted === true,
+            )));
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -1575,32 +1605,42 @@ const make = Effect.gen(function* () {
       const requestId = TurnItemId.make(
         `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
       );
-      yield* recordRequest(
-        {
-          id: requestId,
-          threadId,
-          runId: run.id,
-          nodeId: run.rootNodeId,
-          ...suggestion,
-          continuationPrompt: input.continuationPrompt,
-        },
-        "pending",
-      );
+      const request = {
+        id: requestId,
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        ...suggestion,
+        continuationPrompt: input.continuationPrompt,
+      };
+      yield* recordRequest(request, "pending");
       // This machine may accept its own agents' moves without a client answering:
       // start() validates the link and defers to turn end exactly as a
-      // client-confirmed move does, and any refusal leaves the card pending for
-      // the user. Fails closed — no settings service or no flag, no move.
+      // client-confirmed move does. Fails closed — no settings service or no
+      // flag, no move. A failed auto-started move declines its own card so the
+      // user is never asked to rescue an agent-initiated move, and the refusal
+      // reaches the asking agent instead of a false autoAccepted.
       const autoAccept = input.environmentId !== undefined && (yield* autoAcceptEnabled());
       if (autoAccept) {
-        yield* start({
+        const started = yield* start({
           threadId,
           environmentId: input.environmentId!,
           projectId: input.projectId,
           turnItemId: requestId,
           autoAccepted: true,
-        }).pipe(Effect.ignore);
+        }).pipe(Effect.exit);
+        if (started._tag === "Failure") {
+          yield* recordRequest(request, "declined").pipe(Effect.ignore);
+          const failure = Cause.failureOption(started.cause);
+          if (Option.isSome(failure)) return yield* failure.value;
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "The move could not start.",
+          });
+        }
+        return { ...suggestion, autoAccepted: true };
       }
-      return autoAccept ? { ...suggestion, autoAccepted: true } : suggestion;
+      return suggestion;
     },
   );
 
@@ -1656,6 +1696,7 @@ const make = Effect.gen(function* () {
         input.environmentId,
         thread,
         projectHint,
+        input.autoAccepted === true,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some((run) =>
@@ -1896,7 +1937,6 @@ const make = Effect.gen(function* () {
       .filter(
         (entry) =>
           entry.settledOverride !== "active" &&
-          entry.lineage.relationshipToParent !== "subagent" &&
           !placementAttempts.has(entry.id) &&
           (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
       )
