@@ -99,6 +99,8 @@ import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import * as GitManager from "../git/GitManager.ts";
+import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -297,6 +299,19 @@ export class ThreadManagementRunNotFoundError extends Schema.TaggedError<ThreadM
   }
 }
 
+export class ThreadManagementSettlementRefusedError extends Schema.TaggedError<ThreadManagementSettlementRefusedError>()(
+  "ThreadManagementSettlementRefusedError",
+  {
+    threadId: ThreadId,
+    /** Why the evidence gate refused: the latest message does not show the work shipped. */
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Settlement refused for thread ${this.threadId}: ${this.reason}`;
+  }
+}
+
 export class ThreadManagementThreadArchivedError extends Schema.TaggedError<ThreadManagementThreadArchivedError>()(
   "ThreadManagementThreadArchivedError",
   {
@@ -453,6 +468,7 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementDurableRunProjectionError,
   ThreadManagementProviderInstanceDisabledError,
   ThreadManagementWorktreeRestoreError,
+  ThreadManagementSettlementRefusedError,
 ]);
 export type ThreadManagementError = typeof ThreadManagementError.Type;
 
@@ -601,7 +617,9 @@ export interface ThreadManagementServiceShape {
     readonly byOwnAgent: boolean;
   }) => Effect.Effect<
     { readonly sequence: number } | { readonly settlesWhenTurnEnds: true },
-    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+    | Orchestrator.OrchestratorV2Error
+    | ThreadManagementProviderInstanceDisabledError
+    | ThreadManagementSettlementRefusedError
   >;
   readonly interruptThread: (
     input: ThreadManagementInterruptInput,
@@ -737,6 +755,7 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const hubPools = yield* HubPoolReadings;
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -1883,6 +1902,18 @@ const make = Effect.gen(function* () {
       }
       const latest = latestRun(records);
       if (latest === undefined) return true;
+      // The agent asked to settle at turn end; settle only when its last word
+      // shows the work shipped, not when it says the work stayed open.
+      const refusal = yield* settlementRefusal({
+        threadId: input.threadId,
+        branch: records.thread.branch,
+        worktreePath: records.thread.worktreePath,
+        mergedPullRequest: (records.thread.pullRequests ?? []).some(
+          (link) => link.snapshot?.state === "merged",
+        ),
+        delegated: isDelegatedAppThread(records.thread),
+      });
+      if (refusal !== null) return true;
       return yield* orchestrator
         .settleThreadIfUnchanged({
           commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
@@ -1916,17 +1947,70 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Agent-requested settlement must show the work shipped (see settlementEvidence).
+  // Delegated threads are exempt: their parent owns completion on receipt.
+  const settlementRefusal = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly branch: string | null;
+    readonly worktreePath: string | null;
+    readonly mergedPullRequest: boolean;
+    readonly delegated: boolean;
+  }) {
+    if (input.delegated) return null;
+    const records = yield* orchestrator
+      .getThreadRecords(input.threadId, ["messages"])
+      .pipe(Effect.orElseSucceed(() => null));
+    const latestAssistant = (records?.messages ?? [])
+      .filter(
+        (message) =>
+          message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
+      )
+      .sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))[0];
+    let branchAheadOfDefault: number | null = null;
+    if (Option.isSome(gitManager) && input.worktreePath !== null) {
+      branchAheadOfDefault = yield* gitManager.value.status({ cwd: input.worktreePath }).pipe(
+        Effect.map((status) => status.aheadOfDefaultCount ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+    }
+    const result = evaluateSettlementEvidence({
+      latestAssistantText: latestAssistant?.text ?? null,
+      branchAheadOfDefault,
+      evidence: { mergedPullRequest: input.mergedPullRequest },
+    });
+    return result.allowed ? null : settlementRefusalReason(result);
+  });
+
   const settleThread: ThreadManagementServiceShape["settleThread"] = Effect.fn(
     "orchestrationV2.threadManagement.settleThread",
   )(function* (input) {
-    const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
-    if (shell != null && shell.activeRunId !== null) {
+    const shell = yield* orchestrator
+      .getThreadShell(input.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (input.byOwnAgent && shell != null && shell.activeRunId !== null) {
       yield* settleAfterRun({
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
       }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope));
       return { settlesWhenTurnEnds: true } as const;
+    }
+    if (shell != null) {
+      const refusal = yield* settlementRefusal({
+        threadId: shell.id,
+        branch: shell.branch,
+        worktreePath: shell.worktreePath,
+        mergedPullRequest: (shell.pullRequests ?? []).some(
+          (link) => link.snapshot?.state === "merged",
+        ),
+        delegated: isDelegatedAppThread(shell),
+      });
+      if (refusal !== null) {
+        return yield* new ThreadManagementSettlementRefusedError({
+          threadId: shell.id,
+          reason: refusal,
+        });
+      }
     }
     const result = yield* dispatch({
       type: "thread.settle",

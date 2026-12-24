@@ -1,0 +1,102 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import { evaluateSettlementEvidence } from "./settlementEvidence.ts";
+
+const gate = (text: string | null, branchAheadOfDefault: number | null = 0, evidence = {}) =>
+  evaluateSettlementEvidence({ latestAssistantText: text, branchAheadOfDefault, evidence });
+
+describe("settlement evidence gate", () => {
+  it("refuses branch-only code work (commit on a side branch, not main)", () => {
+    const result = gate(
+      "Rebind done. Commit 56ba4f67e97 is only on branch t3/voice-ctrld-remove-zen, not on main.",
+      1,
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toContain("branch-only");
+  });
+
+  it("refuses when git shows commits ahead of the default branch with no merged PR", () => {
+    const result = gate("Branch rename fixed and committed.", 1);
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toEqual(["branch-only"]);
+  });
+
+  it("allows branch work shipped through a merged pull request", () => {
+    const result = gate("Branch rename fixed and committed.", 1, { mergedPullRequest: true });
+    expect(result.allowed).toBe(true);
+  });
+
+  it("allows branch work verified on main by the caller", () => {
+    const result = gate(" fix committed", 3, { mainCommitVerified: true });
+    expect(result.allowed).toBe(true);
+  });
+
+  it("refuses an explicit NOT DONE / stays-open final message", () => {
+    const result = gate("Bug mxt0r6it-e3a64214 stays open; the fix is not done yet.");
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toContain("not-done");
+  });
+
+  it("refuses verification-pending claims", () => {
+    const result = gate(
+      "Settings sync fixed; verification partly done, commit once check reports.",
+    );
+    expect(result.allowed).toBe(false);
+  });
+
+  it("refuses partial verification with nothing deployed (provider-neutral shape)", () => {
+    const result = gate(
+      "Pi fix shipped but only test-verified (no Pi binary on host-a, instance disabled). Laptop unreachable whole session, nothing deployed or checked there.",
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.length).toBeGreaterThan(0);
+  });
+
+  it("allows partial-verification history when a deployed rev is recorded", () => {
+    const result = gate(
+      "Only test-verified at first; deployed rev abc1234 now, live proof pass.",
+      0,
+      {
+        deployedRevRecorded: true,
+      },
+    );
+    expect(result.allowed).toBe(true);
+  });
+
+  it("refuses settling on another thread's promise in the release gate", () => {
+    const result = gate(
+      "GlitchTip fix lands with rev in release gate; the owning thread will deploy it.",
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toContain("relay-promise");
+  });
+
+  it("refuses an open blocker but allows a resolved one", () => {
+    expect(gate("Done except the deploy blocker remains.").allowed).toBe(false);
+    expect(gate("Done; the earlier blocker is resolved.").allowed).toBe(true);
+  });
+
+  it("allows read-only report threads", () => {
+    const result = gate("Audit complete. Three findings, all listed above with file links.", null);
+    expect(result.allowed).toBe(true);
+  });
+
+  it("allows a deployed-with-evidence completion", () => {
+    const result = gate(
+      "Shipped to origin/main. Deployed rev 1d20ab6d3cd; live proof pass on the user surface.",
+      0,
+      { mainCommitVerified: true, deployedRevRecorded: true },
+    );
+    expect(result.allowed).toBe(true);
+  });
+
+  it("does not let a text ancestry claim waive git branch-ahead state", () => {
+    const result = gate("Commit is an ancestor of origin/main.", 2);
+    expect(result.allowed).toBe(false);
+  });
+
+  it("allows an empty final message (quiet scheduled run)", () => {
+    expect(gate(null, null).allowed).toBe(true);
+    expect(gate("", null).allowed).toBe(true);
+  });
+});

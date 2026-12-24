@@ -63,6 +63,7 @@ import {
   DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
   pendingLimitRecoveryAutoResume,
 } from "./usageLimitRecovery.ts";
+import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt">;
 
@@ -800,6 +801,58 @@ export const make = Effect.gen(function* () {
       );
     });
 
+    // A finished run is not proof the work shipped. Refuse automatic settlement when the
+    // latest assistant message says the work stayed open, is only partly verified, rests
+    // on another thread's promise, or lives only on a branch ahead of the default branch.
+    // Delegated threads settle on their parent's receipt of the result, not on this gate.
+    const settlementGateAllows = Effect.fnUntraced(function* (
+      thread: (typeof candidates)[number],
+      pullRequest: SettlementPullRequest | null,
+    ) {
+      if (isDelegatedAppThread(thread)) return true;
+      const records = yield* projections
+        .getThreadRecords(thread.id, ["messages"])
+        .pipe(Effect.orElseSucceed(() => null));
+      const latestAssistant = (records?.messages ?? [])
+        .filter(
+          (message) =>
+            message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
+        )
+        .sort(
+          (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+        )[0];
+      let branchAheadOfDefault: number | null = null;
+      if (thread.branch !== null) {
+        const cwd =
+          thread.worktreePath ??
+          (yield* projectStore
+            .listShells({ projectIds: [thread.projectId] })
+            .pipe(Effect.orElseSucceed(() => [])))[0]?.workspaceRoot ??
+          null;
+        if (cwd !== null) {
+          branchAheadOfDefault = yield* git.status({ cwd }).pipe(
+            Effect.map((status) => status.aheadOfDefaultCount ?? null),
+            Effect.orElseSucceed(() => null),
+          );
+        }
+      }
+      const mergedPullRequest =
+        pullRequest?.state === "merged" ||
+        (thread.pullRequests ?? []).some((link) => link.snapshot?.state === "merged");
+      const result = evaluateSettlementEvidence({
+        latestAssistantText: latestAssistant?.text ?? null,
+        branchAheadOfDefault,
+        evidence: { mergedPullRequest },
+      });
+      if (!result.allowed) {
+        yield* Effect.logDebug("automatic settlement refused by evidence gate", {
+          threadId: thread.id,
+          reason: settlementRefusalReason(result),
+        });
+      }
+      return result.allowed;
+    });
+
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
@@ -814,6 +867,7 @@ export const make = Effect.gen(function* () {
           ) {
             return null;
           }
+          if (!(yield* settlementGateAllows(thread, null))) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
@@ -855,6 +909,7 @@ export const make = Effect.gen(function* () {
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
         if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if (!(yield* settlementGateAllows(thread, pullRequest))) return thread;
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",

@@ -1,0 +1,168 @@
+// Evidence gate for automatic and agent-requested settlement: a finished run
+// is not proof the work shipped. Verified evidence overrides the softer
+// signals, never an explicit not-done statement; a manual user settle bypasses.
+
+export type SettlementEvidence = {
+  /** A pull request linked to this thread merged (or the branch shipped through one). */
+  readonly mergedPullRequest?: boolean;
+  /** The caller verified the work commit is an ancestor of the default branch. */
+  readonly mainCommitVerified?: boolean;
+  /** A deployed revision was recorded for this thread's work. */
+  readonly deployedRevRecorded?: boolean;
+};
+
+export type SettlementRefusalKind = "not-done" | "partial" | "branch-only" | "relay-promise";
+
+export type SettlementRefusal = {
+  readonly kind: SettlementRefusalKind;
+  readonly reason: string;
+};
+
+export type SettlementGateResult = {
+  readonly allowed: boolean;
+  readonly refusals: ReadonlyArray<SettlementRefusal>;
+};
+
+const sentenceSplit = /(?<=[.!?;])\s+|\n+/u;
+
+// Explicit not-done: no evidence overrides these.
+const hardNotDone: ReadonlyArray<RegExp> = [
+  /\bnot\s+done\b/iu,
+  /\b(?:stays?|remains?|will stay|is still|still)\s+open\b/iu,
+  /\bverification\s+(?:is\s+)?(?:still\s+)?(?:pending|partly|partial|incomplete|unfinished)\b/iu,
+  /\bpartly\s+done\b/iu,
+  /\bcommit\s+once\b[^.!?\n]*\breports?\b/iu,
+  /\blast\s+check\s+reports?\b/iu,
+  /\bnothing\s+(?:is\s+)?deployed\b/iu,
+  /\bnot\s+(?:yet\s+)?deployed\b/iu,
+  /\bwill\s+deploy\b[^.!?\n]*(?:once|when|after|later)\b/iu,
+];
+
+// Partial verification: waived only by recorded deployed/main evidence.
+const partialVerification: ReadonlyArray<RegExp> = [
+  /\bonly\s+test[-\s]verified\b/iu,
+  /\btest[-\s]verified\s+only\b/iu,
+  /\bmostly\s+(?:done|verified|working)\b/iu,
+  /\bpartly\s+verified\b/iu,
+  /\bpartially\s+(?:done|verified|complete)\b/iu,
+  /\bunverified\s+on\b/iu,
+  /\bno\s+\w+\s+on\s+(?:nasx\d+|pc\d+|the\s+\w+\s+host)\b/iu,
+  /\b(?:host|machine|laptop|instance|provider|binary)\s+unreachable\b/iu,
+  /\bunreachable\s+(?:the\s+)?whole\s+(?:session|time)\b/iu,
+  /\binstance\s+disabled\b/iu,
+  /\bchecks?\s+(?:still\s+)?running\b[^.!?\n]*(?:will|once|when)\b/iu,
+];
+
+// Relay promise: completion rests on another thread/session's future or gated work.
+const relayPromise: ReadonlyArray<RegExp> = [
+  /\bin\s+(?:the\s+)?release\s+gate\b/iu,
+  /\b(?:another|other|that)\s+(?:thread|session)\b[^.!?\n]*(?:will|promis|deploy|fix|ship|land)/iu,
+  /\bpromised\s+by\b/iu,
+  /\bwill\s+be\s+(?:deployed|fixed|shipped|landed)\s+by\b/iu,
+  /\bdepends?\s+on\s+(?:another|the)\s+(?:thread|session|rev)\b/iu,
+  /\bsettles?\s+on\b[^.!?\n]*\bpromise\b/iu,
+];
+
+// Branch-only text claims: waived only by caller-verified main/merge evidence.
+const branchOnlyText: ReadonlyArray<RegExp> = [
+  /\bonly\s+on\s+(?:the\s+)?(?:side\s+)?branch\b/iu,
+  /\bnot\s+(?:yet\s+)?on\s+(?:origin\/)?main\b/iu,
+  /\b\d+\s+commits?\s+ahead\s+of\s+(?:origin\/)?main\b/iu,
+  /\bcommit\b[^.!?\n]*\bonly\s+on\b/iu,
+  /\bbranch[-\s]only\b/iu,
+];
+
+const deployedTextEvidence =
+  /\b(?:deployed\s+(?:rev|revision)\s+\w{7,40}|live\s+proof\b[^.!?\n]*\bpass|verified\s+live\b[^.!?\n]*\bpass|ancestor\s+of\s+(?:origin\/)?main\b)/iu;
+
+function sentencesOf(text: string): string[] {
+  return text
+    .split(sentenceSplit)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+}
+
+function firstMatch(patterns: ReadonlyArray<RegExp>, sentences: string[]): string | null {
+  for (const sentence of sentences) {
+    for (const pattern of patterns) {
+      if (pattern.test(sentence)) return sentence;
+    }
+  }
+  return null;
+}
+
+/** A blocker counts only while open: resolved/cleared blockers in a done report do not refuse. */
+function openBlockerSentence(sentences: string[]): string | null {
+  for (const sentence of sentences) {
+    if (!/\bblockers?\b/iu.test(sentence)) continue;
+    if (/\b(?:resolved|cleared|fixed|lifted|handled)\b/iu.test(sentence)) continue;
+    return sentence;
+  }
+  return null;
+}
+
+export function evaluateSettlementEvidence(input: {
+  readonly latestAssistantText: string | null;
+  /** Commits ahead of the default branch, or null when git could not be read. */
+  readonly branchAheadOfDefault: number | null;
+  readonly evidence?: SettlementEvidence;
+}): SettlementGateResult {
+  const refusals: SettlementRefusal[] = [];
+  const text = input.latestAssistantText ?? "";
+  const sentences = text === "" ? [] : sentencesOf(text);
+  const evidence = input.evidence ?? {};
+  const shipped =
+    evidence.mergedPullRequest === true ||
+    evidence.mainCommitVerified === true ||
+    evidence.deployedRevRecorded === true ||
+    deployedTextEvidence.test(text);
+
+  const hard = firstMatch(hardNotDone, sentences);
+  if (hard !== null) {
+    refusals.push({ kind: "not-done", reason: `latest message states not done: "${hard}"` });
+  }
+  const blocker = openBlockerSentence(sentences);
+  if (blocker !== null) {
+    refusals.push({
+      kind: "not-done",
+      reason: `latest message leaves a blocker open: "${blocker}"`,
+    });
+  }
+  const relay = firstMatch(relayPromise, sentences);
+  if (relay !== null) {
+    refusals.push({
+      kind: "relay-promise",
+      reason: `completion rests on another thread's promise: "${relay}"`,
+    });
+  }
+  if (!shipped) {
+    const partial = firstMatch(partialVerification, sentences);
+    if (partial !== null) {
+      refusals.push({
+        kind: "partial",
+        reason: `latest message reports partial verification without deployed evidence: "${partial}"`,
+      });
+    }
+    const branchText = firstMatch(branchOnlyText, sentences);
+    if (branchText !== null) {
+      refusals.push({
+        kind: "branch-only",
+        reason: `latest message places the work only on a branch: "${branchText}"`,
+      });
+    }
+  }
+  // Git ahead-of-default is caller-read state, so only caller-verified
+  // evidence waives it; a text claim of ancestry does not.
+  const branchShipped = evidence.mergedPullRequest === true || evidence.mainCommitVerified === true;
+  if (!branchShipped && input.branchAheadOfDefault !== null && input.branchAheadOfDefault > 0) {
+    refusals.push({
+      kind: "branch-only",
+      reason: `branch carries ${input.branchAheadOfDefault} commit(s) not on the default branch and no merged pull request records shipping`,
+    });
+  }
+  return { allowed: refusals.length === 0, refusals };
+}
+
+export function settlementRefusalReason(result: SettlementGateResult): string {
+  return result.refusals.map((refusal) => refusal.reason).join("; ");
+}
