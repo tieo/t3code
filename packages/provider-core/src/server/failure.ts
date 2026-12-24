@@ -137,6 +137,7 @@ const CODEX_PERMISSION_PROFILE_REJECTION =
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  host_closed_before_turn_start: "the provider host closed before the turn started",
 };
 
 /**
@@ -302,6 +303,8 @@ function processExitStatus(exited: object): string {
 
 // Each proves the provider process ended before it read the turn: Claude's exit before its first
 // message, and an ACP agent lost while starting a turn, whose prompt goes out only afterwards.
+// A protocol error with the host-closed-before-start reason makes the same claim structurally:
+// the adapter only sets it where the turn was never admitted, so a fresh start cannot duplicate it.
 const PROVIDER_START_FAILURE_TAGS: ReadonlySet<unknown> = new Set([
   "ClaudeCodeStartupExitError",
   "AcpProcessExitedError",
@@ -318,8 +321,14 @@ export function isProviderStartFailure(cause: unknown): boolean {
       continue;
     }
     if (typeof cause !== "object") return false;
-    if (PROVIDER_START_FAILURE_TAGS.has((cause as Record<string, unknown>)._tag)) return true;
-    cause = (cause as Record<string, unknown>).cause;
+    const record = cause as Record<string, unknown>;
+    if (PROVIDER_START_FAILURE_TAGS.has(record._tag)) return true;
+    if (
+      record._tag === "ProviderAdapterProtocolError" &&
+      record.reason === "host_closed_before_turn_start"
+    )
+      return true;
+    cause = record.cause;
   }
   return false;
 }

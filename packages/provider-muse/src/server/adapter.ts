@@ -127,6 +127,27 @@ const isMuseHostStdinClosed = (cause: unknown): boolean =>
   cause.payload instanceof Error &&
   cause.payload.message === "spawned MSP host stdin is closed";
 
+/** Whether the cause chain carries the pre-admission host-closed reason this adapter sets. */
+const isHostClosedBeforeTurnStart = (cause: unknown): boolean => {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    if (Cause.isCause(cause)) {
+      cause = Cause.squash(cause);
+      continue;
+    }
+    if (typeof cause !== "object") return false;
+    const record = cause as Record<string, unknown>;
+    if (
+      record._tag === "ProviderAdapterProtocolError" &&
+      record.reason === "host_closed_before_turn_start"
+    )
+      return true;
+    cause = record.cause;
+  }
+  return false;
+};
+
 export interface MuseAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: MuseSettings;
@@ -156,6 +177,8 @@ interface ActiveTurn {
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
+  /** Muse acknowledged this turn (or streamed an owned notification for it). */
+  admitted: boolean;
   todoPlanId?: PlanId;
   nextOrdinal: number;
   flushScheduled: boolean;
@@ -228,11 +251,16 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
     yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
   )?.canonical;
 
-  const protocolError = (detail: string, payload?: unknown) =>
+  const protocolError = (
+    detail: string,
+    payload?: unknown,
+    reason?: ProviderAdapter.ProviderAdapterProtocolError["reason"],
+  ) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: MUSE_PROVIDER,
       detail,
       ...(payload === undefined ? {} : { payload }),
+      ...(reason === undefined ? {} : { reason }),
     });
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
@@ -346,18 +374,39 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ? `Muse ${method} failed: ${cause.message}`
                 : `Muse ${method} failed`,
               cause,
+              // A closed stdin means the frame never landed, so turn/start admitted nothing.
+              method === "turn/start" &&
+                cause instanceof Error &&
+                cause.message === "spawned MSP host stdin is closed"
+                ? "host_closed_before_turn_start"
+                : undefined,
             ),
         }).pipe(
+          Effect.tapError((error) =>
+            isProtocolError(error) && error.reason === "host_closed_before_turn_start"
+              ? eventPermit.withPermits(1)(failHost(error))
+              : Effect.void,
+          ),
+          // Starting a turn loads the session and can take far longer than a round trip under
+          // load; Codex gives turn/start 2 minutes for the same reason. Other methods keep 30s.
           Effect.timeout(
             method === "session/start" || method === "session/resume"
               ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
-              : (options.requestTimeoutMs ?? 30_000),
+              : method === "turn/start" || method === "session/compact"
+                ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
+                : (options.requestTimeoutMs ?? 30_000),
           ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {
               yield* eventPermit.withPermits(1)(failHost(cause));
-              return yield* protocolError(`Muse ${method} timed out; its host was closed`, cause);
+              return yield* protocolError(
+                `Muse ${method} timed out; its host was closed`,
+                cause,
+                // failHost closes the host, so a turn/start that timed out here was never
+                // admitted by a surviving host; a fresh start on a relaunched host is safe.
+                method === "turn/start" ? "host_closed_before_turn_start" : undefined,
+              );
             }),
           }),
         );
@@ -1069,6 +1118,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             failure,
             failureItemOrdinal: base.ordinal,
             threadDisposition: disposition,
+            // The host died before Muse admitted this turn, so the same request may start
+            // again on a relaunched host instead of failing the run.
+            ...(status === "failed" &&
+            disposition === "broken" &&
+            !turn.compact &&
+            !turn.admitted
+              ? { startFailed: true as const, promptDropped: true as const }
+              : {}),
           });
         } else {
           yield* emit({
@@ -1091,7 +1148,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const failed = host;
         const turn = active;
         broken = true;
-        relaunchable = !turn;
+        // A turn Muse never admitted can start again on a relaunched host; an admitted
+        // turn may already have consumed its prompt, so its host stays unrelaunchable.
+        relaunchable = !turn || !turn.admitted;
         wake = undefined;
         const rootCause = Cause.isCause(cause) ? Cause.squash(cause) : cause;
         const failure = isOpenSessionError(rootCause) ? rootCause.cause : rootCause;
@@ -1440,6 +1499,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (!turn) return;
         if (typeof params.turnId === "string" && !owns(turn, params.turnId) && !turn.compact)
           return;
+        // An owned turn notification proves Muse admitted the turn, even if its ack is still coming.
+        const notificationTurnId =
+          typeof params.turnId === "string" ? params.turnId : itemEvent?.turnId;
+        if (notificationTurnId && owns(turn, notificationTurnId)) turn.admitted = true;
         switch (method) {
           case "item/started":
           case "item/updated":
@@ -2156,6 +2219,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),
+          admitted: false,
           nextOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
           flushScheduled: false,
           interruptRequested: false,
@@ -2243,6 +2307,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               );
               return yield* protocolError("Muse admitted the turn under an unexpected identity");
             }
+            turn.admitted = true;
             if (turnInput.reportReasoningDispatch !== undefined) {
               yield* turnInput.reportReasoningDispatch({ resolved: effort });
             }
@@ -2361,6 +2426,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   providerThreadId: args.providerThread.id,
                   runId: args.runId,
                   cause,
+                  // The host closed before Muse admitted the turn, so nothing was prompted
+                  // and context staged for it is still unsent.
+                  ...(isHostClosedBeforeTurnStart(cause) ? { refusedBeforePrompt: true } : {}),
                 }),
             ),
           ),
