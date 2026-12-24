@@ -838,22 +838,21 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
 const forwardableArguments = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
-  const codec = Schema.toCodecJson(tool.parametersSchema);
+  const codec = Schema.toCodecJson(tool.parametersSchema) as Schema.Schema<
+    Record<string, unknown>
+  >;
   const record = Schema.Record(Schema.String, Schema.Unknown);
   return Schema.decodeTo(
     record,
     SchemaTransformation.transformEffect<
-      { readonly [key: string]: unknown },
-      Record<string, unknown>
+      Record<string, unknown>,
+      { readonly [key: string]: unknown }
     >({
       decode: (input) =>
-        Effect.try({
-          try: () => ({
-            ...input,
-            ...(Schema.decodeUnknownSync(codec)(input) as Record<string, unknown>),
-          }),
-          catch: (error) => new SchemaIssue.InvalidValue({ message: String(error) }),
-        }),
+        Schema.decodeUnknownEffect(codec)(input).pipe(
+          Effect.map((known) => ({ ...input, ...known })),
+          Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
+        ),
       encode: (value) => Effect.succeed({ ...value }),
     }),
   )(record);
