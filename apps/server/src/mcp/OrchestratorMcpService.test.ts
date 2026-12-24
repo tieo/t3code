@@ -5120,6 +5120,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         },
         getThreadRecords: (threadId) =>
           Effect.succeed({
+            runs:
+              threadId === "thread:a-awake"
+                ? [
+                    { id: "run:a-queued-1", status: "queued", queueHoldReason: "usageLimit" },
+                    { id: "run:a-queued-2", status: "queued" },
+                    { id: "run:a-done", status: "completed" },
+                  ]
+                : [],
             subagents:
               threadId.startsWith("thread:c-snoozed-remote") ||
               threadId.startsWith("thread:d-snoozed-remote-hung")
@@ -5277,6 +5285,62 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       );
       const active = yield* mcp.listThreads(client, { allProjects: true });
       assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("filters by provider/updated-since/queued and counts the filtered set", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const plain = yield* mcp.listThreads(client, { allProjects: true, limit: 100 });
+      const counted = yield* mcp.listThreads(client, {
+        allProjects: true,
+        limit: 100,
+        includeCounts: true,
+        includeQueueInfo: true,
+      });
+      assert.equal(counted.total, plain.total);
+      assert.equal(counted.counts?.total, counted.total);
+      assert.equal(counted.counts?.queued, 1);
+      assert.equal(counted.counts?.failed, 0);
+      assert.equal(
+        Object.values(counted.counts?.byStatus ?? {}).reduce((sum, n) => sum + n, 0),
+        counted.total,
+      );
+      const awake = counted.threads.find((thread) => thread.threadId === "thread:a-awake");
+      assert.equal(awake?.queuedRunCount, 2);
+      assert.deepStrictEqual(awake?.queueHoldReasons, ["usageLimit"]);
+      const queuedOnly = yield* mcp.listThreads(client, { allProjects: true, queued: true });
+      assert.deepStrictEqual(
+        queuedOnly.threads.map((thread) => thread.threadId),
+        [ThreadId.make("thread:a-awake")],
+      );
+      const notQueued = yield* mcp.listThreads(client, {
+        allProjects: true,
+        queued: false,
+        limit: 100,
+      });
+      assert.isFalse(notQueued.threads.some((thread) => thread.threadId === "thread:a-awake"));
+      const byProvider = yield* mcp.listThreads(client, {
+        allProjects: true,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      });
+      assert.equal(byProvider.total, plain.total);
+      const byNobody = yield* mcp.listThreads(client, {
+        allProjects: true,
+        providerInstanceId: ProviderInstanceId.make("no-such-provider"),
+      });
+      assert.equal(byNobody.total, 0);
+      const since2000 = yield* mcp.listThreads(client, {
+        allProjects: true,
+        updatedSince: "2000-01-01T00:00:00.000Z",
+        limit: 100,
+      });
+      assert.equal(since2000.total, plain.total);
+      const since2027 = yield* mcp.listThreads(client, {
+        allProjects: true,
+        updatedSince: "2027-01-01T00:00:00.000Z",
+      });
+      assert.equal(since2027.total, 0);
     }).pipe(Effect.provide(service)),
   );
 

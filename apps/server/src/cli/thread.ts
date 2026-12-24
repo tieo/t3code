@@ -1225,39 +1225,92 @@ const threadListCommand = Command.make("list", {
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("List threads from every project instead of one."),
+    Flag.withDefault(false),
+  ),
+  provider: Flag.String("provider").pipe(
+    Flag.withDescription("Only threads on this provider instance id."),
+    Flag.optional,
+  ),
+  updatedSince: Flag.String("updated-since").pipe(
+    Flag.withDescription("Only threads updated at or after this ISO date-time."),
+    Flag.optional,
+  ),
+  queued: Flag.Boolean("queued").pipe(
+    Flag.withDescription("Only threads with at least one queued run."),
+    Flag.withDefault(false),
+  ),
+  queueInfo: Flag.Boolean("queue-info").pipe(
+    Flag.withDescription("Show each thread's queued run count and hold reasons."),
+    Flag.withDefault(false),
+  ),
+  counts: Flag.Boolean("counts").pipe(
+    Flag.withDescription(
+      "Also print filtered-set counts (failed, queued, settled, snoozed, by status).",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List a project's threads, newest first."),
+  Command.withDescription("List threads, newest first. Filters and counts mirror t3_thread_list."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         // A linked environment has no path on this machine: list all of its projects, or the one named by id.
-        const remoteAll = Option.isSome(flags.environment) && flags.project === ".";
+        const remoteAll = flags.all || (Option.isSome(flags.environment) && flags.project === ".");
         const scope = remoteAll
           ? { allProjects: true }
           : { projectId: (yield* resolveProject(tools, flags.project)).id };
+        const filters = {
+          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider } : {}),
+          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince } : {}),
+          ...(flags.queued ? { queued: true } : {}),
+          ...(flags.queueInfo ? { includeQueueInfo: true } : {}),
+          ...(flags.counts ? { includeCounts: true } : {}),
+        };
         const threads: Array<OrchestratorMcpThreadListItem> = [];
+        let firstCounts: OrchestratorMcpThreadListResult["counts"];
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
-            { ...scope, includeSubagents: true, limit: 100, cursor },
+            { ...scope, ...filters, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
+          firstCounts ??= page.counts;
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
           cursor = page.nextCursor;
         }
         if (flags.json) {
+          const enriched = yield* Effect.forEach(threads, (thread) =>
+            withAllPullRequests(tools, thread),
+          );
           return yield* printJson(
-            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+            flags.counts && firstCounts !== undefined
+              ? { threads: enriched, counts: firstCounts }
+              : enriched,
           );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
-          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+          const queue =
+            thread.queuedRunCount === undefined
+              ? ""
+              : `  queued:${thread.queuedRunCount}${thread.queueHoldReasons === undefined ? "" : ` holds:${thread.queueHoldReasons.join(",")}`}`;
+          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}${queue}`);
+        }
+        if (flags.counts && firstCounts !== undefined) {
+          yield* Console.log(
+            `counts: total=${firstCounts.total} failed=${firstCounts.failed} queued=${firstCounts.queued} settled=${firstCounts.settled} snoozed=${firstCounts.snoozed} byStatus=${Object.entries(
+              firstCounts.byStatus,
+            )
+              .map(([status, n]) => `${status}:${n}`)
+              .join(",")}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
