@@ -423,9 +423,7 @@ function createStdioMcpClient(command: string, args: string[], extraEnv: Record<
         }
       });
       const fail = (error: Error) => failAll(error);
-      child.on("error", (error) =>
-        fail(error instanceof Error ? error : new Error(String(error))),
-      );
+      child.on("error", (error) => fail(error instanceof Error ? error : new Error(String(error))));
       child.on("exit", (code) => fail(new Error("MCP stdio server exited (" + String(code) + ")")));
       await request(
         "initialize",
@@ -900,11 +898,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return attempt;
   };
 
-  // The thread's resolved external servers, written by T3 for this session:
-  // Pi's own mcp.json is the user's, so T3's set (project and thread
-  // overrides applied, secrets materialized) arrives here instead. Each
-  // server that cannot be reached is warned about at session_start and
-  // skipped; it never takes the bridge or sibling servers down with it.
+  // T3's resolved external servers, in this session's file: Pi's own
+  // mcp.json stays the user's. Unreachable ones warn at session_start.
   const externalServerWarnings: string[] = [];
   const registerExternalServers = async () => {
     const serversPath = env(piMcpConfig.SERVERS_PATH_ENV);
@@ -945,7 +940,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
             : undefined;
       if (externalClient === undefined) {
         externalServerWarnings.push(
-          "MCP server " + name + " has a transport this session cannot use; its tools are unavailable.",
+          "MCP server " +
+            name +
+            " has a transport this session cannot use; its tools are unavailable.",
         );
         continue;
       }
