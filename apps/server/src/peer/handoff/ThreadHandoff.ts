@@ -1896,6 +1896,7 @@ const make = Effect.gen(function* () {
       .filter(
         (entry) =>
           entry.settledOverride !== "active" &&
+          entry.lineage.relationshipToParent !== "subagent" &&
           !placementAttempts.has(entry.id) &&
           (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
       )
@@ -1907,7 +1908,14 @@ const make = Effect.gen(function* () {
       readonly entry: (typeof candidates)[number];
       readonly zeroRuns: boolean;
     }> = [];
-    for (const entry of candidates.slice(0, 25)) {
+    // Scout until 25 movable candidates are collected, not a fixed prefix:
+    // the oldest-by-updatedAt prefix can be all archived/pinned/running
+    // threads, which would starve placement forever. The scan bound keeps
+    // one pass's shell/record reads finite on hosts with many threads.
+    let scanned = 0;
+    for (const entry of candidates) {
+      if (scouted.length >= 25 || scanned >= 200) break;
+      scanned += 1;
       const shell = yield* projections
         .getThreadShell(entry.id)
         .pipe(Effect.orElseSucceed(() => null));
