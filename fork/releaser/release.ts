@@ -1517,6 +1517,21 @@ function supersedeOlderReleaseUnits(
     log(`Cancelling queued job ${job.id} for superseded ${job.unit}`);
     NodeChildProcess.spawnSync("systemctl", ["--user", "cancel", job.id], { encoding: "utf8" });
   }
+  // A stop is requested synchronously but the unit terminates asynchronously:
+  // spawning now would overlap the dying unit (da2957c/d192a6c overlapped 12s
+  // on 2026-12-24). Wait until every cancelled unit is actually inactive
+  // before the caller starts its own, so exactly one tip unit runs at a time.
+  for (let waited = 0; cancelled.size > 0 && waited < 60; waited++) {
+    const stillActive = listUnits()
+      .split(/\r?\n/)
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([, , activeState]) => activeState === "active")
+      .map(([unitName]) => unitName)
+      .filter((unitName) => cancelled.has(unitName));
+    if (stillActive.length === 0) break;
+    if (waited === 0) log(`Waiting for superseded units to stop: ${stillActive.join(", ")}`);
+    NodeChildProcess.spawnSync("sleep", ["1"]);
+  }
   return blockers;
 }
 
