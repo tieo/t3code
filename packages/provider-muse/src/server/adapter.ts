@@ -115,6 +115,10 @@ import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPrese
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 import { MuseProviderCapabilities } from "./capabilities.ts";
 
+// session/start and session/resume spawn every configured MCP server before
+// replying, so on a loaded host they legitimately outlive ordinary requests.
+const SESSION_START_TIMEOUT_MS = 120_000;
+
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
@@ -345,7 +349,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               cause,
             ),
         }).pipe(
-          Effect.timeout(options.requestTimeoutMs ?? 30_000),
+          Effect.timeout(
+            method === "session/start" || method === "session/resume"
+              ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
+              : (options.requestTimeoutMs ?? 30_000),
+          ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {
@@ -1349,7 +1357,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               ? yield* Effect.service(Digest.Digest).pipe(
                   Effect.provide(Digest.layerWebCrypto),
                   Effect.flatMap((digest) =>
-                    digest.digestHex(Digest.sha256, new TextEncoder().encode(`muse-home\0${museHome}`)),
+                    digest.digestHex(
+                      Digest.sha256,
+                      new TextEncoder().encode(`muse-home\0${museHome}`),
+                    ),
                   ),
                   Effect.map((hex) => `muse-home:${hex}`),
                   Effect.orElseSucceed(() => undefined),
@@ -1929,12 +1940,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          // The thread's resolved external servers ride next to the T3 bridge, as
-          // every adapter is meant to add them: a Muse session gets no external
-          // servers from Muse's own files (session/start runs in serve mode), so
-          // the ones T3 resolved from settings are the only way in. Optional, like
-          // the bridge: Muse's required default fails the whole run when one
-          // server is unreachable.
+          // The thread's resolved external servers ride next to the T3 bridge
+          // (serve mode reads no Muse settings files, so these are the only way
+          // in). Optional, like the bridge: one unreachable server must not fail the run.
           const externalMcpServers = Object.fromEntries(
             (mcpSession?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];

@@ -207,7 +207,7 @@ describe("MuseAdapter", () => {
       });
       const fake = yield* makeFakeMuse();
       fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-      yield* makeHarness(fake, INSTANCE_ID, undefined);
+      yield* openMuse(fake);
       const call = yield* fake.takeCall("session/start");
       assert.deepStrictEqual(call.params.config, {
         mcpServers: {
@@ -232,7 +232,7 @@ describe("MuseAdapter", () => {
           },
         },
       });
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
@@ -262,6 +262,25 @@ describe("MuseAdapter", () => {
           approvalMode,
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("waits longer than the per-request timeout for a slow session/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const start = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("session/start", start.promise);
+      const opening = yield* openMuse(fake).pipe(Effect.forkScoped);
+      yield* fake.takeCall("session/start");
+      // A loaded host, or one spawning every configured MCP server, can hold
+      // session/start open well past the budget that bounds ordinary requests.
+      yield* TestClock.adjust("60 seconds");
+      start.resolve({
+        session: { sessionId: fake.sessionId(), modelId: MODEL, activeTurnId: null },
+        history: { items: [] },
+      });
+      const { thread } = yield* Fiber.join(opening);
+      assert.isDefined(thread.currentProviderThread());
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
