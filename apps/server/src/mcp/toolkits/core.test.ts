@@ -480,10 +480,18 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
         Effect.result,
       );
     expect(dispatched).toEqual([]);
-    expect(outcome).toMatchObject({
-      _tag: "Failure",
-      failure: { message: expect.stringContaining('Unknown argument "threadIds"') },
-    });
+    expect(outcome._tag).toBe("Success");
+    if (outcome._tag === "Success") {
+      expect(outcome.success.structuredContent).toMatchObject({
+        results: [
+          {
+            threadId: "other-thread",
+            ok: false,
+            error: expect.stringContaining("was not found"),
+          },
+        ],
+      });
+    }
   }).pipe(
     Effect.provide(
       layerThreadServer({

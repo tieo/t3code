@@ -205,6 +205,7 @@ const LOCAL_FAILURE_CODES = {
   push_rejected_by_remote: "PullRequestGitPushRejectedByRemote",
   push_rejected_non_fast_forward: "PullRequestGitPushRejectedNonFastForward",
   ref_name_conflict: "PullRequestGitRefNameConflict",
+  ref_locked: "PullRequestGitRefLocked",
   ref_not_found: "PullRequestGitRefNotFound",
   remote_unreachable: "PullRequestGitRemoteUnreachable",
   tag_would_be_clobbered: "PullRequestGitTagWouldBeClobbered",

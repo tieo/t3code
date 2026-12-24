@@ -404,7 +404,12 @@ export function candidateOrigin(
     .join(" · ");
 }
 export const suggestionsTitle = msg("Suggestions");
-const kinds = { promise: msg("Promise"), instruction: msg("Instruction"), request: msg("Request") };
+const kinds = {
+  promise: msg("Promise"),
+  instruction: msg("Instruction"),
+  request: msg("Request"),
+  decision: msg("Decision"),
+};
 const statuses = {
   created: msg("Created"),
   dismissed: msg("Dismissed"),
