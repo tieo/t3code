@@ -1540,7 +1540,7 @@ function releaseConnector(
     run("tar", ["-xf", source], { cwd });
     NodeFS.unlinkSync(source);
     NodeFS.mkdirSync(NodePath.join(cwd, "tool"));
-    for (const name of ["release.ts", "selection.cjs", "../connect-config.cjs"]) {
+    for (const name of ["release.ts", "selection.cjs", "receipts.cjs", "../connect-config.cjs"]) {
       NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(cwd, "tool", name));
     }
     run(
