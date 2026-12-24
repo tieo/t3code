@@ -112,6 +112,9 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
 };
 
 const decodeSearchText = (text: string) => {
+  // Both transforms need a bracket: citations start "[Assistant quote](" and
+  // links start "[", so bracket-less text is already its readable form.
+  if (!text.includes("[")) return { plain: text, stored: null };
   const base = assistantCitationsToPlainText(text);
   if (!base.includes("[") || !base.includes("]("))
     return { plain: base, stored: base !== text ? base : null };
