@@ -299,6 +299,5 @@ it("lists a held queued message in the thread like any queued one, with Send now
   await using _screen = await renderQueue();
 
   await expect.element(page.getByText("Sent before the restart", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("Restarted", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Send now", { exact: true })).toBeVisible();
 });

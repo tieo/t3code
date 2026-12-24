@@ -4,11 +4,7 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import {
-  queueHoldReasonChip,
-  queuedRunMoves,
-  type QueueHoldReasonChip,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -66,34 +62,6 @@ import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
-
-/** Why this queued message is held, on its own row instead of in a separate tray. */
-function QueuedHoldChip(props: { readonly chip: QueueHoldReasonChip }) {
-  const theme = useTheme();
-  const color =
-    props.chip.tone === "error"
-      ? theme.danger
-      : props.chip.tone === "warning"
-        ? theme.warning
-        : theme.muted;
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        alignSelf: "flex-start",
-        paddingHorizontal: 6,
-        paddingVertical: 1,
-        borderWidth: 1,
-      }}
-      style={{ background: theme.subtle, borderColor: theme.border, cornerRadius: 999 }}
-    >
-      <Text fontSize={11} fontWeight="medium" color={color} numberOfLines={1}>
-        {props.chip.label}
-      </Text>
-    </View>
-  );
-}
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 
@@ -304,11 +272,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-        const holdChip = queueHoldReasonChip({
-          run,
-          usageLimitResetAt: shell?.runtime?.usageLimitResetAt ?? null,
-          resolve: m,
-        });
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -343,7 +306,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
-                  {holdChip ? <QueuedHoldChip chip={holdChip} /> : null}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>

@@ -4,7 +4,6 @@ import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts"
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
-  queueHoldReasonChip,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -520,54 +519,5 @@ describe("thread workflows", () => {
     expect(targets(2)).toEqual([b, undefined]);
     expect(targets(-1)).toEqual([]);
     expect(queuedRunMoves(queued.slice(0, 1), 0)).toEqual([]);
-  });
-
-  it.each([
-    ["restart", "warning", "Restarted 09:30"],
-    ["stop", "warning", "Stopped"],
-    ["failure", "error", "Provider failed"],
-  ] as const)("names a %s hold with its tone", (reason, tone, label) => {
-    expect(
-      queueHoldReasonChip({
-        run: { queueHeld: true, queueHoldReason: reason, queueHeldAt: "2026-12-24T09:30:00.000Z" },
-        formatClock: () => "09:30",
-      }),
-    ).toEqual({ tone, reason, label });
-  });
-
-  it("names a usage-limit hold quietly, with the reset time only while it is ahead", () => {
-    const run = { queueHeld: true, queueHoldReason: "usageLimit" as const };
-    const nowMs = Date.parse("2026-12-24T08:00:00.000Z");
-    expect(
-      queueHoldReasonChip({
-        run,
-        usageLimitResetAt: "2026-12-24T10:00:00.000Z",
-        formatClock: () => "10:00",
-        nowMs,
-      }),
-    ).toEqual({ tone: "quiet", reason: "usageLimit", label: "Limited · 10:00" });
-    expect(
-      queueHoldReasonChip({
-        run,
-        usageLimitResetAt: "2026-12-24T07:00:00.000Z",
-        formatClock: () => "07:00",
-        nowMs,
-      }),
-    ).toEqual({ tone: "quiet", reason: "usageLimit", label: "Limited" });
-    expect(queueHoldReasonChip({ run, nowMs })).toEqual({
-      tone: "quiet",
-      reason: "usageLimit",
-      label: "Limited",
-    });
-  });
-
-  it("falls back to a plain Held chip and shows nothing for an unheld run", () => {
-    expect(queueHoldReasonChip({ run: { queueHeld: true } })).toEqual({
-      tone: "warning",
-      reason: null,
-      label: "Held",
-    });
-    expect(queueHoldReasonChip({ run: { queueHeld: false, queueHoldReason: "stop" } })).toBeNull();
-    expect(queueHoldReasonChip({ run: {} })).toBeNull();
   });
 });
