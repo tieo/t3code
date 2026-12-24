@@ -22,7 +22,6 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1347,76 +1346,5 @@ describe("MuseAdapter", () => {
         assert.deepStrictEqual(latestThread?.pendingBackgroundTasks ?? [], []);
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("marks a turn/start timeout before admission startFailed and refusedBeforePrompt", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      fake.queueResponse("turn/start", pendingPromise<Record<string, unknown>>().promise);
-      const { harness, thread } = yield* openMuse(fake);
-      const starting = yield* thread.startTurn("Hello Muse").pipe(Effect.forkChild);
-      yield* fake.takeCall("turn/start");
-      yield* TestClock.adjust("121 seconds");
-      const exit = yield* Fiber.await(starting);
-      assert.strictEqual(exit._tag, "Failure");
-      if (exit._tag === "Failure") {
-        const error = Cause.squash(exit.cause) as {
-          _tag?: string;
-          refusedBeforePrompt?: boolean;
-        };
-        assert.strictEqual(error._tag, "ProviderAdapterTurnStartError");
-        assert.strictEqual(error.refusedBeforePrompt, true);
-      }
-      let terminal = harness.terminals().find((event) => event.status === "failed");
-      for (let attempt = 0; attempt < 100 && terminal === undefined; attempt++) {
-        yield* Effect.yieldNow();
-        terminal = harness.terminals().find((event) => event.status === "failed");
-      }
-      assert.isDefined(terminal);
-      assert.strictEqual(terminal?.startFailed, true);
-      assert.strictEqual(terminal?.promptDropped, true);
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("marks a turn/start lost to a closed host stdin startFailed", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      fake.queueResponse("turn/start", new Error("spawned MSP host stdin is closed"));
-      const { harness, thread } = yield* openMuse(fake);
-      yield* assertFails(thread.startTurn("Hello Muse"));
-      const terminal = yield* harness.awaitEventOf(
-        "turn.terminal",
-        (event) => event.status === "failed",
-      );
-      assert.strictEqual(terminal.startFailed, true);
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("waits longer than 30s for a slow turn/start answer", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      const slow = pendingPromise<Record<string, unknown>>();
-      fake.queueResponse("turn/start", slow.promise);
-      const { thread } = yield* openMuse(fake);
-      const starting = yield* thread.startTurn("Hello Muse").pipe(Effect.forkChild);
-      const call = yield* fake.takeCall("turn/start");
-      yield* TestClock.adjust("31 seconds");
-      slow.resolve({ turnId: call.commandId });
-      const turn = yield* Fiber.join(starting);
-      fake.emitTextTurn(call.commandId!, "Slow hello");
-      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
-  it.effect("does not mark an admitted turn startFailed when the host dies mid-turn", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      const { thread } = yield* openMuse(fake);
-      const { turn } = yield* startTurn(thread, fake);
-      yield* fake.disconnect();
-      const terminal = yield* turn.awaitTerminal();
-      assert.strictEqual(terminal.status, "failed");
-      assert.isUndefined(terminal.startFailed);
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });

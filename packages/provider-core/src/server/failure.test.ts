@@ -17,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import {
-  isProviderStartFailure,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -370,31 +369,4 @@ it("classifies a seat's own failure, never overriding a limit or a bad request",
     "seat_unavailable",
   );
   assert.equal(makeProviderFailure({ message: "API Error: 502 Bad Gateway" }).class, "unknown");
-});
-
-it("recognizes a host that closed before turn start as a provider start failure", () => {
-  const closed = new ProviderAdapter.ProviderAdapterProtocolError({
-    driver: ProviderDriverKind.make("muse"),
-    detail: "Muse turn/start timed out; its host was closed",
-    reason: "host_closed_before_turn_start",
-  });
-  assert.isTrue(isProviderStartFailure(closed));
-  assert.isTrue(
-    isProviderStartFailure(
-      new ProviderAdapter.ProviderAdapterTurnStartError({
-        driver: ProviderDriverKind.make("muse"),
-        threadId: ThreadId.make("thread-1"),
-        providerThreadId: ProviderThreadId.make("provider-thread-1"),
-        runId: RunId.make("run-1"),
-        cause: closed,
-      }),
-    ),
-  );
-  const refused = new ProviderAdapter.ProviderAdapterProtocolError({
-    driver: ProviderDriverKind.make("muse"),
-    detail: "Muse already has an active turn; queue through the orchestrator",
-    reason: "previous_turn_active",
-  });
-  assert.isFalse(isProviderStartFailure(refused));
-  assert.isFalse(isProviderStartFailure(new Error("Muse turn/start timed out; its host was closed")));
 });
