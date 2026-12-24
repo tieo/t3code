@@ -680,52 +680,86 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      if (input.action === "delete" && caller?.id === projection.thread.id) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "A thread cannot delete itself from inside it. Delete it with `t3 thread delete` from another session.",
+  t3_thread_organize: McpToolAccess.writesThreads(
+    (input) => input.threadIds ?? [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const organizeOne = Effect.fn("mcp.threadOrganizeOne")(function* (
+          targetId: ThreadId | undefined,
+        ) {
+          const { threads, projection, caller } = yield* readThread(targetId);
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          if (input.action === "settle") {
+            return yield* threads
+              .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+              .pipe(Effect.mapError(dispatchFailure));
+          }
+          if (input.action === "delete" && caller?.id === projection.thread.id) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "A thread cannot delete itself from inside it. Delete it with `t3 thread delete` from another session.",
+            });
+          }
+          let command: OrchestrationV2Command;
+          switch (input.action) {
+            case "snooze":
+              command = {
+                ...common,
+                type: "thread.snooze",
+                snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+              };
+              break;
+            case "unsnooze":
+            case "unsettle":
+              command = { ...common, type: `thread.${input.action}`, reason: "user" };
+              break;
+            case "mark_unread":
+              command = { ...common, type: "thread.mark-unread" };
+              break;
+            case "pin": {
+              // Always send a key, as the client does: the reducer ignores it for a
+              // thread that is already pinned, and a projection read before this
+              // command can be stale if an unpin commits in between.
+              const orderKey = yield* topOfPinnedRunKey(threads);
+              command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+              break;
+            }
+            default:
+              command = { ...common, type: `thread.${input.action}` };
+          }
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
         });
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+        if (input.threadIds === undefined) return yield* organizeOne(input.threadId);
+        const results: Array<{
+          threadId: ThreadId;
+          ok: boolean;
+          sequence?: number;
+          error?: string;
+        }> = [];
+        for (const threadId of input.threadIds) {
+          const outcome = yield* Effect.result(organizeOne(threadId));
+          if (outcome._tag === "Success") {
+            const sequence = (outcome.success as { sequence?: number }).sequence;
+            results.push(
+              sequence === undefined ? { threadId, ok: true } : { threadId, ok: true, sequence },
+            );
+          } else {
+            // Formatting one failure must never fail the whole bulk call.
+            const message = yield* Effect.try({
+              try: () => {
+                const failure = (outcome as { failure?: { message?: unknown } }).failure;
+                return typeof failure?.message === "string" ? failure.message : "organize failed";
+              },
+              catch: () =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: "organize failed" }),
+            }).pipe(Effect.catch((failure) => Effect.succeed(failure.message)));
+            results.push({ threadId, ok: false, error: message });
+          }
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        return { results };
+      }),
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

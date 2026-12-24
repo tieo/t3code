@@ -1665,27 +1665,72 @@ const threadUnsettleCommand = Command.make("unsettle", {
   ),
 );
 
+const ThreadBulkOrganizeResult = Schema.Struct({
+  results: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      ok: Schema.Boolean,
+      sequence: Schema.optional(NonNegativeInt),
+      error: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
 const threadDeleteCommand = Command.make("delete", {
   ...projectLocationFlags,
   environment: environmentFlag,
   thread: threadArgument,
+  id: Flag.String("id").pipe(
+    Flag.withDescription("Additional thread ids to delete in the same call. Repeat for more."),
+    Flag.atLeast(0),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Permanently delete a thread and its history; archiving only hides a thread.",
+    "Permanently delete a thread and its history; archiving only hides a thread. Repeat --id to delete many in one call.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const threadId = yield* decodeThreadId(flags.thread);
+      const threadIds = yield* Effect.forEach(
+        [flags.thread, ...flags.id],
+        (value) => decodeThreadId(value),
+        { concurrency: 1 },
+      );
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.delete")(function* (tools) {
+          if (threadIds.length === 1) {
+            const result = yield* tools.call(
+              "t3_thread_organize",
+              { threadId: threadIds[0], action: "delete" },
+              OrchestrationV2DispatchCommandResult,
+            );
+            yield* flags.json ? printJson(result) : Console.log("Deleted.");
+            return;
+          }
           const result = yield* tools.call(
             "t3_thread_organize",
-            { threadId, action: "delete" },
-            OrchestrationV2DispatchCommandResult,
+            { threadIds, action: "delete" },
+            ThreadBulkOrganizeResult,
           );
-          yield* flags.json ? printJson(result) : Console.log("Deleted.");
+          if (flags.json) {
+            yield* printJson(result);
+          } else {
+            for (const entry of result.results) {
+              yield* Console.log(
+                entry.ok
+                  ? `deleted ${entry.threadId}`
+                  : `FAILED ${entry.threadId}: ${entry.error ?? "unknown error"}`,
+              );
+            }
+          }
+          const failed = result.results.filter((entry) => !entry.ok);
+          if (failed.length > 0) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_organize",
+              detail: `${failed.length} of ${result.results.length} threads were not deleted.`,
+            });
+          }
         }),
       );
     }).pipe(reportThreadErrors),

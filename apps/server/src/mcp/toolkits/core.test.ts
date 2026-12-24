@@ -570,6 +570,56 @@ it.effect("deletes another thread through organize", () => {
   );
 });
 
+it.effect("bulk-deletes many threads through organize with per-thread results", () => {
+  const dispatched: Array<unknown> = [];
+  const firstId = ThreadId.make("mcp-core-bulk-first");
+  const secondId = ThreadId.make("mcp-core-bulk-second");
+  const missingId = ThreadId.make("mcp-core-bulk-missing");
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_organize",
+        arguments: { action: "delete", threadIds: [firstId, missingId, secondId] },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      results: [
+        { threadId: firstId, ok: true },
+        { threadId: missingId, ok: false },
+        { threadId: secondId, ok: true },
+      ],
+    });
+    expect(dispatched).toMatchObject([
+      { type: "thread.delete", threadId: firstId },
+      { type: "thread.delete", threadId: secondId },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId),
+          McpToolAccessTestkit.liveThreadShell(firstId),
+          McpToolAccessTestkit.liveThreadShell(secondId),
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

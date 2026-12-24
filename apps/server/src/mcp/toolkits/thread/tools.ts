@@ -40,10 +40,11 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, delete, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active. `delete` permanently removes the named thread and its history (archive only hides it); a thread cannot delete itself from inside it.",
+    "Pin, snooze, settle, archive, delete, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active. `delete` permanently removes the named thread and its history (archive only hides it); a thread cannot delete itself from inside it. `threadIds` (up to 100) applies the action to many threads in one call instead of `threadId`, answering per-thread results so one refusal does not stop the rest.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
+    threadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(100))),
     action: Schema.Literals([
       "pin",
       "unpin",
@@ -61,6 +62,16 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+    Schema.Struct({
+      results: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          ok: Schema.Boolean,
+          sequence: Schema.optional(NonNegativeInt),
+          error: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
   ]),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
