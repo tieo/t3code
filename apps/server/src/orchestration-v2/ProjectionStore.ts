@@ -59,6 +59,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
@@ -387,10 +388,19 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "usageLimitResetAt"
+  | "lastErrorClass"
+  | "limitRecovery"
+  | "historyOrigin"
+  | "delegatedFrom"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** The latest run sits held in the queue (failure retry, restart, usage limit, or stop). */
+    readonly latestRunQueueHeld?: boolean;
+    readonly latestRunQueueHoldReason?: OrchestrationV2QueueHoldReason;
+    readonly latestRunQueueRetryAt?: DateTime.Utc | null;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1945,6 +1955,13 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly latest_run_queue_held: number | null;
+  readonly latest_run_queue_hold_reason: string | null;
+  readonly latest_run_queue_retry_at: string | null;
+  readonly pending_request_id: string | null;
+  readonly pending_request_kind: string | null;
+  readonly pending_request_created_at: string | null;
+  readonly pending_request_blocking: number | null;
 };
 
 type ShellItemCountRow = {
@@ -13683,6 +13700,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+              json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
+              json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
+              json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
+              (
+                SELECT request.runtime_request_id
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_id,
+              (
+                SELECT request.kind
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_kind,
+              (
+                SELECT request.created_at
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_created_at,
+              (
+                SELECT CASE
+                  WHEN json_extract(request.payload_json, '$.responseCapability.type') = 'message'
+                  THEN 0 ELSE 1
+                END
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_blocking,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -13768,7 +13819,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
-                  AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND active.status IN ('preparing', 'starting', 'running')
+              )
+              AND NOT EXISTS (
+                -- A waiting run belongs to a question the user answers; only a decide card
+                -- (kind user_input) may reach the sweep, which snoozes it until answered.
+                SELECT 1 FROM orchestration_v2_projection_runs waiting
+                WHERE waiting.thread_id = t.thread_id
+                  AND waiting.status = 'waiting'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runtime_requests decide
+                    WHERE decide.thread_id = t.thread_id
+                      AND decide.status = 'pending'
+                      AND decide.kind = 'user_input'
+                  )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs held
@@ -13778,18 +13842,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND held.status = 'queued'
                   AND json_valid(held.payload_json)
                   AND json_extract(held.payload_json, '$.queueHeld') IS 1
+                  AND held_msg.message_id IS NOT NULL
+                  AND json_valid(held_msg.payload_json)
                   AND (
-                    held_msg.message_id IS NULL
-                    OR NOT json_valid(held_msg.payload_json)
-                    OR (
-                      json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
-                      AND json_extract(held_msg.payload_json, '$.notification') IS NULL
-                    )
+                    json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NOT NULL
+                    OR json_extract(held_msg.payload_json, '$.notification') IS NOT NULL
                   )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                  AND request.kind != 'user_input'
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
@@ -13855,6 +13918,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
+                  ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
+                  ...(row.latest_run_queue_hold_reason === "restart" ||
+                  row.latest_run_queue_hold_reason === "stop" ||
+                  row.latest_run_queue_hold_reason === "failure" ||
+                  row.latest_run_queue_hold_reason === "usageLimit"
+                    ? { latestRunQueueHoldReason: row.latest_run_queue_hold_reason }
+                    : {}),
+                  latestRunQueueRetryAt:
+                    row.latest_run_queue_retry_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.latest_run_queue_retry_at),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null
@@ -13865,7 +13939,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
                   activityRunStatus: null,
                   activityRunStartedAt: null,
-                  pendingRuntimeRequest: null,
+                  pendingRuntimeRequest:
+                    row.pending_request_id !== null &&
+                    row.pending_request_kind === "user_input" &&
+                    row.pending_request_created_at !== null
+                      ? {
+                          id: RuntimeRequestId.make(row.pending_request_id),
+                          kind: "user_input" as const,
+                          createdAt: DateTime.makeUnsafe(row.pending_request_created_at),
+                          blocking: row.pending_request_blocking !== 0,
+                        }
+                      : null,
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
