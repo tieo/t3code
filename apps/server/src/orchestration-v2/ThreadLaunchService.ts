@@ -78,8 +78,9 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
-// The agent waits for its branch name; a rate-limited provider would hold it for minutes.
-const BRANCH_NAME_TIMEOUT = "20 seconds";
+// Generation spawns a provider CLI and waits for its reply; under load that cold start runs
+// well past 20s. It overlaps provisioning, so this bounds a hung provider more than latency.
+const BRANCH_NAME_TIMEOUT = "60 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -1081,94 +1082,111 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
-        const generatedName =
+        // A failed generation keeps the temporary branch; only an actual rename failure
+        // earns a notice, since the provider's error text is not actionable for the user.
+        const generatedName = (
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName);
+            : Fiber.join(branchName)
+        ).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Branch name generation failed; keeping the temporary branch", {
+                cause,
+              }).pipe(Effect.as<TextGeneration.BranchNameGenerationResult | null>(null)),
+          ),
+        );
         branchRename = yield* generatedName.pipe(
-          Effect.flatMap(({ branch: newBranch }) =>
-            Effect.gen(function* () {
-              // Finish the rename and all shared thread updates before cleanup or retry.
-              // A reused task folder renames as a whole only when the thread owns all of it.
-              const existingFolder =
-                createdTaskFolder === null && input.workspaceStrategy.type === "existing_worktree"
-                  ? yield* taskFolders
-                      .find(worktreeCwd)
-                      .pipe(
-                        Effect.map((taskFolder) =>
-                          taskFolder !== null &&
-                          path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
-                            ? taskFolder
-                            : null,
-                        ),
-                      )
-                  : null;
-              const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
-              const renamed =
-                taskFolderRoot === null
-                  ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
-                  : yield* taskFolders.renameBranch({
-                      root: taskFolderRoot,
-                      oldBranch,
-                      newBranch,
-                    });
-              const sharedPaths = [
-                worktreeCwd,
-                ...(existingFolder?.repositories ?? [])
-                  .map((repository) => repository.worktreePath)
-                  .filter((checkout) => checkout !== worktreeCwd),
-              ];
-              createdBranch = renamed.branch;
-              yield* threads
-                .dispatch({
-                  type: "thread.metadata.update",
-                  commandId: CommandId.make(`${input.commandId}:branch-rename`),
-                  threadId,
-                  branch: renamed.branch,
-                  worktreePath: worktreeCwd,
-                  expectedBranch: oldBranch,
-                  expectedWorktreePath: worktreeCwd,
-                })
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Parent thread worktree branch update failed", {
-                      threadId,
-                      cause,
-                    }),
-                  ),
-                );
-              // Update parents first so children inherit names; reread each pass for newly updated descendants.
-              const visited = new Set([threadId]);
-              while (true) {
-                const snapshots = yield* Effect.forEach(sharedPaths, (worktreePath) =>
-                  threads.getShellSnapshot({ worktreePath }),
-                );
-                const sharing = snapshots
-                  .flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads])
-                  .filter((thread) => !visited.has(thread.id) && thread.branch === oldBranch);
-                if (sharing.length === 0) break;
-                for (const thread of sharing) {
-                  visited.add(thread.id);
+          Effect.flatMap((generated) =>
+            generated === null
+              ? Effect.void
+              : Effect.gen(function* () {
+                  const newBranch = generated.branch;
+                  // Finish the rename and all shared thread updates before cleanup or retry.
+                  // A reused task folder renames as a whole only when the thread owns all of it.
+                  const existingFolder =
+                    createdTaskFolder === null &&
+                    input.workspaceStrategy.type === "existing_worktree"
+                      ? yield* taskFolders
+                          .find(worktreeCwd)
+                          .pipe(
+                            Effect.map((taskFolder) =>
+                              taskFolder !== null &&
+                              path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
+                                ? taskFolder
+                                : null,
+                            ),
+                          )
+                      : null;
+                  const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
+                  const renamed =
+                    taskFolderRoot === null
+                      ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
+                      : yield* taskFolders.renameBranch({
+                          root: taskFolderRoot,
+                          oldBranch,
+                          newBranch,
+                        });
+                  const sharedPaths = [
+                    worktreeCwd,
+                    ...(existingFolder?.repositories ?? [])
+                      .map((repository) => repository.worktreePath)
+                      .filter((checkout) => checkout !== worktreeCwd),
+                  ];
+                  createdBranch = renamed.branch;
                   yield* threads
                     .dispatch({
                       type: "thread.metadata.update",
-                      commandId: CommandId.make(`${input.commandId}:branch-rename:${thread.id}`),
-                      threadId: thread.id,
+                      commandId: CommandId.make(`${input.commandId}:branch-rename`),
+                      threadId,
                       branch: renamed.branch,
+                      worktreePath: worktreeCwd,
                       expectedBranch: oldBranch,
-                      expectedWorktreePath: thread.worktreePath,
+                      expectedWorktreePath: worktreeCwd,
                     })
                     .pipe(
                       Effect.catchCause((cause) =>
-                        Effect.logWarning("Shared thread worktree branch update failed", {
-                          threadId: thread.id,
+                        Effect.logWarning("Parent thread worktree branch update failed", {
+                          threadId,
                           cause,
                         }),
                       ),
                     );
-                }
-              }
-            }).pipe(Effect.uninterruptible),
+                  // Update parents first so children inherit names; reread each pass for newly updated descendants.
+                  const visited = new Set([threadId]);
+                  while (true) {
+                    const snapshots = yield* Effect.forEach(sharedPaths, (worktreePath) =>
+                      threads.getShellSnapshot({ worktreePath }),
+                    );
+                    const sharing = snapshots
+                      .flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads])
+                      .filter((thread) => !visited.has(thread.id) && thread.branch === oldBranch);
+                    if (sharing.length === 0) break;
+                    for (const thread of sharing) {
+                      visited.add(thread.id);
+                      yield* threads
+                        .dispatch({
+                          type: "thread.metadata.update",
+                          commandId: CommandId.make(
+                            `${input.commandId}:branch-rename:${thread.id}`,
+                          ),
+                          threadId: thread.id,
+                          branch: renamed.branch,
+                          expectedBranch: oldBranch,
+                          expectedWorktreePath: thread.worktreePath,
+                        })
+                        .pipe(
+                          Effect.catchCause((cause) =>
+                            Effect.logWarning("Shared thread worktree branch update failed", {
+                              threadId: thread.id,
+                              cause,
+                            }),
+                          ),
+                        );
+                    }
+                  }
+                }).pipe(Effect.uninterruptible),
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("Thread worktree branch rename failed", {

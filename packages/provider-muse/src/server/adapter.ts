@@ -30,7 +30,6 @@ import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
-import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -345,7 +344,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               cause,
             ),
         }).pipe(
-          Effect.timeout(options.requestTimeoutMs ?? 30_000),
+          // A cold host answers session/start and session/resume only after spawn,
+          // initialize and session creation; under load that runs well past the budget
+          // the methods a warm host answers inline need.
+          Effect.timeout(
+            method === "session/start" || method === "session/resume"
+              ? (options.requestTimeoutMs ?? 30_000) * 4
+              : (options.requestTimeoutMs ?? 30_000),
+          ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {
@@ -1343,21 +1349,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            // Instances sharing a Muse home share its login, so they must report one account.
-            const museHome = host.initializeResult.museHome;
-            const credentialFingerprint = museHome
-              ? yield* Effect.service(Digest.Digest).pipe(
-                  Effect.provide(Digest.layerWebCrypto),
-                  Effect.flatMap((digest) =>
-                    digest.digestHex(Digest.sha256, new TextEncoder().encode(`muse-home\0${museHome}`)),
-                  ),
-                  Effect.map((hex) => `muse-home:${hex}`),
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined;
-            yield* options.onUsageLimits(
-              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
-            );
+            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
           }
           return;
         }
@@ -1929,12 +1921,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          // The thread's resolved external servers ride next to the T3 bridge, as
-          // every adapter is meant to add them: a Muse session gets no external
-          // servers from Muse's own files (session/start runs in serve mode), so
-          // the ones T3 resolved from settings are the only way in. Optional, like
-          // the bridge: Muse's required default fails the whole run when one
-          // server is unreachable.
+          // Resolved external servers ride next to the T3 bridge, optional like it:
+          // a Muse session gets none from Muse's own files (serve mode), so these
+          // are the only way in, and Muse's required default would fail the run
+          // when one server is unreachable.
           const externalMcpServers = Object.fromEntries(
             (mcpSession?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];
