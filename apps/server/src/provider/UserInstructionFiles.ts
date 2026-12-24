@@ -96,18 +96,47 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
     (typeof choice === "string" ? [choice] : choice).map((file) => expandHomePath(file, home)),
   );
   if (native.cwd !== null && native.projectFileNames.length > 0) {
-    for (const directory of yield* projectDirectories(
+    const directories = yield* projectDirectories(
       fileSystem,
       path,
       native.cwd,
       native.projectSearch ?? "filesystem-root",
-    )) {
+    );
+    for (const directory of directories) {
       for (const choice of native.projectFileNames) {
         choices.push(
           (typeof choice === "string" ? [choice] : choice).map((name) =>
             path.join(directory, name),
           ),
         );
+      }
+    }
+    const whenAbsent = native.projectFileNamesWhenAbsent;
+    if (whenAbsent !== undefined) {
+      let suppressed = false;
+      for (const directory of directories) {
+        for (const name of whenAbsent.absentOf) {
+          if (
+            yield* fileSystem
+              .exists(path.join(directory, name))
+              .pipe(Effect.orElseSucceed(() => false))
+          ) {
+            suppressed = true;
+            break;
+          }
+        }
+        if (suppressed) break;
+      }
+      if (!suppressed) {
+        for (const directory of directories) {
+          for (const choice of whenAbsent.names) {
+            choices.push(
+              (typeof choice === "string" ? [choice] : choice).map((name) =>
+                path.join(directory, name),
+              ),
+            );
+          }
+        }
       }
     }
   }

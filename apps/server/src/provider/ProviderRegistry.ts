@@ -1143,6 +1143,7 @@ export const layer = Layer.effect(
         }
         yield* Effect.logError("provider post-update refresh failed", {
           instanceId,
+          driver: provider,
           cause: Cause.pretty(cause),
         });
         failedInstances.add(instanceId);
@@ -1167,6 +1168,7 @@ export const layer = Layer.effect(
               ? Effect.interrupt
               : Effect.logError("provider post-update hook failed", {
                   instanceId: selectedInstance.instanceId,
+                  driver: selectedInstance.driverKind,
                   cause: Cause.pretty(cause),
                 }),
           ),
@@ -1731,6 +1733,7 @@ export const layer = Layer.effect(
         yield* Effect.logWarning("provider usage limits refresh failed", result.cause).pipe(
           Effect.annotateLogs({
             instanceId: instance.instanceId,
+            driver: instance.driverKind,
             failure: Cause.hasDies(result.cause) ? "defect" : "error",
           }),
         );

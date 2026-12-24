@@ -25,6 +25,14 @@ export interface NativeInstructionSources {
   /** Names, relative to a directory, the provider reads in the working directory and above it. */
   readonly projectFileNames: ReadonlyArray<InstructionFileChoice>;
   /**
+   * Project names read only when none of `absentOf` exists in the working directory or above it
+   * (Claude Code reads AGENTS.md only while no CLAUDE.md-family file exists in that range).
+   */
+  readonly projectFileNamesWhenAbsent?: {
+    readonly absentOf: ReadonlyArray<string>;
+    readonly names: ReadonlyArray<InstructionFileChoice>;
+  };
+  /**
    * How far up from the working directory project files are read: only the working directory,
    * up to the Git root (Codex, OpenCode), or up to the filesystem root (Claude Code, the default).
    */
@@ -138,7 +146,12 @@ export function userInstructionSections(
 
 type NativeSources = Omit<NativeInstructionSources, "cwd">;
 
-/** Claude Code's memory files; `configDir` is `CLAUDE_CONFIG_DIR` or `~/.claude`. */
+/**
+ * Claude Code's memory files; `configDir` is `CLAUDE_CONFIG_DIR` or `~/.claude`.
+ * Since v2.1.277 it also reads project AGENTS.md unless a CLAUDE.md-family file exists in the
+ * working directory or above (code.claude.com/docs/en/memory); older/disabled-plugin sessions
+ * read CLAUDE.md only, so a listed AGENTS.md can be deduped away there.
+ */
 export const claudeCodeInstructionSources = (configDir: string): NativeSources => ({
   // The managed policy file of each platform; the others do not exist on the host.
   globalFiles: [
@@ -148,6 +161,10 @@ export const claudeCodeInstructionSources = (configDir: string): NativeSources =
     "C:\\Program Files\\ClaudeCode\\CLAUDE.md",
   ],
   projectFileNames: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+  projectFileNamesWhenAbsent: {
+    absentOf: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+    names: ["AGENTS.md", ".claude/AGENTS.md"],
+  },
   // A rule with `paths:` front matter loads only while Claude works on matching files.
   ruleDirectories: {
     global: [`${configDir}/rules`],
@@ -165,13 +182,21 @@ export const codexInstructionSources = (codexHome: string): NativeSources => ({
 });
 
 /**
- * OpenCode reads the global CLAUDE.md only without a global AGENTS.md. In the project it reads
+ * OpenCode v1 reads the global CLAUDE.md only without a global AGENTS.md. In the project it reads
  * every AGENTS.md up to the worktree root, and CLAUDE.md files only where no AGENTS.md exists in
- * that whole range, so project CLAUDE.md files are not counted.
+ * that whole range, so project CLAUDE.md files are not counted. V2 picks per directory instead
+ * (opencode.ai/docs/migrate-v1): see OPENCODE_V2_INSTRUCTION_SOURCES.
  */
 export const OPENCODE_INSTRUCTION_SOURCES: NativeSources = {
   globalFiles: [["~/.config/opencode/AGENTS.md", "~/.claude/CLAUDE.md"]],
   projectFileNames: ["AGENTS.md"],
+  projectSearch: "git-root",
+};
+
+/** OpenCode v2 uses a directory's CLAUDE.md only where that same directory has no AGENTS.md. */
+export const OPENCODE_V2_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: [["~/.config/opencode/AGENTS.md", "~/.claude/CLAUDE.md"]],
+  projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
   projectSearch: "git-root",
 };
 
@@ -197,14 +222,25 @@ export const KIRO_INSTRUCTION_SOURCES: NativeSources = {
   },
 };
 
-/** Whether agy reads both names where both exist is unverified, so only the first counts. */
+/**
+ * Antigravity's rules are cumulative, not replacement-based (antigravity.google/docs/rules):
+ * GEMINI.md and AGENTS.md both load when both exist, at each workspace level up to the repo root.
+ */
 export const ANTIGRAVITY_INSTRUCTION_SOURCES: NativeSources = {
-  globalFiles: [["~/.gemini/GEMINI.md", "~/.gemini/AGENTS.md"]],
-  projectFileNames: [["GEMINI.md", "AGENTS.md"]],
+  globalFiles: [
+    "~/.gemini/GEMINI.md",
+    "~/.gemini/AGENTS.md",
+    "~/.gemini/config/GEMINI.md",
+    "~/.gemini/config/AGENTS.md",
+  ],
+  projectFileNames: ["GEMINI.md", "AGENTS.md", ".agents/GEMINI.md", ".agents/AGENTS.md"],
+  projectSearch: "git-root",
 };
 
-/** Pi reads one context file per directory, preferring AGENTS.md. */
+/** Pi reads one context file per directory: AGENTS.override.md replaces AGENTS.md/CLAUDE.md there. */
 export const PI_INSTRUCTION_SOURCES: NativeSources = {
-  globalFiles: [["~/.pi/agent/AGENTS.md", "~/.pi/agent/CLAUDE.md"]],
-  projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
+  globalFiles: [
+    ["~/.pi/agent/AGENTS.override.md", "~/.pi/agent/AGENTS.md", "~/.pi/agent/CLAUDE.md"],
+  ],
+  projectFileNames: [["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"]],
 };

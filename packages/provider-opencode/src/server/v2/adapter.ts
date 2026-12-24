@@ -82,7 +82,7 @@ import {
 } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   formatUserInstructions,
-  OPENCODE_INSTRUCTION_SOURCES,
+  OPENCODE_V2_INSTRUCTION_SOURCES,
 } from "@t3tools/provider-core/server/userInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -5028,7 +5028,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? ""
           : formatUserInstructions(
               yield* input.userInstructions(
-                { cwd: turnInput.runtimePolicy.cwd, ...OPENCODE_INSTRUCTION_SOURCES },
+                { cwd: turnInput.runtimePolicy.cwd, ...OPENCODE_V2_INSTRUCTION_SOURCES },
                 turnInput.threadId,
               ),
             );
