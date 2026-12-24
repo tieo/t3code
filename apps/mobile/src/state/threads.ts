@@ -4,6 +4,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createSettledThreadPrefetcher,
   startIdleThreadPageSaver,
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -14,6 +15,7 @@ import {
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -159,6 +161,28 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
   if (detailRef === null) return;
   const release = appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
   setTimeout(release, OPENING_THREAD_HOLD_MS);
+}
+
+const settledThreadPrefetcher = createSettledThreadPrefetcher({
+  registry: appAtomRegistry,
+  stateAtom: environmentThreads.stateAtom,
+});
+
+/**
+ * While `enabled`, loads a settled thread's detail in the background so opening it
+ * renders loaded, live data instead of waiting on the host. List rows mount only
+ * near the viewport, so the mount follows the row's visibility.
+ */
+export function useSettledThreadPrefetch(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  enabled: boolean,
+) {
+  const { environmentId, threadId } = ref;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread subscription while the settled row is visible
+  useEffect(() => {
+    if (!enabled) return;
+    return settledThreadPrefetcher.acquire({ environmentId, threadId });
+  }, [enabled, environmentId, threadId]);
 }
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
