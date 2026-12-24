@@ -61,7 +61,9 @@ const {
   matchingReleaseImage,
   publishedCliCheckBase,
   releaseProfile,
+  releaseUnitRev,
   reusableAndroid,
+  shouldCancelSupersededRelease,
   smallValidationKey,
   stepMem,
   validationKeyMem,
@@ -1388,6 +1390,59 @@ function releaseConnector(
  * follows its log until it ends. A unit already running for the commit is followed, not
  * started twice. The unit writes its exit code last; a unit gone without one died.
  */
+/**
+ * Cancels older same-kind release units superseded by this rev, so concurrent
+ * ancestor/diverged builds do not starve the queue for the newest main rev.
+ * Only a rev on main cancels anything; trial units are never touched.
+ */
+function supersedeOlderReleaseUnits(sha: string, ownUnit: string, connector: boolean): void {
+  const git = (args: string[]) => NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
+  // Ancestry needs the objects locally; a shallow or stale checkout just skips coalescing.
+  git(["fetch", "--quiet", "origin", "main"]);
+  const isAncestor = (ancestor: string, descendant: string) =>
+    git(["merge-base", "--is-ancestor", ancestor, descendant]).status === 0;
+  let mainSha: string;
+  try {
+    mainSha = resolveSha("main");
+  } catch {
+    log("Release coalescing skipped: cannot resolve origin/main");
+    return;
+  }
+  if (!isAncestor(sha, mainSha)) {
+    log(`Release coalescing skipped: ${sha.slice(0, 7)} is not on main`);
+    return;
+  }
+  const listing = NodeChildProcess.spawnSync(
+    "systemctl",
+    ["--user", "list-units", "fork-release-*", "--no-legend", "--no-pager"],
+    { encoding: "utf8" },
+  );
+  for (const line of (listing.stdout ?? "").split(/\r?\n/)) {
+    const unitName = line.trim().split(/\s+/)[0];
+    if (!unitName || unitName === ownUnit) continue;
+    const parsed = releaseUnitRev(unitName);
+    if (parsed === null || parsed.trial) continue;
+    if (parsed.kind !== (connector ? "connector" : "release")) continue;
+    const resolved = git(["rev-parse", "--verify", `${parsed.short}^{commit}`]);
+    if (resolved.status !== 0) continue;
+    const otherSha = (resolved.stdout ?? "").trim();
+    if (
+      !shouldCancelSupersededRelease({
+        sameRev: otherSha === sha,
+        otherIsAncestorOfNew: isAncestor(otherSha, sha),
+        otherIsAncestorOfMain: isAncestor(otherSha, mainSha),
+        newIsAncestorOfMain: true,
+      })
+    ) {
+      continue;
+    }
+    log(`Cancelling superseded ${unitName} (${parsed.short}) for newer release ${sha.slice(0, 7)}`);
+    NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unitName], {
+      encoding: "utf8",
+    });
+  }
+}
+
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   const profile = releaseProfile(values.get("profile"), values.has("full"));
@@ -1409,6 +1464,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   if (active()) {
     log(`Following ${unit}, already running`);
   } else {
+    supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"));
     NodeFS.rmSync(logFile, { force: true });
     NodeFS.rmSync(exitFile, { force: true });
     const passed = [...values].flatMap(([name, value]) =>

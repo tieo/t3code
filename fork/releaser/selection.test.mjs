@@ -315,3 +315,34 @@ test("picks the newest published ancestor release carrying apks.json and both AP
     undefined,
   );
 });
+
+test("release coalescing cancels ancestors and diverged revs, never from off-main revs", () => {
+  const { releaseUnitRev, shouldCancelSupersededRelease } = selection;
+  const decide = (over) =>
+    shouldCancelSupersededRelease({
+      sameRev: false,
+      otherIsAncestorOfNew: false,
+      otherIsAncestorOfMain: true,
+      newIsAncestorOfMain: true,
+      ...over,
+    });
+  NodeAssert.equal(decide({}), false);
+  NodeAssert.equal(decide({ otherIsAncestorOfNew: true }), true);
+  NodeAssert.equal(decide({ otherIsAncestorOfMain: false }), true);
+  NodeAssert.equal(decide({ sameRev: true, otherIsAncestorOfNew: true }), false);
+  NodeAssert.equal(decide({ newIsAncestorOfMain: false, otherIsAncestorOfNew: true }), false);
+  NodeAssert.equal(decide({ newIsAncestorOfMain: false, otherIsAncestorOfMain: false }), false);
+  NodeAssert.deepEqual(releaseUnitRev("fork-release-6f1f37f.service"), {
+    kind: "release",
+    short: "6f1f37f",
+    trial: false,
+  });
+  NodeAssert.deepEqual(releaseUnitRev("fork-release-connector-abc1234.service"), {
+    kind: "connector",
+    short: "abc1234",
+    trial: false,
+  });
+  NodeAssert.equal(releaseUnitRev("fork-release-79b818b-fast-trial.service")?.trial, true);
+  NodeAssert.equal(releaseUnitRev("session-watch.service"), null);
+  NodeAssert.equal(releaseUnitRev("fork-release-notasha.service"), null);
+});

@@ -301,6 +301,32 @@ function latestAndroidReleaseBase({ releases, target, isAncestor }) {
   return undefined;
 }
 
+// Coalescing: a release for a rev on main supersedes older same-kind release
+// units (ancestors of the new rev, or diverged revs no longer on main), so
+// concurrent descendant/diverged builds do not starve the queue. A rev that
+// is not itself on main never cancels anything.
+function shouldCancelSupersededRelease({
+  sameRev,
+  otherIsAncestorOfNew,
+  otherIsAncestorOfMain,
+  newIsAncestorOfMain,
+}) {
+  if (sameRev || !newIsAncestorOfMain) return false;
+  return otherIsAncestorOfNew || !otherIsAncestorOfMain;
+}
+
+function releaseUnitRev(unitName) {
+  const match =
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?\.service$/.exec(unitName) ??
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?$/.exec(unitName);
+  if (!match) return null;
+  return {
+    kind: match[1] === undefined ? "release" : "connector",
+    short: match[2],
+    trial: unitName.includes("-trial"),
+  };
+}
+
 module.exports = {
   androidInputsChanged,
   askCeiling,
@@ -313,6 +339,8 @@ module.exports = {
   selectSuites,
   stepMem,
   validationSuites,
+  releaseUnitRev,
+  shouldCancelSupersededRelease,
   smallValidationKey,
   validationKeyMem,
 };
