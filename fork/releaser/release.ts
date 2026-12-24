@@ -1436,13 +1436,8 @@ function releaseConnector(
  * started twice. The unit writes its exit code last; a unit gone without one died.
  */
 /**
- * Cancels older same-kind release units superseded by this rev, so concurrent
- * ancestor/diverged builds do not starve the queue for the newest main rev.
- * Only a rev on main cancels anything; trial units are never touched. The
- * listing uses --all and also cancels queued systemd jobs, so units started
- * before coalescing deployed and queued-but-not-started units are covered.
- * Returns the units that block this starter (a newer descendant already
- * active) — the caller must not start a competing build then.
+ * Cancels older same-kind units superseded by this rev (main revs only;
+ * trial units untouched). Returns blocking units (newer descendant active).
  */
 function supersedeOlderReleaseUnits(
   sha: string,

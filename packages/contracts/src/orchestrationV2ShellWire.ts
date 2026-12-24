@@ -114,6 +114,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   snoozedUntil: "null",
   snoozedAt: "null",
   snoozeWakesOnRequest: "keep",
+  snoozeReason: "keep",
   limitRecovery: "null",
   limitContinuation: "keep",
   pinnedAt: "null",
