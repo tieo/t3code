@@ -391,11 +391,8 @@ function systemdJobsForUnits(text) {
 }
 
 /**
- * Gate-failure taxonomy for check:changed and the workspace suites, so an
- * orchestrator stops guessing whether a red gate is worth a retry. FAIL
- * outcomes and assertion failures are real reds (stop, files named); timeouts,
- * queue starvation, OOM kills and transport failures are flakes (retry once).
- * Anything else is unknown and stops without a retry.
+ * Gate-failure taxonomy: FAIL/assertions are real reds; timeouts, OOM kills and
+ * transport failures retry once; anything else stops as unknown.
  */
 function classifyGateFailure({ exitCode, logText } = {}) {
   const text = String(logText ?? "").replace(/\u001b\[[0-9;]*m/g, "");
