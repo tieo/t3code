@@ -838,9 +838,10 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
 const forwardableArguments = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
-  const codec = Schema.toCodecJson(tool.parametersSchema) as Schema.Schema<
+  const codec = Schema.toCodecJson(tool.parametersSchema) as Schema.Codec<
     Record<string, unknown>,
     Record<string, unknown>,
+    never,
     never
   >;
   const record: Schema.Schema<{ readonly [key: string]: unknown }> = Schema.Record(
