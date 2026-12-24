@@ -1358,13 +1358,15 @@ describe("seatMoveCommands", () => {
       });
       const providers = [agySeat("agy-a", [gemini(30), claude(20)])];
       assert.isNull(walk(providers, { context: onGptOss }));
-      // Nor does a model picked on that seat since continue on such a reading.
+      // A model picked on that seat since continues once the fresh readings taken after
+      // the failure show it room; a stale resetAt from the limited model no longer pins it.
       const pickedClaude = context({ ...onGptOss, currentModelSelection: toClaude });
-      assert.isNull(
+      assert.deepStrictEqual(
         walk(providers, {
           context: pickedClaude,
           rule: { move: false, waitForResetMs: HOUR_MS },
-        }),
+        })?.map((command) => command.type),
+        ["message.dispatch"],
       );
     });
 
@@ -3110,6 +3112,7 @@ describe("a thread whose every seat is full", () => {
         : provider,
     );
     assert.isNull(seatMoveCommands(thread, limits, stale, now, groups, rule));
+    // A failure on that seat recorded after the fresh reading was taken blocks reuse.
     assert.isNull(
       seatMoveCommands(
         thread,
@@ -3117,7 +3120,7 @@ describe("a thread whose every seat is full", () => {
           ...limits,
           limitedInstances: [
             ...limits.limitedInstances,
-            { ...previousCodexLimit, failedAt: "2026-12-19T23:20:00.000Z" },
+            { ...previousCodexLimit, failedAt: "2026-12-19T23:24:59.000Z" },
           ],
         },
         fresh,
