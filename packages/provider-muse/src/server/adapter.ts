@@ -46,6 +46,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
+  MUSE_INSTRUCTION_SOURCES,
+  formatUserInstructions,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
   isFreshContextPrefixTurn,
   makeContextPrefixReporter,
   observeContextPrefixComponent,
@@ -295,6 +299,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
       let hasBrowserTools = false;
+      let userInstructions = "";
+      let userInstructionsDelivered = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -1917,6 +1923,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         let missingNativeSession = false;
         return yield* Effect.gen(function* () {
           nativeSessionId = requestedId ?? host.connection.mintCommandId();
+          // A resumed native session keeps its context, including any earlier delivery.
+          if (requestedId) userInstructionsDelivered = true;
+          else userInstructionsDelivered = false;
+          if (!requestedId && input.userInstructions !== undefined)
+            userInstructions = formatUserInstructions(
+              yield* input.userInstructions({ cwd, ...MUSE_INSTRUCTION_SOURCES }),
+            );
           const mcpSession = yield* mcpSessions.read(args.threadId);
           if (mcpSession && !host.initializeResult.grantedCapabilities.includes("sessionMcp"))
             return yield* protocolError(
@@ -2204,6 +2217,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             );
             if (declined !== undefined)
               yield* eventPermit.withPermits(1)(finish(turn, "failed", declined));
+            else userInstructionsDelivered = false;
           } else {
             const extraWorkspaceRoots = yield* Effect.forEach(
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
@@ -2217,13 +2231,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 reasoningEffort: effort,
                 runtimePolicy: turnInput.runtimePolicy,
               }) + (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
+            const deliverUserInstructions =
+              !userInstructionsDelivered && userInstructions !== "" ? userInstructions : "";
+            const turnRuntimeInstructions = deliverUserInstructions
+              ? `${runtimeInstructions}\n${deliverUserInstructions}\n`
+              : runtimeInstructions;
             const result = yield* request(
               "turn/start",
               {
                 input: [
                   {
                     type: "text",
-                    text: runtimeInstructions,
+                    text: turnRuntimeInstructions,
                   },
                   ...parts,
                 ],
@@ -2237,6 +2256,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               true,
               nativeId,
             ).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
+            if (deliverUserInstructions) userInstructionsDelivered = true;
             if (result.turnId !== nativeId) {
               yield* eventPermit.withPermits(1)(
                 failHost(new Error("Muse admitted an unowned turn")),
@@ -2248,7 +2268,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
               yield* reportContextPrefix(turnInput, "fresh-session", {
-                runtimeInstructions: observeContextPrefixComponent([runtimeInstructions]),
+                runtimeInstructions: observeContextPrefixComponent([turnRuntimeInstructions]),
               });
             }
           }

@@ -237,6 +237,84 @@ export const ANTIGRAVITY_INSTRUCTION_SOURCES: NativeSources = {
   projectSearch: "git-root",
 };
 
+/**
+ * Muse (verified live, 1.5.5): AGENTS.md beats CLAUDE.md per directory, globally from
+ * ~/.config/muse/; ~/.claude/CLAUDE.md and ~/.agents/AGENTS.md are not read. Cwd only.
+ */
+export const MUSE_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: [["~/.config/muse/AGENTS.md", "~/.config/muse/CLAUDE.md"]],
+  projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
+  projectSearch: "cwd",
+};
+
+/**
+ * fx: $FX_HOME/AGENTS.md plus project AGENTS.md up to home (nested files load on demand,
+ * so uncounted). Docs-verified only; no fx binary on the probe hosts.
+ */
+export const fxInstructionSources = (fxHome: string): NativeSources => ({
+  globalFiles: [`${fxHome}/AGENTS.md`],
+  projectFileNames: ["AGENTS.md"],
+  projectSearch: "git-root",
+});
+
+/**
+ * Copilot CLI combines its own files with AGENTS.md, CLAUDE.md (and .claude/CLAUDE.md) and
+ * GEMINI.md project files (docs.github.com Copilot CLI custom instructions).
+ */
+export const copilotInstructionSources = (copilotHome: string): NativeSources => ({
+  globalFiles: [`${copilotHome}/copilot-instructions.md`],
+  projectFileNames: [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".claude/CLAUDE.md",
+    "GEMINI.md",
+    ".github/copilot-instructions.md",
+  ],
+  projectSearch: "git-root",
+});
+
+/**
+ * Kimi Code reads AGENTS.md and .kimi-code/AGENTS.md in the project plus $KIMI_CODE_HOME/AGENTS.md
+ * globally. Guides disagree on ~/.agents/AGENTS.md, so it is not counted here: delivering it
+ * twice is the safe side.
+ */
+export const kimiInstructionSources = (kimiHome: string): NativeSources => ({
+  globalFiles: [`${kimiHome}/AGENTS.md`],
+  projectFileNames: ["AGENTS.md", ".kimi-code/AGENTS.md"],
+  projectSearch: "git-root",
+});
+
+/** Droid reads AGENTS.md/CLAUDE.md at each level up to the git root, including .factory/ and .agents/. */
+export const DROID_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: ["~/.factory/AGENTS.md"],
+  projectFileNames: ["AGENTS.md", "CLAUDE.md", ".factory/AGENTS.md", ".agents/AGENTS.md"],
+  projectSearch: "git-root",
+};
+
+/** Mistral Vibe loads ~/.vibe/AGENTS.md (or $VIBE_HOME) and every project AGENTS.md up to the trust root. */
+export const vibeInstructionSources = (vibeHome: string): NativeSources => ({
+  globalFiles: [`${vibeHome}/AGENTS.md`],
+  projectFileNames: ["AGENTS.md"],
+  projectSearch: "git-root",
+});
+
+/** Devin CLI reads AGENTS.md/AGENT.md/CLAUDE.md rules, ~/.claude/CLAUDE.md globally, and its config-dir AGENTS.md. */
+export const DEVIN_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: ["~/.config/devin/AGENTS.md", "~/.claude/CLAUDE.md"],
+  projectFileNames: ["AGENTS.md", "AGENT.md", "CLAUDE.md"],
+  projectSearch: "git-root",
+};
+
+/**
+ * omp loads project AGENTS.md and CLAUDE.md cumulatively up to the repo root, and globally
+ * ~/.omp/agent/AGENTS.md instead of ~/.claude/CLAUDE.md. CLAUDE.local.md is skipped by default.
+ */
+export const OMP_INSTRUCTION_SOURCES: NativeSources = {
+  globalFiles: [["~/.omp/agent/AGENTS.md", "~/.claude/CLAUDE.md"]],
+  projectFileNames: ["AGENTS.md", "CLAUDE.md"],
+  projectSearch: "git-root",
+};
+
 /** Pi reads one context file per directory: AGENTS.override.md replaces AGENTS.md/CLAUDE.md there. */
 export const PI_INSTRUCTION_SOURCES: NativeSources = {
   globalFiles: [
