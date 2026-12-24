@@ -111,7 +111,10 @@ already running. `--foreground` runs it in the calling process instead.
 One tip build runs at a time per host: starting a release for a rev on `main`
 cancels older same-kind units (ancestors of the new rev, diverged revs, queued
 systemd jobs, and loaded inactive units), and a starter superseded by an active
-newer descendant unit refuses to start. Trial units are never cancelled. Pass
+newer descendant unit refuses to start. Trial units are never cancelled. A
+launch from a checkout predating the serializer commit (`cd16d3e`) refuses with
+that evidence instead of silently bypassing supersede; launch from a worktree
+of `origin/main`. Pass
 `--priority p0` for parity/photos-class builds: they cancel queued (never
 running) lower-priority fork jobs on the heavy host before starting. A failed
 `check:changed` publishes a `FORK_GATE_FAILURE` taxonomy line in the unit log:

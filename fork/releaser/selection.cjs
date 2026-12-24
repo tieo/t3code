@@ -446,6 +446,26 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
+// Oldest releaser commit a launch may run from. A checkout predating the
+// serializer has no supersede logic at all and would silently bypass
+// coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
+// to act from such a checkout instead of launching unserialized.
+const REQUIRED_RELEASER_REV = "cd16d3e6dc56a7ab7a6b5223b54e891b2ef84f38";
+
+/**
+ * Why this checkout must refuse to launch, or undefined when it may proceed.
+ * `containsRequired` is whether REQUIRED_RELEASER_REV is an ancestor of (or
+ * equal to) the checkout's HEAD; unknown ancestry (unresolvable revs) refuses
+ * too — an unverified checkout may not launch a tip build.
+ */
+function staleCheckoutReason({ headRev, containsRequired }) {
+  if (typeof headRev !== "string" || !/^[a-f0-9]{40}$/.test(headRev)) {
+    return "cannot resolve this checkout's revision";
+  }
+  if (containsRequired === true) return undefined;
+  return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`;
+}
+
 // The systemd unit this process runs in, parsed from /proc/self/cgroup, or
 // undefined outside a unit. A launcher that names its systemd-run unit
 // fork-release-<rev> collides with the child unit releaseInUnit would spawn:
@@ -485,6 +505,8 @@ function lastGateFailure(logText) {
 }
 
 module.exports = {
+  REQUIRED_RELEASER_REV,
+  staleCheckoutReason,
   androidInputsChanged,
   askCeiling,
   archiveFromReceipts,

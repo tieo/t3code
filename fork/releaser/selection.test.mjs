@@ -524,3 +524,35 @@ test("a launcher unit named fork-release-<rev> collides and must not self-follow
   NodeAssert.equal(releaseUnitCollision(undefined, "fork-release-84ebdbf"), false);
   NodeAssert.equal(releaseUnitCollision("session-3.scope", "fork-release-84ebdbf"), false);
 });
+
+test("a checkout predating the serializer refuses to launch, with evidence", () => {
+  const { REQUIRED_RELEASER_REV, staleCheckoutReason } = selection;
+  NodeAssert.match(REQUIRED_RELEASER_REV, /^[a-f0-9]{40}$/);
+  const stale = "e379e2d98a0ad21ee65bc0a64bbd643d46af2775";
+  // Current checkout (contains the required rev): may launch.
+  NodeAssert.equal(
+    staleCheckoutReason({ headRev: REQUIRED_RELEASER_REV, containsRequired: true }),
+    undefined,
+  );
+  NodeAssert.equal(
+    staleCheckoutReason({ headRev: "f".repeat(40), containsRequired: true }),
+    undefined,
+  );
+  // The 17:58:02 stale launch (t3/thread-sync-truthful @ e379e2d): refused,
+  // naming both revs.
+  const reason = staleCheckoutReason({ headRev: stale, containsRequired: false });
+  NodeAssert.match(reason, /^checkout at e379e2d predates the releaser serializer \(cd16d3e\)$/);
+  // Unverifiable ancestry refuses too, as does an unresolvable HEAD.
+  NodeAssert.match(
+    staleCheckoutReason({ headRev: stale, containsRequired: undefined }),
+    /predates the releaser serializer/,
+  );
+  NodeAssert.match(
+    staleCheckoutReason({ headRev: undefined, containsRequired: true }),
+    /cannot resolve/,
+  );
+  NodeAssert.match(
+    staleCheckoutReason({ headRev: "main", containsRequired: true }),
+    /cannot resolve/,
+  );
+});

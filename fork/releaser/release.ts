@@ -65,6 +65,8 @@ const {
   pendingReleaseJobsToCancel,
   publishedCliCheckBase,
   releasePriority,
+  REQUIRED_RELEASER_REV,
+  staleCheckoutReason,
   releaseProfile,
   releaseUnitCollision,
   releaseUnitRev,
@@ -1523,7 +1525,30 @@ function supersedeOlderReleaseUnits(
   return blockers;
 }
 
+/**
+ * Refuses to launch from a checkout predating the releaser serializer: such
+ * checkouts have no supersede logic and would silently bypass coalescing.
+ * The evidence and remedy are named so the caller launches from a current
+ * checkout instead of guessing.
+ */
+function assertReleaserCurrent(): void {
+  const git = (args: string[]) =>
+    NodeChildProcess.spawnSync("git", ["-C", HERE, ...args], { encoding: "utf8" });
+  git(["fetch", "--quiet", "origin", "main"]);
+  const head = git(["rev-parse", "HEAD"]).stdout?.trim();
+  const containsRequired =
+    head === REQUIRED_RELEASER_REV ||
+    git(["merge-base", "--is-ancestor", REQUIRED_RELEASER_REV, "HEAD"]).status === 0;
+  const reason = staleCheckoutReason({ headRev: head, containsRequired });
+  if (reason !== undefined) {
+    throw new Error(
+      `Refusing to launch: ${reason}. Launch from a checkout at ${REQUIRED_RELEASER_REV.slice(0, 7)} or newer (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
+    );
+  }
+}
+
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
+  assertReleaserCurrent();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
