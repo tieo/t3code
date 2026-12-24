@@ -7081,7 +7081,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "Dans les messages",
   "7b0aa21dde485b57": "Ouvrir",
   "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]],
@@ -9116,6 +9115,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "préfixe de branche",
   "99bc9942d9be21fe": "Installez ntfy pour recevoir les alertes",
   "99cbd8bf436ad5dd": "Afficher dans l’activité",
@@ -9691,7 +9691,6 @@
   "a20baba0c6f9c47f": "Connecter un environnement",
   "a2195e7a986c1341": "En attente",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a23040dd4c83ab42": [
     [
@@ -13916,6 +13915,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "Diff partiel",
   "ea32f6cc2405afb2": "Parcourir un dossier sur le disque",
   "ea335a9d9bd63e36": ["Automatisation : ", ["summary"]],

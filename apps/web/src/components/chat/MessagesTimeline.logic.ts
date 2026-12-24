@@ -47,6 +47,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  machineAuthoredAnswerIds,
   messageIsMachineAuthored,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -1882,11 +1883,23 @@ function timelineRowEntries(
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
     const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
+    const machineAnswerIds = machineAuthoredAnswerIds(
+      entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
+    );
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
         return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
       }
       const { message } = entry;
+      // Answers to machine-started turns go with their hidden prompts; a steer answer or a
+      // message the user revealed still shows, since the user took part in that turn.
+      if (
+        machineAnswerIds.has(message.id) &&
+        message.id !== input.revealedMessageId &&
+        !steerAnswerIds.has(message.id)
+      ) {
+        return false;
+      }
       return (
         (message.role !== "assistant" && !messageIsMachineAuthored(message)) ||
         message.id === input.revealedMessageId ||

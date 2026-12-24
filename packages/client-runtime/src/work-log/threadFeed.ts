@@ -49,7 +49,9 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  machineAuthoredAnswerIds,
   messageIsMachineAuthored,
+  messageIsTurnCheckPrompt as isTurnCheckPrompt,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -1527,14 +1529,6 @@ export function messageFoldRunId(
   return null;
 }
 
-function isTurnCheckPrompt(message: ThreadFeedMessage): boolean {
-  return (
-    message.createdBy === "agent" &&
-    message.creationSource === "server" &&
-    message.id.startsWith("message:turn-end-check:")
-  );
-}
-
 function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
   return RunId.make(`${runId}:steer:${steerEntryId}`);
 }
@@ -2231,10 +2225,12 @@ function zenAnswerMessageIds(
   answering: boolean,
   answeringRunId: RunId | null,
   foldRetainedAssistantIds: ReadonlySet<string>,
+  machineAnswerIds: ReadonlySet<string>,
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
   const keptAnswers = new Set(finalAnswerIds(feed));
+  const steerCandidateIds = new Set<MessageId>();
   let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;
@@ -2249,7 +2245,10 @@ function zenAnswerMessageIds(
     }
     const reply =
       entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
-    if (candidate !== null && reply !== null) keptAnswers.add(candidate);
+    if (candidate !== null && reply !== null) {
+      keptAnswers.add(candidate);
+      steerCandidateIds.add(candidate);
+    }
     candidate = null;
     if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
     if (entry.type === "message" && entry.message.role === "user") {
@@ -2274,10 +2273,12 @@ function zenAnswerMessageIds(
     replies
       .filter(
         ({ message, index }) =>
-          keptAnswers.has(message.id) ||
-          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
-            index < answeringFrom &&
-            (answeringRunId === null || message.runId !== answeringRunId)),
+          // Answers to machine-started turns go with their hidden prompts, steer answers aside.
+          (!machineAnswerIds.has(message.id) || steerCandidateIds.has(message.id)) &&
+          (keptAnswers.has(message.id) ||
+            ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
+              index < answeringFrom &&
+              (answeringRunId === null || message.runId !== answeringRunId))),
       )
       .map(({ message }) => message.id),
   );
@@ -2485,6 +2486,9 @@ export function deriveThreadFeedPresentation(
         answering,
         answering ? activeRunId : null,
         foldRetainedAssistantIds,
+        machineAuthoredAnswerIds(
+          feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+        ),
       )
     : null;
   const trailingActivityGroupIds = new Set<string>();

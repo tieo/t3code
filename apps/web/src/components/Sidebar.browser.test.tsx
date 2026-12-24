@@ -1828,7 +1828,7 @@ describe("sidebar host filter", () => {
     expect(screen.getByText("threads unknown", { exact: false }).query()).toBeNull();
   });
 
-  it("keeps an open thread the filter hides listed and marked, without changing the filter", async () => {
+  it("hides an open thread from a deselected environment, without changing the filter", async () => {
     using stack = new DisposableStack();
     const server = EnvironmentId.make("studio");
     const laptop = EnvironmentId.make("laptop");
@@ -1876,15 +1876,9 @@ describe("sidebar host filter", () => {
       { router: "/laptop/laptop-thread" },
     );
 
-    await expect.element(screen.getByText("Laptop thread")).toBeVisible();
-    const marker = screen.getByLabelText("Show laptop");
-    await expect.element(marker).toBeVisible();
-    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop, desktop]);
     await expect.element(screen.getByText("Server thread")).toBeVisible();
-
-    // The marker lifts only what hides the thread: its host, not the whole filter.
-    // The row's hover card can open over the narrow test sidebar and take a pointer click.
-    await act(() => (marker.element() as HTMLElement).click());
-    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([desktop]);
+    expect(screen.getByText("Laptop thread").query()).toBeNull();
+    expect(screen.getByLabelText("Show laptop").query()).toBeNull();
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop, desktop]);
   });
 });
