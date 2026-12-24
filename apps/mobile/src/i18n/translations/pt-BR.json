@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Parar o workflow ", ["label"]],
   "009cca2f3dd7fb4d": "Chat",
   "00a81a460be9ba18": ["Abrir aprovação de ", ["title"]],
+  "00c20f2da77fb89d": "Mover para uma conta com espaço",
   "00c7d74fcc606d43": "O processo do provedor desta solicitação não está mais disponível. Interrompa ou reinicie a execução para continuar.",
   "00dc6c25d399e444": "Não foi possível parar o agente",
   "00e01016036ec853": "Notas desta parada",
@@ -2542,6 +2543,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Mova um tópico que atingiu seu limite de uso para outra conta do mesmo grupo com espaço e continue lá.",
   "2d6ab186583e49a7": "na fila, o próximo",
   "2d6b4e67d9dec4b0": "Nenhum diff para revisão",
   "2d70e3b344c65591": "Não foi possível exibir a conversa",

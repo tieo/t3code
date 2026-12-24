@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
   "009cca2f3dd7fb4d": "Chatt",
   "00a81a460be9ba18": ["Öppna godkännande från ", ["title"]],
+  "00c20f2da77fb89d": "Flytta till ett konto med utrymme",
   "00c7d74fcc606d43": "Leverantörsprocessen för den här begäran är inte längre tillgänglig. Avbryt eller starta om körningen för att fortsätta.",
   "00dc6c25d399e444": "Kunde inte stoppa agenten",
   "00e01016036ec853": "Anteckningar för det här stoppet",
@@ -2518,6 +2519,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Flytta en tråd som nått sin användningsgräns till ett annat konto i samma grupp med utrymme och fortsätt där.",
   "2d6ab186583e49a7": "i kö, näst på tur",
   "2d6b4e67d9dec4b0": "Inga granskningsdiffar",
   "2d70e3b344c65591": "Konversationen kunde inte visas",

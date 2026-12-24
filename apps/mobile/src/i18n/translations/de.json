@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Workflow ", ["label"], " stoppen"],
   "009cca2f3dd7fb4d": "Chat",
   "00a81a460be9ba18": ["Genehmigungsanfrage von ", ["title"], " öffnen"],
+  "00c20f2da77fb89d": "Zu einem Konto mit Kontingent wechseln",
   "00c7d74fcc606d43": "Der Anbieterprozess für diese Anfrage ist nicht mehr verfügbar. Unterbrich den Lauf oder starte ihn neu, um fortzufahren.",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
   "00e01016036ec853": "Notizen zu diesem Halt",
@@ -2537,6 +2538,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Einen Thread, der sein Nutzungslimit erreicht hat, auf ein anderes Konto derselben Gruppe mit freiem Kontingent verschieben und dort fortsetzen.",
   "2d6ab186583e49a7": "wartet, als Nächstes dran",
   "2d6b4e67d9dec4b0": "Keine Review-Diffs",
   "2d70e3b344c65591": "Die Unterhaltung konnte nicht angezeigt werden",
