@@ -490,6 +490,27 @@ export function seatMoveCommands(
     seatModelRoom(currentSeat, current.model, nowMs)._tag !== "full"
   )
     return [continueCommand(thread.id, thread.latestRunId)];
+  // Fresh readings taken after the failure show this seat's model has room again, so the
+  // failure's reset — from another instance or seat, or a window that has rolled — must
+  // not pin the thread until then.
+  if (
+    !resetPassed &&
+    resetMs !== null &&
+    currentSeat !== undefined &&
+    seatReady(currentSeat) &&
+    !context.deadInstances?.includes(currentSeat.instanceId) &&
+    quotaEpochSupersedesLimit(
+      currentSeat,
+      {
+        instanceId: context.failedInstanceId,
+        model: current.model,
+        resetAt: thread.usageLimitResetAt!,
+        failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
+      },
+      nowMs,
+    )
+  )
+    return [continueCommand(thread.id, thread.latestRunId)];
   if (!resetPassed && resetMs !== null && resetMs - nowMs <= rule.waitForResetMs) return null;
   // A model the user picked is never swapped for another model of the chain; one the chain
   // picked walks on.

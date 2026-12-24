@@ -24,6 +24,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -1355,7 +1356,50 @@ export const make = Effect.gen(function* () {
   );
 
   const recover = Effect.gen(function* () {
-    return (yield* reconcile("startup")) satisfies ProviderRuntimeRecoverySummary;
+    const summary = (yield* reconcile("startup")) satisfies ProviderRuntimeRecoverySummary;
+    // A held backlog that survives a restart is invisible until someone opens the thread:
+    // the host recovery check saw it and exited 1 with nobody told. Report a large one to
+    // error reporting (the GlitchTip routing this host already alerts on) and log any.
+    const heldCounts = yield* projections
+      .getRecoveryThreadIds("runtime")
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<ThreadId>));
+    let heldThreads = 0;
+    let heldRuns = 0;
+    let worstThreadHeld = 0;
+    for (const threadId of heldCounts) {
+      const held = yield* projections
+        .getHeldQueuedRuns(threadId)
+        .pipe(Effect.orElseSucceed(() => []));
+      if (held.length === 0) continue;
+      heldThreads += 1;
+      heldRuns += held.length;
+      worstThreadHeld = Math.max(worstThreadHeld, held.length);
+    }
+    if (heldRuns > 0) {
+      yield* Effect.logWarning("provider-runtime-recovery.held-queues", {
+        heldThreads,
+        heldRuns,
+        worstThreadHeld,
+      });
+    }
+    if (heldRuns >= 20 || worstThreadHeld >= 50) {
+      const reporting = Option.getOrElse(
+        yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+        () => ErrorReporting.disabled,
+      );
+      reporting.report({
+        kind: "held-queue-backlog",
+        level: "warning",
+        message: `${heldRuns} held queued runs across ${heldThreads} threads survived startup recovery (worst thread: ${worstThreadHeld}).`,
+        fingerprint: ["held-queue-backlog"],
+        tags: {
+          heldThreads: String(heldThreads),
+          heldRuns: String(heldRuns),
+          worstThreadHeld: String(worstThreadHeld),
+        },
+      });
+    }
+    return summary;
   });
 
   return ProviderRuntimeRecoveryService.of({ reconcile, prepareForShutdown, recover });

@@ -55,10 +55,7 @@ export function museUsageJsonToLimits(
 }
 
 /** Muse's account-wide report as Limits windows, with its tier as the plan. */
-export function museUsageToLimits(
-  usage: MuseSubscriptionUsage,
-  credentialFingerprint?: string,
-): ProviderUsageLimitsReport {
+export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLimitsReport {
   const tier = usage.tier.trim();
   return {
     checkedAt: isoMillis(usage.observedAtMs),
@@ -81,7 +78,6 @@ export function museUsageToLimits(
       },
     ],
     ...(tier ? { authLabel: tier } : {}),
-    ...(credentialFingerprint ? { credentialFingerprint } : {}),
   };
 }
 

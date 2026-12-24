@@ -8,6 +8,11 @@ describe("endsInRunawayRepetition", () => {
     expect(endsInRunawayRepetition(stuck)).toBe(true);
   });
 
+  it("catches a turn stuck emitting only whitespace", () => {
+    expect(endsInRunawayRepetition("answer\n\n" + "\n\n".repeat(900))).toBe(true);
+    expect(endsInRunawayRepetition("answer" + " ".repeat(1_600))).toBe(true);
+  });
+
   it("leaves long varied answers, code and tables alone", () => {
     const prose = Array.from({ length: 200 }, (_, i) => `Step ${i}: checked file ${i * 7}.`).join(
       "\n",

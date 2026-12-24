@@ -18,7 +18,11 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import {
+  staleThreadRowEnvironmentIdsAtom,
+  threadEnvironment,
+  useSettledThreadPrefetch,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -1569,6 +1573,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
+  // A finished thread's row loads its detail in the background, so opening it does
+  // not wait on the host. Running threads are left to subscription on open.
+  useSettledThreadPrefetch(
+    { environmentId: thread.environmentId, threadId: thread.id },
+    !props.preview &&
+      !selected &&
+      !selectionMode &&
+      (status === "ready" || status === "failed" || status === "limited"),
+  );
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>

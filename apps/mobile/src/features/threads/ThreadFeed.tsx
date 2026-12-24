@@ -2254,7 +2254,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
+        <View className="mt-1 flex-row flex-wrap items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
@@ -2263,6 +2263,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
+          {!message.streaming ? (
+            <SessionMessageEditor
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+              action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
+            />
+          ) : null}
           <AssistantShareButton
             text={renderedText}
             iconColor={iconSubtleColor}
@@ -3123,6 +3131,14 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
+                />
+              ) : null}
+              {!entry.pendingMessage && !message.streaming ? (
+                <SessionMessageEditor
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  action={{ button: 28, icon: 13, tintColor: iconSubtleColor }}
                 />
               ) : null}
             </View>

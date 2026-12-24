@@ -19,6 +19,16 @@ class MigratePathsUsageError extends Schema.TaggedError<MigratePathsUsageError>(
   }
 }
 
+class MigratePathsRepairError extends Schema.TaggedError<MigratePathsRepairError>()(
+  "MigratePathsRepairError",
+  { failed: Schema.Number },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message() {
+    return `Git could not repair ${this.failed} moved worktree${this.failed === 1 ? "" : "s"}; the stored paths are migrated. Run git worktree repair in each before git worktree prune.`;
+  }
+}
+
 const printCounts = Effect.fn("migratePaths.printCounts")(function* (
   title: string,
   counts: ReadonlyMap<string, number>,
@@ -50,7 +60,7 @@ export const migratePathsCommand = Command.make("migrate-paths", {
   ),
 }).pipe(
   Command.withDescription(
-    "Rewrite the folder paths T3 Code stored (projects, worktrees, sessions, settings) after folders moved on disk. Needs the server stopped; backs up the database and settings first.",
+    "Rewrite the folder paths T3 Code stored (projects, worktrees, sessions, settings) after folders moved on disk, then run git worktree repair in each moved worktree. Needs the server stopped; backs up the database and settings first.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -92,11 +102,22 @@ export const migratePathsCommand = Command.make("migrate-paths", {
           `Cannot decide: projects ${collision.projectIds.join(", ")} (folders ${collision.folders.join(", ")}) would all open ${collision.workspaceRoot}: ${collision.reason} A real run stops until one is renamed or removed.`,
         );
       }
+      yield* Console.log("Git worktrees moved:");
+      if (result.worktrees.length === 0) yield* Console.log("  none");
+      for (const worktree of result.worktrees) {
+        yield* Console.log(`  ${worktree.outcome.padEnd(12)}  ${worktree.path}`);
+        if (worktree.outcome === "failed" && worktree.detail !== null) {
+          for (const line of worktree.detail.split("\n"))
+            yield* Console.log(`                ${line}`);
+        }
+      }
       yield* Console.log(
         result.backupDir === null
           ? "Dry run: nothing changed."
           : `Backup of everything changed: ${result.backupDir}`,
       );
+      const failed = result.worktrees.filter((worktree) => worktree.outcome === "failed").length;
+      if (failed > 0) return yield* new MigratePathsRepairError({ failed });
     }).pipe(Effect.provide(PathMigration.layer)),
   ),
 );

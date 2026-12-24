@@ -78,7 +78,11 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import {
+  environmentThreadShells,
+  useSettledThreadPrefetch,
+  warmThread,
+} from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -1591,6 +1595,14 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  // A finished thread's row loads its detail in the background, so opening it does
+  // not wait on the host. Running threads are left to subscription on open.
+  const rowStatus = resolveThreadListRowStatus(thread);
+  useSettledThreadPrefetch(
+    { environmentId: thread.environmentId, threadId: thread.id },
+    !context.selectionMode &&
+      (rowStatus === "ready" || rowStatus === "failed" || rowStatus === "limited"),
+  );
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();

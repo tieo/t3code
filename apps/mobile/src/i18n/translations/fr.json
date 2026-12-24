@@ -64,6 +64,7 @@
   "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
   "009cca2f3dd7fb4d": "Discussion",
   "00a81a460be9ba18": ["Ouvrir l’approbation de ", ["title"]],
+  "00c20f2da77fb89d": "Passer à un compte avec de la place",
   "00c7d74fcc606d43": "Le processus du fournisseur pour cette demande n’est plus disponible. Interrompez ou redémarrez l’exécution pour continuer.",
   "00dc6c25d399e444": "Impossible d’arrêter l’agent",
   "00e01016036ec853": "Notes sur cette étape",
@@ -2544,6 +2545,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Déplacer un fil qui a atteint sa limite d'utilisation vers un autre compte du même groupe avec de la place, et y continuer.",
   "2d6ab186583e49a7": "en attente, le prochain",
   "2d6b4e67d9dec4b0": "Aucun diff à relire",
   "2d70e3b344c65591": "La conversation n’a pas pu être affichée",

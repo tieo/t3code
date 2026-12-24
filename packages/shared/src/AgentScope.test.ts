@@ -26,7 +26,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     });
     const [pid, score, ...args] = child.stdout.trimEnd().split("\n");
     expect(Number(pid)).toBe(child.pid);
-    expect(Number(score)).toBe(AGENT_OOM_SCORE_ADJ);
+    expect(Number(score)).toBe(800);
+    expect(AGENT_OOM_SCORE_ADJ).toBe(800);
     expect(args).toEqual(["a b", "$HOME"]);
 
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
@@ -42,6 +43,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       expect(launchedArgs).toEqual(["a b", "$HOME", "--flag", "it's"]);
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("raises the OOM score before systemd-run so the scoped agent inherits it", () => {
+    const fakeRun = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-fakerun-"));
+    try {
+      // Stand-in for systemd-run: fork nothing, just exec what follows "--".
+      const fakeSystemdRun = NodePath.join(fakeRun, "systemd-run");
+      NodeFS.writeFileSync(
+        fakeSystemdRun,
+        '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+        {
+          mode: 0o700,
+        },
+      );
+      const launch = agentScopeCommand({
+        command: "cat",
+        args: ["/proc/self/oom_score_adj"],
+        scope: {
+          systemdRun: fakeSystemdRun,
+          slice: "test.slice",
+          unit: "test.scope",
+          runtimeDir: process.env.XDG_RUNTIME_DIR ?? NodeOS.tmpdir(),
+          options: [],
+        },
+      });
+      const child = NodeChildProcess.spawnSync(launch.command, [...launch.args], {
+        encoding: "utf8",
+      });
+      expect(child.status).toBe(0);
+      expect(Number(child.stdout.trim())).toBe(800);
+    } finally {
+      NodeFS.rmSync(fakeRun, { recursive: true, force: true });
     }
   });
 });

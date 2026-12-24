@@ -75,6 +75,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
+- **Shipped means on main:** a fix committed on a thread or integration branch is not shipped — builds, deploys, and phone installs track `origin/main`, so side-branch fixes silently vanish from the product (this is how the edit-button and runaway-loop fixes were "done" in Dec 2026 sessions yet never reached users). Before reporting work done, confirm its commits are ancestors of `origin/main` (merge, rebase, or cherry-pick them there); run `vp run audit:stranded` to list branches, worktrees, and stashes left behind.
 
 ## Verifying
 

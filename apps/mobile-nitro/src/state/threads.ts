@@ -14,6 +14,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createSettledThreadPrefetcher,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
@@ -42,6 +43,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-model-pick";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -489,6 +491,27 @@ export function warmThread(input: {
   readonly threadId: ThreadId;
 }): () => void {
   return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
+}
+
+const settledThreadPrefetcher = createSettledThreadPrefetcher({
+  registry: appAtomRegistry,
+  stateAtom: threadStateAtom,
+});
+
+/**
+ * While `enabled`, loads a settled thread's detail in the background so opening it
+ * renders loaded, live data instead of waiting on the host. List rows mount only
+ * near the viewport, so the mount follows the row's visibility.
+ */
+export function useSettledThreadPrefetch(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  enabled: boolean,
+) {
+  const { environmentId, threadId } = ref;
+  useEffect(() => {
+    if (!enabled) return;
+    return settledThreadPrefetcher.acquire({ environmentId, threadId });
+  }, [enabled, environmentId, threadId]);
 }
 
 /** Saves each listed thread's latest page as it stops working, whatever screen shows. */

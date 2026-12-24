@@ -30,7 +30,6 @@ import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
-import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1351,24 +1350,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            // Instances sharing a Muse home share its login, so they must report one account.
-            const museHome = host.initializeResult.museHome;
-            const credentialFingerprint = museHome
-              ? yield* Effect.service(Digest.Digest).pipe(
-                  Effect.provide(Digest.layerWebCrypto),
-                  Effect.flatMap((digest) =>
-                    digest.digestHex(
-                      Digest.sha256,
-                      new TextEncoder().encode(`muse-home\0${museHome}`),
-                    ),
-                  ),
-                  Effect.map((hex) => `muse-home:${hex}`),
-                  Effect.orElseSucceed(() => undefined),
-                )
-              : undefined;
-            yield* options.onUsageLimits(
-              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
-            );
+            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
           }
           return;
         }
@@ -1940,9 +1922,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          // The thread's resolved external servers ride next to the T3 bridge
-          // (serve mode reads no Muse settings files, so these are the only way
-          // in). Optional, like the bridge: one unreachable server must not fail the run.
+          // Resolved external servers ride next to the bridge: serve mode reads
+          // none of Muse's own files. Optional like the bridge, so one dead
+          // server cannot fail the run.
           const externalMcpServers = Object.fromEntries(
             (mcpSession?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];

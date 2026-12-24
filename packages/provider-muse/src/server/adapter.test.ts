@@ -205,7 +205,7 @@ describe("MuseAdapter", () => {
           fingerprint: "test",
         },
       });
-      const fake = yield* makeFakeMuse();
+      const fake = yield* makeMuse();
       fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
       yield* openMuse(fake);
       const call = yield* fake.takeCall("session/start");

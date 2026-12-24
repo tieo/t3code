@@ -1,4 +1,5 @@
 import { type AssetCreateUrlInput, type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { resolveEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,7 +14,10 @@ const requestAssetUrl = (input: AssetCreateUrlInput) => request(WS_METHODS.asset
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
-    return new URL(relativeUrl, httpBaseUrl).toString();
+    // A forwarded base (`https://host/peers/<env>/`) keeps its prefix: a plain
+    // `new URL(relativeUrl, base)` would drop it and send uploads and asset
+    // reads to the relay root, where nothing answers.
+    return resolveEnvironmentUrl(httpBaseUrl, relativeUrl).href;
   } catch {
     return null;
   }

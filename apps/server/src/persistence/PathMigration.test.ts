@@ -7,8 +7,34 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as PathMigration from "./PathMigration.ts";
+
+const runGit = (
+  ...args: ReadonlyArray<string>
+): Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const child = yield* spawner.spawn(
+        ChildProcess.make("git", args, { stdin: "ignore", stdout: "pipe", stderr: "pipe" }),
+      );
+      const [stdout, stderr, code] = yield* Effect.all(
+        [
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+          child.exitCode,
+        ],
+        { concurrency: 2 },
+      );
+      if (code !== 0)
+        return yield* Effect.die(`git ${args.join(" ")} failed (${code}): ${stderr.trim()}`);
+      return stdout;
+    }),
+  ).pipe(Effect.orDie);
 
 const OLD_CHECKOUT = "/home/u/projects/code/tv-t3-pilot";
 const NEW_CHECKOUT = "/home/u/projects/code/tv";
@@ -384,6 +410,153 @@ it.layer(PathMigration.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           }
           assert.deepEqual(yield* storedState(databasePath), before);
         }
+      }).pipe(Effect.scoped),
+    );
+    it.effect("repairs the git links of every moved checkout so prune keeps it", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const migration = yield* PathMigration.PathMigration;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-migrate-paths-git-" });
+        const repo = path.join(base, "repo");
+        const from = path.join(base, "old");
+        const to = path.join(base, "new");
+        yield* runGit("init", "-q", repo);
+        yield* runGit(
+          "-C",
+          repo,
+          "-c",
+          "user.email=t@t",
+          "-c",
+          "user.name=t",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init",
+        );
+        yield* runGit("-C", repo, "worktree", "add", "-q", path.join(from, "wt"), "-b", "t3/x");
+        yield* fs.rename(from, to);
+        const stateDir = path.join(base, "state");
+        yield* fs.makeDirectory(stateDir);
+        const databasePath = path.join(stateDir, "statev2.sqlite");
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES
+            ('t1', ${JSON.stringify({ worktreePath: path.join(from, "wt") })}),
+            ('t2', ${JSON.stringify({ worktreePath: path.join(from, "gone") })})`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
+        const moves = [{ from, to }];
+
+        const dry = yield* migration.migrate({
+          databasePath,
+          stateDir,
+          moves,
+          dryRun: true,
+          now: NOW,
+        });
+        assert.include(
+          yield* fs.readFileString(path.join(repo, ".git", "worktrees", "wt", "gitdir")),
+          from,
+        );
+
+        const result = yield* migration.migrate({
+          databasePath,
+          stateDir,
+          moves,
+          dryRun: false,
+          now: NOW,
+        });
+        yield* runGit("-C", repo, "worktree", "prune");
+        assert.include(
+          yield* runGit("-C", repo, "worktree", "list", "--porcelain"),
+          path.join(to, "wt"),
+        );
+        yield* runGit("-C", path.join(to, "wt"), "status");
+        assert.deepEqual(
+          dry.worktrees.map((entry) => [entry.path, entry.outcome]),
+          [
+            [path.join(to, "gone"), "missing"],
+            [path.join(to, "wt"), "would repair"],
+          ],
+        );
+        assert.deepEqual(
+          result.worktrees.map((entry) => [entry.path, entry.outcome]),
+          [
+            [path.join(to, "gone"), "missing"],
+            [path.join(to, "wt"), "repaired"],
+          ],
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("repairs a worktree that stayed put when only its repository moved", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const migration = yield* PathMigration.PathMigration;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-migrate-paths-git-" });
+        const repo = path.join(base, "repo");
+        const movedRepo = path.join(base, "moved-repo");
+        const worktree = path.join(base, "wt");
+        yield* runGit("init", "-q", repo);
+        yield* runGit(
+          "-C",
+          repo,
+          "-c",
+          "user.email=t@t",
+          "-c",
+          "user.name=t",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init",
+        );
+        yield* runGit("-C", repo, "worktree", "add", "-q", worktree, "-b", "t3/x");
+        yield* fs.rename(repo, movedRepo);
+        const stateDir = path.join(base, "state");
+        yield* fs.makeDirectory(stateDir);
+        const databasePath = path.join(stateDir, "statev2.sqlite");
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('t1', ${JSON.stringify({ worktreePath: worktree })})`;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
+        const moves = [{ from: repo, to: movedRepo }];
+
+        const dry = yield* migration.migrate({
+          databasePath,
+          stateDir,
+          moves,
+          dryRun: true,
+          now: NOW,
+        });
+        assert.include(yield* fs.readFileString(path.join(worktree, ".git")), repo);
+        assert.deepEqual(
+          dry.worktrees.map((entry) => [entry.path, entry.outcome]),
+          [[worktree, "would repair"]],
+        );
+
+        const result = yield* migration.migrate({
+          databasePath,
+          stateDir,
+          moves,
+          dryRun: false,
+          now: NOW,
+        });
+        assert.include(yield* fs.readFileString(path.join(worktree, ".git")), movedRepo);
+        assert.deepEqual(
+          result.worktrees.map((entry) => [entry.path, entry.outcome]),
+          [[worktree, "repaired"]],
+        );
+        yield* runGit("-C", movedRepo, "worktree", "prune");
+        yield* runGit("-C", worktree, "status");
       }).pipe(Effect.scoped),
     );
   },
