@@ -60,6 +60,20 @@ function settings(
   };
 }
 
+// At the stream cap, close the stalest idle stream to admit a new one instead of
+// refusing it: corpses from finished HTTP exchanges otherwise hold every slot and
+// lock out all new traffic. Busy streams are never evicted.
+function evictIdleFlow(flows) {
+  let oldest;
+  for (const flow of flows) {
+    if (!flow || flow.busy()) continue;
+    if (!oldest || flow.lastActiveAt() < oldest.lastActiveAt()) oldest = flow;
+  }
+  if (!oldest) return false;
+  oldest.close("stream evicted");
+  return true;
+}
+
 function stream(config, flow, side, credentials, connectionId) {
   let socket;
   const { streamId } = flow.stats;
@@ -201,15 +215,23 @@ export function startHost(options, event = () => {}) {
       budget.active >= maxStreams ||
       streams.size >= maxTracked
     ) {
+      if (!evictIdleFlow(streams.values()) || budget.active >= maxStreams) {
+        event("stream-cap", { limit: maxStreams });
+        return;
+      }
+    }
+    let flow;
+    try {
+      flow = attach({
+        budget,
+        token: config.token,
+        deadlineMs: deadline,
+        connect: (signal) => dialOrigin(originPort, signal),
+      });
+    } catch {
       event("stream-cap", { limit: maxStreams });
       return;
     }
-    const flow = attach({
-      budget,
-      token: config.token,
-      deadlineMs: deadline,
-      connect: (signal) => dialOrigin(originPort, signal),
-    });
     streams.set(id, flow);
     flow.closed.then(() => {
       if (streams.get(id) === flow) streams.set(id, null);
@@ -325,17 +347,25 @@ export async function startEdge(options, event = () => {}) {
     (pendingSocket) => {
       pendingSocket.on("error", () => pendingSocket.destroy());
       if (sockets.size >= maxStreams || budget.active >= maxStreams) {
+        if (!evictIdleFlow(flows) || budget.active >= maxStreams) {
+          event("stream-cap", { limit: maxStreams });
+          pendingSocket.destroy();
+          return;
+        }
+      }
+      let flow;
+      try {
+        flow = attach({
+          budget,
+          token: config.token,
+          initiate: true,
+          pendingSocket,
+          deadlineMs: deadline,
+        });
+      } catch {
         event("stream-cap", { limit: maxStreams });
-        pendingSocket.destroy();
         return;
       }
-      const flow = attach({
-        budget,
-        token: config.token,
-        initiate: true,
-        pendingSocket,
-        deadlineMs: deadline,
-      });
       flows.add(flow);
       void flow.closed.then(() => flows.delete(flow));
       const socket = stream(config, flow, "edge", hostPublicKey);

@@ -80,3 +80,68 @@ NodeTest.test("progress timeouts separate setup from unacknowledged bytes", asyn
   NodeAssert.strict.equal(data.stats.timeout.outstandingBytes, 7);
   NodeAssert.strict.equal(budget.active, 0);
 });
+
+function fakeChannel(sent) {
+  return {
+    isOpen: () => true,
+    securityMode: () => "protected",
+    send: async (data) => {
+      sent.push(data);
+    },
+    close: () => {},
+  };
+}
+
+async function readyFlow(deadlineMs = 100) {
+  const socket = fakeSocket();
+  socket.endedByUs = false;
+  socket.end = () => {
+    socket.endedByUs = true;
+  };
+  const sent = [];
+  const budget = new Budget(4);
+  const flow = attach({
+    budget,
+    token: Buffer.from("t"),
+    initiate: true,
+    pendingSocket: socket,
+    deadlineMs,
+  });
+  flow.closed.catch(() => {});
+  flow.start(fakeChannel(sent));
+  await flow.message("ready");
+  return { socket, sent, budget, flow };
+}
+
+NodeTest.test("a half-closed stream is reaped when the peer never finishes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { socket, sent, budget, flow } = await readyFlow();
+  socket.emit("end");
+  NodeAssert.ok(sent.includes("fin"));
+  t.mock.timers.tick(100);
+  NodeAssert.strict.equal(await flow.closed, "progress timeout");
+  NodeAssert.strict.equal(budget.active, 0);
+});
+
+NodeTest.test("a remote fin without socket close is reaped on the deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { socket, budget, flow } = await readyFlow();
+  await flow.message("fin");
+  NodeAssert.strict.equal(socket.endedByUs, true);
+  t.mock.timers.tick(100);
+  NodeAssert.strict.equal(await flow.closed, "progress timeout");
+  NodeAssert.strict.equal(budget.active, 0);
+});
+
+NodeTest.test("busy and lastActiveAt track in-flight data for cap eviction", async () => {
+  const { socket, flow } = await readyFlow(60_000);
+  NodeAssert.strict.equal(flow.busy(), false);
+  const before = flow.lastActiveAt();
+  let reads = 0;
+  socket.readableLength = 3;
+  socket.read = () => (++reads === 1 ? Buffer.from("abc") : null);
+  socket.emit("readable");
+  NodeAssert.strict.equal(flow.busy(), true);
+  NodeAssert.ok(flow.lastActiveAt() >= before);
+  flow.close("test done");
+});
