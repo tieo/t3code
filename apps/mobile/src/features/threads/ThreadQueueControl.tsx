@@ -11,7 +11,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  queueHoldReasonChip,
+  queuedRunMoves,
+  type QueueHoldReasonChip,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -92,6 +96,23 @@ export function useThreadQueuedCount(target: QueueTarget | null) {
 type QueuedRunMessage = NonNullable<
   NonNullable<ReturnType<typeof useThreadQueueWorkflow>>["queuedRuns"][number]["message"]
 >;
+
+const HOLD_CHIP_TONE_CLASS: Record<QueueHoldReasonChip["tone"], string> = {
+  quiet: "text-foreground-muted",
+  warning: "text-warning-foreground",
+  error: "text-danger-foreground",
+};
+
+/** Why this queued message is held, on its own row instead of in a separate tray. */
+function QueuedHoldChip(props: { readonly chip: QueueHoldReasonChip }) {
+  return (
+    <View className="flex-row items-center gap-1 self-start rounded-full border border-border px-1.5 py-px">
+      <Text className={`font-t3-medium text-2xs ${HOLD_CHIP_TONE_CLASS[props.chip.tone]}`}>
+        {props.chip.label}
+      </Text>
+    </View>
+  );
+}
 
 /** Who sent a queued message, as its sent form shows it in the thread. */
 function QueuedRunSender(props: {
@@ -350,6 +371,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const holdChip = queueHoldReasonChip({
+          run,
+          usageLimitResetAt: threadShell?.runtime?.usageLimitResetAt ?? null,
+          resolve: m,
+        });
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -433,6 +459,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {holdChip ? <QueuedHoldChip chip={holdChip} /> : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
