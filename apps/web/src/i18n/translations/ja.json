@@ -14484,6 +14484,7 @@
   ],
   "99d8416db9c14812": "Show Borders",
   "99e00c68ff416064": "Installing...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Executable on this environment. For registry agents, this overrides the distribution executable while keeping its arguments and environment.",
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "9a12ec418f919ea5": "Binary path",

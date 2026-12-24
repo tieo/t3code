@@ -1,4 +1,4 @@
-import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableMessage, errorText } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 
 import {
@@ -321,7 +321,7 @@ const speechAtom = <A, E>(
           catch: (cause) =>
             new VoiceTranscriptionError({
               code: "unavailable",
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: errorText(cause),
             }),
         })
       : Effect.succeed(null);

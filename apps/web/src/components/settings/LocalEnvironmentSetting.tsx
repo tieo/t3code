@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useMessages, T, useGT } from "gt-react";
+import { useMessages, T, useGT, msg } from "gt-react";
 import { useState } from "react";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -39,7 +39,7 @@ export function LocalEnvironmentSetting() {
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (thrownErrorMessage(cause, m) ?? cause.message)
+          ? (thrownErrorMessage(cause, m) ?? m(msg("Try again.")))
           : gt`Couldn't change this setting.`,
       );
       setIsUpdating(false);

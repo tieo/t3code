@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
   readHostCredentialSettings,
@@ -30,8 +30,10 @@ type SignInState =
   | { readonly status: "failed"; readonly message: string };
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
+  const error = squashCause(cause);
+  return error instanceof Error
+    ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
+    : String(error);
 };
 
 function ExternalLink(props: { readonly href: string; readonly children: ReactNode }) {

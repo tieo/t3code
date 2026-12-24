@@ -35,7 +35,7 @@ export async function prepareLocalTrackSwitch(
       ok: false,
       message:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("The update track did not change.")),
     };
   }

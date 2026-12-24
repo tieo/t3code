@@ -121,7 +121,7 @@ export async function submitCodexFeedback<E>(
       status: "failed",
       errorMessage:
         error instanceof Error
-          ? (thrownErrorMessage(error, resolve) ?? error.message)
+          ? (thrownErrorMessage(error, resolve) ?? resolve(msg("Try again.")))
           : resolve(msg("An error occurred.")),
     });
   }

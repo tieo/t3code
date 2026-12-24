@@ -8434,6 +8434,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [["environment"], " 将下载 ", ["size"], " 并将其用作转写模型。"],
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["无法连接到 ", ["target"], "。"],

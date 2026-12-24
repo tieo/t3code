@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, msg } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
@@ -45,7 +45,7 @@ export function HostRequestsSection() {
     Dialog.alert(
       decision === "approve" ? gt`Could not add machine` : gt`Could not reject machine`,
       cause instanceof Error
-        ? (errorDisplayMessage(cause, m) ?? cause.message)
+        ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
         : gt`Try again in a moment.`,
     );
   };

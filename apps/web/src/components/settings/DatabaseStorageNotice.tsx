@@ -170,7 +170,7 @@ function ReclaimRow({
       title: gt`Could not reclaim space on ${{ environment: label }}`,
       description:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`An error occurred.`,
     });
   };

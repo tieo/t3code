@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg } from "gt-react-native";
-import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
+import { translatableDetail, translatableError, errorText } from "@t3tools/client-runtime/errors";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -275,7 +275,7 @@ async function uploadFileBytes(
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
       throw new ConnectionTransientError({
         reason: "transport",
-        detail: cause instanceof Error ? cause.message : String(cause),
+        detail: errorText(cause),
       });
     } finally {
       clearTimeout(stallTimer);

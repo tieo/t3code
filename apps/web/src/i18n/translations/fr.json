@@ -14724,6 +14724,7 @@
   ],
   "99d8416db9c14812": "Afficher les bordures",
   "99e00c68ff416064": "Installation...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Exécutable sur cet environnement. Pour les agents du registre, il remplace l’exécutable de la distribution tout en conservant ses arguments et son environnement.",
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "9a12ec418f919ea5": "Chemin du binaire",

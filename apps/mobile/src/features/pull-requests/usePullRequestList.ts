@@ -350,7 +350,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
             projectTitle: "",
             message:
               cause instanceof Error
-                ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
                 : messages(msg("Couldn't load pull requests.")),
           },
         ];

@@ -28,7 +28,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListSection } from "../../../components/ui/ListSection";
-import { m as resolveMessage, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
@@ -194,10 +194,7 @@ export function ThreadRepositoryRows(props: {
     setAddingName(null);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
-      Dialog.alert(
-        gt`Could not add ${{ name: repository.name }}`,
-        causeDisplayText(result.cause, resolveMessage),
-      );
+      Dialog.alert(gt`Could not add ${{ name: repository.name }}`, causeDisplayText(result.cause));
       return;
     }
     props.onTaskFolderChange();

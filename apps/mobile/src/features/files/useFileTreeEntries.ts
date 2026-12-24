@@ -273,7 +273,7 @@ export function useFileTreeEntries(input: {
           errors: new Map(current.errors).set(
             directoryPath,
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("Files unavailable")),
           ),
         };

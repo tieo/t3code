@@ -1,6 +1,5 @@
 import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
-import { m as resolveMessage } from "../../i18n/messages";
 import type { EnvironmentId, ServerSettingsPatch } from "@t3tools/contracts";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 
@@ -33,7 +32,7 @@ export function useSettingsWriter() {
         const label =
           targets.find((target) => target.environment.environmentId === entry.environmentId)
             ?.environment.label ?? entry.environmentId;
-        return gt`${{ environment: label }}: ${{ error: causeDisplayText(result.cause, resolveMessage) }}`;
+        return gt`${{ environment: label }}: ${{ error: causeDisplayText(result.cause) }}`;
       }),
     );
     const failures = outcomes.filter((outcome) => outcome !== null);

@@ -14681,6 +14681,7 @@
   ],
   "99d8416db9c14812": "Rahmen anzeigen",
   "99e00c68ff416064": "Wird installiert...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Programmdatei in dieser Umgebung. Bei Registry-Agenten ersetzt sie die Programmdatei der Distribution, behält aber deren Argumente und Umgebung bei.",
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "9a12ec418f919ea5": "Programmpfad",

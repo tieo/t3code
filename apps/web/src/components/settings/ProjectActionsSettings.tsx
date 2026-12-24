@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
-import { useMessages, T, useGT } from "gt-react";
+import { useMessages, T, useGT, msg } from "gt-react";
 import { useState } from "react";
 import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
 import { textDirection } from "../../textDirection";
@@ -118,7 +118,7 @@ export function ProjectActionsSettings() {
         ...(createdScriptId ? { createdScriptId } : {}),
         error:
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Failed to import action.`,
       });
     }

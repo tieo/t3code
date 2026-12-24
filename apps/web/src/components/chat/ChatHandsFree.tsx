@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { MessageId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -222,7 +223,7 @@ export function ChatHandsFree({
       }
     } catch (cause) {
       if (signal.aborted) return;
-      fail(cause instanceof Error ? cause.message : gt`Voice input is not available`);
+      fail(thrownErrorMessage(cause) ?? gt`Voice input is not available`);
     }
   }
 

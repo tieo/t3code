@@ -14559,6 +14559,7 @@
   ],
   "99d8416db9c14812": "Visa kantlinjer",
   "99e00c68ff416064": "Installerar...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Körbar fil i den här miljön. För agenter från registret åsidosätter den distributionens körbara fil men behåller dess argument och miljö.",
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "9a12ec418f919ea5": "Sökväg till binärfil",

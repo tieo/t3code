@@ -13,7 +13,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
 
@@ -203,7 +203,7 @@ function ProviderSetupActions({
         const failure = squashAtomCommandFailure(result);
         setError(
           failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
+            ? (thrownErrorMessage(failure, m) ?? m(msg("Try again.")))
             : gt`Provider setup failed.`,
         );
       }

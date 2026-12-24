@@ -39,7 +39,7 @@ export function useDesktopCliCommand() {
             title: m(FAILURE_TITLES[action]),
             description:
               error instanceof Error
-                ? (thrownErrorMessage(error, m) ?? error.message)
+                ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
                 : m(msg("Something went wrong.")),
           }),
         );

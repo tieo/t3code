@@ -108,7 +108,7 @@ export function usePendingTaskListActions(
               Dialog.alert(
                 m(msg("Could not delete pending task")),
                 error instanceof Error
-                  ? (errorDisplayMessage(error, m) ?? error.message)
+                  ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
                   : m(msg("The pending task could not be removed.")),
               );
             });

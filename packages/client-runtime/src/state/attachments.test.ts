@@ -9,6 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
+import { errorDisplayMessage } from "../errors/translatable.ts";
+import { attachmentUploadError } from "./attachmentUploads.ts";
+import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 import type { AtomCommand } from "./runtime.ts";
 import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
 
@@ -105,6 +108,26 @@ describe("runAttachmentUploadCycle", () => {
         attachmentId: "pending-failed",
       });
       expect(removeCalls).toEqual([]);
+    }),
+  );
+
+  it.effect("fails a mint cut off by a reconnect as retryable, without Effect's own text", () =>
+    Effect.gen(function* () {
+      const result = yield* runAttachmentUploadCycle({
+        registry,
+        // Closing the session interrupts its in-flight requests.
+        createUploadUrl: { label: "test:create-upload-url", run: () => Effect.interrupt },
+        remove,
+        environmentId,
+        upload: uploadInput,
+        resolveUploadUrl: () => "https://environment.test/upload",
+        transport: () => Effect.void,
+      });
+
+      expect(result).toMatchObject({ status: "failed", step: "mint", attachmentId: null });
+      const error = attachmentUploadError(result.status === "failed" ? result.error : null);
+      expect(shouldRetryThreadOutboxDelivery(error)).toBe(true);
+      expect(errorDisplayMessage(error)).not.toMatch(/fiber/i);
     }),
   );
 });

@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -99,7 +99,7 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   );
   if (Exit.isSuccess(exit)) return exit.value;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not update the environment's Live Activity preference.")),
   );
 });
@@ -117,7 +117,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   );
   if (Exit.isSuccess(exit)) return;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not configure environment relay access.")),
   );
 });
@@ -280,7 +280,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Notifications unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not request notification permission.`,
         );
       }
@@ -367,7 +367,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Ongoing activity unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not enable agent notifications.`,
         );
         return;
@@ -395,7 +395,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : gt`Could not enable agent activity updates.`,
       );
       return;
@@ -433,7 +433,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             ? gt`Ongoing activity unavailable`
             : gt`Live Activities unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not enable agent activity updates.`,
         );
       }
@@ -525,7 +525,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : gt`Could not turn off agent activity updates.`,
       );
       return;

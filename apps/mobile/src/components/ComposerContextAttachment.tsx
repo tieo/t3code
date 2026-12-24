@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, T, useGT } from "gt-react-native";
+import { useMessages, T, useGT, msg } from "gt-react-native";
 
 import { Button } from "./ui/Button";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -90,7 +90,9 @@ export function ComposerContextAttachment(props: {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Could not open attachment`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
     }
   };

@@ -248,7 +248,7 @@ function reportRefreshFailure(cause: unknown, m: M) {
   );
   const message =
     cause instanceof Error
-      ? (errorDisplayMessage(cause, m) ?? cause.message)
+      ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
       : m(msg("Could not import shared content."));
   Dialog.alert(m(msg("Could not import shared content")), message, [
     { text: m(msg("Dismiss")), style: "cancel" },
@@ -343,7 +343,7 @@ export const incomingShareImports = makeIncomingShareImports({
     Dialog.alert(
       m(msg("Could not import shared content")),
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : m(msg("The shared content could not be saved.")),
       [
         {
@@ -361,7 +361,7 @@ export const incomingShareImports = makeIncomingShareImports({
     Dialog.alert(
       m(msg("Could not cancel import")),
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : m(msg("The shared content could not be restored safely.")),
       [
         { text: m(msg("Retry import")), onPress: () => incomingShareImports.retry(target) },
