@@ -478,3 +478,49 @@ test("gate failures classify as red (named files) or flake (retry once)", () => 
   NodeAssert.equal(lastGateFailure(published)?.kind, "red");
   NodeAssert.equal(lastGateFailure("no taxonomy here"), undefined);
 });
+
+test("a launcher unit named fork-release-<rev> collides and must not self-follow", () => {
+  const { releaseUnitCollision, systemdUnitFromCgroup } = selection;
+  // cgroup v2, the process's own unit is the innermost segment.
+  NodeAssert.equal(
+    systemdUnitFromCgroup(
+      "0::/user.slice/user-1001.slice/user@1001.service/app.slice/fork-release-84ebdbf.service",
+    ),
+    "fork-release-84ebdbf.service",
+  );
+  // cgroup v1 multi-controller lines naming a scope.
+  NodeAssert.equal(
+    systemdUnitFromCgroup(
+      "12:cpu,cpuacct:/user.slice/user-1001.slice/user@1001.service/fork-release-84ebdbf.scope\n0::/user.slice/fork-release-84ebdbf.scope",
+    ),
+    "fork-release-84ebdbf.scope",
+  );
+  NodeAssert.equal(
+    systemdUnitFromCgroup("0::/user.slice/user-1001.slice/session-3.scope"),
+    "session-3.scope",
+  );
+  NodeAssert.equal(systemdUnitFromCgroup("0::/"), undefined);
+  NodeAssert.equal(systemdUnitFromCgroup(""), undefined);
+  NodeAssert.equal(systemdUnitFromCgroup(undefined), undefined);
+
+  // The stall: launcher unit fork-release-<rev> invokes release.ts, which would
+  // spawn/follow fork-release-<rev> — itself. Collision => run in-process.
+  NodeAssert.equal(
+    releaseUnitCollision("fork-release-84ebdbf.service", "fork-release-84ebdbf"),
+    true,
+  );
+  NodeAssert.equal(
+    releaseUnitCollision("fork-release-84ebdbf.scope", "fork-release-84ebdbf.service"),
+    true,
+  );
+  NodeAssert.equal(
+    releaseUnitCollision("fork-release-53531f5-launch.service", "fork-release-53531f5"),
+    false,
+  );
+  NodeAssert.equal(
+    releaseUnitCollision("fork-release-84ebdbf.service", "fork-release-84ebdbf-safe"),
+    false,
+  );
+  NodeAssert.equal(releaseUnitCollision(undefined, "fork-release-84ebdbf"), false);
+  NodeAssert.equal(releaseUnitCollision("session-3.scope", "fork-release-84ebdbf"), false);
+});

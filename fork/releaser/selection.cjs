@@ -446,6 +446,28 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
+// The systemd unit this process runs in, parsed from /proc/self/cgroup, or
+// undefined outside a unit. A launcher that names its systemd-run unit
+// fork-release-<rev> collides with the child unit releaseInUnit would spawn:
+// active() then sees the launcher itself and follows it forever.
+function systemdUnitFromCgroup(text) {
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const segments = line.split(":").at(-1)?.split("/").filter(Boolean) ?? [];
+    // The innermost segment is this process's own unit/scope.
+    const own = segments.at(-1);
+    if (own && /\.(?:service|scope)$/.test(own)) return own;
+  }
+  return undefined;
+}
+
+/** True when the unit this process runs in is the very unit it would spawn. */
+function releaseUnitCollision(ownUnit, targetUnit) {
+  const normalize = (unit) =>
+    typeof unit === "string" ? unit.replace(/\.(?:service|scope)$/, "") : undefined;
+  const own = normalize(ownUnit);
+  return own !== undefined && own === normalize(targetUnit);
+}
+
 const GATE_FAILURE_PREFIX = "FORK_GATE_FAILURE ";
 
 /** The last taxonomy line a release log published, or undefined when it published none. */
@@ -474,11 +496,13 @@ module.exports = {
   pendingReleaseJobsToCancel,
   publishedCliCheckBase,
   releasePriority,
+  releaseUnitCollision,
   releaseProfile,
   reusableAndroid,
   selectSuites,
   stepMem,
   systemdJobsForUnits,
+  systemdUnitFromCgroup,
   validationSuites,
   releaseUnitRev,
   shouldCancelSupersededRelease,

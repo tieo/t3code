@@ -66,12 +66,14 @@ const {
   publishedCliCheckBase,
   releasePriority,
   releaseProfile,
+  releaseUnitCollision,
   releaseUnitRev,
   reusableAndroid,
   shouldCancelSupersededRelease,
   smallValidationKey,
   stepMem,
   systemdJobsForUnits,
+  systemdUnitFromCgroup,
   validationKeyMem,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
@@ -1540,6 +1542,28 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       }).stdout.trim(),
     );
   NodeFS.mkdirSync(stateDir, { recursive: true });
+  // A launcher systemd-run unit named fork-release-<rev> is the very unit this
+  // process would spawn: following it would follow itself forever (the stall
+  // that held 84ebdbf with no jobs submitted). Run in-process instead.
+  let ownUnit: string | undefined;
+  try {
+    ownUnit = systemdUnitFromCgroup(NodeFS.readFileSync("/proc/self/cgroup", "utf8"));
+  } catch {
+    ownUnit = undefined;
+  }
+  if (releaseUnitCollision(ownUnit, unit)) {
+    log(
+      `Launcher unit ${ownUnit} collides with the release unit ${unit}; running in-process instead of following itself`,
+    );
+    const blocked = supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector"));
+    if (blocked.length > 0) {
+      throw new Error(
+        `Release ${sha.slice(0, 7)} is superseded by ${blocked.join(", ")}; not starting a competing build`,
+      );
+    }
+    await release(values);
+    return 0;
+  }
   // One tip build at a time on this host: supersede older same-kind units
   // (also when merely following our own), and never start beside a newer one.
   const blockers = supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"));
