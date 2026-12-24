@@ -82,7 +82,7 @@ import {
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import {
-  backgroundTaskOwesWake,
+  backgroundTaskIsLastTurnWait,
   shellLastTurn,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
@@ -1151,7 +1151,7 @@ function threadStatus(
   if (shell.status === "failed") return shell.status;
   const lastTurn = shellLastTurn(shell);
   return (shell.pendingBackgroundTasks ?? []).some((task) =>
-    backgroundTaskOwesWake(task, lastTurn, nowMs),
+    backgroundTaskIsLastTurnWait(task, lastTurn, nowMs),
   )
     ? "waiting"
     : shell.status;

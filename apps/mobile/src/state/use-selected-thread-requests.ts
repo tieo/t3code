@@ -153,7 +153,13 @@ function pruneResolvedRequestDrafts(
 }
 
 /**
- * Stop cancels an open question and a provider timeout expires it; neither sent
+ * A deliberate dismiss declines the question: its typed draft is discarded with it,
+ * unlike a timeout or Stop, which rescue the text into the thread draft.
+ */
+const intentionallyDismissedRequests = new Set<string>();
+
+/**
+ * Stop or a provider timeout closes an open question without sending
  * its typed answers or attachments, so they move to the thread's own draft before pruning.
  */
 function returnUnsentAnswersToThreadDraft(
@@ -161,13 +167,17 @@ function returnUnsentAnswersToThreadDraft(
   threadId: ThreadId,
   unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
 ): void {
-  if (unansweredRequestIds.length === 0) return;
+  const rescuedRequestIds = unansweredRequestIds.filter((requestId) => {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    return !intentionallyDismissedRequests.delete(key);
+  });
+  if (rescuedRequestIds.length === 0) return;
   const threadKey = scopedThreadKey(environmentId, threadId);
   const unsentAnswers = unsentCustomAnswers(
     appAtomRegistry.get(userInputDraftsByRequestKeyAtom),
     environmentId,
     threadId,
-    unansweredRequestIds,
+    rescuedRequestIds,
   );
   if (unsentAnswers.length > 0) {
     setComposerDraftText(
@@ -179,7 +189,7 @@ function returnUnsentAnswersToThreadDraft(
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
   const drafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
   const otherRequestKeys = new Set(
-    resolvedQuestionDraftKeys(Object.keys(drafts), prefix, unansweredRequestIds),
+    resolvedQuestionDraftKeys(Object.keys(drafts), prefix, rescuedRequestIds),
   );
   const attachments = Object.entries(drafts).flatMap(([key, draft]) =>
     otherRequestKeys.has(key) ? [] : draft.attachments,
@@ -498,6 +508,13 @@ export function useSelectedThreadRequests() {
       return;
     }
 
+    intentionallyDismissedRequests.add(
+      userInputDraftKey(
+        selectedThreadShell.environmentId,
+        selectedThreadShell.id,
+        activePendingUserInput.requestId,
+      ),
+    );
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await dismissUserInput({
       environmentId: selectedThreadShell.environmentId,
