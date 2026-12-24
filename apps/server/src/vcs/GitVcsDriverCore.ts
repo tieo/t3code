@@ -1924,8 +1924,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.matchEffect({
                 onSuccess: (code) =>
                   Effect.succeed(stoppedAtLimit ? ChildProcessSpawner.ExitCode(0) : code),
-                // A signal death is the only other way the exit code is unreadable; name it,
-                // instead of hiding an out-of-memory kill behind a generic failure.
                 onFailure: (cause) =>
                   stoppedAtLimit
                     ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
@@ -1935,26 +1933,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                           detail: "Failed to read Git process exit code.",
                           cause,
                         }),
-                      ).pipe(
-                        Effect.catchIf(isGitCommandError, (error) =>
-                          error.detail !== "Failed to read Git process exit code."
-                            ? Effect.fail(error)
-                            : child.exitStatus.pipe(
-                                Effect.matchEffect({
-                                  onSuccess: (status) =>
-                                    status._tag === "Signaled"
-                                      ? Effect.fail(
-                                          new GitCommandError({
-                                            ...gitCommandContext(commandInput),
-                                            reason: "killed_by_signal",
-                                            detail: `Git process was killed by signal ${status.signal}, most often out of memory (the kernel OOM killer). T3 Code gives git a weaker OOM score than the server, so git is killed first.`,
-                                          }),
-                                        )
-                                      : Effect.fail(error),
-                                  onFailure: () => Effect.fail(error),
-                                }),
-                              ),
-                        ),
                       ),
               }),
             ),
