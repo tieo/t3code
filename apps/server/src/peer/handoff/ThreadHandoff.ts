@@ -1617,12 +1617,7 @@ const make = Effect.gen(function* () {
           turnItemId: requestId,
           autoAccepted: true,
         }).pipe(
-          Effect.catch((error) =>
-            recordRequest(request, "declined").pipe(
-              Effect.ignore,
-              Effect.andThen(Effect.fail(error)),
-            ),
-          ),
+          Effect.tapError(() => recordRequest(request, "declined").pipe(Effect.ignore)),
           Effect.as({ ...suggestion, autoAccepted: true }),
         );
       }
