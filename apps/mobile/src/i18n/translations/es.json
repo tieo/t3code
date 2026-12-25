@@ -7668,6 +7668,7 @@
   "86bfd4007360f1b2": "Los agentes fallan cuando el disco se llena. Elimina los worktrees que ya no necesites.",
   "86d681e02962bb29": "Prompt",
   "86d82205f1fe5f7b": "No se pudo actualizar el estado de git.",
+  "86d85727df55d02e": ["user snooze until ", ["snoozedUntil"]],
   "86dc00963b0c0848": "Enlace de la PR copiado",
   "86df38dc79ddadb3": [
     [
@@ -7759,6 +7760,7 @@
   ],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
   "87c10abe82b4aaef": "Archivos buscados",
+  "87c90423b40fffe4": ["user snooze until ", ["until"]],
   "87ccd096596c6b9f": "Los fragmentos están ocultos hasta que la guía se reescriba para el head actual.",
   "87d593f7d18f1d57": "No es un archivo ZIP legible.",
   "87db335d17f1a59a": "Buscando métodos de inicio de sesión…",

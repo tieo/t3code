@@ -7687,6 +7687,7 @@
   "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
   "86d681e02962bb29": "Prompt",
   "86d82205f1fe5f7b": "Git-Status konnte nicht aktualisiert werden.",
+  "86d85727df55d02e": ["user snooze until ", ["snoozedUntil"]],
   "86dc00963b0c0848": "PR-Link kopiert",
   "86df38dc79ddadb3": [
     [
@@ -7778,6 +7779,7 @@
   ],
   "87bf9917a9349f91": [["hours"], " Std. ", ["minutes"], " Min."],
   "87c10abe82b4aaef": "Dateien durchsucht",
+  "87c90423b40fffe4": ["user snooze until ", ["until"]],
   "87ccd096596c6b9f": "Auszüge sind ausgeblendet, bis der Leitfaden für den aktuellen Head neu geschrieben ist.",
   "87d593f7d18f1d57": "Dies ist kein lesbares ZIP-Archiv.",
   "87db335d17f1a59a": "Anmeldemethoden werden ermittelt…",

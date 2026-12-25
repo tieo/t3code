@@ -7697,6 +7697,7 @@
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
   "86d681e02962bb29": "Prompt",
   "86d82205f1fe5f7b": "Échec de l’actualisation du statut git.",
+  "86d85727df55d02e": ["user snooze until ", ["snoozedUntil"]],
   "86dc00963b0c0848": "Lien de la PR copié",
   "86df38dc79ddadb3": [
     [
@@ -7788,6 +7789,7 @@
   ],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
   "87c10abe82b4aaef": "Fichiers recherchés",
+  "87c90423b40fffe4": ["user snooze until ", ["until"]],
   "87ccd096596c6b9f": "Les extraits sont masqués jusqu’à ce que le guide soit réécrit pour la tête actuelle.",
   "87d593f7d18f1d57": "Ce n’est pas une archive ZIP lisible.",
   "87db335d17f1a59a": "Recherche des méthodes de connexion…",

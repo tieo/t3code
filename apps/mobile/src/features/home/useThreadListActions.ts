@@ -391,7 +391,7 @@ export function useThreadListActions(): {
               input: {
                 threadId: thread.id,
                 snoozedUntil: step.snoozedUntil,
-                snoozeReason: `user snooze until ${step.snoozedUntil}`,
+                snoozeReason: m(msg`user snooze until ${{ until: step.snoozedUntil }}`),
               },
             });
             if (result._tag === "Failure") {
@@ -549,7 +549,7 @@ export function useThreadListActions(): {
             input: {
               threadId: thread.id,
               snoozedUntil,
-              snoozeReason: `user snooze until ${snoozedUntil}`,
+              snoozeReason: m(msg`user snooze until ${{ snoozedUntil }}`),
             },
           }),
         (result) => result._tag === "Success",
@@ -1183,7 +1183,7 @@ export function useThreadListActions(): {
             input: {
               threadId: thread.id,
               snoozedUntil,
-              snoozeReason: `user snooze until ${snoozedUntil}`,
+              snoozeReason: m(msg`user snooze until ${{ snoozedUntil }}`),
             },
           });
           if (result._tag === "Failure") {

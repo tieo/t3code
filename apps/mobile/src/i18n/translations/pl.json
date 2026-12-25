@@ -8110,6 +8110,7 @@
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
   "86d681e02962bb29": "Prompt",
   "86d82205f1fe5f7b": "Nie udało się odświeżyć statusu gita.",
+  "86d85727df55d02e": ["user snooze until ", ["snoozedUntil"]],
   "86dc00963b0c0848": "Skopiowano link PR",
   "86df38dc79ddadb3": [
     [
@@ -8209,6 +8210,7 @@
   ],
   "87bf9917a9349f91": [["hours"], " godz. ", ["minutes"], " min"],
   "87c10abe82b4aaef": "Przeszukano pliki",
+  "87c90423b40fffe4": ["user snooze until ", ["until"]],
   "87ccd096596c6b9f": "Fragmenty są ukryte, dopóki przewodnik nie zostanie przepisany dla bieżącego head.",
   "87d593f7d18f1d57": "To nie jest czytelne archiwum ZIP.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",

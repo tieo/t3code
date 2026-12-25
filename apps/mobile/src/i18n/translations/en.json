@@ -7550,6 +7550,7 @@
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
   "86d681e02962bb29": "Prompt",
   "86d82205f1fe5f7b": "Failed to refresh git status.",
+  "86d85727df55d02e": ["user snooze until ", ["snoozedUntil"]],
   "86dc00963b0c0848": "PR link copied",
   "86df38dc79ddadb3": [
     [
@@ -7637,6 +7638,7 @@
   ],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
   "87c10abe82b4aaef": "Searched files",
+  "87c90423b40fffe4": ["user snooze until ", ["until"]],
   "87ccd096596c6b9f": "Excerpts are hidden until the guide is rewritten for the current head.",
   "87d593f7d18f1d57": "This is not a readable ZIP archive.",
   "87db335d17f1a59a": "Discovering sign-in methods…",

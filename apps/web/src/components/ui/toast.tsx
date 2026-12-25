@@ -107,7 +107,8 @@ function createBufferedToastManager(): BaseToastManager {
       return manager.add(options);
     },
     update(id, options) {
-      report(options);
+      // An updater function carries no toast fields to report until it runs.
+      if (typeof options !== "function") report(options);
       manager.update(id, options);
     },
     promise(value, options) {
