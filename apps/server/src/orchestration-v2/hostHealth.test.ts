@@ -32,6 +32,34 @@ describe("host health", () => {
     NodeAssert.equal(calm.reason, null);
   });
 
+  it("shared host-health file decides redness: degraded and probe-error only", () => {
+    const probes = (status: string | null) => ({
+      loadavg: () => [40, 9, 4],
+      availableParallelism: () => 4,
+      hostHealthStatus: () => status,
+    });
+    // Busy alone is never red, however high the load.
+    NodeAssert.equal(readHostHealth(probes("busy")).saturated, false);
+    NodeAssert.equal(readHostHealth(probes("ok")).saturated, false);
+    for (const status of ["degraded", "probe-error"]) {
+      const health = readHostHealth(probes(status));
+      NodeAssert.equal(health.saturated, true);
+      NodeAssert.equal(health.hostHealthStatus, status);
+      NodeAssert.match(health.reason ?? "", /host red: status/);
+    }
+    // Degraded counts even at low load.
+    NodeAssert.equal(
+      readHostHealth({
+        loadavg: () => [1],
+        availableParallelism: () => 4,
+        hostHealthStatus: () => "degraded",
+      }).saturated,
+      true,
+    );
+    // No file: load fallback as before.
+    NodeAssert.equal(readHostHealth(probes(null)).saturated, true);
+  });
+
   it("guards against a zero parallelism reading", () => {
     NodeAssert.equal(classifyHostHealth(1, 0).cpus, 1);
   });

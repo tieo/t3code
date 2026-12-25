@@ -3,16 +3,36 @@
 // refuses starts while open (naming saturation) until load falls, a cooldown
 // passes, and one probe start succeeds. Three failures open it regardless.
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous status probe outside Effect programs.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 export interface HostHealthProbes {
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
+  /** Parity dead-man status from /run/host-health.json, or null when absent. */
+  readonly hostHealthStatus?: () => string | null;
+}
+
+/** Red statuses in the shared host-health file: placement and spawn refuse
+ * alike on these; `busy` alone never counts as red. */
+export const HOST_HEALTH_RED_STATUSES: ReadonlySet<string> = new Set(["degraded", "probe-error"]);
+
+function systemHostHealthStatus(): string | null {
+  try {
+    const parsed: unknown = JSON.parse(NodeFS.readFileSync("/run/host-health.json", "utf8"));
+    if (parsed === null || typeof parsed !== "object") return null;
+    const status = (parsed as { readonly status?: unknown }).status;
+    return typeof status === "string" ? status : null;
+  } catch {
+    return null;
+  }
 }
 
 export const systemHostHealthProbes: HostHealthProbes = {
   loadavg: () => NodeOS.loadavg(),
   availableParallelism: () => NodeOS.availableParallelism(),
+  hostHealthStatus: systemHostHealthStatus,
 };
 
 export interface HostHealth {
@@ -22,6 +42,8 @@ export interface HostHealth {
   readonly cpus: number;
   readonly loadPerCpu: number;
   readonly saturated: boolean;
+  /** Status from the shared host-health file, or null when it is absent. */
+  readonly hostHealthStatus: string | null;
   readonly reason: string | null;
 }
 
@@ -37,16 +59,31 @@ export function classifyHostHealth(load1: number, cpus: number): HostHealth {
     cpus: usableCpus,
     loadPerCpu,
     saturated,
+    hostHealthStatus: null,
     reason: saturated
       ? `host saturated: load ${load1.toFixed(1)} on ${usableCpus} usable CPU(s) is ${loadPerCpu.toFixed(1)} per CPU`
       : null,
   };
 }
 
-/** Instantaneous host-health reading; no sampling, safe to call per start attempt. */
+/**
+ * Instantaneous host-health reading; no sampling, safe per start attempt.
+ * When the shared host-health file reports a status it decides redness
+ * (`degraded`/`probe-error` only; `busy` alone is never red). Without the
+ * file, load at or above the saturation grade decides, as before.
+ */
 export function readHostHealth(probes: HostHealthProbes = systemHostHealthProbes): HostHealth {
   const load1 = probes.loadavg()[0] ?? 0;
-  return classifyHostHealth(load1, probes.availableParallelism());
+  const byLoad = classifyHostHealth(load1, probes.availableParallelism());
+  const status = probes.hostHealthStatus?.() ?? null;
+  if (status === null) return byLoad;
+  const red = HOST_HEALTH_RED_STATUSES.has(status);
+  return {
+    ...byLoad,
+    saturated: red,
+    hostHealthStatus: status,
+    reason: red ? `host red: status ${status} in /run/host-health.json` : null,
+  };
 }
 
 export const START_FAILURES_TO_OPEN_BREAKER = 3;
