@@ -1903,10 +1903,28 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           relaunchable = false;
           thread = undefined;
           nativeSessionId = undefined;
+          seenTerminals.clear();
           yield* updateSession("ready", null);
         }
         if (active)
           return yield* protocolError("Cannot change Muse sessions during an active turn");
+        if (args.forceNewNativeThread && thread) {
+          if (observedChildren.size > 0 || wake !== undefined)
+            return yield* protocolError(
+              "Cannot replace Muse session while background work is active",
+            );
+          hostEpoch++;
+          const previous = host;
+          yield* Effect.tryPromise({
+            try: () => previous.close(),
+            catch: (cause) => new MuseSdkError({ operation: "close", cause }),
+          }).pipe(Effect.timeoutOption("13 seconds"), Effect.ignore);
+          yield* launchHost();
+          thread = undefined;
+          nativeSessionId = undefined;
+          seenTerminals.clear();
+          yield* updateSession("ready", null);
+        }
         const existing = args.existingProviderThread;
         if (
           existing &&

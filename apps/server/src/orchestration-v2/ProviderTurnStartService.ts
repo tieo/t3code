@@ -1700,11 +1700,6 @@ export const layer: Layer.Layer<
             });
       const editedHistory = providerThread.pendingTranscriptEdit === true;
       const brokenNativeThread = editedHistory || providerThread.status === "error";
-      // Opened without the broken native id, a session that was not live starts fresh.
-      const opensFreshSession =
-        brokenNativeThread &&
-        providerThread.nativeThreadRef !== null &&
-        !(yield* providerSessions.isLive(providerSessionId));
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -3061,10 +3056,9 @@ export const layer: Layer.Layer<
               pendingTranscriptEdit: false,
               pendingTranscriptEditItemIds: [],
             },
-            // A fresh session that never loaded the broken history needs no replacement.
-            ...(opensFreshSession && resumed._tag === "Failure"
-              ? {}
-              : { forceNewNativeThread: true }),
+            // Always force: a resume attempt may have loaded the old session into a fresh
+            // runtime before failing, and asking without the flag can return that session.
+            forceNewNativeThread: true,
           }),
         );
         if (replacement === undefined) return undefined;

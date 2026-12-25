@@ -1045,6 +1045,40 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("starts a distinct native session when forceNewNativeThread replaces a live one", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse("first");
+      const replacement = yield* makeMuse("second");
+      const { harness, thread } = yield* openMuse(fake, { replacement });
+      const started = yield* startTurn(thread, fake);
+      yield* fake.emit("turn/completed", { turnId: started.nativeId, terminal: "completed" });
+      assert.strictEqual(
+        (yield* started.turn.awaitTerminal()).status,
+        "completed",
+      );
+      const prior = thread.currentProviderThread();
+      const priorNativeId = prior.nativeThreadRef?.nativeId;
+
+      const reEnsured = yield* harness.ensureThread({
+        threadId: THREAD_ID,
+        existingProviderThread: { ...prior, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+      const nextThread = reEnsured.currentProviderThread();
+      assert.strictEqual(nextThread.id, prior.id);
+      assert.notStrictEqual(nextThread.nativeThreadRef?.nativeId, priorNativeId);
+      const registered = yield* replacement.takeCall("session/start");
+      assert.strictEqual(registered.params.sessionId, nextThread.nativeThreadRef?.nativeId);
+
+      const next = yield* startTurn(reEnsured, replacement, "After replacement");
+      yield* replacement.emit("turn/completed", {
+        turnId: next.nativeId,
+        terminal: "completed",
+      });
+      assert.strictEqual((yield* next.turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("serializes interruption behind pending turn admission without losing the target", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
