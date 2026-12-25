@@ -91,6 +91,24 @@ const make = Effect.fn("ErrorReporting.make")(function* () {
 
 export const layer = Layer.effect(ErrorReporting, make());
 
+/**
+ * The reporting layer for compositions whose inputs are provided explicitly and must not gain
+ * requirements: builds the real reporter when the ambient context carries its config and HTTP
+ * client, and stays disabled otherwise.
+ */
+export const layerOptional = Layer.effect(
+  ErrorReporting,
+  Effect.gen(function* () {
+    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const http = yield* Effect.serviceOption(HttpClient.HttpClient);
+    if (Option.isNone(config) || Option.isNone(http)) return disabled;
+    return yield* make().pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config.value),
+      Effect.provideService(HttpClient.HttpClient, http.value),
+    );
+  }),
+);
+
 const isCause = (value: unknown): value is Cause.Cause<unknown> => Cause.isCause(value);
 
 function firstCause(message: unknown, cause: Cause.Cause<unknown>): Cause.Cause<unknown> {

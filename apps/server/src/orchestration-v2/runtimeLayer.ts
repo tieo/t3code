@@ -126,7 +126,7 @@ export const layerEventSink = EventSink.layerFromStores.pipe(
   Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
   // The sink reports thread failures at commit; its construction context is scoped to the
   // stores above, so the reporting service is provided here explicitly.
-  Layer.provideMerge(ErrorReporting.layer),
+  Layer.provideMerge(ErrorReporting.layerOptional),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
