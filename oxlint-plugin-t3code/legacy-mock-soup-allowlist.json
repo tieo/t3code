@@ -102,6 +102,7 @@
   "apps/mobile/src/features/terminal/NativeTerminalSurface.test.tsx",
   "apps/mobile/src/features/terminal/useTerminalExitNavigation.test.tsx",
   "apps/mobile/src/features/threads/NewTaskDraftRouteScreen.test.tsx",
+  "apps/mobile/src/features/threads/SessionMessageEditor.test.tsx",
   "apps/mobile/src/features/threads/ThreadGuestShareSheet.test.tsx",
   "apps/mobile/src/features/threads/ThreadMarkdownImage.test.tsx",
   "apps/mobile/src/features/threads/ThreadScreenHost.test.tsx",
