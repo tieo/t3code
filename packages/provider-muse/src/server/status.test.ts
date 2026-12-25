@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { MuseSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +9,7 @@ import { vi } from "vite-plus/test";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import type { MuseSdkHost } from "./sdk.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
-import { checkMuseProviderStatus } from "./status.ts";
+import { checkMuseProviderStatus, museSkillsFromListJson } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
 const makeHost = (catalog: Record<string, unknown>) => {
@@ -109,4 +109,67 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.close).toHaveBeenCalledOnce();
     }),
   );
+});
+
+describe("museSkillsFromListJson", () => {
+  it("maps user and bundled entries with activation states", () => {
+    const skills = museSkillsFromListJson(
+      JSON.stringify({
+        skills: [
+          {
+            id: "alert-design",
+            name: "alert-design",
+            description: "Alert routing.",
+            scope: "user",
+            path: "$HOME/.agents/skills/alert-design/SKILL.md",
+            activation: "on",
+          },
+          {
+            id: "grill",
+            name: "grill",
+            display_name: "Grill",
+            scope: "bundled",
+            path: "built-in",
+            activation: "user-invocable-only",
+          },
+          {
+            id: "off-skill",
+            name: "off-skill",
+            scope: "user",
+            path: "built-in",
+            activation: "off",
+          },
+        ],
+      }),
+      "/tmp/test-home",
+    );
+    expect(skills).toEqual([
+      {
+        name: "alert-design",
+        path: "/tmp/test-home/.agents/skills/alert-design/SKILL.md",
+        enabled: true,
+        description: "Alert routing.",
+        shortDescription: "Alert routing.",
+        scope: "user",
+      },
+      {
+        name: "grill",
+        path: "skill://grill",
+        enabled: true,
+        scope: "built-in",
+        displayName: "Grill",
+        userInvocationOnly: true,
+      },
+      {
+        name: "off-skill",
+        path: "skill://off-skill",
+        enabled: false,
+        scope: "user",
+      },
+    ]);
+  });
+
+  it("returns [] for non-JSON output", () => {
+    expect(museSkillsFromListJson("not json", "/tmp/test-home")).toEqual([]);
+  });
 });

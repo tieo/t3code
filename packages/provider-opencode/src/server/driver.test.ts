@@ -85,11 +85,14 @@ const layer = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+// Isolated HOME: shared-skill merging must not see the runner's own skills.
+const testHome = NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/t3-opencode-driver-home-`);
+
 const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
-    environment: [],
+    environment: [{ name: "HOME", value: testHome, sensitive: false }],
     enabled,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },

@@ -1,4 +1,5 @@
-import { ServerProviderModel } from "@t3tools/contracts";
+import { homedir } from "node:os";
+import { ServerProviderModel, type ServerProviderSkill } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -38,6 +39,69 @@ const MUSE_PRESENTATION = {
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
 
+/**
+ * `muse skills list --json` entries mapped to catalog skills. Paths arrive
+ * `$HOME`-relative or as the literal `built-in`; both are made absolute or
+ * virtual so the catalog contract (non-empty path) holds.
+ */
+export function museSkillsFromListJson(
+  text: string,
+  homeDir: string,
+): ReadonlyArray<ServerProviderSkill> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const entries = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray((parsed as { skills?: unknown })?.skills)
+      ? (parsed as { skills: unknown[] }).skills
+      : [];
+  const skills: Array<ServerProviderSkill> = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const id = typeof record.id === "string" ? record.id.trim() : "";
+    if (!name && !id) continue;
+    const skillName = name || id;
+    const rawPath = typeof record.path === "string" ? record.path.trim() : "";
+    const path =
+      rawPath && rawPath !== "built-in"
+        ? rawPath.startsWith("$HOME/")
+          ? `${homeDir}/${rawPath.slice("$HOME/".length)}`
+          : rawPath
+        : `skill://${id || skillName}`;
+    const description =
+      typeof record.description === "string" && record.description.trim()
+        ? record.description.trim()
+        : undefined;
+    const scope =
+      record.scope === "bundled"
+        ? "built-in"
+        : typeof record.scope === "string" && record.scope.trim()
+          ? record.scope.trim()
+          : undefined;
+    const activation = typeof record.activation === "string" ? record.activation : undefined;
+    const displayName =
+      typeof record.display_name === "string" && record.display_name.trim()
+        ? record.display_name.trim()
+        : undefined;
+    skills.push({
+      name: skillName,
+      path,
+      enabled: activation !== "off",
+      ...(description ? { description, shortDescription: description } : {}),
+      ...(scope ? { scope } : {}),
+      ...(displayName && displayName !== skillName ? { displayName } : {}),
+      ...(activation === "user-invocable-only" ? { userInvocationOnly: true } : {}),
+    });
+  }
+  return skills.toSorted((left, right) => left.name.localeCompare(right.name));
+}
+
 export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
 ) {
@@ -69,12 +133,17 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
   const platform = yield* HostProcess.Platform;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const museEnvironment = providerProbeEnvironment(environment ?? makeMuseEnvironment());
-  const snapshot = (probe: ProviderProbeResult, models: ReadonlyArray<ServerProviderModel> = []) =>
+  const snapshot = (
+    probe: ProviderProbeResult,
+    models: ReadonlyArray<ServerProviderModel> = [],
+    skills: ReadonlyArray<ServerProviderSkill> = [],
+  ) =>
     buildServerProvider({
       presentation: MUSE_PRESENTATION,
       enabled: true,
       checkedAt,
       models: providerModelsFromSettings(models, settings.customModels, FALLBACK_CAPABILITIES),
+      skills,
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe,
     });
@@ -149,6 +218,35 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     });
   }
   const models = catalog.success.value;
+  const skillsResult = yield* Effect.gen(function* () {
+    const spawnCommand = yield* resolveSpawnCommand(
+      settings.binaryPath,
+      ["skills", "list", "--json"],
+      {
+        env: museEnvironment,
+      },
+    );
+    return yield* spawnAndCollect(
+      settings.binaryPath,
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        env: museEnvironment,
+        shell: spawnCommand.shell,
+        ...(cwd ? { cwd } : {}),
+      }),
+    );
+  }).pipe(
+    Effect.timeoutOption(resolveMuseProbeTimeoutMs(DEFAULT_TIMEOUT_MS, platform, museEnvironment)),
+    Effect.result,
+  );
+  const skills =
+    Result.isSuccess(skillsResult) &&
+    Option.isSome(skillsResult.success) &&
+    skillsResult.success.value.code === 0
+      ? museSkillsFromListJson(
+          skillsResult.success.value.stdout,
+          museEnvironment.HOME?.trim() || homedir(),
+        )
+      : [];
   // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.
   return snapshot(
     {
@@ -165,5 +263,6 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
           }),
     },
     models,
+    skills,
   );
 });
