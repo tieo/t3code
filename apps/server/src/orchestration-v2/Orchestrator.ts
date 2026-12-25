@@ -6918,6 +6918,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not archived.`,
       });
     }
+    if (command.type === "thread.unarchive" && thread.handoff?.state === "departed") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} has moved and cannot be unarchived.`,
+      });
+    }
     if (
       (command.type === "thread.settle" ||
         command.type === "thread.unsettle" ||
@@ -7389,7 +7396,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         resetAt !== command.limitRecovery.resetAt ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (command.limitRecovery.snooze === true &&
+          (thread.handoff?.state === "departing" ||
+            thread.handoff?.state === "departed" ||
+            projection.runs.some(
+              (candidate) =>
+                candidate.status === "preparing" ||
+                candidate.status === "queued" ||
+                candidate.status === "starting" ||
+                candidate.status === "running",
+            )))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -10484,17 +10501,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Snooze holds until its time or until the user writes: messages from agents, other
-    // sessions, alerts and the server continue work the user already put away.
-    const automaticWake =
-      command.createdBy !== "user" ||
-      command.notification !== undefined ||
-      command.delegatedCompletion !== undefined ||
-      command.scheduledTaskId !== undefined;
-    if (projection.thread.snoozedUntil != null && !automaticWake) {
+    // Inv-1: Any message dispatch (user or wake/automatic) that schedules or starts a run
+    // atomically wakes the thread so a running or queued thread never stays snoozed.
+    if (projection.thread.snoozedUntil != null) {
       const now = yield* DateTime.now;
       const thread = withSnoozeWake(
-        { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+        {
+          ...projection.thread,
+          snoozedUntil: null,
+          snoozedAt: null,
+          snoozeReason: null,
+          lastSnoozeWakeAt: now,
+          updatedAt: now,
+        },
         null,
       );
       const event = yield* emit(
@@ -14082,6 +14101,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       if (thread.deletedAt !== null) return yield* reject(`Thread ${thread.id} is deleted.`);
       const current = thread.handoff?.state ?? null;
+      if (current === "departed") {
+        return yield* reject("This thread has already moved and cannot change handoff state.");
+      }
       if (current !== command.expected) {
         return yield* reject(
           current === null
@@ -14179,6 +14201,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       const { handoff: _previous, ...rest } = thread;
+      const clearSnoozeFields = {
+        snoozedUntil: null,
+        snoozedAt: null,
+        snoozeReason: null,
+        lastSnoozeWakeAt: thread.snoozedUntil != null ? now : thread.lastSnoozeWakeAt,
+      };
+      const baseNextThread: OrchestrationV2AppThread = {
+        ...rest,
+        ...(command.handoff === null ? {} : { handoff: command.handoff }),
+        updatedAt: now,
+      };
+      const nextThread =
+        command.handoff?.state === "departed"
+          ? // Inv-3: Departed source stub is atomically unsnoozed, settled, archived, and unpinned.
+            withSnoozeWake(
+              {
+                ...baseNextThread,
+                ...clearSnoozeFields,
+                settledOverride: "settled",
+                settledAt: now,
+                archivedAt: now,
+                pinnedAt: null,
+                pinOrderKey: null,
+                limitRecovery: thread.limitRecovery
+                  ? { ...thread.limitRecovery, autoResume: false, snooze: false }
+                  : null,
+              },
+              null,
+            )
+          : command.handoff?.state === "failed"
+            ? // Inv-4: Failed handoff leaves the thread unsnoozed and active so it is never hidden.
+              withSnoozeWake(
+                {
+                  ...baseNextThread,
+                  ...clearSnoozeFields,
+                  ...(thread.settledOverride === "settled"
+                    ? { settledOverride: null, settledAt: null, unsettledAt: now }
+                    : {}),
+                  archivedAt: null,
+                },
+                null,
+              )
+            : command.handoff?.state === "departing"
+              ? withSnoozeWake({ ...baseNextThread, ...clearSnoozeFields }, null)
+              : baseNextThread;
       yield* emit(
         events,
         command,
@@ -14187,11 +14254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         providerInstanceId: thread.providerInstanceId,
         occurredAt: now,
-        payload: {
-          ...rest,
-          ...(command.handoff === null ? {} : { handoff: command.handoff }),
-          updatedAt: now,
-        },
+        payload: nextThread,
       });
     },
   );
@@ -16764,58 +16827,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-  const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
-    command: OrchestrationV2ServerCommand,
-    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
-  ) {
-    if (
-      projection.runtimeRequests.some(
-        (request) => request.status === "pending" && request.kind !== "user_input",
-      )
-    ) {
-      return "has a pending approval";
-    }
-    const queuedRuns = projection.runs.filter((run) => run.status === "queued");
-    const queuedMessages =
-      queuedRuns.length === 0
-        ? []
-        : (yield* loadProjectionForCommand(command, ["messages"], {
-            messageIds: queuedRuns.map((run) => run.userMessageId),
-          })).messages;
-    const automaticMessageIds = new Set(
-      queuedMessages
-        .filter(
-          (message) =>
-            message.notification !== undefined ||
-            message.delegatedCompletion !== undefined ||
-            message.scheduledTaskId !== undefined,
+  const snoozeBlocker = (
+    _command: OrchestrationV2ServerCommand,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  ): Effect.Effect<string | null> =>
+    Effect.sync(() => {
+      if (projection.thread.archivedAt !== null) {
+        return "is archived";
+      }
+      if (projection.thread.handoff?.state === "departing") {
+        return "is being moved";
+      }
+      if (projection.thread.handoff?.state === "departed") {
+        return "has moved";
+      }
+      if (
+        projection.runs.some(
+          (run) =>
+            run.status === "preparing" || run.status === "starting" || run.status === "running",
         )
-        .map((message) => message.id),
-    );
-    const userRuns = queuedRuns.filter((run) => !automaticMessageIds.has(run.userMessageId));
-    // User work waiting behind a usage limit cannot start until the reset or the user acts.
-    const latest = latestExecutedRun(projection.runs);
-    const limitRecords =
-      userRuns.length === 0 || latest?.status !== "failed"
-        ? null
-        : yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
-            turnItemTypes: ["error"],
-            turnItemRunIds: [latest.id],
-          });
-    const heldBehindLimit =
-      limitRecords !== null &&
-      userRuns.every(
-        (run) =>
-          queueUsageLimitedRun(
-            { ...limitRecords, runs: projection.runs },
-            run.providerInstanceId,
-          ) !== null,
-      );
-    if (userRuns.length > 0 && !heldBehindLimit) {
-      return "has a queued run";
-    }
-    return null;
-  });
+      ) {
+        return "has a running turn";
+      }
+      if (projection.runs.some((run) => run.status === "queued")) {
+        return "has a queued run";
+      }
+      if (
+        projection.runtimeRequests.some(
+          (request) => request.status === "pending" && request.kind !== "user_input",
+        )
+      ) {
+        return "has a pending approval";
+      }
+      return null;
+    });
 
   const preparedRunState = (
     command: Extract<
