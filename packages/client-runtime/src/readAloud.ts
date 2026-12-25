@@ -11,6 +11,7 @@ import {
 import type * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http";
 import type { PreparedConnection } from "./connection/model.ts";
+import { thrownErrorMessage } from "./errors/translatable.ts";
 import {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
@@ -668,9 +669,8 @@ export function createReadAloudController(
     } catch (error) {
       if (active !== owner) return;
       const message =
-        error instanceof Error
-          ? error.message
-          : (await getMessages())(msg("Could not read this response."));
+        thrownErrorMessage(error, await getMessages()) ??
+        (await getMessages())(msg("Could not read this response."));
       if (active !== owner) return;
       release();
       publish({ id, status: "error", error: message });

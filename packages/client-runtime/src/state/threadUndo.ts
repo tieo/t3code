@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "../errors/translatable.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
@@ -112,11 +113,10 @@ export function isExpiredSnoozeRestoreFailure(error: unknown, snoozedUntil: stri
   // oxlint-disable-next-line effecttsgo/global-date -- synchronous predicate comparing a wake time with the wall clock
   if (Date.parse(snoozedUntil) <= Date.now()) return true;
   const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "object" && error !== null && "cause" in error
-        ? String((error as { readonly cause?: unknown }).cause)
-        : String(error);
+    thrownErrorMessage(error) ??
+    (typeof error === "object" && error !== null && "cause" in error
+      ? String((error as { readonly cause?: unknown }).cause)
+      : String(error));
   return /is not in the future/i.test(message);
 }
 
