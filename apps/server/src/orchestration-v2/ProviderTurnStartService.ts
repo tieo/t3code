@@ -34,6 +34,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -433,6 +434,9 @@ const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+
+/** A start that never answers must fail its run and free the thread, not hang silently. */
+const TURN_START_TIMEOUT = Duration.seconds(120);
 
 export const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -3948,6 +3952,25 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          // The timeout interrupt becomes a typed failure that carries the attempt, so the
+          // dependent worker records a retry or fails the starting run visibly. A genuine
+          // fiber interrupt (shutdown) still propagates untouched below.
+          Effect.timeoutOrElse({
+            duration: TURN_START_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new ProviderTurnStartError({
+                  runId: input.runId,
+                  cause: `Provider turn start timed out after ${Duration.toMillis(TURN_START_TIMEOUT)} ms.`,
+                  ...(startingRun?.activeAttemptId == null || startingRun.rootNodeId == null
+                    ? {}
+                    : {
+                        attemptId: startingRun.activeAttemptId,
+                        rootNodeId: startingRun.rootNodeId,
+                      }),
+                }),
+              ),
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

@@ -122,6 +122,8 @@ const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
+/** A provider process that never answers its handshake fails the open, not hangs the turn start. */
+export const PROVIDER_SESSION_OPEN_TIMEOUT_MS = 60_000;
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
 const busyTurnKey = (providerThreadId: ProviderThreadId, runOrdinal: number) =>
@@ -428,6 +430,7 @@ type ProviderSessionEventSignal =
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  readonly openTimeoutMs?: number;
 }
 
 function releaseStatusFor(
@@ -860,6 +863,7 @@ export const layerWithOptions = (
         } while ((yield* check) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
+      const openTimeoutMs = Math.max(1, options.openTimeoutMs ?? PROVIDER_SESSION_OPEN_TIMEOUT_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -4169,6 +4173,21 @@ export const layerWithOptions = (
                 )
                 .pipe(
                   Effect.provideService(Scope.Scope, sessionScope),
+                  // The interrupt of the open attempt becomes a typed failure, so the turn
+                  // start above it records a retry or fails the run, instead of the fiber's
+                  // interrupt leaving the run starting forever. Every caller shares this
+                  // path, so child (subagent) sessions inherit the bound.
+                  Effect.timeoutOrElse({
+                    duration: openTimeoutMs,
+                    orElse: () =>
+                      Effect.fail(
+                        new ProviderAdapter.ProviderAdapterOpenSessionError({
+                          driver: adapter.driver,
+                          providerSessionId: input.providerSessionId,
+                          cause: `Provider session open timed out after ${openTimeoutMs} ms.`,
+                        }),
+                      ),
+                  }),
                   // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.
                   Effect.onError(() =>
                     dropReservation.pipe(

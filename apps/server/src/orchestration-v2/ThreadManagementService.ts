@@ -95,6 +95,7 @@ import {
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
@@ -758,6 +759,7 @@ const make = Effect.gen(function* () {
   const hubPools = yield* HubPoolReadings;
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
+  const seatUsage = yield* SeatUsageReadings.SeatUsageReadings;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -981,9 +983,7 @@ const make = Effect.gen(function* () {
    * usage-limit move would take it.
    */
   const routeSend = (command: OrchestrationV2ServerCommand) =>
-    command.type !== "message.dispatch" ||
-    command.manualContinuationOfRunId !== undefined ||
-    Option.isNone(providerRegistry)
+    command.type !== "message.dispatch" || Option.isNone(providerRegistry)
       ? Effect.succeed(command)
       : Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings;
@@ -999,7 +999,11 @@ const make = Effect.gen(function* () {
             sent.linkedSender !== undefined &&
             sent.messageId === threadMoveMessageId(thread.id) &&
             !resolveProjectProviderInstanceEnabled(settings, thread.projectId, current.instanceId);
-          if ((thread.importedModelSelection === true || disabledMove) && !picksOther) {
+          if (
+            (thread.importedModelSelection === true || disabledMove) &&
+            !picksOther &&
+            command.manualContinuationOfRunId === undefined
+          ) {
             const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
               "providerThreads",
             ]);
@@ -1056,9 +1060,28 @@ const make = Effect.gen(function* () {
             { runStatuses: ["queued", "preparing", "starting", "running", "waiting"] },
           );
           if (unfinished.length > 0) return sent;
-          const limited = Option.isNone(projections)
+          const threadLimited = Option.isNone(projections)
             ? []
             : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });
+          // Snapshot readings go stale between probes; a fresh read of the seat this send
+          // would run on proves it spent when the snapshot cannot, so the send moves
+          // instead of failing on that seat first.
+          const sendSelection = sent.modelSelection ?? current;
+          const seatSpent = yield* seatUsage.spentUntil(
+            sendSelection.instanceId,
+            sendSelection.model,
+          );
+          const limited =
+            seatSpent === undefined
+              ? threadLimited
+              : [
+                  ...threadLimited,
+                  {
+                    instanceId: sendSelection.instanceId,
+                    model: sendSelection.model,
+                    resetAt: seatSpent.resetAt,
+                  },
+                ];
           const target = limitedSendSelection({
             current,
             requested: sent.modelSelection,

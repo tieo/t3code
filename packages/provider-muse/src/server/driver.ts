@@ -133,6 +133,7 @@ export const MuseDriver: ProviderDriver<
                 usageLimits: makeUsageLimits({
                   checkedAt: report.checkedAt,
                   windows: report.windows,
+                  credentialFingerprint: report.credentialFingerprint,
                 }),
               }
             : provider,

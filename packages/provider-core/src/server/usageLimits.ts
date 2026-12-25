@@ -33,8 +33,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly credentialFingerprint?: string | undefined;
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.credentialFingerprint ? { credentialFingerprint: input.credentialFingerprint } : {}),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -97,7 +102,7 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
 
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
-  readonly update: ProviderUsageLimitsUpdate;
+  readonly update: ProviderUsageLimitsUpdate & { readonly credentialFingerprint?: string };
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
@@ -130,7 +135,11 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const limits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: merged.values(),
+    credentialFingerprint: update.credentialFingerprint ?? previous?.credentialFingerprint,
+  });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {

@@ -82,6 +82,7 @@ function Picker(props: {
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
+  onModelPickResume?: () => void;
 }) {
   const { onProviderModelSelectStable } = useComposerSelection({
     environmentId,
@@ -101,6 +102,7 @@ function Picker(props: {
     setPendingServerThreadEnvModeEntry: () => {},
     setPendingServerThreadStartFromOriginByThreadId: () => {},
     scheduleComposerFocus: () => {},
+    onModelPickResume: props.onModelPickResume,
   });
   return (
     <button
@@ -141,6 +143,26 @@ it("saves a re-picked model again when its first save failed", async () => {
     },
   });
   await vi.waitFor(() => expect(setModelSelection.mock.calls).toEqual([[autoSave], [autoSave]]));
+});
+
+it("resumes a waiting thread when the pick changes, not when the shown model is re-picked", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const onModelPickResume = vi.fn();
+  const thread = cursorThread("thread-cursor-resume-on-pick");
+  await using _screen = await render(
+    <Picker
+      thread={thread}
+      runtime={null}
+      model="auto-smart"
+      onModelPickResume={onModelPickResume}
+    />,
+  );
+  const pick = page.getByRole("button", { name: "Pick the model" });
+  await pick.click();
+  expect(onModelPickResume).toHaveBeenCalledTimes(1);
+  await pick.click();
+  expect(onModelPickResume).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a queued edit's model pick in its own draft", async () => {

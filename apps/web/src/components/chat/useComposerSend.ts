@@ -56,7 +56,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
-import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { type SetStateAction, useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -153,6 +153,11 @@ import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
+import {
+  enqueueOfflineComposerSend,
+  getOfflineQueuedComposerSend,
+  takeOfflineComposerSend,
+} from "./offlineQueuedSend";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
@@ -612,6 +617,32 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     if (activeEnvironmentUnavailable) {
+      // Hold the draft as a queued send instead of dropping the press: it flushes itself once
+      // the environment is back. Detached, annotation, and queued-edit sends keep the old refusal,
+      // since none of them is the draft on screen to re-send later.
+      const canQueueOffline =
+        !directAnnotation &&
+        !detachedOverride &&
+        !queuedRunEdit.isEditing &&
+        !sendCtx?.answeringPendingUserInput;
+      if (canQueueOffline) {
+        enqueueOfflineComposerSend({
+          targetKey: composerTargetKey(composerDraftTarget),
+          environmentId,
+          prompt: promptAtSend,
+          dispatchMode,
+          submissionIntent,
+        });
+        toastManager.add({
+          ...stackedThreadToast({
+            type: "info",
+            title: m(msg("Message queued")),
+            description: m(msg("It will send automatically when the environment reconnects.")),
+          }),
+          id: `chat-send-offline-queued:${composerTargetKey(composerDraftTarget)}`,
+        });
+        return;
+      }
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -2098,5 +2129,44 @@ export function useComposerSend(input: ComposerSendInput) {
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
+  const offlineQueuedSendTargetKey = composerTargetKey(composerDraftTarget);
+  // Flush a send queued while the environment was down. Waits out whatever else would refuse
+  // the re-send (a loading thread, a busy or in-flight send, no provider yet); a draft edited
+  // since the press instead drops the queue with a notice, like a held send.
+  useEffect(() => {
+    if (activeEnvironmentUnavailable) return;
+    if (phase === "disconnected" || phase === "connecting") return;
+    const queued = getOfflineQueuedComposerSend(offlineQueuedSendTargetKey);
+    if (!queued || queued.environmentId !== environmentId) return;
+    if (threadDetailLoading || isSendBusy || sendInFlightRef.current) return;
+    if (composerRef.current?.getSendContext()?.providerAvailable === false) return;
+    const taken = takeOfflineComposerSend(offlineQueuedSendTargetKey, queued);
+    if (!taken) return;
+    const currentPrompt =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    if (currentPrompt !== taken.prompt) {
+      toastManager.add({
+        ...stackedThreadToast({
+          type: "info",
+          title: m(msg("Queued message not sent")),
+          description: m(msg("The draft changed while offline. Review it and send again.")),
+        }),
+        id: `chat-send-offline-queued-dropped:${offlineQueuedSendTargetKey}`,
+      });
+      return;
+    }
+    void sendWithEnvironmentRefreshLatest(undefined, taken.dispatchMode, taken.submissionIntent);
+  }, [
+    activeEnvironmentUnavailable,
+    composerDraftTarget,
+    composerRef,
+    environmentId,
+    isSendBusy,
+    offlineQueuedSendTargetKey,
+    phase,
+    sendInFlightRef,
+    sendWithEnvironmentRefreshLatest,
+    threadDetailLoading,
+  ]);
   return { onSend: onSendWithRouting, captureDetachedSend };
 }

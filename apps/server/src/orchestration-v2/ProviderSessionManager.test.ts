@@ -683,6 +683,7 @@ function layerTest(input: {
   readonly extraInstanceIds?: ReadonlyArray<ProviderInstanceId>;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  readonly openTimeoutMs?: number;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -860,6 +861,7 @@ function layerTest(input: {
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
+      ...(input.openTimeoutMs === undefined ? {} : { openTimeoutMs: input.openTimeoutMs }),
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1145,6 +1147,60 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
         layerTest({
           state,
           idleTimeoutMs: 60_000,
+          beforeOpen,
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 fails an open that never answers instead of hanging", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const beforeOpen = () => Effect.never;
+
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-open-timeout");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+
+      const openFiber = yield* manager
+        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("51 millis");
+      const exit = yield* Fiber.join(openFiber).pipe(Effect.exit);
+      assert.equal(Exit.isFailure(exit), true);
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause);
+        assert.equal(error._tag, "Some");
+        if (error._tag === "Some") {
+          assert.equal(error.value._tag, "ProviderSessionOpenError");
+          assert.include(
+            JSON.stringify(error.value, Object.getOwnPropertyNames(error.value)),
+            "timed out",
+          );
+        }
+        // The interrupt became a failure, not a fiber interrupt.
+        assert.equal(Cause.hasInterruptsOnly(exit.cause), false);
+      }
+      assert.equal(yield* manager.isLive(providerSessionId), false);
+    });
+
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          openTimeoutMs: 50,
           beforeOpen,
         }),
       ),

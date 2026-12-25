@@ -1358,7 +1358,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
+            // Instances sharing a Muse home share its login, so they must report one account.
+            const museHome = host.initializeResult.museHome;
+            const credentialFingerprint = museHome
+              ? yield* Effect.service(Digest.Digest).pipe(
+                  Effect.provide(Digest.layerWebCrypto),
+                  Effect.flatMap((digest) =>
+                    digest.digestHex(
+                      Digest.sha256,
+                      new TextEncoder().encode(`muse-home\0${museHome}`),
+                    ),
+                  ),
+                  Effect.map((hex) => `muse-home:${hex}`),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
+            yield* options.onUsageLimits(
+              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
+            );
           }
           return;
         }

@@ -49,7 +49,7 @@ const layerTest = TestProviderHost.layer({
   Layer.provideMerge(NodeCrypto.layer),
 );
 
-function nativeHost() {
+function nativeHost(museHome?: string) {
   let notify: Parameters<sdk.MuseSdkHost["connection"]["onNotification"]>[0] = () => {};
   let close!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -88,7 +88,7 @@ function nativeHost() {
       onServerRequest: () => {},
       closed,
     },
-    initializeResult: { grantedCapabilities: [] },
+    initializeResult: { grantedCapabilities: [], ...(museHome ? { museHome } : {}) },
     exited: closed.then(() => ({ code: 0, signal: null })),
     close: async () => {
       close();
@@ -127,7 +127,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           ),
         );
         const createHost: typeof sdk.createMuseSdkHost = async () => {
-          const fake = nativeHost();
+          const fake = nativeHost("/home/test/.muse");
           hosts.push(fake);
           return fake.host;
         };
@@ -204,6 +204,8 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const latest = yield* instance.snapshot.getSnapshot;
         expect(latest.usageLimits?.unavailable).toBeUndefined();
         expect(latest.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([70, 50]);
+        // Instances sharing the Muse home report one account, without leaking the path.
+        expect(latest.usageLimits?.credentialFingerprint).toMatch(/^muse-home:[0-9a-f]{64}$/);
         expect(latest.auth.label).toBe("tier-2");
         yield* publish(0, reading(1791447761610, 10, "tier-1"));
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toEqual(latest.usageLimits);

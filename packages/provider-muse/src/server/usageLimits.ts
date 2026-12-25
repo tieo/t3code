@@ -54,11 +54,18 @@ export function museUsageJsonToLimits(
   };
 }
 
-/** Muse's account-wide report as Limits windows, with its tier as the plan. */
-export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLimitsReport {
+/**
+ * Muse's account-wide report as Limits windows, with its tier as the plan. The fingerprint
+ * names the Muse home the login lives in, since Meta reports no email or account id.
+ */
+export function museUsageToLimits(
+  usage: MuseSubscriptionUsage,
+  credentialFingerprint?: string,
+): ProviderUsageLimitsReport {
   const tier = usage.tier.trim();
   return {
     checkedAt: isoMillis(usage.observedAtMs),
+    ...(credentialFingerprint ? { credentialFingerprint } : {}),
     windows: [
       {
         id: "session",

@@ -60,6 +60,12 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+  /**
+   * Runs after a changed pick is saved, when the thread has a turn waiting to resume:
+   * picking another model is the switch the user wants the waiting turn to run on, so it
+   * resumes there instead of leaving a separate Resume click between the pick and the run.
+   */
+  readonly onModelPickResume?: (() => void) | undefined;
 }
 
 /**
@@ -85,6 +91,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
+    onModelPickResume,
   } = input;
   const messages = useMessages();
   const navigate = useNavigate();
@@ -249,6 +256,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();
+    onModelPickResume?.();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
   const onEnvModeChange = (mode: DraftThreadEnvMode) => {

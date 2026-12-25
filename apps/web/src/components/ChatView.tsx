@@ -80,6 +80,8 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
+import { offlineQueuedComposerSendBannerItem } from "./chat/ComposerOfflineQueuedSendBanner";
+import { cancelOfflineComposerSend, useOfflineQueuedComposerSend } from "./chat/offlineQueuedSend";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -3194,6 +3196,11 @@ export default function ChatView(props: ChatViewProps) {
     cancelHeldComposerSend(composerDraftTargetKey);
     focusComposerStable();
   });
+  const offlineQueuedSend = useOfflineQueuedComposerSend(composerDraftTargetKey);
+  const cancelOfflineQueuedSendStable = useStableCallback(() => {
+    cancelOfflineComposerSend(composerDraftTargetKey);
+    focusComposerStable();
+  });
   const toggleKeepFullHistory = () => {
     cancelHeldComposerSend(composerDraftTargetKey);
     setKeepFullHistory(routeThreadKey, !keepFullHistory);
@@ -3334,6 +3341,15 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    const offlineQueuedSendItems =
+      offlineQueuedSend !== null
+        ? [
+            offlineQueuedComposerSendBannerItem(
+              { onCancel: cancelOfflineQueuedSendStable },
+              messages,
+            ),
+          ]
+        : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -3344,6 +3360,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...offlineQueuedSendItems,
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
@@ -3357,6 +3374,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...offlineQueuedSendItems,
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(
@@ -3675,6 +3693,27 @@ export default function ChatView(props: ChatViewProps) {
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
 
+  const { onResume, isResuming } = useComposerResume({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    resumableRunId,
+    hasHeldQueuedRuns,
+    canResume: canResume && missingWorkspace === null,
+    isSendBusy,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    composerRef,
+    composerDraftTarget,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    setThreadError,
+  });
   const {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
@@ -3700,27 +3739,26 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
-  });
-  const { onResume, isResuming } = useComposerResume({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    resumableRunId,
-    hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
-    isSendBusy,
-    isRevertingCheckpoint,
-    threadDetailLoading,
-    activeEnvironmentUnavailable,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    composerRef,
-    composerDraftTarget,
-    persistThreadSettingsForNextTurn,
-    clearUsageLimitsFor,
-    scrollToEnd,
-    setThreadError,
+    // Awaiting a refused turn, an empty composer, and a changed pick: run that turn on the
+    // picked model at once instead of leaving it staged behind the Resume button.
+    onModelPickResume:
+      canResume && missingWorkspace === null && !queuedRunEdit.isEditing
+        ? () => {
+            const sendContext = composerRef.current?.getSendContext();
+            if (
+              sendContext === undefined ||
+              sendContext.prompt.trim().length > 0 ||
+              sendContext.images.length > 0 ||
+              sendContext.files.length > 0 ||
+              sendContext.terminalContexts.length > 0 ||
+              sendContext.threadContexts.length > 0 ||
+              sendContext.environmentContexts.length > 0
+            ) {
+              return;
+            }
+            void onResume();
+          }
+        : undefined,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
