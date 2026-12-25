@@ -14,6 +14,11 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ModelRequestStore from "./ModelRequestStore.ts";
 
+const layerTest = Layer.mergeAll(
+  SqlitePersistence.layerMemory,
+  ModelRequestStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+);
+
 const request = (id: string, completedAt: string): OrchestrationV2ModelRequest => ({
   id,
   providerTurnId: ProviderTurnId.make("provider-turn:one"),
@@ -47,9 +52,7 @@ it.effect("writes recorded requests in batches, once each, and stamps them for t
     const stamps = yield* sql<{ readonly id: string }>`
       SELECT id FROM orchestration_v2_export_order WHERE kind = 'request' ORDER BY seq`;
     expect(stamps).toHaveLength(2);
-  }).pipe(
-    Effect.provide(Layer.mergeAll(ModelRequestStore.layer, SqlitePersistence.layerMemory)),
-  ),
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("prunes requests older than the retention and their stamps, and keeps newer ones", () =>
@@ -70,7 +73,5 @@ it.effect("prunes requests older than the retention and their stamps, and keeps 
     const stamps = yield* sql<{ readonly id: string }>`
       SELECT id FROM orchestration_v2_export_order WHERE kind = 'request'`;
     expect(stamps).toHaveLength(1);
-  }).pipe(
-    Effect.provide(Layer.mergeAll(ModelRequestStore.layer, SqlitePersistence.layerMemory)),
-  ),
+  }).pipe(Effect.provide(layerTest)),
 );
