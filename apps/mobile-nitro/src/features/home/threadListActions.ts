@@ -250,7 +250,7 @@ async function runUndoPlan(
               input: {
                 threadId: thread.id,
                 snoozedUntil: step.snoozedUntil,
-                snoozeReason: `user snooze until ${step.snoozedUntil}`,
+                snoozeReason: "user",
               },
             },
             { reportFailure: false },
@@ -487,7 +487,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
         input: {
           threadId: thread.id,
           snoozedUntil,
-          snoozeReason: `user snooze until ${snoozedUntil}`,
+          snoozeReason: "user",
         },
       },
       { reportFailure: false },
@@ -1117,7 +1117,7 @@ export async function snoozeThreads(
             input: {
               threadId: thread.id,
               snoozedUntil,
-              snoozeReason: `user snooze until ${snoozedUntil}`,
+              snoozeReason: "user",
             },
           },
           { reportFailure: false },

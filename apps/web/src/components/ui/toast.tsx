@@ -107,7 +107,7 @@ function createBufferedToastManager(): BaseToastManager {
       return manager.add(options);
     },
     update(id, options) {
-      report(options);
+      if (typeof options !== "function") report(options);
       manager.update(id, options);
     },
     promise(value, options) {
