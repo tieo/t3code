@@ -1,3 +1,4 @@
+import { errorText } from "../errors/translatable.ts";
 /**
  * Runs a spoken call: reads the microphone level through the turn detector, runs the effects the
  * call machine asks for and feeds the machine what happens. A client supplies the ports (capture,
@@ -61,7 +62,7 @@ const isCallPortError = Schema.is(CallPortError);
 const failureOf = (cause: unknown, fallback: CallFailureKind) =>
   isCallPortError(cause)
     ? { kind: cause.kind, message: cause.message }
-    : { kind: fallback, message: cause instanceof Error ? cause.message : String(cause) };
+    : { kind: fallback, message: errorText(cause) };
 
 export function createCallDriver(
   initialPorts: CallPorts,

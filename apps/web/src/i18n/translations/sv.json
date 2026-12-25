@@ -388,7 +388,6 @@
   "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
   "03f150efa96ec728": "Byt till Windows",
   "03f60bfa49fac05f": [["environment"], " är offline"],
-  "040a4a8ceb796aed": "Det gick inte att skicka de fästa anteckningarna",
   "040f1a995e264cab": "Ändra storlek på webbläsarens visningsyta från nedre högra hörnet",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "041b79d69a47936f": "Styr om med ett köat meddelande",
@@ -1199,7 +1198,6 @@
   "0cb3ef0a31d378bd": [["count"], " h"],
   "0cb5a221e9e13a4e": "Agenten läser T3 Codes loggar och källkod här och frågar innan den tillämpar en åtgärd eller publicerar något.",
   "0cb6a967590dccb3": ["Namn på miljövariabel ", ["number"]],
-  "0cb7dcee8d3bfa94": "Det väntade mer än en dag.",
   "0cba1f5dd57f69fe": "Jag förstår",
   "0cbc5e6e10555c6d": "Uppfylld",
   "0cc7fef8947a1735": "Försök installera om fångsthjälpen och kontrollera sedan igen.",
@@ -2125,7 +2123,6 @@
   "17cac761b50ad02a": "Felstavning",
   "17cd422cc04c96ad": [["name"], " har ont om minne"],
   "17d60a07476eb42f": "Granskare",
-  "17d816f9f12bebda": "Den här enheten kunde inte spara det som väntar på att skickas",
   "17d8f1f11f5cd98e": "ETA asked",
   "17fa2f20e4ca5c3f": "Vissa uppgifter väntar på att läsning eller skrivning till disken ska bli klar.",
   "1802ae99e5708939": ["Använda ", ["name"], " för diktering?"],
@@ -2365,7 +2362,6 @@
       }
     ]
   ],
-  "1b1de9d83664643c": "De fästa anteckningarna skickades inte",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "1b2f5a8deec6762f": "simulatorstöd xcode android studio sdk avd körmiljö",
   "1b394c980ee7868d": "Kontrollerar behörigheter…",
@@ -3662,7 +3658,6 @@
     }
   ],
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "29a12371719f5c37": "Den här enheten kan inte spara ändringar just nu. Försök igen om en stund.",
   "29a18fcd5f9d57b0": [["serverLabel"], " uppdaterad"],
   "29b296900c01419b": "Ogiltiga webhook-inställningar",
   "29b733563e67f413": "Automatisk fångst är inte tillgänglig här. Välj ett fönster i stället.",
@@ -4353,7 +4348,6 @@
       }
     ]
   ],
-  "309df65050a67025": "Det stannar i det här fönstret och skickas härifrån. Låt fönstret vara öppet.",
   "30a1e6aebc984cc5": [
     "Räknas som ",
     {
@@ -4589,7 +4583,6 @@
   "335f16c766b675f9": "Värdarna söktes igenom. Prova färre ord eller sök efter nummer, författare eller gren.",
   "336454176dc64618": "Utkast",
   "336b538d6e55ed78": "Startar om…",
-  "3372d09908f4443c": "Ett meddelande som skrevs offline kunde inte skickas",
   "33822b085993c953": "CPU-genomsnitt",
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Spara aktuell vy…",
@@ -9866,7 +9859,6 @@
     ["branch"],
     "”. Du kan fortsätta på den här refen eller skapa en funktionsref och köra samma åtgärd där."
   ],
-  "69985f3257490105": "Det gick inte att skicka meddelandet",
   "699cbc0e36dd2d82": [["host"], " kunde inte upprätta en WebSocket-anslutning."],
   "69a369f4b19909de": "Skärminspelning",
   "69ab232e17f6e4b2": "Avregistrera",
@@ -13296,7 +13288,6 @@
   "8bab2d861adc005b": "Redo att mergas",
   "8babdbdd84de9c84": "Redo att spara.",
   "8bae99285e3f8243": "Standardbredd för visningsytan",
-  "8bb424e9f3a01fd4": "Zen",
   "8bc4b2121710b2ea": "Klientregistrering",
   "8bcb2174415df170": "Resultat",
   "8bd361a5eab11ad6": [
@@ -14264,7 +14255,6 @@
   "9687446be04c134d": "Anslutningskontrollerna lyckades",
   "9689a1f05388dacc": "Den här webbläsaren kan inte spela upp enhetens WebRTC-ström.",
   "968e6c674606ef15": "Återställ skärmläsarmeddelanden till standard",
-  "9696ea5ac782776a": "Det som väntar på att skickas kunde inte ändras",
   "9698567b5b6edd9d": ["Fäll ut ", ["path"]],
   "9699d255b374e215": "Vad den får göra",
   "969a58ef2619f301": [
@@ -14569,6 +14559,7 @@
   ],
   "99d8416db9c14812": "Visa kantlinjer",
   "99e00c68ff416064": "Installerar...",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99fa02dff9a66a37": "Körbar fil i den här miljön. För agenter från registret åsidosätter den distributionens körbara fil men behåller dess argument och miljö.",
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "9a12ec418f919ea5": "Sökväg till binärfil",
@@ -14642,7 +14633,6 @@
   "9b1681b19080b539": "Minnet är inte tillgängligt",
   "9b207e808b17bba9": "Ta bort länkar till pull requests efter status",
   "9b20df3e21a3d401": "Byt namn",
-  "9b2273a9a2920122": "Ett svar som gavs offline kunde inte skickas",
   "9b2c37550a7641c3": "Uppladdningen kunde inte starta",
   "9b383f94f8f2773c": ["Vardagar kl. ", ["time"]],
   "9b43664a04147b5d": "ACP:n kunde inte förberedas.",
@@ -15343,7 +15333,6 @@
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
   "a21b972592cbd8b3": "typografi text gråskala kantutjämning macos tunn",
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
@@ -17023,7 +17012,6 @@
   "b22224bfce87b5d0": "Bilagan laddas fortfarande upp",
   "b2278352631abb42": "Ändringar begärda",
   "b2292b11540b1d27": ["overdue since ", ["time"]],
-  "b22f1f463fc275b0": "Lämna Zen",
   "b2343e2cb2022cae": "Misslyckade",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
   "b248f0d328e78d43": "Läser in arkiverade trådar",
@@ -19095,7 +19083,6 @@
     ]
   ],
   "c8c340250b01324a": ["Uppdaterade ", ["ref"], " från upstream"],
-  "c8cb96b82fb1d2f3": "Ett annat fönster skickade sitt eget svar först.",
   "c8cd74c7315ff2e9": ["Otillgänglig kontext, ", ["label"]],
   "c8d38b96d239fd04": [
     [
@@ -21323,7 +21310,6 @@
   "de5331276861cb54": "Kopiera meddelande",
   "de57709b5c104ab0": "Kräver ett projekt och leverantören Replay (dev), som utvecklingsservrar startar.",
   "de5c52c3f47ff209": "Skickat av T3 Code",
-  "de5dd95927ea9cdb": "Skicka igen",
   "de704e778acd2c95": "Använda terminaler",
   "de72b84d2f8f75a2": "Inga varningar eller fel hittades.",
   "de748d475a22455f": [["count"], " MB"],
@@ -21511,7 +21497,6 @@
   ],
   "e092f36585c645c5": "Skriv ett portnummer för att vidarebefordra det",
   "e09777ac514010b6": "Läser in trådkontext…",
-  "e09b5c2a7aed376f": "Deras förfrågan avslutades. De finns i trådens meddelanderuta.",
   "e0aa6fd386bfdbbc": "Ny tråd vid varje körning",
   "e0b62c22a23eb272": "Bara inbjudna personer",
   "e0b808b15d869b20": "Sökträffar",
@@ -22005,6 +21990,7 @@
       }
     ]
   ],
+  "e6a26e148e451b3e": "Decision",
   "e6aa7d6cb8c10fb1": [
     "Läser in diff för ",
     [
@@ -22392,6 +22378,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea2aa53884b638f2": "länkar standardwebbläsare inbyggd webbläsare extern öppna",
   "ea2c2eef08b6ce84": "Inga händelser än.",
   "ea32f6cc2405afb2": "Bläddra till en mapp på disken",
@@ -22750,7 +22737,6 @@
   "ed2bb78baf496744": "Parkopplingslänk för webbappen",
   "ed33043f6024489c": "Anslut en miljö för att se diagnostik.",
   "ed3ad83cd5f9a146": "Kunde inte söka efter användare på värden",
-  "ed3e38074ae85052": "Det gick inte att ångra",
   "ed3e5bfacce01990": "Granskning avfärdad, före de senaste commitsen",
   "ed41217140d59b44": "Snooza till återställning",
   "ed540e076c53684e": "Läs teman",
@@ -23096,7 +23082,6 @@
     ["label"],
     " i miljöns npm-register."
   ],
-  "f188695fee2dba31": "Öppna tråden",
   "f18898795b277134": "Svara på eller stäng frågan först och lägg sedan till det i chatten.",
   "f192df1431dc553d": ["visade i ", ["app"]],
   "f196ae267ebfc28d": "Läsgenomströmning",

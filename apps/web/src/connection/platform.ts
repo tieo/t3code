@@ -64,7 +64,7 @@ import {
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
-import { translatableDetail } from "@t3tools/client-runtime/errors";
+import { translatableDetail, errorText } from "@t3tools/client-runtime/errors";
 
 function currentNetworkStatus(): "unknown" | "offline" | "online" {
   if (typeof navigator === "undefined") {
@@ -200,7 +200,7 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorText(cause);
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",

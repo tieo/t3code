@@ -40,6 +40,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ShellSnapshot,
@@ -105,6 +106,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as RunStopNotice from "./RunStopNotice.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -9246,6 +9248,218 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       assert.deepEqual(held?.modelSelection, modelSelection);
       spentSeats.clear();
     }),
+  );
+});
+
+// Dotfiles, 19 Dec: the thread's Claude seat was refused by Anthropic ("Claude Code can't use
+// your Claude subscription"). Every t3_thread_send started a turn that failed on it at once, and
+// the stop notice, itself a message, started one every sweep: 104 failed turns in 8.5 minutes.
+type MessageDispatch = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+
+it.layer(layerTest)("sends to a thread whose seat refused it", (it) => {
+  const refusedThread = (name: string) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`seat-refused:${name}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Seat refused",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:first`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "first",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const [refused] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: refused!.id,
+            nodeId: refused!.rootNodeId!,
+            providerInstanceId: refused!.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:error`),
+              type: "error",
+              threadId,
+              runId: refused!.id,
+              nodeId: refused!.rootNodeId!,
+              providerThreadId: refused!.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Seat unavailable",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "seat_unavailable",
+                message: "Claude Code can't use your Claude subscription",
+                code: null,
+                retryable: false,
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:failed`),
+            type: "run.updated",
+            threadId,
+            runId: refused!.id,
+            providerInstanceId: refused!.providerInstanceId,
+            occurredAt: now,
+            payload: { ...refused!, status: "failed", completedAt: now },
+          },
+        ],
+      });
+      const send = (
+        name: string,
+        from: Pick<MessageDispatch, "createdBy" | "creationSource">,
+        extra: Partial<MessageDispatch> = {},
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: name,
+          attachments: [],
+          ...from,
+          dispatchMode: { type: "start_immediately" },
+          ...extra,
+        });
+      const runs = () =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.runs));
+      const runOf = (name: string) =>
+        runs().pipe(
+          Effect.map((all) =>
+            all.find((run) => run.userMessageId === MessageId.make(`${threadId}:${name}`)),
+          ),
+        );
+      return { orchestrator, threadId, refused: refused!, send, runs, runOf };
+    });
+
+  it.effect("three agent sends start no turn and the stop notice is written once", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, refused, send, runs } = yield* refusedThread("three");
+      const recordStopNotice = yield* RunStopNotice.make.pipe(
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      );
+      const notice = {
+        threadId,
+        runId: refused.id,
+        signal: "seat-failure-stop",
+        title: "Thread stopped",
+        message: "No live seat can run it.",
+      };
+      for (const name of ["send-1", "send-2", "send-3"]) {
+        yield* send(name, { createdBy: "agent", creationSource: "mcp" });
+        // Each send wakes the recovery sweep, which finds the same failed run every time.
+        yield* recordStopNotice(notice);
+      }
+      const all = yield* runs();
+      assert.deepEqual(
+        all.filter((run) => run.status !== "queued").map((run) => run.id),
+        [refused.id],
+      );
+      assert.deepEqual(
+        all.filter((run) => run.status === "queued").map((run) => run.queueHoldReason),
+        ["failure", "failure", "failure"],
+      );
+      const notices = (yield* orchestrator.getThreadProjection(threadId)).turnItems.filter(
+        (item) => item.type === "system_notice",
+      );
+      assert.lengthOf(notices, 1);
+      assert.equal(notices[0]?.runId, refused.id);
+    }),
+  );
+
+  it.effect("a scheduled send waits too, and one on another model starts", () =>
+    Effect.gen(function* () {
+      const { threadId, send, runOf } = yield* refusedThread("siblings");
+      yield* send(
+        "scheduled",
+        { createdBy: "user", creationSource: "server" },
+        { scheduledTaskId: ScheduledTaskId.make(`scheduled-task:${threadId}`) },
+      );
+      assert.equal((yield* runOf("scheduled"))?.status, "queued");
+      yield* send(
+        "other-model",
+        { createdBy: "agent", creationSource: "mcp" },
+        { modelSelection: { instanceId: modelSelection.instanceId, model: "gpt-5.3" } },
+      );
+      assert.equal((yield* runOf("other-model"))?.status, "starting");
+    }),
+  );
+
+  it.effect("a person's send also waits on the refused seat", () =>
+    Effect.gen(function* () {
+      const { send, runOf } = yield* refusedThread("person");
+      yield* send("agent", { createdBy: "agent", creationSource: "mcp" });
+      yield* send("person", { createdBy: "user", creationSource: "web" });
+      assert.equal((yield* runOf("agent"))?.queueHeld, true);
+      assert.equal((yield* runOf("person"))?.status, "queued");
+      assert.equal((yield* runOf("person"))?.queueHeld, true);
+    }),
+  );
+
+  it.effect.each([false, true])(
+    "a model change releases the queue unless Stop reached it (%s)",
+    (stopped) =>
+      Effect.gen(function* () {
+        const { orchestrator, threadId, refused, send, runOf } = yield* refusedThread(
+          stopped ? "stopped" : "reconfigured",
+        );
+        yield* send("person", { createdBy: "user", creationSource: "web" });
+        if (stopped) {
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`${threadId}:stop`),
+            threadId,
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${threadId}:change-model`),
+          threadId,
+          modelSelection: { ...modelSelection, model: "gpt-5.3" },
+        });
+        const resume = yield* Effect.exit(
+          send(
+            "resume",
+            { createdBy: "agent", creationSource: "server" },
+            { manualContinuationOfRunId: refused.id },
+          ),
+        );
+        assert.equal(Exit.isSuccess(resume), !stopped);
+        const queued = yield* runOf("person");
+        assert.equal(queued?.status, "queued");
+        assert.equal(queued?.queueHeld === true, stopped);
+      }),
   );
 });
 

@@ -55,7 +55,7 @@ function reportFailure(title: string, result: AtomCommandResult<unknown, unknown
     title,
     description:
       error instanceof Error
-        ? (thrownErrorMessage(error, m) ?? error.message)
+        ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
         : m(msg("The ACP operation failed.")),
   });
 }
@@ -75,7 +75,7 @@ function parseProviderHeaders(
       ok: false,
       error:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("Headers must be valid JSON.")),
     };
   }

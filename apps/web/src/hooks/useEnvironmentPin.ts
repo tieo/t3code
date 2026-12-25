@@ -59,7 +59,7 @@ export function useSetEnvironmentPinned() {
               : m(msg("Could not unpin environment")),
             description:
               error instanceof Error
-                ? (errorDisplayMessage(error, m) ?? error.message)
+                ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
                 : pinned
                   ? m(msg("Failed to pin the environment."))
                   : m(msg("Failed to unpin the environment.")),

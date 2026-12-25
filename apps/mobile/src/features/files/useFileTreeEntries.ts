@@ -1,8 +1,7 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { ProjectListEntriesError, type EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -266,7 +265,7 @@ export function useFileTreeEntries(input: {
             ),
           };
         }
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         return {
           ...current,
           loading,
@@ -274,7 +273,7 @@ export function useFileTreeEntries(input: {
           errors: new Map(current.errors).set(
             directoryPath,
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("Files unavailable")),
           ),
         };

@@ -6,7 +6,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useAtomValue } from "@effect/atom-react";
 import type { PullRequestComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useMessages, useGT, select } from "gt-react-native";
+import { useMessages, useGT, select, msg } from "gt-react-native";
 import { useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -122,7 +122,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
           : gt`The provider refused the change.`,
       );
       return;

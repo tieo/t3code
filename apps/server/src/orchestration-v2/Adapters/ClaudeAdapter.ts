@@ -64,6 +64,7 @@ import {
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import {
   mcpElicitationOffersSessionApproval,
+  mcpElicitationQuestionForm,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -293,6 +294,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
+  ClaudeSeatUnavailableError,
   isProviderStartFailure,
   makeProviderFailure,
   makeProviderRetryTurnItem,
@@ -536,7 +538,7 @@ const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
 const CLAUDE_GROUP_WATCH_SCRIPT = [
   "read -r _ <&4 || exit 1",
   "exec 4<&-",
-  "{ trap '' TERM; PATH=/usr/bin:/bin${PATH:+:$PATH}; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
+  "{ trap '' TERM; PATH=/usr/bin:/bin:/run/current-system/sw/bin; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &",
   'cd -P -- "$1" || exit 125',
   "shift",
   'exec "$@" 3<&-',
@@ -936,6 +938,18 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   override get message(): string {
     return `${this.status} before it started. ${this.guidance}`;
   }
+}
+
+export function claudeStartupFailure(status: string, stderr: string, cause: unknown) {
+  // The launcher lists private account names after the refusal. Keep them out of the cause chain.
+  if (/^(?:claude: )?no seat can take a claude here:/mu.test(stderr)) {
+    return new ClaudeSeatUnavailableError();
+  }
+  return new ClaudeCodeStartupExitError({
+    status,
+    guidance: providerProcessExitGuidance(stderr),
+    cause,
+  });
 }
 
 class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegistrationTimeoutError>()(
@@ -2164,12 +2178,19 @@ export const makeClaudeQueryRunner = (
                 }
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
                 const startupExit = answered ? undefined : claudeProcessExit(cause);
+                const startupFailure =
+                  startupExit === undefined
+                    ? undefined
+                    : claudeStartupFailure(startupExit.status, stderrTail, cause);
                 if (startupExit !== undefined) {
                   // The turn failure omits this output, so the log is the only place it is kept.
                   yield* logFailure("Warning")("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
                     status: startupExit.status,
-                    stderr: stderrTail,
+                    stderr:
+                      startupFailure?._tag === "ClaudeSeatUnavailableError"
+                        ? startupFailure.message
+                        : stderrTail,
                   });
                 }
                 return yield* queryRunnerError(
@@ -2178,13 +2199,7 @@ export const makeClaudeQueryRunner = (
                     : conversationMissing ||
                         (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                       ? new ClaudeConversationNotFoundError({ cause })
-                      : startupExit !== undefined
-                        ? new ClaudeCodeStartupExitError({
-                            status: startupExit.status,
-                            guidance: providerProcessExitGuidance(stderrTail),
-                            cause,
-                          })
-                        : cause,
+                      : (startupFailure ?? cause),
                   "fromAsyncIterable",
                 );
               }),
@@ -15473,20 +15488,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           if (callbackOptions.signal.aborted)
             return { action: "cancel" } satisfies ElicitationResult;
-          const acceptance = claudeMcpElicitationAcceptance(request);
           const context = yield* Ref.get(activeTurn);
-          if (acceptance === undefined || context === null) {
+          if (context === null) {
             yield* Effect.logWarning(
               "Cancelled an MCP elicitation the approval card cannot answer.",
               {
                 serverName: request.serverName,
                 mode: request.mode,
-                activeTurn: context !== null,
+                activeTurn: false,
               },
             );
-            // No card was shown, so the user made no choice. MCP reserves
-            // "decline" for an explicit no; "cancel" tells the server the
-            // request was dismissed and may be asked another way.
             return { action: "cancel" } satisfies ElicitationResult;
           }
           // T3's own tools leave what they ask with the thread's MCP session while they wait.
@@ -15495,6 +15506,97 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             request.serverName === CLAUDE_T3_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
+          // A form with real fields is asked as questions, like the ACP adapters
+          // do; the consent card below only answers persistence choices.
+          const questionForm =
+            ownRequest === undefined
+              ? mcpElicitationQuestionForm({
+                  mode: request.mode ?? "form",
+                  requestedSchema: request.requestedSchema,
+                  message: request.message,
+                })
+              : undefined;
+          if (questionForm !== undefined) {
+            if (context.heldRootFrames.length > 0) {
+              yield* releaseHeldRootFrames(context);
+            }
+            const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
+            const artifacts = yield* buildApprovalRequestArtifacts({
+              context,
+              nativeItemId: nativeRequestId,
+              nativeRequestId,
+              requestKind: "user_input",
+              questions: questionForm.questions,
+            });
+            const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+            yield* Ref.update(pendingRuntimeRequests, (current) => {
+              const updated = new Map(current);
+              updated.set(String(artifacts.request.id), {
+                type: "user_input",
+                answers,
+              });
+              return updated;
+            });
+            yield* Effect.all(
+              [
+                emitProviderEvent({
+                  type: "node.updated",
+                  driver: CLAUDE_PROVIDER,
+                  node: artifacts.node,
+                }),
+                emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CLAUDE_PROVIDER,
+                  runtimeRequest: artifacts.request,
+                }),
+                emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CLAUDE_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                }),
+              ],
+              { concurrency: 1 },
+            );
+            const resolvedAnswers = yield* awaitClaudeUserInputAnswers(
+              answers,
+              callbackOptions.signal,
+            ).pipe(
+              Effect.ensuring(
+                Ref.update(pendingRuntimeRequests, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(String(artifacts.request.id));
+                  return updated;
+                }),
+              ),
+            );
+            if (!(yield* Deferred.isDone(answers))) yield* cancelWithdrawnRequest(artifacts);
+            if (callbackOptions.signal.aborted)
+              return { action: "cancel" } satisfies ElicitationResult;
+            const filled = questionForm.content(resolvedAnswers);
+            if (filled === undefined) return { action: "cancel" } satisfies ElicitationResult;
+            const content: ClaudeMcpElicitationContent = {};
+            for (const [key, value] of Object.entries(filled)) {
+              if (!isClaudeMcpElicitationValue(value))
+                return { action: "cancel" } satisfies ElicitationResult;
+              content[key] = value;
+            }
+            return { action: "accept", content } satisfies ElicitationResult;
+          }
+          const acceptance = claudeMcpElicitationAcceptance(request);
+          if (acceptance === undefined) {
+            yield* Effect.logWarning(
+              "Cancelled an MCP elicitation the approval card cannot answer.",
+              {
+                serverName: request.serverName,
+                mode: request.mode,
+                activeTurn: true,
+              },
+            );
+            // No card was shown, so the user made no choice. MCP reserves
+            // "decline" for an explicit no; "cancel" tells the server the
+            // request was dismissed and may be asked another way.
+            return { action: "cancel" } satisfies ElicitationResult;
+          }
           const grantKey = `${request.serverName}\u0000${request.message}`;
           const sessionGrantOffered =
             ownRequest === undefined &&

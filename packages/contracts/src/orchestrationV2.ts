@@ -672,6 +672,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Why the thread sleeps: the external wait named by whoever snoozed it. Absent on legacy snoozes. */
+  snoozeReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
   snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3035,6 +3037,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Why the thread sleeps: the external wait named by whoever snoozed it. Absent on legacy snoozes. */
+  snoozeReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
   snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
@@ -3131,6 +3135,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   unsettledAt: OrchestrationV2ThreadShell.fields.unsettledAt,
   snoozedUntil: OrchestrationV2ThreadShell.fields.snoozedUntil,
   snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
+  snoozeReason: OrchestrationV2ThreadShell.fields.snoozeReason,
   snoozeWakesOnRequest: OrchestrationV2ThreadShell.fields.snoozeWakesOnRequest,
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
   limitContinuation: OrchestrationV2ThreadShell.fields.limitContinuation,
@@ -3924,6 +3929,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     snoozedUntil: IsoDateTime,
+    snoozeReason: Schema.optional(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unsnooze"),

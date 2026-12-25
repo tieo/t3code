@@ -1659,7 +1659,8 @@ describe("v2 run and attempt history", () => {
       ...hook,
       message: { ...hook.message, createdBy: "system" },
     };
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    // The answer to a machine-started turn goes with its hidden prompt, not after it.
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
     const scheduled = message("scheduled", "user", 7) as Extract<
       TimelineEntry,
       { kind: "message" }
@@ -1668,7 +1669,37 @@ describe("v2 run and attempt history", () => {
       ...scheduled,
       message: { ...scheduled.message, scheduledTaskId: ScheduledTaskId.make("task-1") },
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
+    const otherSession = message("other-session", "user", 8) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const otherSessionPrompt: TimelineEntry = {
+      ...otherSession,
+      message: {
+        ...otherSession.message,
+        createdBy: "agent",
+        senderThreadId: ThreadId.make("thread-other"),
+      },
+    };
+    const otherAnswerEntry = message("other-answer", "assistant", 9) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const otherAnswer: TimelineEntry = {
+      ...otherAnswerEntry,
+      message: { ...otherAnswerEntry.message, runId: RunId.make("other-run") },
+    };
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    const turnCheck = message("message:turn-end-check:1", "user", 10) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const turnCheckPrompt: TimelineEntry = {
+      ...turnCheck,
+      message: { ...turnCheck.message, createdBy: "agent", creationSource: "server" },
+    };
+    expect(rows([user, turnCheckPrompt, final], "zen")).toEqual(["user", "final"]);
     const legacy = message("legacy", "user", 8);
     expect(rows([user, legacy, final], "zen")).toEqual(["user", "legacy", "final"]);
   });

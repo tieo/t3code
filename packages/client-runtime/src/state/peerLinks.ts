@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "../errors/translatable.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
 import type { HandoffRequestItem } from "../handoffRequest.ts";
 import { offersLinkedEnvironments } from "../linkRequest.ts";
@@ -566,7 +567,7 @@ export async function pullLinkedThread(
   );
   if (result._tag === "Failure") {
     const failure = squashAtomCommandFailure(result);
-    return { error: failure instanceof Error ? failure.message : null } as const;
+    return { error: thrownErrorMessage(failure) ?? null } as const;
   }
   return result.value.state === "departed" && result.value.environmentId === target.viaEnvironmentId
     ? ({ moved: result.value } as const)

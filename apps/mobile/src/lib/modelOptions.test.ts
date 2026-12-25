@@ -594,5 +594,32 @@ describe("synchronized mobile model visibility", () => {
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",
       });
     });
+
+    it("names a disallowed driver from the shared display names, not its instance id", () => {
+      const kiro = {
+        instanceId: ProviderInstanceId.make("kiro-office"),
+        model: "kiro-model",
+      };
+      const kiroConfig = {
+        ...config,
+        providers: [
+          ...config.providers,
+          {
+            instanceId: "kiro-office",
+            driver: "kiro",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            models: [
+              { slug: "kiro-model", name: "Kiro Model", isCustom: false, capabilities: null },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig;
+      expect(describeUnavailableModelSelection(kiroConfig, kiro, null)).toEqual({
+        title: "Provider not allowed",
+        detail: "Example Corp's policy does not allow the Kiro provider. Choose another model.",
+      });
+    });
   });
 });

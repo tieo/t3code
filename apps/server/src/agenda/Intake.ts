@@ -13,7 +13,7 @@ const encodeManifest = Schema.encodeEffect(
     Schema.Struct({
       spans: Schema.Array(
         Schema.Struct({
-          kind: Schema.Literals(["request", "instruction", "promise"]),
+          kind: Schema.Literals(["request", "instruction", "promise", "decision"]),
           start: Schema.Number,
           end: Schema.Number,
         }),

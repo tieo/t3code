@@ -4,8 +4,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import {
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
   claudeCodeInstructionSources,
   codexInstructionSources,
+  copilotInstructionSources,
+  DEVIN_INSTRUCTION_SOURCES,
+  DROID_INSTRUCTION_SOURCES,
+  fxInstructionSources,
+  kimiInstructionSources,
+  MUSE_INSTRUCTION_SOURCES,
+  OMP_INSTRUCTION_SOURCES,
+  OPENCODE_V2_INSTRUCTION_SOURCES,
+  PI_INSTRUCTION_SOURCES,
+  vibeInstructionSources,
 } from "@t3tools/provider-core/server/userInstructions";
 import { claudeMemoryImports, loadUserInstructionFiles } from "./UserInstructionFiles.ts";
 
@@ -132,6 +143,215 @@ describe("user instruction files", () => {
       );
       assert.deepStrictEqual(loaded.files, []);
       assert.deepStrictEqual(loaded.problems, [{ path: `${home}/rule.md`, reason: "blocked" }]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("dedupes project AGENTS.md for Claude only when no CLAUDE.md-family file exists", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${home}/project/sub`, { recursive: true });
+      yield* fileSystem.writeFileString(`${home}/project/AGENTS.md`, "Agents.");
+      yield* fileSystem.writeFileString(`${home}/project/sub/AGENTS.md`, "Sub agents.");
+      const native = { cwd: `${home}/project/sub`, ...claudeCodeInstructionSources("~/.claude") };
+      const paths = [`${home}/project/AGENTS.md`, `${home}/project/sub/AGENTS.md`];
+
+      const agentsOnly = yield* loadUserInstructionFiles(paths, native, home);
+      assert.deepStrictEqual(agentsOnly.files, []);
+      assert.deepStrictEqual(agentsOnly.loadedNatively, paths);
+
+      // A CLAUDE.md anywhere above suppresses Claude's AGENTS.md reading, so it is delivered.
+      yield* fileSystem.writeFileString(`${home}/project/CLAUDE.md`, "Claude.");
+      const suppressed = yield* loadUserInstructionFiles(paths, native, home);
+      assert.deepStrictEqual(
+        suppressed.files.map((file) => file.text),
+        ["Agents.", "Sub agents."],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "counts both Antigravity names, Pi override, and OpenCode v2 per-directory choice",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const home = yield* fileSystem.makeTempDirectoryScoped();
+        yield* fileSystem.makeDirectory(`${home}/project/.git`, { recursive: true });
+        yield* fileSystem.makeDirectory(`${home}/.pi/agent`, { recursive: true });
+        yield* fileSystem.makeDirectory(`${home}/.gemini`);
+        yield* fileSystem.writeFileString(`${home}/project/GEMINI.md`, "Gemini.");
+        yield* fileSystem.writeFileString(`${home}/project/AGENTS.md`, "Agents.");
+        yield* fileSystem.writeFileString(`${home}/project/CLAUDE.md`, "Claude.");
+        yield* fileSystem.writeFileString(`${home}/.pi/agent/AGENTS.override.md`, "Override.");
+        yield* fileSystem.writeFileString(`${home}/.pi/agent/AGENTS.md`, "Pi agents.");
+        yield* fileSystem.writeFileString(`${home}/.gemini/GEMINI.md`, "Global gemini.");
+        yield* fileSystem.writeFileString(`${home}/.gemini/AGENTS.md`, "Global agents.");
+        const cwd = `${home}/project`;
+
+        const antigravity = yield* loadUserInstructionFiles(
+          [
+            `${home}/project/GEMINI.md`,
+            `${home}/project/AGENTS.md`,
+            `${home}/.gemini/GEMINI.md`,
+            `${home}/.gemini/AGENTS.md`,
+          ],
+          { cwd, ...ANTIGRAVITY_INSTRUCTION_SOURCES },
+          home,
+        );
+        assert.deepStrictEqual(antigravity.files, []);
+
+        const pi = yield* loadUserInstructionFiles(
+          [`${home}/.pi/agent/AGENTS.md`, `${home}/.pi/agent/AGENTS.override.md`],
+          { cwd, ...PI_INSTRUCTION_SOURCES },
+          home,
+        );
+        assert.deepStrictEqual(
+          pi.files.map((file) => file.text),
+          ["Pi agents."],
+        );
+
+        const opencode = yield* loadUserInstructionFiles(
+          [`${home}/project/AGENTS.md`, `${home}/project/CLAUDE.md`],
+          { cwd, ...OPENCODE_V2_INSTRUCTION_SOURCES },
+          home,
+        );
+        assert.deepStrictEqual(
+          opencode.files.map((file) => file.text),
+          ["Claude."],
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts Muse and fx native files, and delivers their non-native counterparts", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${home}/project/.git`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${home}/.config/muse`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${home}/.claude`);
+      yield* fileSystem.makeDirectory(`${home}/.fx`);
+      yield* fileSystem.writeFileString(`${home}/.config/muse/AGENTS.md`, "Muse global.");
+      yield* fileSystem.writeFileString(`${home}/.config/muse/CLAUDE.md`, "Muse shadowed.");
+      yield* fileSystem.writeFileString(`${home}/.claude/CLAUDE.md`, "Claude global.");
+      yield* fileSystem.writeFileString(`${home}/.fx/AGENTS.md`, "fx global.");
+      yield* fileSystem.writeFileString(`${home}/project/AGENTS.md`, "Project agents.");
+      yield* fileSystem.writeFileString(`${home}/project/CLAUDE.md`, "Project claude.");
+      const cwd = `${home}/project`;
+      const muse = yield* loadUserInstructionFiles(
+        [
+          `${home}/.config/muse/AGENTS.md`,
+          `${home}/.config/muse/CLAUDE.md`,
+          `${home}/.claude/CLAUDE.md`,
+          `${home}/project/AGENTS.md`,
+          `${home}/project/CLAUDE.md`,
+        ],
+        { cwd, ...MUSE_INSTRUCTION_SOURCES },
+        home,
+      );
+      // Muse picks AGENTS.md over CLAUDE.md in both places; ~/.claude/CLAUDE.md is not its file.
+      assert.deepStrictEqual(
+        muse.files.map((file) => file.text),
+        ["Muse shadowed.", "Claude global.", "Project claude."],
+      );
+      const fx = yield* loadUserInstructionFiles(
+        [`${home}/.fx/AGENTS.md`, `${home}/.claude/CLAUDE.md`, `${home}/project/AGENTS.md`],
+        { cwd, ...fxInstructionSources("~/.fx") },
+        home,
+      );
+      assert.deepStrictEqual(
+        fx.files.map((file) => file.text),
+        ["Claude global."],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts the generic ACP flavors' native files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${home}/project/.git`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${home}/.copilot`);
+      yield* fileSystem.makeDirectory(`${home}/.kimi-code`);
+      yield* fileSystem.makeDirectory(`${home}/.factory`);
+      yield* fileSystem.makeDirectory(`${home}/.vibe`);
+      yield* fileSystem.makeDirectory(`${home}/.claude`);
+      yield* fileSystem.makeDirectory(`${home}/.omp/agent`, { recursive: true });
+      yield* fileSystem.writeFileString(
+        `${home}/.copilot/copilot-instructions.md`,
+        "Copilot global.",
+      );
+      yield* fileSystem.writeFileString(`${home}/.kimi-code/AGENTS.md`, "Kimi global.");
+      yield* fileSystem.writeFileString(`${home}/.factory/AGENTS.md`, "Droid global.");
+      yield* fileSystem.writeFileString(`${home}/.vibe/AGENTS.md`, "Vibe global.");
+      yield* fileSystem.writeFileString(`${home}/.claude/CLAUDE.md`, "Claude global.");
+      yield* fileSystem.writeFileString(`${home}/.omp/agent/AGENTS.md`, "Omp global.");
+      yield* fileSystem.writeFileString(`${home}/project/AGENTS.md`, "Project agents.");
+      yield* fileSystem.writeFileString(`${home}/project/CLAUDE.md`, "Project claude.");
+      const cwd = `${home}/project`;
+      const copilot = yield* loadUserInstructionFiles(
+        [
+          `${home}/.copilot/copilot-instructions.md`,
+          `${home}/project/AGENTS.md`,
+          `${home}/project/CLAUDE.md`,
+        ],
+        { cwd, ...copilotInstructionSources("~/.copilot") },
+        home,
+      );
+      assert.deepStrictEqual(
+        copilot.files.map((file) => file.text),
+        [],
+      );
+      const kimi = yield* loadUserInstructionFiles(
+        [`${home}/.kimi-code/AGENTS.md`, `${home}/project/AGENTS.md`, `${home}/project/CLAUDE.md`],
+        { cwd, ...kimiInstructionSources("~/.kimi-code") },
+        home,
+      );
+      assert.deepStrictEqual(
+        kimi.files.map((file) => file.text),
+        ["Project claude."],
+      );
+      const droid = yield* loadUserInstructionFiles(
+        [`${home}/.factory/AGENTS.md`, `${home}/project/AGENTS.md`, `${home}/project/CLAUDE.md`],
+        { cwd, ...DROID_INSTRUCTION_SOURCES },
+        home,
+      );
+      assert.deepStrictEqual(
+        droid.files.map((file) => file.text),
+        [],
+      );
+      const vibe = yield* loadUserInstructionFiles(
+        [`${home}/.vibe/AGENTS.md`, `${home}/project/AGENTS.md`, `${home}/project/CLAUDE.md`],
+        { cwd, ...vibeInstructionSources("~/.vibe") },
+        home,
+      );
+      assert.deepStrictEqual(
+        vibe.files.map((file) => file.text),
+        ["Project claude."],
+      );
+      const devin = yield* loadUserInstructionFiles(
+        [`${home}/.claude/CLAUDE.md`, `${home}/project/AGENTS.md`],
+        { cwd, ...DEVIN_INSTRUCTION_SOURCES },
+        home,
+      );
+      assert.deepStrictEqual(
+        devin.files.map((file) => file.text),
+        [],
+      );
+      const omp = yield* loadUserInstructionFiles(
+        [
+          `${home}/.omp/agent/AGENTS.md`,
+          `${home}/.claude/CLAUDE.md`,
+          `${home}/project/AGENTS.md`,
+          `${home}/project/CLAUDE.md`,
+        ],
+        { cwd, ...OMP_INSTRUCTION_SOURCES },
+        home,
+      );
+      // omp picks its own global over ~/.claude/CLAUDE.md, and reads both project files.
+      assert.deepStrictEqual(
+        omp.files.map((file) => file.text),
+        ["Claude global."],
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

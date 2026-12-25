@@ -1,4 +1,5 @@
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -8,7 +9,6 @@ import {
 } from "@t3tools/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
@@ -148,7 +148,7 @@ export function DevicePreviewScreen({
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.alert(m(msg("Could not shut down device")), causeDisplayText(result.cause, m));
     }
   };
 

@@ -16,6 +16,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2QueueHoldReason,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
@@ -81,7 +82,7 @@ import {
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import {
-  backgroundTaskOwesWake,
+  backgroundTaskIsLastTurnWait,
   shellLastTurn,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
@@ -353,6 +354,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
     case "ThreadManagementDurableRunProjectionError":
       return failure("orchestration_error", error.message);
     case "ThreadManagementProviderInstanceDisabledError":
+    case "ThreadManagementSettlementRefusedError":
       return failure("invalid_request", error.message);
   }
 }
@@ -395,11 +397,10 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
 }
 
 /**
- * Large catalogs (OpenCode, Cursor, Pi) can list hundreds of models, so agents
- * get a short list by default and search for the rest. These providers have
- * small official catalogs, so all their current models are listed.
+ * Catalogs up to this many current models list in full, whatever the
+ * driver; larger ones list a short head and search finds the rest.
  */
-const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
+const FULL_CATALOG_LIMIT = 25;
 const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
@@ -454,9 +455,7 @@ function listCapabilityModels(input: {
   }
   const current = visible.filter((model) => !model.isLegacy);
   const shown = new Set(
-    FULL_CATALOG_DRIVERS.has(input.provider.driver)
-      ? current
-      : current.slice(0, LISTED_MODEL_LIMIT),
+    current.length <= FULL_CATALOG_LIMIT ? current : current.slice(0, LISTED_MODEL_LIMIT),
   );
   const listed = visible.filter((model) => input.isPinned(model) || shown.has(model));
   return { listed, omitted: visible.length - listed.length };
@@ -1067,15 +1066,16 @@ function threadSettlement(
 }
 
 function threadSnooze(
-  thread: Parameters<typeof isSnoozed>[0],
+  thread: OrchestrationV2ThreadShell,
   nowMs: number,
   childAsks: boolean,
-): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil"> {
+): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil" | "snoozeReason"> {
   const snoozed = isSnoozed(thread, nowMs, childAsks);
   return {
     snoozed,
     snoozedUntil:
       snoozed && thread.snoozedUntil != null ? DateTime.formatIso(thread.snoozedUntil) : null,
+    snoozeReason: snoozed ? (thread.snoozeReason ?? null) : null,
   };
 }
 
@@ -1150,7 +1150,7 @@ function threadStatus(
   if (shell.status === "failed") return shell.status;
   const lastTurn = shellLastTurn(shell);
   return (shell.pendingBackgroundTasks ?? []).some((task) =>
-    backgroundTaskOwesWake(task, lastTurn, nowMs),
+    backgroundTaskIsLastTurnWait(task, lastTurn, nowMs),
   )
     ? "waiting"
     : shell.status;
@@ -4450,12 +4450,63 @@ const make = Effect.gen(function* () {
               );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      const updatedSinceParsed =
+        input.updatedSince === undefined ? Option.none() : DateTime.make(input.updatedSince);
+      const updatedSinceMs =
+        updatedSinceParsed._tag === "Some"
+          ? DateTime.toEpochMillis(updatedSinceParsed.value)
+          : null;
+      const shellLevel =
+        statuses !== null ||
+        input.snoozed !== undefined ||
+        input.providerInstanceId !== undefined ||
+        updatedSinceMs !== null ||
+        input.queued !== undefined ||
+        input.includeQueueInfo === true ||
+        input.includeCounts === true;
+      type QueueInfo = { count: number; reasons: OrchestrationV2QueueHoldReason[] };
+      const queueInfoById = new Map<ThreadId, QueueInfo>();
+      const fetchQueueInfo = Effect.fn("OrchestratorMcpService.listQueueInfo")(function* (
+        shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+      ) {
+        const missing = shells.filter((shell) => !queueInfoById.has(shell.id));
+        if (missing.length === 0) return;
+        const infos = yield* Effect.forEach(
+          missing,
+          (shell) =>
+            threadManagement.getThreadRecords(shell.id, ["runs"]).pipe(
+              Effect.map((records) => {
+                const queued = (records.runs ?? []).filter((run) => run.status === "queued");
+                return {
+                  id: shell.id,
+                  info: {
+                    count: queued.length,
+                    reasons: [
+                      ...new Set(
+                        queued.flatMap((run) =>
+                          run.queueHoldReason === undefined ? [] : [run.queueHoldReason],
+                        ),
+                      ),
+                    ],
+                  } satisfies QueueInfo,
+                };
+              }),
+              Effect.orElseSucceed(() => ({
+                id: shell.id,
+                info: { count: 0, reasons: [] } satisfies QueueInfo,
+              })),
+            ),
+          { concurrency: 8 },
+        );
+        for (const { id, info } of infos) queueInfoById.set(id, info);
+      });
+      let counts: NonNullable<OrchestratorMcpThreadListResult["counts"]> | undefined;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       // What `cursor` counts. A thread with no shell is in here and not in `page`.
       let counted: ReadonlyArray<{ readonly id: ThreadId }>;
       let total: number;
       let asking: ReadonlySet<ThreadId>;
-      if (statuses === null && input.snoozed === undefined) {
+      if (!shellLevel) {
         total = candidates.length;
         counted = candidates.slice(cursor, cursor + limit);
         page = yield* shellsOf(counted);
@@ -4471,15 +4522,62 @@ const make = Effect.gen(function* () {
             (thread) =>
               input.snoozed === undefined ||
               isSnoozed(thread, nowMs, asking.has(thread.id)) === input.snoozed,
+          )
+          .filter(
+            (thread) =>
+              input.providerInstanceId === undefined ||
+              thread.providerInstanceId === input.providerInstanceId,
+          )
+          .filter(
+            (thread) =>
+              updatedSinceMs === null || DateTime.toEpochMillis(thread.updatedAt) >= updatedSinceMs,
           );
-        total = filtered.length;
-        page = filtered.slice(cursor, cursor + limit);
+        if (input.queued !== undefined || input.includeCounts === true) {
+          yield* fetchQueueInfo(filtered);
+        }
+        const queuedFiltered =
+          input.queued === undefined
+            ? filtered
+            : filtered.filter(
+                (thread) => (queueInfoById.get(thread.id)?.count ?? 0) > 0 === input.queued,
+              );
+        total = queuedFiltered.length;
+        if (input.includeCounts === true) {
+          const byStatus: Record<string, number> = {};
+          for (const thread of queuedFiltered) {
+            const status = threadStatus(thread, nowMs);
+            byStatus[status] = (byStatus[status] ?? 0) + 1;
+          }
+          counts = {
+            total: queuedFiltered.length,
+            failed: byStatus["failed"] ?? 0,
+            queued: queuedFiltered.filter(
+              (thread) => (queueInfoById.get(thread.id)?.count ?? 0) > 0,
+            ).length,
+            settled: queuedFiltered.filter((thread) => threadSettlement(thread).settled).length,
+            snoozed: queuedFiltered.filter((thread) =>
+              isSnoozed(thread, nowMs, asking.has(thread.id)),
+            ).length,
+            byStatus,
+          };
+        }
+        page = queuedFiltered.slice(cursor, cursor + limit);
         counted = page;
+        if (input.includeQueueInfo === true) yield* fetchQueueInfo(page);
       }
+      if (input.includeQueueInfo === true) yield* fetchQueueInfo(page);
       const currentThreadId = parent?.thread.id ?? null;
-      const rows = page.map((shell) =>
-        listItemFromShell(scope, shell, nowMs, asking.has(shell.id)),
-      );
+      const rows = page.map((shell) => {
+        const item = listItemFromShell(scope, shell, nowMs, asking.has(shell.id));
+        const info = queueInfoById.get(shell.id);
+        return info === undefined
+          ? item
+          : {
+              ...item,
+              queuedRunCount: info.count,
+              ...(info.reasons.length > 0 ? { queueHoldReasons: info.reasons } : {}),
+            };
+      });
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
       const leftOut = page.at(kept);
@@ -4493,6 +4591,7 @@ const make = Effect.gen(function* () {
         threads: rows.slice(0, kept),
         nextCursor: resumeAt < total ? resumeAt : null,
         total,
+        ...(counts === undefined ? {} : { counts }),
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {

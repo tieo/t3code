@@ -141,10 +141,11 @@ export const AgentScopeThreadId = Context.Reference<string | undefined>(
   { defaultValue: () => undefined },
 );
 
-// Above the user manager's default (200) so agents die before the session, but close
-// to it: jobs agents detach with `systemd-run --user` get that default, so a detached
-// job using most of memory dies before an agent does.
-export const AGENT_OOM_SCORE_ADJ = 300;
+// 800: agents are the kernel's first OOM victims — above desktop apps'
+// inherited 200 and tabs' ~300, which survived at the same score. Set at
+// exec: the OOMScoreAdjust unit property does not reach systemd-run
+// --scope processes (not spawned by PID1).
+export const AGENT_OOM_SCORE_ADJ = 800;
 
 export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/oom_score_adj; } 2>/dev/null`;
 

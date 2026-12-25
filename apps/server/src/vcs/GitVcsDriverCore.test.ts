@@ -7673,6 +7673,56 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "counts ahead of the default branch, not of the recorded merge base, after a rebase",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          yield* git(cwd, ["branch", "source"]);
+          yield* git(cwd, ["checkout", "-b", "feature"]);
+          yield* writeTextFile(cwd, "feature.txt", "feature\n");
+          yield* git(cwd, ["add", "feature.txt"]);
+          yield* git(cwd, ["commit", "-m", "feature commit"]);
+          // The thread's recorded merge base stays the branch it started from, while the
+          // default branch moves on and the feature branch is rebased onto it.
+          yield* git(cwd, ["config", "branch.feature.t3-merge-base", "source"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* writeTextFile(cwd, "default.txt", "default\n");
+          yield* git(cwd, ["add", "default.txt"]);
+          yield* git(cwd, ["commit", "-m", "default commit"]);
+          yield* git(cwd, ["push", "origin", initialBranch]);
+          yield* git(cwd, ["checkout", "feature"]);
+          yield* git(cwd, ["rebase", `origin/${initialBranch}`]);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const rebased = yield* driver.statusDetails(cwd);
+          // Against the recorded merge base this is 2 (the default commit plus the feature
+          // commit); against the default branch it is 1 (the feature commit alone).
+          assert.equal(rebased.aheadOfDefaultCount, 1);
+          const rebasedRemote = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+          assert.equal(rebasedRemote.aheadOfDefaultCount, 1);
+          const poll = yield* driver.readStatusPoll(cwd, "feature", false);
+          assert.equal(poll?.details.aheadOfDefaultCount, 1);
+
+          // Once the feature commit itself lands on the default, nothing is ahead of it,
+          // however far the recorded merge base sits behind.
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* git(cwd, ["merge", "--ff-only", "feature"]);
+          yield* git(cwd, ["push", "origin", initialBranch]);
+          yield* git(cwd, ["checkout", "feature"]);
+          yield* git(cwd, ["fetch", "origin"]);
+          const landed = yield* driver.statusDetails(cwd);
+          assert.equal(landed.aheadOfDefaultCount, 0);
+          const landedPoll = yield* driver.readStatusPoll(cwd, "feature", false);
+          assert.equal(landedPoll?.details.aheadOfDefaultCount, 0);
+        }),
+    );
+
     it.effect("reports combined staged and unstaged edits to the same file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7836,6 +7886,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           exactName: true,
         });
         assert.equal(renamed.branch, "Julius/ABC-124.v2");
+      }),
+    );
+
+    it.effect("refuses an invalid exact branch name without touching the branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const error = yield* driver
+          .renameBranch({
+            cwd,
+            oldBranch: initialBranch,
+            newBranch: "fix: login thing",
+            exactName: true,
+          })
+          .pipe(Effect.flip);
+
+        assert.include(error.detail, "Invalid branch name 'fix: login thing'");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+      }),
+    );
+
+    it.effect("retries a rename while another process holds the refs lock", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "t3/abcd1234"]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const lockPath = path.join(cwd, ".git", "packed-refs.lock");
+        yield* fileSystem.writeFileString(lockPath, "");
+        const { driver, failures } = yield* makeDriverReleasingLock(
+          (args) => args[1] === "-m",
+          lockPath,
+        );
+
+        const renamed = yield* TestClock.withLive(
+          driver.renameBranch({
+            cwd,
+            oldBranch: "t3/abcd1234",
+            newBranch: "t3/fix-login",
+            exactName: true,
+          }),
+        );
+
+        assert.isAbove(yield* Ref.get(failures), 0);
+        assert.equal(renamed.branch, "t3/fix-login");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "t3/fix-login");
       }),
     );
 

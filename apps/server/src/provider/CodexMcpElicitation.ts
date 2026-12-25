@@ -1,4 +1,8 @@
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
+import {
+  parseElicitationForm,
+  type ElicitationForm,
+} from "@t3tools/provider-acp/server/elicitationForm";
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
@@ -298,6 +302,83 @@ function isApprovingSessionChoice(value: string): boolean {
   );
 }
 
+const ONCE_ONLY_CHOICE =
+  /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
+
+// A choice the consent card can already answer: a persistence scope, or the
+// one-time approving word `toMcpElicitationResponse` picks for a plain accept.
+function isConsentChoice(value: string): boolean {
+  return (
+    mcpElicitationPersistenceDecision(value) !== null ||
+    (ONCE_ONLY_CHOICE.test(value.trim()) && mcpElicitationPersistenceDecision(value) === null)
+  );
+}
+
+function rawFieldOptionValues(record: Record<string, unknown>): string[] {
+  if (Array.isArray(record.enum)) {
+    return record.enum.filter((value): value is string => typeof value === "string");
+  }
+  if (Array.isArray(record.oneOf)) {
+    return record.oneOf.flatMap((entry) => {
+      const value =
+        typeof entry === "object" && entry !== null && !Array.isArray(entry)
+          ? (entry as Record<string, unknown>).const
+          : undefined;
+      return typeof value === "string" ? [value] : [];
+    });
+  }
+  return [];
+}
+
+function isRawPersistenceField(key: string, field: unknown): boolean {
+  const record =
+    typeof field === "object" && field !== null && !Array.isArray(field)
+      ? (field as Record<string, unknown>)
+      : {};
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  if (
+    mcpElicitationPersistenceDecision(key) !== null ||
+    key.toLowerCase() === "persist" ||
+    mcpElicitationPersistenceDecision(text(record.title)) !== null ||
+    mcpElicitationPersistenceDecision(text(record.description)) !== null
+  ) {
+    return true;
+  }
+  const options = rawFieldOptionValues(record);
+  return options.length > 0 && options.every(isConsentChoice);
+}
+
+/**
+ * The form to ask the person when the schema carries anything besides a
+ * persistence choice. Consent-only cards stay for persist-only forms, which
+ * the approval decisions already answer; a form the shared parser cannot ask
+ * also falls back to that card.
+ */
+export function mcpElicitationQuestionForm(
+  payload: McpElicitationResponseInput & { readonly message: string },
+): ElicitationForm | undefined {
+  if (payload.mode === "url") return undefined;
+  const schema =
+    typeof payload.requestedSchema === "object" &&
+    payload.requestedSchema !== null &&
+    !Array.isArray(payload.requestedSchema)
+      ? (payload.requestedSchema as Record<string, unknown>)
+      : undefined;
+  const properties =
+    typeof schema?.properties === "object" &&
+    schema.properties !== null &&
+    !Array.isArray(schema.properties)
+      ? (schema.properties as Record<string, unknown>)
+      : undefined;
+  if (properties === undefined || Object.keys(properties).length === 0) return undefined;
+  const hasQuestionField = Object.entries(properties).some(
+    ([key, field]) => !isRawPersistenceField(key, field),
+  );
+  if (!hasQuestionField) return undefined;
+  const form = parseElicitationForm(payload.requestedSchema, payload.message);
+  return form !== undefined && form.questions.length > 0 ? form : undefined;
+}
+
 export function mcpElicitationOffersSessionApproval(payload: McpElicitationResponseInput): boolean {
   return Object.values(mcpElicitationFormFields(payload)?.properties ?? {}).some((field) =>
     mcpElicitationFieldOptions(field).some((option) => isApprovingSessionChoice(option.value)),
@@ -332,9 +413,8 @@ export function toMcpElicitationResponse(
     const chosenOption = options.find((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
-        : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-            option.value.trim(),
-          ) && mcpElicitationPersistenceDecision(option.value) === null,
+        : ONCE_ONLY_CHOICE.test(option.value.trim()) &&
+          mcpElicitationPersistenceDecision(option.value) === null,
     );
     if (chosenOption) {
       content[key] = chosenOption.value;

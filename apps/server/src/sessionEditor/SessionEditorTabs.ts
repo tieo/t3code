@@ -72,9 +72,11 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
     if (driver !== "claudeAgent" || !nativeId) {
       const rules: MemoryContext["rules"][number][] = [];
       if (cwd) {
-        const project = path.join(cwd, "AGENTS.md");
-        if (yield* fs.exists(project))
-          rules.push({ id: "rules/project/AGENTS.md", path: project, location: project });
+        for (const name of ["AGENTS.md", "CLAUDE.md"]) {
+          const project = path.join(cwd, name);
+          if (yield* fs.exists(project))
+            rules.push({ id: `rules/project/${name}`, path: project, location: project });
+        }
       }
       if (driver === "codex" || driver === "pi") {
         const home = yield* deps.ruleHome(driver, instanceId);

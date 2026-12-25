@@ -430,6 +430,14 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   titleContains: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  updatedSince: Schema.optional(IsoDateTime),
+  /** Only threads with at least one queued run (or none, when false). Reads queued runs, so it costs more than a plain list. */
+  queued: Schema.optional(Schema.Boolean),
+  /** Add each returned thread's queued run count and distinct queue hold reasons. */
+  includeQueueInfo: Schema.optional(Schema.Boolean),
+  /** Add counts over the filtered set: total, failed latest runs, queued, settled, snoozed, and per-status totals. */
+  includeCounts: Schema.optional(Schema.Boolean),
   includeSubagents: Schema.optional(Schema.Boolean),
   archived: Schema.optional(Schema.Boolean),
   cursor: Schema.optional(NonNegativeInt),
@@ -485,6 +493,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
@@ -494,6 +504,10 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   /** A question or approval waits on an answer. Absent from linked environments that predate it. */
   waitingForInput: Schema.optional(Schema.Boolean),
+  /** Queued runs behind the latest one. Absent unless queue info was asked for, or from linked environments that predate it. */
+  queuedRunCount: Schema.optional(NonNegativeInt),
+  /** Distinct hold reasons among this thread's queued runs (restart/stop/failure/usageLimit). Absent when none were asked for or none hold. */
+  queueHoldReasons: Schema.optional(Schema.Array(OrchestrationV2QueueHoldReason)),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
@@ -514,6 +528,17 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
   threads: Schema.Array(OrchestratorMcpThreadListItem),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
+  /** Counts over the whole filtered set, not just this page. Absent unless asked for. */
+  counts: Schema.optional(
+    Schema.Struct({
+      total: NonNegativeInt,
+      failed: NonNegativeInt,
+      queued: NonNegativeInt,
+      settled: NonNegativeInt,
+      snoozed: NonNegativeInt,
+      byStatus: Schema.Record(Schema.String, NonNegativeInt),
+    }),
+  ),
 });
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
@@ -604,6 +629,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
@@ -743,6 +770,13 @@ export const OrchestratorMcpQueueList = Schema.Struct({
   note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpQueueList = typeof OrchestratorMcpQueueList.Type;
+
+/** The result of `t3_queue` with `cancel_all`: every queued message cancelled. */
+export const OrchestratorMcpQueueCancelAllResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  cancelled: NonNegativeInt,
+});
+export type OrchestratorMcpQueueCancelAllResult = typeof OrchestratorMcpQueueCancelAllResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

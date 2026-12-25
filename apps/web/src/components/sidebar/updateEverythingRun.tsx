@@ -416,7 +416,7 @@ function followHandedOffServers(
                 status: outcome.status,
                 ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
               });
-              settle(thrownErrorMessage(error, m) ?? error.message);
+              settle(thrownErrorMessage(error, m) ?? m(msg("Try again.")));
             },
             { immediate: true },
           );

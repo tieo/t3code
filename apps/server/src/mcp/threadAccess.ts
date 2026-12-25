@@ -169,8 +169,12 @@ export const unavailable = () =>
   });
 
 export const dispatchFailure = (
-  error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
+  error:
+    | OrchestratorV2Error
+    | ThreadManagement.ThreadManagementProviderInstanceDisabledError
+    | ThreadManagement.ThreadManagementSettlementRefusedError,
 ) =>
+  error._tag === "ThreadManagementSettlementRefusedError" ||
   error._tag === "ThreadManagementProviderInstanceDisabledError" ||
   error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
   error._tag === "OrchestratorProviderSelectionBusyError"

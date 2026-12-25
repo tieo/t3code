@@ -30,6 +30,7 @@ import {
   withFxSessionMode,
 } from "./acpSupport.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { fxInstructionSources } from "@t3tools/provider-core/server/userInstructions";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -223,6 +224,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilities,
+    nativeInstructionSources: fxInstructionSources(options.environment.FX_HOME ?? "~/.fx"),
     deferMcpTools: "proxy",
     parkedTurnFailure: fxParkedTurnFailure,
     makeRuntime: (input) =>

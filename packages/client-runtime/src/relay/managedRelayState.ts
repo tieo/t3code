@@ -1,10 +1,16 @@
 import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import {
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+  errorDisplayMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -292,7 +298,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   readonly i18nMessage?: MarkedText;
   readonly traceId: string | null;
 } {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   const traceId = findErrorTraceId(error);
   if (isManagedRelayRequestFailedError(error) && error.relayError) {
     return { ...translatableMessage(...relayProtectedErrorText(error.relayError)), traceId };
@@ -354,11 +360,11 @@ export function createManagedRelayQueryManager(
             options?.onQueryEvent?.({ ...input, phase: "success" });
             return;
           }
-          const error = Cause.squash(exit.cause);
+          const error = squashCause(exit.cause);
           options?.onQueryEvent?.({
             ...input,
             phase: "failure",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorDisplayMessage(error) ?? String(error),
             traceId: findErrorTraceId(error),
           });
         }),

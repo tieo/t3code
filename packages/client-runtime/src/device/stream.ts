@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
+import { reportClientError } from "../errorReporting.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -1250,7 +1251,9 @@ export function createDeviceStreamClient(
             }
           }
         }
-      } catch {}
+      } catch (error) {
+        reportClientError({ kind: "device-stream-message-failed", error });
+      }
     };
     ws.onclose = (event) => {
       if (socket !== ws) return;

@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -89,7 +90,9 @@ function ThreadHandoffDialog({
         stackedThreadToast({
           type: "error",
           title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
-          ...(error instanceof Error ? { description: error.message } : {}),
+          ...(error instanceof Error && !isEffectInterruptError(error)
+            ? { description: error.message }
+            : {}),
         }),
       );
     });

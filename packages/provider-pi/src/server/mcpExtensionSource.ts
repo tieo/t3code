@@ -20,6 +20,12 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 /** A file T3 Code writes for one session, holding the user's instruction files. */
 export const T3_PI_USER_INSTRUCTIONS_PATH_ENV = "T3_PI_USER_INSTRUCTIONS_PATH";
+/** A file T3 Code writes for one session, holding its resolved external MCP servers. */
+export const T3_PI_MCP_SERVERS_PATH_ENV = "T3_PI_MCP_SERVERS_PATH";
+/** JSON list of the user's agent-own MCP servers T3 turns off for this session. */
+export const T3_PI_DISABLED_MCP_SERVERS_ENV = "T3_PI_DISABLED_MCP_SERVERS";
+/** JSON list of skills T3 turns off for this session. */
+export const T3_PI_DISABLED_SKILLS_ENV = "T3_PI_DISABLED_SKILLS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -122,6 +128,9 @@ export const piMcpConfig = {
   SKILL_TRAILING_PUNCTUATION: [...SKILL_TRAILING_PUNCTUATION],
   FILE_CHANGE_TOOLS: PI_FILE_CHANGE_TOOLS,
   USER_INSTRUCTIONS_PATH_ENV: T3_PI_USER_INSTRUCTIONS_PATH_ENV,
+  SERVERS_PATH_ENV: T3_PI_MCP_SERVERS_PATH_ENV,
+  DISABLED_SERVERS_ENV: T3_PI_DISABLED_MCP_SERVERS_ENV,
+  DISABLED_SKILLS_ENV: T3_PI_DISABLED_SKILLS_ENV,
   TOOL_GUARDS_ENV: T3_PI_TOOL_GUARDS_ENV,
   TOOL_CALL_CHECK_TITLE: PI_TOOL_CALL_CHECK_TITLE,
 };

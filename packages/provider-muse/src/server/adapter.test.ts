@@ -205,9 +205,9 @@ describe("MuseAdapter", () => {
           fingerprint: "test",
         },
       });
-      const fake = yield* makeFakeMuse();
+      const fake = yield* makeMuse();
       fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-      yield* openMuse(fake, { initialNativeThreadId: undefined });
+      yield* openMuse(fake);
       const call = yield* fake.takeCall("session/start");
       assert.deepStrictEqual(call.params.config, {
         mcpServers: {
@@ -262,6 +262,43 @@ describe("MuseAdapter", () => {
           approvalMode,
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("waits longer than the per-request timeout for a slow session/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const start = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("session/start", start.promise);
+      const opening = yield* openMuse(fake).pipe(Effect.forkScoped);
+      yield* fake.takeCall("session/start");
+      // A loaded host, or one spawning every configured MCP server, can hold
+      // session/start open well past the budget that bounds ordinary requests.
+      yield* TestClock.adjust("60 seconds");
+      start.resolve({
+        session: { sessionId: fake.sessionId(), modelId: MODEL, activeTurnId: null },
+        history: { items: [] },
+      });
+      const { thread } = yield* Fiber.join(opening);
+      assert.isDefined(thread.currentProviderThread());
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("waits longer than the per-request timeout for a slow turn/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const admitted = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("turn/start", admitted.promise);
+      const starting = yield* thread.startTurn("Hello Muse").pipe(Effect.forkScoped);
+      const call = yield* fake.takeCall("turn/start");
+      // turn/start queues behind the same cold start as session/start, so a
+      // loaded host can hold admission past the ordinary request budget.
+      yield* TestClock.adjust("60 seconds");
+      admitted.resolve({ turnId: call.commandId! });
+      const turn = yield* Fiber.join(starting);
+      const providerTurn = yield* turn.awaitStarted();
+      assert.isDefined(providerTurn);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 

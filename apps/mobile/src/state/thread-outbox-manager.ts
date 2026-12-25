@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
@@ -119,7 +120,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (!currentMessages().some((candidate) => candidate.messageId === message.messageId)) {
           try {
             await options.storage.remove(message);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "enqueue-remove" },
+              },
+              message.environmentId,
+            );
+          }
         }
         throw new ThreadOutboxManagerError({
           operation: "enqueue",
@@ -164,7 +174,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "update-rewrite-winner" },
+              },
+              message.environmentId,
+            );
+          }
         }
         return false;
       }
@@ -207,7 +226,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "modify-rewrite-winner" },
+              },
+              next.environmentId,
+            );
+          }
         }
         return false;
       }

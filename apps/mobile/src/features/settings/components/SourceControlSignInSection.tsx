@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { type M, useGT, useMessages } from "gt-react-native";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, useGT, useMessages, msg } from "gt-react-native";
 import type { SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
   readHostCredentialSettings,
@@ -19,8 +19,10 @@ import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsRow } from "./SettingsRow";
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error);
+  const error = squashCause(cause);
+  return error instanceof Error
+    ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
+    : String(error);
 };
 
 const openUrl = (url: string) => void tryOpenExternalUrl(url, "provider-auth");

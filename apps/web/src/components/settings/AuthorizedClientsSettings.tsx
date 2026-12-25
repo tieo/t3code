@@ -266,7 +266,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
           description: canCopyToClipboard
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Showing the full value instead.`,
         }),
       );
@@ -606,7 +606,7 @@ function ClientAgentAccessSelect({
       const error = squashAtomCommandFailure(result);
       onRefusal(
         error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          ? (thrownErrorMessage(error, resolveMessage) ?? resolveMessage(msg("Try again.")))
           : gt`The access could not be changed.`,
       );
     }
@@ -800,7 +800,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to create pairing URL.`;
       toastManager.add(
         stackedThreadToast({

@@ -70,6 +70,7 @@
   "008cfd4cecc13fd4": ["Zatrzymaj workflow ", ["label"]],
   "009cca2f3dd7fb4d": "Czat",
   "00a81a460be9ba18": ["Otwórz zatwierdzenie od ", ["title"]],
+  "00c20f2da77fb89d": "Przejdź na konto z wolnym limitem",
   "00c7d74fcc606d43": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "00dc6c25d399e444": "Nie udało się zatrzymać agenta",
   "00e01016036ec853": "Uwagi o tym punkcie",
@@ -2617,6 +2618,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "Przenieś wątek, który osiągnął limit użycia, na inne konto z tej samej grupy z wolnym limitem i kontynuuj tam.",
   "2d6ab186583e49a7": "w kolejce, jako następne",
   "2d6b4e67d9dec4b0": "Brak diffów przeglądu",
   "2d70e3b344c65591": "Nie udało się wyświetlić rozmowy",
@@ -7454,7 +7456,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "W wiadomościach",
   "7b0aa21dde485b57": "Otwórz",
   "7b0f8e7797f72fc3": ["Przywraca rozmowę do stanu sprzed ", ["time"]],
@@ -8452,7 +8453,6 @@
     "Nie udało się przeprowadzić migracji lokalnego katalogu połączeń: ",
     ["cause"]
   ],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -9706,6 +9706,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "prefiks gałęzi",
   "99bc9942d9be21fe": "Zainstaluj ntfy, aby otrzymywać alerty",
   "99cbd8bf436ad5dd": "Pokazuj w aktywności",
@@ -9727,6 +9728,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [
     ["environment"],
     " pobierze ",
@@ -10309,7 +10311,6 @@
   "a20baba0c6f9c47f": "Połącz środowisko",
   "a2195e7a986c1341": "Oczekujące",
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "a23040dd4c83ab42": [
     [
@@ -14665,6 +14666,7 @@
   "e6923dd37872e51a": "Szary",
   "e69cef7d18483f7d": "Niestandardowy rozmiar czcionki",
   "e6a12b29a5c2e085": "Szukaj pakietów",
+  "e6a26e148e451b3e": "Decision",
   "e6ab3e7c4aff6946": ["Pełna wiadomość z ", ["thread"]],
   "e6b6d7c2d3ae4edf": ["Kontrole, ", ["summary"]],
   "e6b7df5e3fcb94df": "wątek",
@@ -14928,6 +14930,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "Częściowy diff",
   "ea32f6cc2405afb2": "Przeglądaj folder na dysku",
   "ea335a9d9bd63e36": ["Automatyzacja: ", ["summary"]],

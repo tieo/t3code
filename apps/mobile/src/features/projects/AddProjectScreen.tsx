@@ -1,4 +1,4 @@
-import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import * as Dialog from "../../components/ui/Dialog";
@@ -80,7 +80,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Order from "effect/Order";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "../../lib/cn";
@@ -168,7 +167,7 @@ function platformFromOs(os: string | null | undefined): string {
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && errorDisplayMessage(error, m) !== null
-    ? (errorDisplayMessage(error, m) ?? error.message)
+    ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
     : m(msg("An error occurred."));
 }
 
@@ -1059,7 +1058,7 @@ export function AddProjectRepositoryScreen(props: {
     setIsSubmitting(false);
     if (!isActiveRoute(navigation, originRoute)) return;
     if (AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause), m));
+      setError(errorMessage(squashCause(result.cause), m));
     } else {
       const repository = result.value;
       navigation.dispatch(
@@ -1326,7 +1325,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     if (AsyncResult.isFailure(result)) {
       submittingRef.current = false;
       setIsSubmitting(false);
-      setError(errorMessage(Cause.squash(result.cause), m));
+      setError(errorMessage(squashCause(result.cause), m));
       return;
     }
     const { projectId, workspaceRoot, commitError } = result.value;
@@ -1346,7 +1345,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
         if (AsyncResult.isFailure(publishResult)) {
           Dialog.alert(
             m(msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`),
-            errorMessage(Cause.squash(publishResult.cause), m),
+            errorMessage(squashCause(publishResult.cause), m),
           );
         } else {
           void suggestAppAccessForRemote(
@@ -1562,7 +1561,7 @@ export function AddProjectLocalFolderScreen(props: {
       });
       setIsSubmitting(false);
       if (AsyncResult.isFailure(result)) {
-        setError(errorMessage(Cause.squash(result.cause), m));
+        setError(errorMessage(squashCause(result.cause), m));
       } else if (navigation.isFocused()) {
         navigation.goBack();
       }
@@ -1574,7 +1573,7 @@ export function AddProjectLocalFolderScreen(props: {
       : resolved.path;
     const result = await createProject(resolved.path, originRoute, lookupPath);
     if (result && AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause), m));
+      setError(errorMessage(squashCause(result.cause), m));
     }
     setIsSubmitting(false);
   };
@@ -1710,7 +1709,7 @@ export function AddProjectDestinationScreen(props: {
           ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
         },
       });
-      if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause), m));
+      if (AsyncResult.isFailure(result)) setError(errorMessage(squashCause(result.cause), m));
       else if (navigation.isFocused()) {
         navigation.dispatch(StackActions.pop(handoff.turnItemId === undefined ? 2 : 1));
       }
@@ -1759,7 +1758,7 @@ export function AddProjectDestinationScreen(props: {
       },
     });
     if (AsyncResult.isFailure(startResult)) {
-      setError(errorMessage(Cause.squash(startResult.cause), m));
+      setError(errorMessage(squashCause(startResult.cause), m));
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;

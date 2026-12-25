@@ -329,7 +329,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
       Dialog.alert(
         m(msg("Could not start without a project")),
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : m(msg("The folder for threads without a project could not be created.")),
       );
     }

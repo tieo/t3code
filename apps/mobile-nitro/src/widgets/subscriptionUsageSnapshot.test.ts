@@ -10,7 +10,7 @@ import {
 } from "./subscriptionUsageWidgetGate.ts";
 
 function presentation(overrides: {
-  driver: "codex" | "claudeAgent";
+  driver: "codex" | "claudeAgent" | "cursor";
   checkedAt: string;
   remainingUsedPercent: number;
   resetsAt?: string;
@@ -71,6 +71,40 @@ describe("subscriptionUsageSnapshot", () => {
     expect(claude.windows[0]?.remaining).toBe(70);
     expect(claude.windows[0]?.accounts?.[0]?.name).toBe("AE");
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
+  });
+
+  it("includes providers beyond codex and claude in PROVIDER_ORDER order", () => {
+    const checkedAt = "2026-12-01T10:00:00.000Z";
+    const resetsAt = "2026-12-01T15:00:00.000Z";
+    const snapshot = buildSubscriptionUsageSnapshot(
+      new Map([
+        [
+          "env-1",
+          presentation({
+            driver: "cursor",
+            checkedAt,
+            remainingUsedPercent: 40,
+            resetsAt,
+            email: "bob@example.com",
+          }),
+        ],
+        [
+          "env-2",
+          presentation({
+            driver: "codex",
+            checkedAt,
+            remainingUsedPercent: 10,
+            resetsAt,
+            email: "alice@example.com",
+          }),
+        ],
+      ]) as never,
+      "t3nitro://settings/usage?tab=limits",
+    );
+
+    expect(snapshot.providers.map((provider) => provider.name)).toEqual(["Codex", "Grok Build"]);
+    expect(snapshot.providers[1]?.windows[0]?.remaining).toBe(60);
+    expect(snapshot.checkedAt).toBe(Date.parse(checkedAt));
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {

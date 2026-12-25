@@ -55,7 +55,14 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   ANTIGRAVITY_INSTRUCTION_SOURCES,
   claudeCodeInstructionSources,
+  copilotInstructionSources,
+  DEVIN_INSTRUCTION_SOURCES,
+  DROID_INSTRUCTION_SOURCES,
+  kimiInstructionSources,
+  OMP_INSTRUCTION_SOURCES,
   OPENCODE_INSTRUCTION_SOURCES,
+  OPENCODE_V2_INSTRUCTION_SOURCES,
+  vibeInstructionSources,
 } from "@t3tools/provider-core/server/userInstructions";
 import {
   ProviderAdapterDriverCreateError,
@@ -329,10 +336,46 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           ),
         }
       : isOpenCode
-        ? { nativeInstructionSources: OPENCODE_INSTRUCTION_SOURCES }
+        ? {
+            nativeInstructionSources:
+              registryAgentId === "opencode-v2" ||
+              (options.settings.source === "local" &&
+                /^opencode-v2(\.exe|\.cmd)?$/i.test(
+                  options.settings.commandPath.split(/[\\/]/).pop() ?? "",
+                ))
+                ? OPENCODE_V2_INSTRUCTION_SOURCES
+                : OPENCODE_INSTRUCTION_SOURCES,
+          }
         : isAntigravityCli
           ? { nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES }
-          : {}),
+          : isCopilot
+            ? {
+                nativeInstructionSources: copilotInstructionSources(
+                  options.environment.COPILOT_HOME ?? "~/.copilot",
+                ),
+              }
+            : isKimi
+              ? {
+                  nativeInstructionSources: kimiInstructionSources(
+                    options.environment.KIMI_CODE_HOME ?? "~/.kimi-code",
+                  ),
+                }
+              : isDroid
+                ? { nativeInstructionSources: DROID_INSTRUCTION_SOURCES }
+                : isVibe
+                  ? {
+                      nativeInstructionSources: vibeInstructionSources(
+                        options.environment.VIBE_HOME ?? "~/.vibe",
+                      ),
+                    }
+                  : isDevin
+                    ? { nativeInstructionSources: DEVIN_INSTRUCTION_SOURCES }
+                    : isOmp
+                      ? { nativeInstructionSources: OMP_INSTRUCTION_SOURCES }
+                      : // Unknown registry agents and Hermes (identified only from its
+                        // initialize reply, after these sources are read) deliver every
+                        // listed file; declaring files they may not load would drop them.
+                        {}),
     ...(isClaude
       ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,

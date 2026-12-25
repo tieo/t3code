@@ -50,7 +50,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  isProviderStartFailure,
+  makeProviderFailure,
+  providerStartReportCause,
+} from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -63,6 +67,7 @@ import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeComp
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
 import { McpSchema, Tool } from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -5506,18 +5511,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // URL forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
             { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
-            {
-              ...approvalOnly,
-              requestedSchema: {
-                type: "object",
-                properties: { reason: { type: "string" } },
-                required: ["reason"],
-              },
-            },
           ] satisfies ReadonlyArray<ElicitationRequest>) {
             assert.deepEqual(yield* h.claude.requestElicitation(unsupported), { action: "cancel" });
           }
@@ -5544,6 +5541,58 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("asks form fields as questions and returns the typed answers as content", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Deploy web.");
+        const formRequest: ElicitationRequest = {
+          serverName: "deploys",
+          message: "Where should this deploy?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              target: { type: "string", title: "Target", description: "Environment" },
+              replicas: { type: "integer", title: "Replicas" },
+            },
+            required: ["target"],
+          },
+        };
+
+        const asked = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req = yield* h.harness.awaitRequest((r) => r.kind === "user_input");
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "user_input_request",
+        );
+        assert.deepEqual(
+          card.turnItem.type === "user_input_request"
+            ? card.turnItem.questions.map((question) => question.id)
+            : [],
+          ["target", "replicas"],
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req.id,
+          answers: { target: "production", replicas: "3" },
+        });
+        assert.deepEqual(yield* Fiber.join(asked), {
+          action: "accept",
+          content: { target: "production", replicas: 3 },
+        });
+
+        // Leaving a required field unanswered cancels instead of sending a partial form.
+        const skipped = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req2 = yield* h.harness.awaitRequest(
+          (r) => r.kind === "user_input" && r.id !== req.id,
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req2.id,
+          answers: { replicas: 2 },
+        });
+        assert.deepEqual(yield* Fiber.join(skipped), { action: "cancel" });
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
@@ -9116,6 +9165,35 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(Exit.isFailure(resumedNext));
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it("stops automatic starts after a launcher seat refusal and keeps ordinary exits retryable", () => {
+    const failure = (stderr: string) =>
+      new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+        method: "fromAsyncIterable",
+        cause: ClaudeAdapter.claudeStartupFailure(
+          "Claude Code process exited with code 1",
+          stderr,
+          new Error(stderr),
+        ),
+      });
+    const refused = failure(
+      "claude: no seat can take a claude here: /private/account: not signed in, another: no plan\n",
+    );
+    assert.isFalse(isProviderStartFailure(refused));
+    const wrapped = Cause.fail(new Error("run:thread:private", { cause: Cause.fail(refused) }));
+    assert.equal(
+      makeProviderFailure({ cause: wrapped, class: "provider_error" }).class,
+      "seat_unavailable",
+    );
+    assert.strictEqual(providerStartReportCause(wrapped), refused.cause);
+    const transient = Cause.fail(failure("Connection refused"));
+    assert.strictEqual(providerStartReportCause(transient), transient);
+    const message = makeProviderFailure({ cause: refused, class: "transport_error" }).message;
+    assert.include(message, "no eligible account");
+    assert.notInclude(message, "/private/account");
+    assert.isTrue(isProviderStartFailure(failure("Connection refused")));
+    assert.isTrue(isProviderStartFailure(failure("")));
+  });
 
   it.effect(
     "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",

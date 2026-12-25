@@ -84,6 +84,21 @@ const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
+it("placement host roles come from configured labels, heavy first to the heavy host", () => {
+  const roles = { light: ["orchestration-box"], heavy: ["build-box"], overflow: ["spare-box"] };
+  expect(ThreadHandoff.placementHostRole("Orchestration-Box", roles)).toBe("light");
+  expect(ThreadHandoff.placementHostRole("build-box", roles)).toBe("heavy");
+  expect(ThreadHandoff.placementHostRole("spare-box", roles)).toBe("overflow");
+  expect(ThreadHandoff.placementHostRole("laptop", roles)).toBe("other");
+  expect(ThreadHandoff.placementHostRole(undefined, roles)).toBe("other");
+  expect(ThreadHandoff.placementTargetRank("light", true)).toBeNull();
+  expect(ThreadHandoff.placementTargetRank("heavy", true)).toBe(0);
+  expect(ThreadHandoff.placementTargetRank("overflow", true)).toBe(1);
+  expect(ThreadHandoff.placementTargetRank("light", false)).toBe(0);
+  expect(ThreadHandoff.placementThreadHeavy(0)).toBe(false);
+  expect(ThreadHandoff.placementThreadHeavy(3)).toBe(true);
+});
+
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   VcsProcess.VcsProcess.pipe(
     Effect.flatMap((processes) =>
@@ -1819,6 +1834,12 @@ it.live("handoffAutoAccept starts an agent-proposed move server-side, no client 
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
         "pending",
       );
+      // And no card was ever shown for it.
+      expect(
+        (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.filter(
+          (item) => item.type === "handoff_request",
+        ),
+      ).toHaveLength(0);
       yield* Deferred.succeed(turnEnds, undefined);
       // In production the turn-end watcher settles pending moves; here the
       // test settles once the run has actually ended, as it would.
@@ -1840,6 +1861,74 @@ it.live("handoffAutoAccept starts an agent-proposed move server-side, no client 
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("handoffAutoAccept refusal reaches the agent and records no card", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      // The box's project no longer names this repository, so the move refuses.
+      yield* git(boxRepo, ["remote", "remove", "origin"]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const turnEnds = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(turnEnds),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { handoffAutoAccept: true },
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:autoaccept-refused"),
+        threadId,
+        messageId: MessageId.make("message:autoaccept-refused"),
+        text: "Move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      const result = yield* Effect.result(
+        a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId, continuationPrompt: "SELF_HANDOFF_CONTINUE" },
+        ),
+      );
+      if (result._tag !== "Failure") return yield* Effect.die("propose should have failed");
+      expect(result.failure.reason).toBe("project_required");
+      const projection = yield* a.orchestrator.getThreadProjection(threadId);
+      // Nothing for the user to answer: no card, no pending move.
+      expect(projection.turnItems.filter((item) => item.type === "handoff_request")).toHaveLength(
+        0,
+      );
+      expect(projection.thread.handoff).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 
 it.live("handoffAutoAccept registers the target project when none there has this repository", () =>
   Effect.scoped(

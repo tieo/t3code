@@ -599,6 +599,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(Effect.mapError(dispatchFailure));
           return { sequence: result.sequence };
         }
+        if (input.action === "cancel_all") {
+          const { threads, projection: shell } = yield* readThread(input.threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const messages = yield* threads
+            .getMessagesById(
+              shell.thread.id,
+              shell.runs.map((run) => run.userMessageId),
+            )
+            .pipe(Effect.mapError(unavailable));
+          const queued = queuedRunsInDeliveryOrder({
+            runs: shell.runs,
+            messages: [...messages.values()],
+          });
+          let sequence = 0;
+          for (const run of queued) {
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: yield* newCommandId(),
+                threadId: shell.thread.id,
+                runId: run.id,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            sequence = result.sequence;
+          }
+          return { sequence, cancelled: queued.length };
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {
@@ -652,45 +680,136 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+  t3_thread_organize: McpToolAccess.writesThreads(
+    (input) => input.threadIds ?? [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const organizeOne = Effect.fn("mcp.threadOrganizeOne")(function* (
+          targetId: ThreadId | undefined,
+        ) {
+          const { threads, projection, caller } = yield* readThread(targetId);
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          if (input.action === "settle") {
+            return yield* threads
+              .settleThread({
+                ...common,
+                byOwnAgent: caller?.id === projection.thread.id,
+                ...(input.escalationRef === undefined
+                  ? {}
+                  : { escalationRef: input.escalationRef }),
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+          }
+          if (input.action === "delete" && caller?.id === projection.thread.id) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "A thread cannot delete itself from inside it. Delete it with `t3 thread delete` from another session.",
+            });
+          }
+          let command: OrchestrationV2Command;
+          switch (input.action) {
+            case "snooze":
+              // An agent-declared snooze must never hide a thread the user still owes an answer,
+              // with one exception: a blocking decide card that is the only blocker snoozes until
+              // answered, because the card itself carries the question and answering wakes it.
+              const shell = yield* threads
+                .getThreadShell(projection.thread.id)
+                .pipe(Effect.orElseSucceed(() => null));
+              const decideOnly =
+                shell?.pendingRuntimeRequest?.kind === "user_input" &&
+                shell.pendingRuntimeRequest.blocking !== false &&
+                (shell.pendingBackgroundTasks ?? []).length === 0;
+              if (
+                shell !== null &&
+                ((shell.pendingRuntimeRequest !== null && !decideOnly) ||
+                  (shell.pendingGuestMessageCount ?? 0) > 0)
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has a pending request for the user; snooze refused so the question stays visible.",
+                });
+              }
+              // Agent-solvable work stays visible: a running agent or a failed
+              // status is work only an agent can clear, not an external wait.
+              // An escalationRef names the owner carrying that work instead.
+              if (
+                shell !== null &&
+                input.escalationRef === undefined &&
+                (shell.activeRunId !== null || shell.status === "failed")
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has agent-solvable work (an active run or a failed status); snooze refused so the work stays visible. Pass escalationRef naming its owner to snooze anyway.",
+                });
+              }
+              const snoozeReason = input.snoozeReason?.trim();
+              if (!snoozeReason) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozeReason naming the external wait it sleeps on (quota reset, running job, user decision). Threads doing agent-solvable work stay visible.",
+                });
+              }
+              command = {
+                ...common,
+                type: "thread.snooze",
+                snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+                snoozeReason,
+              };
+              break;
+            case "unsnooze":
+            case "unsettle":
+              command = { ...common, type: `thread.${input.action}`, reason: "user" };
+              break;
+            case "mark_unread":
+              command = { ...common, type: "thread.mark-unread" };
+              break;
+            case "pin": {
+              // Always send a key, as the client does: the reducer ignores it for a
+              // thread that is already pinned, and a projection read before this
+              // command can be stale if an unpin commits in between.
+              const orderKey = yield* topOfPinnedRunKey(threads);
+              command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+              break;
+            }
+            default:
+              command = { ...common, type: `thread.${input.action}` };
+          }
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        });
+        if (input.threadIds === undefined) return yield* organizeOne(input.threadId);
+        const results: Array<{
+          threadId: ThreadId;
+          ok: boolean;
+          sequence?: number;
+          error?: string;
+        }> = [];
+        for (const threadId of input.threadIds) {
+          const outcome = yield* Effect.result(organizeOne(threadId));
+          if (outcome._tag === "Success") {
+            const sequence = (outcome.success as { sequence?: number }).sequence;
+            results.push(
+              sequence === undefined ? { threadId, ok: true } : { threadId, ok: true, sequence },
+            );
+          } else {
+            // Formatting one failure must never fail the whole bulk call.
+            const message = yield* Effect.try({
+              try: () => {
+                const failure = (outcome as { failure?: { message?: unknown } }).failure;
+                return typeof failure?.message === "string" ? failure.message : "organize failed";
+              },
+              catch: () =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: "organize failed" }),
+            }).pipe(Effect.catch((failure) => Effect.succeed(failure.message)));
+            results.push({ threadId, ok: false, error: message });
+          }
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        return { results };
+      }),
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

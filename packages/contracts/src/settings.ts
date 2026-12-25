@@ -1680,6 +1680,25 @@ export const ServerSettings = Schema.Struct({
    * card's confirmation.
    */
   handoffAutoAccept: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Balance placement roles, matched case-insensitively against environment
+   * labels: the light host takes light sessions only, the heavy host takes
+   * heavy work first, overflow hosts take the rest. Empty leaves every host
+   * unroled. Deployed values come from the host's own settings, never code.
+   */
+  balanceLightHostLabels: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  balanceHeavyHostLabels: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  balanceOverflowHostLabels: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Threads balance placement must never auto-move (manual handoff only). */
+  balanceNeverMoveThreadIds: Schema.Array(ThreadId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Which controller can change a thread's provider automatically during failure recovery. */
   providerRecoveryOwner: Schema.Literals(["t3", "external"]).pipe(
@@ -2526,6 +2545,10 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   autoSnoozeWaitingThreads: Schema.optionalKey(Schema.Boolean),
   handoffAutoAccept: Schema.optionalKey(Schema.Boolean),
+  balanceLightHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  balanceHeavyHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  balanceOverflowHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
+  balanceNeverMoveThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

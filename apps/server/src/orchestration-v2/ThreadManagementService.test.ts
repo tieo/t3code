@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -60,6 +62,7 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly registry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
 }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest(options?.settings);
@@ -76,6 +79,7 @@ const makeLayer = (options?: {
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(options?.registry ?? Layer.empty),
     Layer.provide(
       options?.worktreeRestore === undefined
         ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
@@ -630,3 +634,223 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+const roomyInstanceId = ProviderInstanceId.make("codex-b");
+const configuredSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+
+// The configured seat reads full and the other one shows room, so a send routed by the readings
+// would land on the other seat and undo the configure.
+const makeLimitRoutingLayer = () =>
+  makeLayer({
+    settings: {
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: { [roomyInstanceId]: { driver: "codex", enabled: true } },
+      modelChain: [
+        { driver, model: "gpt-5.4" },
+        { driver, model: "gpt-5.3" },
+      ],
+    },
+    adapters: [makeStubAdapter(codexInstanceId), makeStubAdapter(roomyInstanceId)],
+    registry: Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.gen(function* () {
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        return {
+          ...registry,
+          getProviders: Effect.map(
+            DateTime.now,
+            (now) =>
+              [codexInstanceId, roomyInstanceId].map((instanceId) => ({
+                instanceId,
+                driver,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [],
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [
+                    {
+                      id: "session",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: instanceId === codexInstanceId ? 100 : 10,
+                      windowDurationMins: 300,
+                    },
+                  ],
+                },
+              })) as unknown as ReadonlyArray<ServerProvider>,
+          ),
+        };
+      }).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    ),
+  });
+
+const createThreadOnRoomySeat = (threadId: ThreadId, projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Limit routing",
+      modelSelection: { instanceId: roomyInstanceId, model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:first`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:first`),
+      text: "First",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+it.effect(
+  "a send with no model starts on the configured model, never on a seat that refused the thread",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:refused-pick");
+    const threadId = ThreadId.make("thread:thread-management:refused-pick");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* createThreadOnRoomySeat(threadId, projectId);
+      const [refused] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("refused-pick:error"),
+            type: "turn-item.updated",
+            threadId,
+            runId: refused!.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("refused-pick:error"),
+              threadId,
+              runId: refused!.id,
+              nodeId: refused!.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Seat unavailable",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "seat_unavailable",
+                code: null,
+                message: "Claude Code can't use your Claude subscription.",
+                resetAt: null,
+                retryable: false,
+              },
+            },
+          },
+          {
+            id: EventId.make("refused-pick:failed"),
+            type: "run.updated",
+            threadId,
+            runId: refused!.id,
+            occurredAt: now,
+            payload: { ...refused!, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("refused-pick:configure"),
+        threadId,
+        modelSelection: configuredSelection,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("refused-pick:cli-send"),
+        threadId,
+        messageId: MessageId.make("refused-pick:cli-send"),
+        text: "From t3 thread send",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      expect(projection.runs.at(-1)?.modelSelection).toEqual(configuredSelection);
+      expect(projection.thread.modelSelection).toEqual(configuredSelection);
+    }).pipe(Effect.provide(makeLimitRoutingLayer()));
+  },
+);
+
+it.effect(
+  "a send queued behind a run starts on the model the thread was configured to meanwhile",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:queued-pick");
+    const threadId = ThreadId.make("thread:thread-management:queued-pick");
+    const layer = makeLimitRoutingLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const configured = configuredSelection;
+      yield* createThreadOnRoomySeat(threadId, projectId);
+      yield* threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("queued-pick:configure"),
+        threadId,
+        modelSelection: configured,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queued-pick:agent-send"),
+        threadId,
+        messageId: MessageId.make("queued-pick:agent-send"),
+        text: "From another session",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const [first, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      expect(queued?.status).toBe("queued");
+      expect(queued?.fullModelPick).toBeUndefined();
+
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("queued-pick:first-complete"),
+            type: "run.updated",
+            threadId,
+            runId: first!.id,
+            occurredAt: now,
+            payload: { ...first!, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("queued-pick:start"),
+        threadId,
+      });
+      const started = yield* orchestrator.getThreadProjection(threadId);
+      expect(started.runs.find((run) => run.id === queued!.id)?.modelSelection).toEqual(configured);
+      expect(started.thread.modelSelection).toEqual(configured);
+    }).pipe(Effect.provide(layer));
+  },
+);

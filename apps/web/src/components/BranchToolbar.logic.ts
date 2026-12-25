@@ -11,9 +11,14 @@ import * as Schema from "effect/Schema";
 import { type M, mSource, msg } from "gt-react";
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { MessageResolver } from "../i18n/messages";
+import type { PreviousWorktreeSeed } from "../lib/previousWorktreeSeed";
 import { deriveCanInterruptRunningThread } from "../session-logic";
+
+export {
+  resolvePreviousWorktreeSeed,
+  type PreviousWorktreeSeed,
+} from "../lib/previousWorktreeSeed";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
 
 export function toBranchActionErrorMessage(error: unknown, m: M): string {
@@ -143,44 +148,6 @@ export function resolveLockedWorkspaceLabel(
   return effectiveEnvMode === "worktree"
     ? resolveEnvModeLabel("worktree", resolve)
     : resolve(msg("Local checkout"));
-}
-
-export interface PreviousWorktreeSeed {
-  branch: string | null;
-  worktreePath: string;
-}
-
-export function resolvePreviousWorktreeSeed(input: {
-  threads: ReadonlyArray<{
-    branch: string | null;
-    worktreePath: string | null;
-    updatedAt: string;
-    archivedAt?: string | null;
-  }>;
-  currentWorktreePath: string | null;
-}): PreviousWorktreeSeed | null {
-  let latest: { branch: string | null; worktreePath: string; updatedAt: number } | null = null;
-  for (const thread of input.threads) {
-    if (
-      !thread.worktreePath ||
-      thread.worktreePath === input.currentWorktreePath ||
-      (thread.archivedAt ?? null) !== null
-    ) {
-      continue;
-    }
-    const updatedAt = toSortableTimestamp(thread.updatedAt);
-    if (updatedAt === null) {
-      continue;
-    }
-    if (latest === null || updatedAt > latest.updatedAt) {
-      latest = {
-        branch: thread.branch,
-        worktreePath: thread.worktreePath,
-        updatedAt,
-      };
-    }
-  }
-  return latest === null ? null : { branch: latest.branch, worktreePath: latest.worktreePath };
 }
 
 export function resolvePreviousWorktreeLabel(

@@ -7,7 +7,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useMessages, useGT } from "gt-react-native";
+import { useMessages, useGT, msg } from "gt-react-native";
 import { useRef, useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -49,7 +49,9 @@ export function usePullRequestMaintainerEdits(
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
         gt`Could not save maintainer access`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
       return;
     }

@@ -59,6 +59,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
@@ -374,6 +375,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "snoozeReason"
   | "snoozeWakesOnRequest"
   | "latestRunId"
   | "latestRunRequestedAt"
@@ -387,10 +389,21 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "usageLimitResetAt"
+  | "lastErrorClass"
+  | "limitRecovery"
+  | "historyOrigin"
+  | "delegatedFrom"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** The latest run sits held in the queue (failure retry, restart, usage limit, or stop). */
+    readonly latestRunQueueHeld?: boolean;
+    readonly latestRunQueueHoldReason?: OrchestrationV2QueueHoldReason;
+    readonly latestRunQueueRetryAt?: DateTime.Utc | null;
+    /** Tail of the latest run's final assistant text; only the actionable-next-step scan reads it. */
+    readonly latestAssistantTextTail?: string;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1096,7 +1109,7 @@ export interface ProjectionStoreV2Shape {
     readonly runId: RunId;
     readonly now: DateTime.Utc;
   }) => Effect.Effect<ProjectionSeatMoveContext | null, ProjectionStoreV2Error>;
-  /** Seats and models a usage-limit failure of the thread reported limited until a reset ahead. */
+  /** Seats and models the thread cannot use yet: a usage limit with a reset ahead, or a seat that refused it lately. */
   readonly getThreadUsageLimits: (input: {
     readonly threadId: ThreadId;
     readonly now: DateTime.Utc;
@@ -1105,6 +1118,16 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  /**
+   * Threads whose latest executed run failed worktree preparation before starting, have no
+   * worktree bound, and hold queued messages behind that failure.
+   */
+  readonly getWorkspacePreparationRetryCandidates: (options: {
+    readonly limit: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -1935,6 +1958,14 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly latest_run_queue_held: number | null;
+  readonly latest_run_queue_hold_reason: string | null;
+  readonly latest_run_queue_retry_at: string | null;
+  readonly pending_request_id: string | null;
+  readonly pending_request_kind: string | null;
+  readonly pending_request_created_at: string | null;
+  readonly pending_request_blocking: number | null;
+  readonly latest_assistant_text_tail: string | null;
 };
 
 type ShellItemCountRow = {
@@ -7608,6 +7639,83 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
+    const getWorkspacePreparationRetryCandidates = Effect.fn(
+      "ProjectionStore.getWorkspacePreparationRetryCandidates",
+    )(function* (
+      options: Parameters<ProjectionStoreV2Shape["getWorkspacePreparationRetryCandidates"]>[0],
+    ) {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly run_id: string;
+      }>`
+        SELECT t.thread_id, r.run_id
+        FROM orchestration_v2_projection_threads t
+        INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = t.thread_id
+            AND latest.status <> 'queued'
+            AND NOT (
+              latest.status = 'cancelled'
+              AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+            )
+          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+            latest.ordinal DESC, latest.run_id DESC
+          LIMIT 1
+        )
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+          AND r.status = 'failed'
+          AND json_extract(r.payload_json, '$.startedAt') IS NULL
+          AND json_extract(r.payload_json, '$.workspacePreparation.type') = 'worktree'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs held
+            WHERE held.thread_id = t.thread_id
+              AND held.status = 'queued'
+              AND json_extract(held.payload_json, '$.queueHeld') IS 1
+          )
+        ORDER BY r.requested_at DESC
+        LIMIT ${options.limit}
+      `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
+      return rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        runId: RunId.make(row.run_id),
+      }));
+    });
+    /** Seats that refused the thread within the seat-failure window and ran none of its turns since, each with its latest refusal. */
+    const readThreadSeatFailures = Effect.fn("ProjectionStore.readThreadSeatFailures")(
+      function* (input: { readonly threadId: ThreadId; readonly now: DateTime.Utc }) {
+        return yield* sql<{
+          readonly instance_id: string | null;
+          readonly completed_at: string | null;
+        }>`
+          SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
+            MAX(run.completed_at) AS completed_at
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+            -- A turn the seat completed for the thread afterwards shows it takes the thread again.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs later
+              WHERE later.thread_id = failure.thread_id
+                AND later.status = 'completed'
+                AND later.completed_at > run.completed_at
+                AND json_extract(later.payload_json, '$.providerInstanceId')
+                  = json_extract(run.payload_json, '$.providerInstanceId')
+            )
+          GROUP BY instance_id
+        `;
+      },
+    );
+
     const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
       function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
         const threadRows = yield* sql<{
@@ -7627,20 +7735,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (row === undefined || row.failed_instance_id === null) return null;
         const thread = yield* decodeThreadPayload(row.payload_json);
         const limitedInstances = yield* readThreadUsageLimits(input);
-        const deadRows = yield* sql<{ readonly instance_id: string | null }>`
-          SELECT DISTINCT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id
-          FROM orchestration_v2_projection_turn_items failure
-          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
-          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
-          WHERE failure.type = 'error' AND failure.status = 'failed'
-            AND CASE WHEN json_valid(failure.payload_json) THEN
-              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
-              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
-                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
-              ELSE 0 END
-            AND failure.thread_id = ${input.threadId}
-            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
-        `;
+        const deadRows = yield* readThreadSeatFailures(input);
         const instanceRows = yield* sql<{ readonly instance_id: string | null }>`
           SELECT DISTINCT json_extract(payload_json, '$.providerInstanceId') AS instance_id
           FROM orchestration_v2_projection_runs
@@ -7732,10 +7827,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
-    const getThreadUsageLimits: ProjectionStoreV2Shape["getThreadUsageLimits"] = (input) =>
-      readThreadUsageLimits(input).pipe(
-        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
-      );
+    // A seat that refused the thread has no room for it whatever its readings show, so a send
+    // routed by the thread's limits never lands on it while the refusal stands.
+    const getThreadUsageLimits = Effect.fn("ProjectionStore.getThreadUsageLimits")(
+      function* (input: Parameters<ProjectionStoreV2Shape["getThreadUsageLimits"]>[0]) {
+        const limited = yield* readThreadUsageLimits(input);
+        const refused = yield* readThreadSeatFailures(input);
+        return [
+          ...limited,
+          ...refused.flatMap((row) =>
+            row.instance_id === null || row.completed_at === null
+              ? []
+              : [
+                  {
+                    instanceId: ProviderInstanceId.make(row.instance_id),
+                    resetAt: DateTime.formatIso(
+                      DateTime.makeUnsafe(Date.parse(row.completed_at) + SEAT_FAILURE_WINDOW_MS),
+                    ),
+                  },
+                ],
+          ),
+        ];
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
 
     const getLimitRecoveryWakeAt = Effect.fn("ProjectionStore.getLimitRecoveryWakeAt")(
       function* (now: DateTime.Utc) {
@@ -13589,6 +13704,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+              json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
+              json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
+              json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
+              (
+                SELECT request.runtime_request_id
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_id,
+              (
+                SELECT request.kind
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_kind,
+              (
+                SELECT request.created_at
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_created_at,
+              (
+                SELECT CASE
+                  WHEN json_extract(request.payload_json, '$.responseCapability.type') = 'message'
+                  THEN 0 ELSE 1
+                END
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                ORDER BY request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_blocking,
+              (
+                SELECT substr(json_extract(item.payload_json, '$.text'), -2000)
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = t.thread_id AND item.run_id = r.run_id
+                  AND item.type = 'assistant_message'
+                ORDER BY item.ordinal DESC
+                LIMIT 1
+              ) AS latest_assistant_text_tail,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -13674,7 +13831,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
-                  AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND active.status IN ('preparing', 'starting', 'running')
+              )
+              AND NOT EXISTS (
+                -- A waiting run belongs to a question the user answers; only a decide card
+                -- (kind user_input) may reach the sweep, which snoozes it until answered.
+                SELECT 1 FROM orchestration_v2_projection_runs waiting
+                WHERE waiting.thread_id = t.thread_id
+                  AND waiting.status = 'waiting'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runtime_requests decide
+                    WHERE decide.thread_id = t.thread_id
+                      AND decide.status = 'pending'
+                      AND decide.kind = 'user_input'
+                  )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs held
@@ -13684,18 +13854,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND held.status = 'queued'
                   AND json_valid(held.payload_json)
                   AND json_extract(held.payload_json, '$.queueHeld') IS 1
+                  AND held_msg.message_id IS NOT NULL
+                  AND json_valid(held_msg.payload_json)
                   AND (
-                    held_msg.message_id IS NULL
-                    OR NOT json_valid(held_msg.payload_json)
-                    OR (
-                      json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
-                      AND json_extract(held_msg.payload_json, '$.notification') IS NULL
-                    )
+                    json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NOT NULL
+                    OR json_extract(held_msg.payload_json, '$.notification') IS NOT NULL
                   )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                  AND request.kind != 'user_input'
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
@@ -13761,6 +13930,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
+                  ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
+                  ...(row.latest_run_queue_hold_reason === "restart" ||
+                  row.latest_run_queue_hold_reason === "stop" ||
+                  row.latest_run_queue_hold_reason === "failure" ||
+                  row.latest_run_queue_hold_reason === "usageLimit"
+                    ? { latestRunQueueHoldReason: row.latest_run_queue_hold_reason }
+                    : {}),
+                  latestRunQueueRetryAt:
+                    row.latest_run_queue_retry_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.latest_run_queue_retry_at),
+                  ...(row.latest_assistant_text_tail === null
+                    ? {}
+                    : { latestAssistantTextTail: row.latest_assistant_text_tail }),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null
@@ -13771,7 +13954,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
                   activityRunStatus: null,
                   activityRunStartedAt: null,
-                  pendingRuntimeRequest: null,
+                  pendingRuntimeRequest:
+                    row.pending_request_id !== null &&
+                    row.pending_request_kind === "user_input" &&
+                    row.pending_request_created_at !== null
+                      ? {
+                          id: RuntimeRequestId.make(row.pending_request_id),
+                          kind: "user_input" as const,
+                          createdAt: DateTime.makeUnsafe(row.pending_request_created_at),
+                          blocking: row.pending_request_blocking !== 0,
+                        }
+                      : null,
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
@@ -15163,6 +15356,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getWorkspacePreparationRetryCandidates: readOnReader(getWorkspacePreparationRetryCandidates),
       getSeatMoveContext: readOnReader(getSeatMoveContext),
       getThreadUsageLimits: readOnReader(getThreadUsageLimits),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),

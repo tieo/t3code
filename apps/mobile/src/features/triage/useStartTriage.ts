@@ -7,7 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
-import { useMessages, useGT } from "gt-react-native";
+import { useMessages, useGT, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
@@ -50,7 +50,7 @@ export function useStartTriage() {
       ],
     );
   const errorMessage = (error: unknown, fallback: string) =>
-    error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
+    error instanceof Error ? (errorDisplayMessage(error, m) ?? m(msg("Try again."))) : fallback;
 
   const activeRoute = () => {
     const state = navigation.getState();

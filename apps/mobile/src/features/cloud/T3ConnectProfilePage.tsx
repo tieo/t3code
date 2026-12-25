@@ -113,7 +113,7 @@ export function T3ConnectProfilePage() {
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
-        ? (errorDisplayMessage(cause, m) ?? cause.message)
+        ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
         : gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {

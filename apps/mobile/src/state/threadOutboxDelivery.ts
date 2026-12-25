@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
@@ -747,7 +747,7 @@ function reportCommandFailure(
   if (!AsyncResult.isFailure(commandResult)) {
     return null;
   }
-  const error = Cause.squash(commandResult.cause);
+  const error = squashCause(commandResult.cause);
   const action = logThreadOutboxDeliveryFailure({
     stage,
     error,
@@ -959,7 +959,7 @@ export function createThreadOutboxDelivery(): {
       return yield* Effect.interrupt;
     const m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      const error = Cause.squash(preparedExit.cause);
+      const error = squashCause(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);
       if (!shouldRetryThreadOutboxDelivery(error)) {
@@ -1139,7 +1139,7 @@ export function createThreadOutboxDelivery(): {
       return yield* Effect.interrupt;
     let m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      const error = Cause.squash(preparedExit.cause);
+      const error = squashCause(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);
       if (!shouldRetryThreadOutboxDelivery(error)) {

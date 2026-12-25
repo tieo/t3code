@@ -132,7 +132,7 @@ function EnabledPullRequestThreadLinks({
                 },
               )}`,
             ),
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
       });
       return;
     }

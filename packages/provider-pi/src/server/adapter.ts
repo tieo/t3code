@@ -10,6 +10,8 @@ import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
   DEFAULT_REASONING_LEVEL,
+  mcpServerVariableRecord,
+  type McpServerVariable,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -56,7 +58,10 @@ import {
   promptSuggestionSource,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
-import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "@t3tools/provider-core/server/attachmentPrompt";
 import {
   extractStreamedToolField,
   mcpToolPresentation,
@@ -128,6 +133,46 @@ const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+/** The session's resolved external servers as the extension's JSON file holds them. */
+function serializePiMcpServers(
+  servers: ReadonlyArray<{
+    readonly name: string;
+    readonly transport:
+      | {
+          readonly type: "http";
+          readonly url: string;
+          readonly headers: ReadonlyArray<McpServerVariable>;
+        }
+      | {
+          readonly type: "stdio";
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+          readonly env: ReadonlyArray<McpServerVariable>;
+        };
+  }>,
+): string {
+  return JSON.stringify(
+    servers
+      .filter((server) => server.name !== "t3-code" && server.name !== "t3_code")
+      .map((server) => ({
+        name: server.name,
+        transport:
+          server.transport.type === "http"
+            ? {
+                type: "http",
+                url: server.transport.url,
+                headers: mcpServerVariableRecord(server.transport.headers),
+              }
+            : {
+                type: "stdio",
+                command: server.transport.command,
+                args: [...server.transport.args],
+                env: mcpServerVariableRecord(server.transport.env),
+              },
+      })),
+  );
+}
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
 // A compaction of a large session takes minutes; one still running after this is stuck.
@@ -544,6 +589,26 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 return file;
               }).pipe(Effect.provideService(Scope.Scope, scope)),
             );
+      // The thread's resolved external servers, for T3's extension to connect
+      // beside the bridge: Pi's own mcp.json is the user's file, so the set T3
+      // resolved (project/thread overrides, secrets materialized) travels in
+      // this per-session file instead of mutating it.
+      const resolvedMcpServers = mcpSession?.tools?.servers ?? [];
+      const mcpServersJson =
+        resolvedMcpServers.length === 0 ? undefined : serializePiMcpServers(resolvedMcpServers);
+      const mcpServersPath =
+        mcpServersJson === undefined
+          ? undefined
+          : yield* provideCacheFs(
+              Effect.gen(function* () {
+                const directory = yield* fileSystem.makeTempDirectoryScoped({
+                  directory: host.paths.providerStatusCacheDir,
+                });
+                const file = `${directory.replace(/\\/g, "/")}/mcp-servers.json`;
+                yield* fileSystem.writeFileString(file, mcpServersJson);
+                return file;
+              }).pipe(Effect.provideService(Scope.Scope, scope)),
+            );
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -582,6 +647,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             runtimeMode: input.runtimePolicy.runtimeMode,
             toolGuards: toolCallPolicy?.enabled === true,
             userInstructionsPath,
+            mcpServersPath,
+            disabledAgentMcpServers: mcpSession?.tools?.disabledAgentMcpServers,
+            disabledSkills: mcpSession?.tools?.disabledSkills,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -4299,7 +4367,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         for (const attachment of attachments) {
           const path = host.resolveAttachmentPath(attachment);
           if (path === null) continue;
-          if (attachment.mimeType.startsWith("image/")) {
+          if (isProviderNativeImageAttachment(attachment)) {
             const bytes = yield* fileSystem.readFile(path);
             images.push({
               type: "image",

@@ -301,18 +301,231 @@ function latestAndroidReleaseBase({ releases, target, isAncestor }) {
   return undefined;
 }
 
+// Coalescing: a release for a rev on main supersedes older same-kind release
+// units (ancestors of the new rev, or diverged revs no longer on main), so
+// concurrent descendant/diverged builds do not starve the queue. A rev that
+// is not itself on main never cancels anything.
+function shouldCancelSupersededRelease({
+  sameRev,
+  otherIsAncestorOfNew,
+  otherIsAncestorOfMain,
+  newIsAncestorOfMain,
+}) {
+  if (sameRev || !newIsAncestorOfMain) return false;
+  return otherIsAncestorOfNew || !otherIsAncestorOfMain;
+}
+
+// A starter is stale when a newer same-kind unit for a descendant rev on main
+// is already active: starting anyway would run two tip builds at once.
+function isStaleReleaseStarter({ sameRev, newIsAncestorOfOther, otherIsAncestorOfMain }) {
+  return !sameRev && newIsAncestorOfOther && otherIsAncestorOfMain;
+}
+
+function releasePriority(value) {
+  const priority = value ?? "normal";
+  if (priority !== "normal" && priority !== "p0") {
+    throw new Error("--priority must be p0 or normal");
+  }
+  return priority;
+}
+
+function releaseUnitRev(unitName) {
+  const match =
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?\.service$/.exec(unitName) ??
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?$/.exec(unitName);
+  if (!match) return null;
+  return {
+    kind: match[1] === undefined ? "release" : "connector",
+    short: match[2],
+    trial: unitName.includes("-trial"),
+    priority: unitName
+      .replace(/\.service$/, "")
+      .split("-")
+      .includes("p0")
+      ? "p0"
+      : "normal",
+  };
+}
+
+// Queued heavy-queue jobs of lower priority (or of a superseded rev) may be
+// preempted by a p0/tip build; a running job never is.
+function shouldPreemptPendingReleaseJob({ state, otherPriority, newPriority, superseded }) {
+  if (state === "running") return false;
+  if (superseded) return true;
+  return newPriority === "p0" && otherPriority !== "p0";
+}
+
+function pendingReleaseJobsToCancel(jobs, { supersededShas = [], newPriority = "normal" } = {}) {
+  if (!Array.isArray(jobs)) return [];
+  const cancelled = [];
+  for (const job of jobs) {
+    if (!job || typeof job.id !== "string" || typeof job.label !== "string") continue;
+    if (!job.label.startsWith("fork-")) continue;
+    const sha = /--sha ([a-f0-9]{7,40})/.exec(typeof job.cmd === "string" ? job.cmd : "")?.[1];
+    const superseded =
+      sha !== undefined &&
+      supersededShas.some((other) => other.startsWith(sha) || sha.startsWith(other));
+    if (
+      shouldPreemptPendingReleaseJob({
+        state: job.state,
+        otherPriority: job.priority === "p0" ? "p0" : "normal",
+        newPriority,
+        superseded,
+      })
+    ) {
+      cancelled.push(job.id);
+    }
+  }
+  return cancelled;
+}
+
+// `systemctl --user list-jobs --no-legend` lines: "<id> <unit> <type> <state>".
+// Queued-but-not-started units sit here, invisible to list-units --state=active.
+function systemdJobsForUnits(text) {
+  const jobs = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const [id, unit] = line.trim().split(/\s+/);
+    if (/^\d+$/.test(id ?? "") && unit?.startsWith("fork-release-")) jobs.push({ id, unit });
+  }
+  return jobs;
+}
+
+/**
+ * Gate-failure taxonomy: FAIL/assertions are real reds; timeouts, OOM kills and
+ * transport failures retry once; anything else stops as unknown.
+ */
+function classifyGateFailure({ exitCode, logText } = {}) {
+  const text = String(logText ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  const steps = [];
+  const summary = text.split("check:changed summary")[1] ?? "";
+  for (const line of summary.split("\n")) {
+    const [outcome, step, time] = line.trim().split(/\s{2,}/);
+    if (outcome === "FAIL" || outcome === "TIMEOUT") {
+      steps.push({ step: step ?? "unknown", outcome, time: time ?? "" });
+    }
+  }
+  const files = [
+    ...new Set(
+      text
+        .split("\n")
+        .filter((line) => /FAIL|AssertionError|✗|×/.test(line))
+        .flatMap((line) =>
+          [...line.matchAll(/[\w/@][\w/@.-]*\.(?:test|spec)\.[tj]sx?/g)].map((m) => m[0]),
+        ),
+    ),
+  ];
+  const failedSteps = steps.filter((step) => step.outcome === "FAIL").map((step) => step.step);
+  const flakeSignal = steps.find((step) => step.outcome === "TIMEOUT")
+    ? `check:changed step timed out: ${steps.find((step) => step.outcome === "TIMEOUT").step}`
+    : /heavy-queue had no room|QUEUE_GAVE_UP/.test(text)
+      ? "heavy-queue had no room"
+      : exitCode === 124 || exitCode === 137
+        ? `killed or timed out (exit ${exitCode})`
+        : /\bOOMKilled\b|Out of memory|Killed process|signal SIG(KILL|TERM)\b/.test(text)
+          ? "out of memory"
+          : /\b(?:ETIMEDOUT|ECONNRESET|ENOSPC|EAI_AGAIN)\b|timed out|TimeoutError|fetch failed|network/i.test(
+                text,
+              )
+            ? "timeout or transport failure"
+            : undefined;
+  const red = failedSteps.length > 0 || files.length > 0 || /AssertionError/.test(text);
+  const kind = red ? "red" : flakeSignal ? "flake" : "unknown";
+  return {
+    kind,
+    retry: kind === "flake",
+    steps: steps.map((step) => `${step.step}: ${step.outcome} ${step.time}`.trim()),
+    files,
+    reason: red
+      ? failedSteps.length > 0
+        ? `check:changed failed: ${failedSteps.join(", ")}`
+        : "assertion failures in the gate log"
+      : (flakeSignal ?? "no FAIL, assertion, or infra signal in the gate log"),
+  };
+}
+
+// Oldest releaser commit a launch may run from. A checkout predating the
+// serializer has no supersede logic at all and would silently bypass
+// coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
+// to act from such a checkout instead of launching unserialized.
+const REQUIRED_RELEASER_REV = "cd16d3e6dc56a7ab7a6b5223b54e891b2ef84f38";
+
+/**
+ * Why this checkout must refuse to launch, or undefined when it may proceed.
+ * `containsRequired` is whether REQUIRED_RELEASER_REV is an ancestor of (or
+ * equal to) the checkout's HEAD; unknown ancestry (unresolvable revs) refuses
+ * too — an unverified checkout may not launch a tip build.
+ */
+function staleCheckoutReason({ headRev, containsRequired }) {
+  if (typeof headRev !== "string" || !/^[a-f0-9]{40}$/.test(headRev)) {
+    return "cannot resolve this checkout's revision";
+  }
+  if (containsRequired === true) return undefined;
+  return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`;
+}
+
+// The systemd unit this process runs in, parsed from /proc/self/cgroup, or
+// undefined outside a unit. A launcher that names its systemd-run unit
+// fork-release-<rev> collides with the child unit releaseInUnit would spawn:
+// active() then sees the launcher itself and follows it forever.
+function systemdUnitFromCgroup(text) {
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const segments = line.split(":").at(-1)?.split("/").filter(Boolean) ?? [];
+    // The innermost segment is this process's own unit/scope.
+    const own = segments.at(-1);
+    if (own && /\.(?:service|scope)$/.test(own)) return own;
+  }
+  return undefined;
+}
+
+/** True when the unit this process runs in is the very unit it would spawn. */
+function releaseUnitCollision(ownUnit, targetUnit) {
+  const normalize = (unit) =>
+    typeof unit === "string" ? unit.replace(/\.(?:service|scope)$/, "") : undefined;
+  const own = normalize(ownUnit);
+  return own !== undefined && own === normalize(targetUnit);
+}
+
+const GATE_FAILURE_PREFIX = "FORK_GATE_FAILURE ";
+
+/** The last taxonomy line a release log published, or undefined when it published none. */
+function lastGateFailure(logText) {
+  const lines = String(logText ?? "")
+    .split("\n")
+    .filter((line) => line.includes(GATE_FAILURE_PREFIX));
+  const last = lines[lines.length - 1];
+  if (last === undefined) return undefined;
+  try {
+    return JSON.parse(last.slice(last.indexOf(GATE_FAILURE_PREFIX) + GATE_FAILURE_PREFIX.length));
+  } catch {
+    return undefined;
+  }
+}
+
 module.exports = {
+  REQUIRED_RELEASER_REV,
+  staleCheckoutReason,
   androidInputsChanged,
   askCeiling,
   archiveFromReceipts,
+  classifyGateFailure,
+  isStaleReleaseStarter,
+  lastGateFailure,
   latestAndroidReleaseBase,
   matchingReleaseImage,
+  pendingReleaseJobsToCancel,
   publishedCliCheckBase,
+  releasePriority,
+  releaseUnitCollision,
   releaseProfile,
   reusableAndroid,
   selectSuites,
   stepMem,
+  systemdJobsForUnits,
+  systemdUnitFromCgroup,
   validationSuites,
+  releaseUnitRev,
+  shouldCancelSupersededRelease,
+  shouldPreemptPendingReleaseJob,
   smallValidationKey,
   validationKeyMem,
 };

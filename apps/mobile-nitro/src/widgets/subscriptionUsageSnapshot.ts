@@ -7,8 +7,10 @@ import {
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
+import { ProviderDriverKind, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-i18n";
 
+import { PROVIDER_ORDER, usageProviderKind } from "../features/usage/usageProviders.ts";
 import { m, type MessageResolver } from "../i18n/messages.ts";
 import type { WidgetTheme } from "./widgetTheme.ts";
 
@@ -237,20 +239,24 @@ function subscriptionUsageProps(
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .filter((account) => usageProviderKind(account.driver) !== null)
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
+    providers: PROVIDER_ORDER.map((kind) => (kind === "claude" ? "claudeAgent" : kind))
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
+        const name = PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
         const colors =
-          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+          driver === "codex"
+            ? PROVIDER_WIDGET_COLORS.codex
+            : driver === "claudeAgent"
+              ? PROVIDER_WIDGET_COLORS.claude
+              : undefined;
         if (!pool) {
           return {
             name,

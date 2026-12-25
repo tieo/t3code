@@ -1,6 +1,6 @@
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
+import { type MarkedText, markedTextEnglish, thrownErrorMessage } from "../errors/translatable.ts";
 import {
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
@@ -14,6 +14,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -22,6 +23,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { reportClientError } from "../errorReporting.ts";
 import { runStreamGuarded, RpcPermissionGuard } from "../rpc/client.ts";
 import {
   createRuntimeCommand,
@@ -287,7 +289,7 @@ function failVcsActionState(
     ...EMPTY_VCS_ACTION_STATE,
     operation,
     actionId,
-    error: error instanceof Error ? error.message : ACTION_FAILED_ERROR,
+    error: thrownErrorMessage(error) ?? ACTION_FAILED_ERROR,
   };
 }
 
@@ -557,7 +559,12 @@ export function createVcsActionManager<R, E>(
                 if (input.onProgress !== undefined) {
                   try {
                     input.onProgress(event);
-                  } catch {}
+                  } catch (error) {
+                    reportClientError(
+                      { kind: "vcs-action-progress-listener-failed", error },
+                      target.environmentId,
+                    );
+                  }
                 }
               }),
           },
@@ -635,7 +642,7 @@ export function createVcsActionManager<R, E>(
         if (registry.get(stateAtom).actionId === next.actionId) {
           registry.set(
             stateAtom,
-            failVcsActionState(input.operation, next.actionId, Cause.squash(result.cause)),
+            failVcsActionState(input.operation, next.actionId, squashCause(result.cause)),
           );
         }
       }

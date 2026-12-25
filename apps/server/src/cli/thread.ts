@@ -4,6 +4,7 @@ import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpQueueCancelAllResult,
   OrchestratorMcpQueueList,
   OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadListResult,
@@ -1224,39 +1225,92 @@ const threadListCommand = Command.make("list", {
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("List threads from every project instead of one."),
+    Flag.withDefault(false),
+  ),
+  provider: Flag.String("provider").pipe(
+    Flag.withDescription("Only threads on this provider instance id."),
+    Flag.optional,
+  ),
+  updatedSince: Flag.String("updated-since").pipe(
+    Flag.withDescription("Only threads updated at or after this ISO date-time."),
+    Flag.optional,
+  ),
+  queued: Flag.Boolean("queued").pipe(
+    Flag.withDescription("Only threads with at least one queued run."),
+    Flag.withDefault(false),
+  ),
+  queueInfo: Flag.Boolean("queue-info").pipe(
+    Flag.withDescription("Show each thread's queued run count and hold reasons."),
+    Flag.withDefault(false),
+  ),
+  counts: Flag.Boolean("counts").pipe(
+    Flag.withDescription(
+      "Also print filtered-set counts (failed, queued, settled, snoozed, by status).",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List a project's threads, newest first."),
+  Command.withDescription("List threads, newest first. Filters and counts mirror t3_thread_list."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         // A linked environment has no path on this machine: list all of its projects, or the one named by id.
-        const remoteAll = Option.isSome(flags.environment) && flags.project === ".";
+        const remoteAll = flags.all || (Option.isSome(flags.environment) && flags.project === ".");
         const scope = remoteAll
           ? { allProjects: true }
           : { projectId: (yield* resolveProject(tools, flags.project)).id };
+        const filters = {
+          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider } : {}),
+          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince } : {}),
+          ...(flags.queued ? { queued: true } : {}),
+          ...(flags.queueInfo ? { includeQueueInfo: true } : {}),
+          ...(flags.counts ? { includeCounts: true } : {}),
+        };
         const threads: Array<OrchestratorMcpThreadListItem> = [];
+        let firstCounts: OrchestratorMcpThreadListResult["counts"];
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
-            { ...scope, includeSubagents: true, limit: 100, cursor },
+            { ...scope, ...filters, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
+          firstCounts ??= page.counts;
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
           cursor = page.nextCursor;
         }
         if (flags.json) {
+          const enriched = yield* Effect.forEach(threads, (thread) =>
+            withAllPullRequests(tools, thread),
+          );
           return yield* printJson(
-            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+            flags.counts && firstCounts !== undefined
+              ? { threads: enriched, counts: firstCounts }
+              : enriched,
           );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
-          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+          const queue =
+            thread.queuedRunCount === undefined
+              ? ""
+              : `  queued:${thread.queuedRunCount}${thread.queueHoldReasons === undefined ? "" : ` holds:${thread.queueHoldReasons.join(",")}`}`;
+          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}${queue}`);
+        }
+        if (flags.counts && firstCounts !== undefined) {
+          yield* Console.log(
+            `counts: total=${firstCounts.total} failed=${firstCounts.failed} queued=${firstCounts.queued} settled=${firstCounts.settled} snoozed=${firstCounts.snoozed} byStatus=${Object.entries(
+              firstCounts.byStatus,
+            )
+              .map(([status, n]) => `${status}:${n}`)
+              .join(",")}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
@@ -1664,6 +1718,78 @@ const threadUnsettleCommand = Command.make("unsettle", {
   ),
 );
 
+const ThreadBulkOrganizeResult = Schema.Struct({
+  results: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      ok: Schema.Boolean,
+      sequence: Schema.optional(NonNegativeInt),
+      error: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+const threadDeleteCommand = Command.make("delete", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  id: Flag.String("id").pipe(
+    Flag.withDescription("Additional thread ids to delete in the same call. Repeat for more."),
+    Flag.atLeast(0),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Permanently delete a thread and its history; archiving only hides a thread. Repeat --id to delete many in one call.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadIds = yield* Effect.forEach(
+        [flags.thread, ...flags.id],
+        (value) => decodeThreadId(value),
+        { concurrency: 1 },
+      );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.delete")(function* (tools) {
+          if (threadIds.length === 1) {
+            const result = yield* tools.call(
+              "t3_thread_organize",
+              { threadId: threadIds[0], action: "delete" },
+              OrchestrationV2DispatchCommandResult,
+            );
+            yield* flags.json ? printJson(result) : Console.log("Deleted.");
+            return;
+          }
+          const result = yield* tools.call(
+            "t3_thread_organize",
+            { threadIds, action: "delete" },
+            ThreadBulkOrganizeResult,
+          );
+          if (flags.json) {
+            yield* printJson(result);
+          } else {
+            for (const entry of result.results) {
+              yield* Console.log(
+                entry.ok
+                  ? `deleted ${entry.threadId}`
+                  : `FAILED ${entry.threadId}: ${entry.error ?? "unknown error"}`,
+              );
+            }
+          }
+          const failed = result.results.filter((entry) => !entry.ok);
+          if (failed.length > 0) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_organize",
+              detail: `${failed.length} of ${result.results.length} threads were not deleted.`,
+            });
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const threadStopRetryingCommand = Command.make("stop-retrying", {
   ...projectLocationFlags,
   environment: environmentFlag,
@@ -1685,6 +1811,35 @@ const threadStopRetryingCommand = Command.make("stop-retrying", {
             OrchestrationV2DispatchCommandResult,
           );
           yield* flags.json ? printJson(result) : Console.log("Stopped retrying.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadClearQueueCommand = Command.make("clear-queue", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Cancel every queued message on a thread, including a held backlog. The active turn keeps running.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.clearQueue")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "cancel_all" },
+            OrchestratorMcpQueueCancelAllResult,
+          );
+          yield* flags.json
+            ? printJson(result)
+            : Console.log(`Cancelled ${result.cancelled} queued message(s).`);
         }),
       );
     }).pipe(reportThreadErrors),
@@ -1802,8 +1957,10 @@ export const threadCommand = Command.make("thread").pipe(
     threadShowCommand,
     threadConfigureCommand,
     threadQueueCommand,
+    threadClearQueueCommand,
     threadRenameCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
+    threadDeleteCommand,
   ]),
 );

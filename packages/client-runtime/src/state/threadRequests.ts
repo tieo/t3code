@@ -20,7 +20,10 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import {
+  formatUnsentPendingUserInputAnswer,
+  type PendingUserInputDraftAnswer,
+} from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -418,7 +421,7 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
-/** Custom answers typed for `unansweredRequestIds`, which a Stop or expiry closed unsent. */
+/** Custom answers typed for `unansweredRequestIds`, each under its question, closed unsent. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
   environmentId: string,
@@ -427,8 +430,8 @@ export function unsentCustomAnswers(
 ): string[] {
   return unansweredRequestIds.flatMap((requestId) =>
     Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => draft.customAnswer?.trim() ?? "")
-      .filter((answer) => answer.length > 0),
+      .map((draft) => formatUnsentPendingUserInputAnswer(draft))
+      .filter((answer): answer is string => answer !== null),
   );
 }
 
@@ -465,7 +468,7 @@ export interface ThreadRequestsResolved {
   readonly threadId: ThreadId;
   /** Every request the thread still waits on; drafts for any other request are stale. */
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
-  /** Requests that closed without an answer (cancelled or expired), so typed drafts were never sent. */
+  /** Requests that closed without an answer recorded, so typed drafts were never sent. */
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
 }
 
@@ -507,11 +510,11 @@ export function makeThreadRequestsResolvedAnnouncer(
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
   let lastRuntimeRequests: ReadonlyArray<
-    Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
+    Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
   > | null = null;
   return (
     runtimeRequests: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
+      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
     >,
   ) => {
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
@@ -520,12 +523,31 @@ export function makeThreadRequestsResolvedAnnouncer(
       request.status === "pending" ? [request.id] : [],
     );
     const pending = new Set(pendingRequestIds);
-    const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
+    const answered = new Set(
+      runtimeRequests.flatMap((request) =>
+        request.status === "resolved" && request.answers !== undefined ? [request.id] : [],
+      ),
+    );
+    const previous = announced;
+    const resolvedSome = previous === null || [...previous].some((id) => !pending.has(id));
     announced = pending;
     if (!resolvedSome) return;
-    const unansweredRequestIds = runtimeRequests.flatMap((request) =>
-      request.status === "cancelled" || request.status === "expired" ? [request.id] : [],
-    );
+    // A request that left pending with no answers recorded sent nothing typed for it:
+    // a provider timeout can settle it resolved, a dismiss responds cancel, and one
+    // can leave the projection altogether. Its draft must be returned, not pruned.
+    const unansweredRequestIds: RuntimeRequestId[] = [];
+    const unanswered = new Set<RuntimeRequestId>();
+    const consider = (requestId: RuntimeRequestId) => {
+      if (pending.has(requestId) || answered.has(requestId) || unanswered.has(requestId)) return;
+      unanswered.add(requestId);
+      unansweredRequestIds.push(requestId);
+    };
+    if (previous !== null) {
+      for (const requestId of previous) consider(requestId);
+    }
+    for (const request of runtimeRequests) {
+      if (request.status === "cancelled" || request.status === "expired") consider(request.id);
+    }
     notifyThreadRequestsResolved({
       environmentId,
       threadId,

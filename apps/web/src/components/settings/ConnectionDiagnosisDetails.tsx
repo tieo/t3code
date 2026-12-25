@@ -158,7 +158,7 @@ export function ConnectionDiagnosisPanel({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy diagnostics`,
-          description: thrownErrorMessage(error, m) ?? error.message,
+          description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
         }),
       ),
   });

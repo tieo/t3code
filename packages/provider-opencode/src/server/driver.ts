@@ -955,9 +955,14 @@ export const OpenCodeDriver: ProviderDriver<
                             ),
                       listOpenCode2Workspace(cwd).pipe(
                         // Leaves room for the reads around the scan wait, which uses the same override.
-                        Effect.timeout(
-                          2 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),
-                        ),
+                        // A slow scan must not fail the whole instance: degrade to an
+                        // empty listing (slashCommandsPending below) and let the rescan
+                        // stream repopulate it, like the catalog branch tolerates failure.
+                        Effect.timeoutOrElse({
+                          duration:
+                            2 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),
+                          orElse: () => Effect.succeed({ skills: [], commands: [] }),
+                        }),
                         Effect.mapError(
                           (cause) =>
                             new ProviderDriverError({

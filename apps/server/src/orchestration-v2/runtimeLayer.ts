@@ -6,6 +6,7 @@ import * as NetworkRecoveryWorker from "./NetworkRecoveryWorker.ts";
 import * as OversizedRecoveryStore from "./OversizedRecoveryStore.ts";
 import * as OversizedRecoveryWorker from "./OversizedRecoveryWorker.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import * as WorkspacePreparationRecoveryWorker from "./WorkspacePreparationRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -497,6 +498,8 @@ export const layerProduction = Layer.mergeAll(
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         Notices.layerProvided,
+        layerEventSink,
+        IdAllocator.layer,
         NetworkRecoveryStore.layer,
         NetworkProbe.layer,
       ),
@@ -517,8 +520,13 @@ export const layerProduction = Layer.mergeAll(
         layerThreadManagementProvided,
         layerOrchestratorProvided,
         Notices.layerProvided,
+        layerEventSink,
+        IdAllocator.layer,
       ),
     ),
+  ),
+  WorkspacePreparationRecoveryWorker.layer.pipe(
+    Layer.provide(Layer.merge(layerThreadLaunchProvided, layerOrchestratorProvided)),
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

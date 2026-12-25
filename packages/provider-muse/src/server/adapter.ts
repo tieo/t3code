@@ -46,6 +46,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
+  MUSE_INSTRUCTION_SOURCES,
+  formatUserInstructions,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
   isFreshContextPrefixTurn,
   makeContextPrefixReporter,
   observeContextPrefixComponent,
@@ -113,6 +117,12 @@ import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPrese
 
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 import { MuseProviderCapabilities } from "./capabilities.ts";
+
+// session/start and session/resume spawn every configured MCP server before
+// replying, and the turn/start right behind them queues behind the same cold
+// start, so all three legitimately outlive ordinary requests on a loaded host.
+const SESSION_START_TIMEOUT_MS = 120_000;
+const COLD_START_METHODS = new Set(["session/start", "session/resume", "turn/start"]);
 
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
@@ -291,6 +301,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
       let hasBrowserTools = false;
+      let userInstructions = "";
+      let userInstructionsDelivered = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -344,7 +356,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               cause,
             ),
         }).pipe(
-          Effect.timeout(options.requestTimeoutMs ?? 30_000),
+          Effect.timeout(
+            COLD_START_METHODS.has(method)
+              ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
+              : (options.requestTimeoutMs ?? 30_000),
+          ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {
@@ -1774,6 +1790,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               launchArgs: launch.args,
               cwd,
               environment,
+              startupTimeoutMs: SESSION_START_TIMEOUT_MS,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
@@ -1909,15 +1926,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         let missingNativeSession = false;
         return yield* Effect.gen(function* () {
           nativeSessionId = requestedId ?? host.connection.mintCommandId();
+          // A resumed native session keeps its context, including any earlier delivery.
+          if (requestedId) userInstructionsDelivered = true;
+          else userInstructionsDelivered = false;
+          if (!requestedId && input.userInstructions !== undefined)
+            userInstructions = formatUserInstructions(
+              yield* input.userInstructions({ cwd, ...MUSE_INSTRUCTION_SOURCES }),
+            );
           const mcpSession = yield* mcpSessions.read(args.threadId);
           if (mcpSession && !host.initializeResult.grantedCapabilities.includes("sessionMcp"))
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          // The thread's resolved external servers ride next to the T3 bridge:
-          // Muse gets no external servers from its own files in serve mode, so
-          // T3-resolved settings servers are the only way in. Optional, like
-          // the bridge, so one unreachable server cannot fail the run.
+          // Resolved external servers ride next to the bridge: serve mode reads
+          // none of Muse's own files. Optional like the bridge, so one dead
+          // server cannot fail the run.
           const externalMcpServers = Object.fromEntries(
             (mcpSession?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];
@@ -2197,6 +2220,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             );
             if (declined !== undefined)
               yield* eventPermit.withPermits(1)(finish(turn, "failed", declined));
+            else userInstructionsDelivered = false;
           } else {
             const extraWorkspaceRoots = yield* Effect.forEach(
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
@@ -2210,13 +2234,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 reasoningEffort: effort,
                 runtimePolicy: turnInput.runtimePolicy,
               }) + (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
+            const deliverUserInstructions =
+              !userInstructionsDelivered && userInstructions !== "" ? userInstructions : "";
+            const turnRuntimeInstructions = deliverUserInstructions
+              ? `${runtimeInstructions}\n${deliverUserInstructions}\n`
+              : runtimeInstructions;
             const result = yield* request(
               "turn/start",
               {
                 input: [
                   {
                     type: "text",
-                    text: runtimeInstructions,
+                    text: turnRuntimeInstructions,
                   },
                   ...parts,
                 ],
@@ -2230,6 +2259,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               true,
               nativeId,
             ).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
+            if (deliverUserInstructions) userInstructionsDelivered = true;
             if (result.turnId !== nativeId) {
               yield* eventPermit.withPermits(1)(
                 failHost(new Error("Muse admitted an unowned turn")),
@@ -2241,7 +2271,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
               yield* reportContextPrefix(turnInput, "fresh-session", {
-                runtimeInstructions: observeContextPrefixComponent([runtimeInstructions]),
+                runtimeInstructions: observeContextPrefixComponent([turnRuntimeInstructions]),
               });
             }
           }

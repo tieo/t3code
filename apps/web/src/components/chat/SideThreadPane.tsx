@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -250,7 +251,9 @@ export default function SideThreadPane(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not delete the side chat`,
-        ...(error instanceof Error ? { description: error.message } : {}),
+        ...(error instanceof Error && !isEffectInterruptError(error)
+          ? { description: error.message }
+          : {}),
       });
     }
   };

@@ -479,7 +479,9 @@ function reportUpdateFailure(
   if (isAppUpdateUnavailableError(error)) return;
 
   reportAtomCommandResult(result, { label: "app update check" });
-  onFailure?.(error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback);
+  onFailure?.(
+    error instanceof Error ? (errorDisplayMessage(error, m) ?? m(msg("Try again."))) : fallback,
+  );
 }
 
 function isAppUpdateUnavailableError(error: unknown): boolean {

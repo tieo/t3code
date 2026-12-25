@@ -1,5 +1,9 @@
 import { useAtomMount } from "@effect/atom-react";
-import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import {
+  squashCause,
+  errorDisplayMessage,
+  gitCommandErrorDetail,
+} from "@t3tools/client-runtime/errors";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -42,7 +46,7 @@ import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
 function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
 }
 
@@ -231,7 +235,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         ? await run()
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       const message =
         gitCommandErrorDetail(error) ??
         errorDisplayMessage(error, m) ??
@@ -259,7 +263,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         input: { cwd, refKind: "local", limit: 100, cursor, refresh: cursor === 0 },
       });
       if (AsyncResult.isFailure(page)) {
-        const error = Cause.squash(page.cause);
+        const error = squashCause(page.cause);
         const message = errorDisplayMessage(error, m) ?? m(msg("Failed to refresh branches."));
         setPendingConnectionError(message);
         reportGitActionResult({

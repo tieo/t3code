@@ -1,5 +1,5 @@
 import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -12,7 +12,6 @@ import {
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -72,7 +71,7 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   if (failures.length === 0) return;
   const m = await getMessages();
   const count = failures.length;
-  const error = Cause.squash(failures[0]!.cause);
+  const error = squashCause(failures[0]!.cause);
   Dialog.alert(
     count === results.length
       ? m(msg("Could not update group"))

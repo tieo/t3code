@@ -1,3 +1,4 @@
+import { errorText } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -36,7 +37,7 @@ const NTFY_URL = "https://ntfy.sh/docs/subscribe/phone/";
 function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 /**
@@ -136,7 +137,7 @@ function ServerPushControl({ environmentId, label, httpBaseUrl }: ServerPushRowP
     );
     if (device._tag === "Failure") {
       const failure = squashAtomCommandFailure(device);
-      const reason = failure instanceof Error ? failure.message : String(failure);
+      const reason = errorText(failure);
       setError(
         reason === "TIMEOUT"
           ? gt`The push app did not answer.`

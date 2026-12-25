@@ -63,7 +63,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
           : m(msg("Could not start the review guide.")),
       );
     }

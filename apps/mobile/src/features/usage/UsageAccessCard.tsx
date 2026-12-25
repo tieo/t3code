@@ -12,7 +12,7 @@ import {
   type UsageAccessRequest,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, msg } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -91,7 +91,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       const cause = squashAtomCommandFailure(failure);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : gt`Could not save usage access`,
       );
     }

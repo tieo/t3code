@@ -15,6 +15,7 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  OrchestratorMcpQueueCancelAllResult,
   OrchestratorMcpQueueEntry,
   OrchestratorMcpQueueList,
   OrchestrationV2DispatchCommandResult,
@@ -39,10 +40,11 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, delete, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. Snoozing requires `snoozeReason` naming the external wait (a quota reset, a running job, a user decision); a snooze without one is refused. Settling this thread applies at turn end. A failed turn or queued message leaves it active. `delete` permanently removes the named thread and its history (archive only hides it); a thread cannot delete itself from inside it. `threadIds` (up to 100) applies the action to many threads in one call instead of `threadId`, answering per-thread results so one refusal does not stop the rest. Settling requires deployed evidence (merged pull request, work verified on the default branch, or a recorded deployed revision); `escalationRef` names the thread or board item that owns the remaining ship/deploy step and waives only partial/branch-only refusals, never an explicit not-done. Snoozing a thread with an active agent run or a failed status is refused as agent-solvable work unless `escalationRef` names its owner.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
+    threadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(100))),
     action: Schema.Literals([
       "pin",
       "unpin",
@@ -52,13 +54,26 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "unsettle",
       "archive",
       "unarchive",
+      "delete",
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    snoozeReason: Schema.optional(Schema.String),
+    escalationRef: Schema.optional(Schema.String),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+    Schema.Struct({
+      results: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          ok: Schema.Boolean,
+          sequence: Schema.optional(NonNegativeInt),
+          error: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
   ]),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -103,12 +118,13 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. `maxBytes` (default 20000, max 200000) bounds the whole list/read result; a cut page says how to continue (`nextCursor`, or `nextTextOffset` with `textOffset`). read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. `maxBytes` (default 20000, max 200000) bounds the whole list/read result; a cut page says how to continue (`nextCursor`, or `nextTextOffset` with `textOffset`). read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. cancel_all: cancel every queued message (for a runaway held backlog); needs no `queuedRunId`. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
       "edit",
       "cancel",
+      "cancel_all",
       "reorder",
       "promote_to_steer",
       "stop_retrying",
@@ -127,6 +143,7 @@ const QueueTool = Tool.make("t3_queue", {
   success: Schema.Union([
     OrchestratorMcpQueueList,
     OrchestratorMcpQueueEntry,
+    OrchestratorMcpQueueCancelAllResult,
     OrchestrationV2DispatchCommandResult,
   ]),
 }).annotate(Tool.Destructive, true);

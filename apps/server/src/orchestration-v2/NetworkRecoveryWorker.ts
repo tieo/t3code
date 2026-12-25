@@ -35,6 +35,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { CHECK_BEFORE_REPEAT_PROMPT } from "./RestartBackgroundNote.ts";
 import { restartStopRequested } from "./RestartContinuation.ts";
+import * as RunStopNotice from "./RunStopNotice.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number) => {
@@ -54,19 +55,6 @@ const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number)
   };
 };
 
-/** The chat post that says T3 stopped resuming; one per failed run, so a replay is the same message. */
-const giveUpPost = (threadId: ThreadId, runId: RunId, attempts: number) => ({
-  type: "message.dispatch" as const,
-  commandId: CommandId.make(`network-resume-gave-up:${threadId}:${runId}`),
-  messageId: MessageId.make(`network-resume-gave-up:${threadId}:${runId}`),
-  threadId,
-  text: `[T3 Code, not the user] T3 tried ${attempts} times to resume this turn after a network failure and stopped. The thread stays failed; the user can send a message to continue.`,
-  attachments: [],
-  dispatchMode: { type: "queue_after_active" as const },
-  createdBy: "agent" as const,
-  creationSource: "server" as const,
-});
-
 // Events that can make a thread a candidate or change what blocks it.
 const affectsNetworkRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -82,6 +70,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const recordStopNotice = yield* RunStopNotice.make;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -103,16 +92,20 @@ const makeSweep = Effect.gen(function* () {
       runId: thread.runId,
       attempts: row.attempts,
     });
-    yield* threads
-      .dispatch(giveUpPost(ThreadId.make(thread.threadId), thread.runId as RunId, row.attempts))
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration-v2.network-resume.gave-up-post-failed", {
-            threadId: thread.threadId,
-            cause,
-          }),
-        ),
-      );
+    yield* recordStopNotice({
+      threadId: ThreadId.make(thread.threadId),
+      runId: thread.runId as RunId,
+      signal: "network-resume-gave-up",
+      title: "Automatic retries stopped",
+      message: `T3 tried ${row.attempts} times to resume this turn after a network failure and stopped. The thread stays failed; the user can send a message to continue.`,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("orchestration-v2.network-resume.gave-up-notice-failed", {
+          threadId: thread.threadId,
+          cause,
+        }),
+      ),
+    );
   });
 
   /** What stops the resume that the projection holds: a newer run, a pending request, a stop. */

@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import {
@@ -75,7 +76,7 @@ export function issueCommandError(
   if (!AsyncResult.isFailure(result)) return null;
   if (isAtomCommandInterrupted(result)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
   const cause = squashAtomCommandFailure(result);
-  return cause instanceof Error ? cause.message : resolve(msg("The tracker refused it."));
+  return thrownErrorMessage(cause) ?? resolve(msg("The tracker refused it."));
 }
 
 export function IssueLabelPill({ label }: { readonly label: IssueLabel }) {

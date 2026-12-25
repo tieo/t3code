@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { type M, msg } from "gt-react";
@@ -13,7 +14,9 @@ export function popOutThread(threadRef: ScopedThreadRef, m: M): void {
     toastManager.add({
       type: "error",
       title: m(msg("Could not open the thread window")),
-      ...(error instanceof Error ? { description: error.message } : {}),
+      ...(error instanceof Error && !isEffectInterruptError(error)
+        ? { description: error.message }
+        : {}),
     });
   };
   void openThreadPopout(threadRef, () => import("./components/threadPopoutChat")).then((opened) => {

@@ -181,6 +181,26 @@ export function backgroundTaskOwesWake(
   return task.kind === "command" || task.kind === "monitor";
 }
 
+/**
+ * Whether pending work makes its thread read as waiting: work the latest turn left running
+ * counts as a wait, while an earlier turn's leftover command is a server — it still owes a
+ * wake under {@linkcode backgroundTaskOwesWake}, but the thread itself is done.
+ */
+export function backgroundTaskIsLastTurnWait(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
+  lastTurn: LastTurn | undefined,
+  nowMs: number,
+): boolean {
+  if (backgroundWorkHoldsCompletion([task])) return true;
+  return (
+    lastTurn !== undefined &&
+    task.runId !== undefined &&
+    task.runId === lastTurn.runId &&
+    !isPullRequestWatchTask(task) &&
+    (lastTurn.endedAtMs === null || nowMs - lastTurn.endedAtMs < LAST_TURN_WAIT_HOLD_MS)
+  );
+}
+
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
 // completion only when the agent marks them awaited; backgroundTaskOwesWake adds the bounded
 // last-turn case for settling and restart wakes.

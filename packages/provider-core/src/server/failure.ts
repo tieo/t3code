@@ -24,6 +24,17 @@ import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
 
+export class ClaudeSeatUnavailableError extends Schema.TaggedError<ClaudeSeatUnavailableError>()(
+  "ClaudeSeatUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "Claude could not start because this host has no eligible account.";
+  }
+}
+
+const isClaudeSeatUnavailableError = Schema.is(ClaudeSeatUnavailableError);
+
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
   {},
@@ -136,6 +147,7 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  readonly seatRefusal?: Error;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -156,6 +168,11 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
+        case "ClaudeSeatUnavailableError":
+          if (isClaudeSeatUnavailableError(cause)) {
+            return { known: cause.message, category: categoryMessage(), seatRefusal: cause };
+          }
+          break;
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
         case "ContextHandoffBackgroundWorkError":
@@ -316,6 +333,11 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
   return curatedCauseMessages(cause).known;
 }
 
+// A launcher refusal has no run-specific details. Keep its stable error ahead of the run wrapper.
+export function providerStartReportCause(cause: Cause.Cause<unknown>) {
+  return curatedCauseMessages(cause).seatRefusal ?? cause;
+}
+
 function stringField(value: unknown, key: "message" | "code"): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
@@ -421,7 +443,9 @@ export function makeProviderFailure(input: {
         input.class !== "usage_limit" &&
           input.class !== "network" &&
           input.class !== "validation_error" &&
-          (isSeatFailure({ message: rawMessage, driver: input.driver }) || isSeatFailureCode(code))
+          (curated.seatRefusal !== undefined ||
+            isSeatFailure({ message: rawMessage, driver: input.driver }) ||
+            isSeatFailureCode(code))
         ? "seat_unavailable"
         : (input.class ?? "unknown");
 

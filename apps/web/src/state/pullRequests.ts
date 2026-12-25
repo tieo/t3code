@@ -1,4 +1,5 @@
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import {
   mergePullRequestLists,
   type MergedPullRequestList,
@@ -1062,7 +1063,7 @@ function createMergedEnvironmentQuery<Input, A>(
         : {
             environmentId: view.error.environmentId,
             message: formatEnvironmentQueryError(view.error.cause, m),
-            failure: Cause.squash(view.error.cause),
+            failure: squashCause(view.error.cause),
           };
     return { ...view, error, refresh, retry };
   };

@@ -1200,6 +1200,8 @@ function legacyPullRequestLink(
 
 // A queue a provider failure held is retried this long after each failed run, then held.
 const FAILURE_RETRY_DELAYS_MINUTES = [1, 5, 15] as const;
+/** Held queued runs past this refuse further agent/system sends until cleared. */
+const MAX_HELD_QUEUED_RUNS = 100;
 const failureRetryNotice = (retry: number) => ({
   title: "Retrying automatically",
   message: `T3 sends the waiting messages again in ${FAILURE_RETRY_DELAYS_MINUTES[retry - 1]} ${
@@ -1229,11 +1231,13 @@ function trailingProviderFailures(
     newestFailedAtMs ??= failedAtMs;
     if (newestFailedAtMs - failedAtMs > FAILURE_RETRY_STREAK_WINDOW_MS) break;
     const failure = latestRootProviderFailure(run, projection.turnItems);
+    // A refused seat stays refused: the limit recovery moves the thread, a retry only fails again.
     if (
       failure == null ||
       failure.class === "validation_error" ||
       failure.class === "usage_limit" ||
-      isOversizedProviderRequest(failure)
+      isOversizedProviderRequest(failure) ||
+      isStoredSeatFailure(failure)
     )
       break;
     count += 1;
@@ -3578,11 +3582,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : options?.failedRunId;
       const latestFailure = latestRootProviderFailure(failedRun, projection.turnItems);
       const oversized = isOversizedProviderRequest(latestFailure);
+      const refusedSeat = isStoredSeatFailure(latestFailure);
+      const sameRefusedModel =
+        refusedSeat && failedRun?.modelSelection.model === modelSelection.model;
       const failure =
-        failedRun?.id === failedRunId ||
-        (oversized &&
+        (failedRun?.id === failedRunId && (!refusedSeat || sameRefusedModel)) ||
+        ((sameRefusedModel ||
+          (oversized && queuedRun.providerThreadId === failedRun?.providerThreadId)) &&
           options?.userStarted !== true &&
-          queuedRun.providerThreadId === failedRun?.providerThreadId &&
           !isProviderWakeRun(projection, queuedRun))
           ? latestFailure
           : undefined;
@@ -3643,6 +3650,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerFailed &&
           holdReason === "failure" &&
           !isOversizedProviderRequest(failure) &&
+          !isStoredSeatFailure(failure) &&
           failedRun !== null &&
           heldNow.length > 0
             ? trailingProviderFailures(
@@ -7508,6 +7516,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             snoozedUntil,
+            snoozeReason: command.snoozeReason ?? null,
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
             updatedAt: now,
@@ -7519,6 +7528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             snoozedUntil: null,
             snoozedAt: null,
+            snoozeReason: null,
             lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
             updatedAt: alreadyAwake ? thread.updatedAt : now,
           };
@@ -7546,6 +7556,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(thread.settledOverride === "settled" ? { unsettledAt: now } : {}),
             snoozedUntil: null,
             snoozedAt: null,
+            snoozeReason: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
             updatedAt: alreadyPinned && !promotes ? thread.updatedAt : now,
           };
@@ -10167,22 +10178,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
+    let replacesFailedSeat = false;
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
-      const replacedSeat =
+      replacesFailedSeat =
         isStoredSeatFailure(failure) &&
         command.createdBy === "agent" &&
         command.creationSource === "server" &&
         command.modelSelection === undefined &&
-        projection.thread.modelSelection.instanceId !== source?.providerInstanceId;
+        source !== undefined &&
+        (projection.thread.modelSelection.instanceId !== source.providerInstanceId ||
+          projection.thread.modelSelection.model !== source.modelSelection.model);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
-          !(source.status === "failed" && replacedSeat)) ||
+          !(source.status === "failed" && replacesFailedSeat)) ||
+        (replacesFailedSeat && (yield* stopReachedRun(command, command.threadId, source.id))) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -11078,6 +11093,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return undefined;
       }
       const failure = latestRootProviderFailure(latestRun, projection.turnItems);
+      if (isStoredSeatFailure(failure)) {
+        return { run: latestRun, reason: "failure" as const };
+      }
       if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
       const resetAhead = Date.parse(failure.resetAt) > DateTime.toEpochMillis(yield* DateTime.now);
       const earlierHeld = projection.runs.some(
@@ -11169,17 +11187,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRunsToRelease =
-      sentByUserFromClient &&
-      !options?.preserveQueueHold &&
-      startsOrQueuesRun &&
-      !worktreeSetupUnresolved &&
-      limitedRunToQueueBehind === undefined
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-        : [];
+    const heldRunsToRelease = new Set(
+      ((sentByUserFromClient && !options?.preserveQueueHold) || replacesFailedSeat) &&
+        startsOrQueuesRun &&
+        !worktreeSetupUnresolved &&
+        limitedRunToQueueBehind === undefined
+        ? projection.runs.filter(
+            (run) =>
+              run.status === "queued" &&
+              run.queueHeld === true &&
+              (sentByUserFromClient || run.queueHoldReason === "failure"),
+          )
+        : [],
+    );
     // A message starting on another instance moves the thread off a limited one, and the runs
     // pinned there follow it.
-    const followingRuns =
+    const followingRuns = new Set(
       shouldQueue || !startsOrQueuesRun
         ? []
         : runsFollowingOffLimitedInstance(
@@ -11187,11 +11210,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection.thread.modelSelection,
             modelSelection,
             false,
-          );
+          ),
+    );
     const releasedAt = yield* DateTime.now;
     for (const queued of projection.runs) {
-      const released = heldRunsToRelease.includes(queued);
-      const follows = followingRuns.includes(queued);
+      const released = heldRunsToRelease.has(queued);
+      const follows = followingRuns.has(queued);
       if (!released && !follows) continue;
       const payload = released ? withoutQueueHoldMetadata(queued, false) : queued;
       yield* emit(
@@ -11207,6 +11231,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (shouldQueue) {
+      // A held queue must not grow without bound: every agent or system send while a
+      // failure or usage-limit hold lasts used to append another run, and overnight
+      // backlogs reached hundreds. Past the cap, non-user sends are refused until the
+      // queue is cleared (t3_queue cancel_all) or a person's send releases it.
+      const heldQueuedCount = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld === true,
+      ).length;
+      if (
+        heldQueuedCount >= MAX_HELD_QUEUED_RUNS &&
+        !sentByUserFromClient &&
+        command.usageLimitContinuationOfRunId === undefined &&
+        command.manualContinuationOfRunId === undefined &&
+        !isBufferedProviderNotification(incomingMessage)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} already has ${heldQueuedCount} held queued messages; refusing to queue more until the backlog is cleared (t3_queue cancel_all) or a person sends.`,
+        });
+      }
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -11378,7 +11422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 command.steerFollowUpAfterRestart === true
               ? { queueHeld: true as const, queueHoldReason: "restart" as const, queueHeldAt: now }
               : stoppedFollowUp ||
-                  (heldRunsToRelease.length === 0 &&
+                  (heldRunsToRelease.size === 0 &&
                     queueIsHeld &&
                     !skipsInheritedHold &&
                     queuedRunStop?.skipsHeldQueue !== true)
@@ -11407,7 +11451,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(worktreeMissingRun !== undefined ||
         stoppedFollowUp ||
         steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
+        (heldRunsToRelease.size === 0 &&
           queueIsHeld &&
           !skipsInheritedHold &&
           queuedRunStop?.skipsHeldQueue !== true)
@@ -11546,9 +11590,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: queued.providerInstanceId,
             occurredAt: now,
             payload: {
-              ...(heldRunsToRelease.includes(queued)
-                ? withoutQueueHoldMetadata(queued, false)
-                : queued),
+              ...(heldRunsToRelease.has(queued) ? withoutQueueHoldMetadata(queued, false) : queued),
               queuePosition: (queued.queuePosition ?? queued.ordinal) + 1,
             },
           });
@@ -15840,6 +15882,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getRuntimeResponseContext(command.threadId, command.requestId)
       .pipe(mapDispatchError(command))).node;
     if (node === undefined) return;
+    // A message-capability answer also travels as an async-answer chat message
+    // (steered, or queued behind the active run). When that message's run is
+    // queued or already ran, the answer reached the agent that way and the
+    // respond delivery failing afterwards is not a lost answer: no banner.
+    const answerRecords = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], {
+        messageIds: [MessageId.make(`async-answer:${command.requestId}`)],
+      })
+      .pipe(mapDispatchError(command));
+    const answerMessage = answerRecords.messages[0];
+    if (answerMessage !== undefined && answerMessage.runId !== null) {
+      const { runs: answerRuns } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [answerMessage.runId],
+        })
+        .pipe(mapDispatchError(command));
+      const answerRun = answerRuns[0];
+      if (
+        answerRun !== undefined &&
+        answerRun.status !== "failed" &&
+        answerRun.status !== "cancelled" &&
+        answerRun.status !== "interrupted"
+      ) {
+        return;
+      }
+    }
     const now = yield* DateTime.now;
     yield* emit(
       events,

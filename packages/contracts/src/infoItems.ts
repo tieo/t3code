@@ -510,7 +510,7 @@ export type AgendaCandidateRead = typeof AgendaCandidateRead.Type;
 const AgendaCandidate = Schema.Struct({
   ref: AgendaCandidateRef,
   threadTitle: Schema.String,
-  kind: Schema.Literals(["request", "instruction", "promise"]),
+  kind: Schema.Literals(["request", "instruction", "promise", "decision"]),
   version: Schema.Int,
   state: Schema.Literals(["pending", "created", "attached", "dismissed"]),
   target: Schema.NullOr(OpenItemId),

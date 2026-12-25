@@ -36,6 +36,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import { isDecisionQuestion } from "../agenda/Extraction.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -62,6 +63,7 @@ import {
   DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
   pendingLimitRecoveryAutoResume,
 } from "./usageLimitRecovery.ts";
+import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt">;
 
@@ -252,6 +254,10 @@ export function isAutoSettlementCandidate(
   if (pendingTasks.some((task) => backgroundTaskOwesWake(task, lastTurn, nowMs))) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  // A held queued run still owns the thread's next turn; the waiting pass hides it instead.
+  if (thread.status === "queued" && thread.latestRunQueueHeld === true) return false;
+  // A waiting run is blocked on its card; settling would hide the question.
+  if (thread.status === "waiting") return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
@@ -265,6 +271,30 @@ export const isSnoozed = ProjectionStore.isSnoozed;
  */
 export const WAITING_SNOOZE_TOTAL_MS = LAST_TURN_WAIT_HOLD_MS;
 const WAITING_SNOOZE_EXTEND_BEFORE_MS = 2 * 60 * 1_000;
+
+/**
+ * The last run ended asking the user to decide, with nothing else pending:
+ * no background work owed, no card already waiting, not settled or snoozed.
+ * Such a thread waits snoozed until the user answers instead of settling.
+ */
+export function shouldSnoozeForDecision(args: {
+  readonly waiting: boolean;
+  readonly snoozed: boolean;
+  readonly settled: boolean;
+  readonly hasPendingRequest: boolean;
+  readonly latestRunCompletedAtMs: number | null;
+  readonly latestAssistantText: string | null;
+}): boolean {
+  return (
+    !args.waiting &&
+    !args.snoozed &&
+    !args.settled &&
+    !args.hasPendingRequest &&
+    args.latestRunCompletedAtMs !== null &&
+    args.latestAssistantText !== null &&
+    isDecisionQuestion(args.latestAssistantText)
+  );
+}
 
 /**
  * The last run ended, nothing is pending for the user, and background work the agent started
@@ -288,6 +318,136 @@ export function threadWaitsOnBackgroundWork(
   return (thread.pendingBackgroundTasks ?? []).some((task) =>
     backgroundTaskOwesWake(task, lastTurn, nowMs),
   );
+}
+
+/**
+ * A decide card snoozes until it is answered, not until a clock time: the answer and the
+ * follow-up run it resumes are the wake, so the bound only guards a card nobody ever answers.
+ */
+export const DECIDE_CARD_SNOOZE_UNTIL_MS = Date.parse("9999-12-31T23:59:59.000Z");
+
+/** Grace after a provider-reported usage-limit reset before the thread resurfaces. */
+export const USAGE_LIMIT_SNOOZE_BUFFER_MS = 5 * 60 * 1_000;
+/** Grace after a held run's scheduled retry before the thread resurfaces. */
+export const QUEUE_RETRY_SNOOZE_BUFFER_MS = 60 * 1_000;
+/**
+ * Idle time with no wait signal at all before the sweep hides a finished thread. A day keeps
+ * same-day Done visibility intact (the settle timer's horizon is days); older signal-less
+ * threads are the forgotten pile. The wake timestamp counts as activity, so a thread the
+ * sweep just woke stays visible for another day instead of flapping each sweep.
+ */
+const IDLE_DEFAULT_SNOOZE_AFTER_MS = DAY_MS;
+export const IDLE_DEFAULT_SNOOZE_MS = DAY_MS;
+/**
+ * Per-hop bound for clock-based waits (background work, PR watch, retry-less held run). The
+ * follow-up run is the real wake; this only bounds a lost wake, and the total age cap below
+ * still ends the sleep when the watched work died with its process.
+ */
+export const CLOCK_WAIT_SNOOZE_MS = 30 * 60 * 1_000;
+
+export type ThreadWaitSignalKind =
+  | "decide-card"
+  | "usage-limit-reset"
+  | "queue-retry"
+  | "queue-held"
+  | "background-wake"
+  | "pr-watch"
+  | "idle-default";
+
+export interface ThreadWaitSignal {
+  readonly untilMs: number;
+  readonly signal: ThreadWaitSignalKind;
+  /** True when a named external event is the wake; clock-based waits are age-capped instead. */
+  readonly eventBound: boolean;
+}
+
+const ACTIONABLE_NEXT_STEP =
+  /\bnext step\s*[:\-\u2013\u2014]\s*(merge|push|release|deploy|fix|rerun|re-run|commit|implement|write|create|run|start|add|remove|correct|update|investigate)\b/i;
+
+/**
+ * The last message hands the next move to the agent (merge it, rerun the release, fix it), so
+ * the thread is solvable work, not a wait: clock-based auto-snooze must never park it.
+ */
+export function hasActionableNextStep(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+): boolean {
+  return ACTIONABLE_NEXT_STEP.test(thread.latestAssistantTextTail ?? "");
+}
+
+/**
+ * The machine wait signal on a thread, as the resurface instant, or null when it owes the user
+ * an answer now: blocking decide card, usage-limit reset, held-run retry, background work owed
+ * a wake, PR watch, then a 24h-idle finish. Approvals, pins, reset-less failures, imports, and
+ * stop-held runs never wait here.
+ */
+export function threadWaitSnoozeUntil(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+): ThreadWaitSignal | null {
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return null;
+  if (thread.historyOrigin === "v1_import") return null;
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
+  // A decide card is the whole blocker: the card carries the question, options and
+  // consequences, and answering it resumes the thread. Any other owed work keeps it visible.
+  if (thread.pendingRuntimeRequest?.kind === "user_input") {
+    return thread.pendingRuntimeRequest.blocking !== false &&
+      (thread.pendingBackgroundTasks ?? []).length === 0 &&
+      thread.latestRunQueueHeld !== true &&
+      (thread.pendingGuestMessageCount ?? 0) === 0
+      ? { untilMs: DECIDE_CARD_SNOOZE_UNTIL_MS, signal: "decide-card", eventBound: true }
+      : null;
+  }
+  if (thread.pendingRuntimeRequest !== null) return null;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return null;
+  if (thread.activityRunStatus != null) return null;
+  if (thread.lastErrorClass === "usage_limit" && thread.usageLimitResetAt != null) {
+    const resetMs = Date.parse(thread.usageLimitResetAt);
+    if (Number.isFinite(resetMs) && resetMs > nowMs) {
+      return {
+        untilMs: resetMs + USAGE_LIMIT_SNOOZE_BUFFER_MS,
+        signal: "usage-limit-reset",
+        eventBound: true,
+      };
+    }
+  }
+  if (
+    thread.status === "queued" &&
+    thread.latestRunQueueHeld === true &&
+    thread.latestRunQueueHoldReason !== "stop"
+  ) {
+    const retryMs = toMillis(thread.latestRunQueueRetryAt);
+    return retryMs !== null && retryMs > nowMs
+      ? { untilMs: retryMs + QUEUE_RETRY_SNOOZE_BUFFER_MS, signal: "queue-retry", eventBound: true }
+      : { untilMs: nowMs + CLOCK_WAIT_SNOOZE_MS, signal: "queue-held", eventBound: false };
+  }
+  // Clock-based waits park only external work. A last message handing the agent its next
+  // move is solvable work: it stays visible like a thread awaiting the user.
+  if (hasActionableNextStep(thread)) return null;
+  if (threadWaitsOnBackgroundWork(thread, nowMs)) {
+    return { untilMs: nowMs + CLOCK_WAIT_SNOOZE_MS, signal: "background-wake", eventBound: false };
+  }
+  const pendingTasks = thread.pendingBackgroundTasks ?? [];
+  if (
+    thread.status !== "failed" &&
+    thread.latestRunCompletedAt !== null &&
+    pendingTasks.some(isPullRequestWatchTask)
+  ) {
+    return { untilMs: nowMs + CLOCK_WAIT_SNOOZE_MS, signal: "pr-watch", eventBound: false };
+  }
+  const completedMs = toMillis(thread.latestRunCompletedAt);
+  if (
+    thread.status === "completed" &&
+    pendingTasks.length === 0 &&
+    completedMs !== null &&
+    nowMs - completedMs >= IDLE_DEFAULT_SNOOZE_AFTER_MS &&
+    nowMs - Math.max(completedMs, toMillis(thread.lastSnoozeWakeAt) ?? 0) >=
+      IDLE_DEFAULT_SNOOZE_AFTER_MS &&
+    !isDelegatedAppThread(thread) &&
+    thread.lineage.parentThreadId === null
+  ) {
+    return { untilMs: nowMs + IDLE_DEFAULT_SNOOZE_MS, signal: "idle-default", eventBound: true };
+  }
+  return null;
 }
 
 /**
@@ -448,8 +608,17 @@ export const make = Effect.gen(function* () {
   // snooze expire on its own instead of extending one it can no longer tell from the user's.
   const waitingSnoozes = new Map<
     ThreadId,
-    { readonly untilMs: number; readonly startedAtMs: number }
+    {
+      readonly untilMs: number;
+      readonly startedAtMs: number;
+      readonly signal: ThreadWaitSignalKind;
+      readonly eventBound: boolean;
+      capped?: boolean;
+    }
   >();
+
+  // Decision snoozes this service set, untilMs included; in memory only, like waiting snoozes.
+  const decisionSnoozes = new Map<ThreadId, { readonly untilMs: number }>();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -472,17 +641,48 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    // A snooze whose end has passed ends, even when nothing else wakes the sweep: a snooze
+    // the user or an agent set is a promise to resurface. A thread with a live wait signal
+    // keeps waiting, so the waiting pass below can extend it instead of flapping.
+    yield* Effect.forEach(
+      threads,
+      (thread) =>
+        Effect.gen(function* () {
+          const snoozedUntilMs = toMillis(thread.snoozedUntil);
+          if (snoozedUntilMs === null || snoozedUntilMs > nowMs) return;
+          const capped = waitingSnoozes.get(thread.id)?.capped === true;
+          if (!capped && threadWaitSnoozeUntil(thread, nowMs) !== null) return;
+          yield* orchestrator.dispatch({
+            type: "thread.unsnooze",
+            commandId: CommandId.make(`server:snooze-expire:${thread.id}:${snoozedUntilMs}`),
+            threadId: thread.id,
+            reason: "system",
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logDebug("snooze expiry skipped", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { concurrency: 8 },
+    );
     // A thread whose last run ended only to wait on its own background work has nothing for
     // the user yet: snooze it, and let the follow-up run's completion be the wake signal. The
     // timer is only a bound for a lost wake, extended only while work is still genuinely owed.
     const waitingSnoozedIds = new Set<ThreadId>();
+    const decisionSnoozedIds = new Set<ThreadId>();
     if (settings.autoSnoozeWaitingThreads) {
-      const snoozeWaiting = (id: ThreadId, untilMs: number) =>
+      const snoozeWaiting = (id: ThreadId, untilMs: number, signal: ThreadWaitSignalKind) =>
         orchestrator.dispatch({
           type: "thread.snooze",
           commandId: CommandId.make(`server:waiting-snooze:${id}:${untilMs}`),
           threadId: id,
           snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+          snoozeReason: `signal:${signal}`,
         });
       yield* Effect.forEach(
         threads,
@@ -490,6 +690,10 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const snoozedUntilMs = toMillis(thread.snoozedUntil);
             const marker = waitingSnoozes.get(thread.id);
+            if (marker?.capped === true) {
+              if (threadWaitSnoozeUntil(thread, nowMs) === null) waitingSnoozes.delete(thread.id);
+              return;
+            }
             const marked =
               marker !== undefined && snoozedUntilMs === marker.untilMs && snoozedUntilMs > nowMs;
             if (marker !== undefined && !marked) waitingSnoozes.delete(thread.id);
@@ -497,7 +701,8 @@ export const make = Effect.gen(function* () {
             const snoozedAtMs = toMillis(thread.snoozedAt);
             const followUpCompleted =
               completedMs !== null && snoozedAtMs !== null && completedMs > snoozedAtMs;
-            const waiting = threadWaitsOnBackgroundWork(thread, nowMs);
+            const waitUntilMs = threadWaitSnoozeUntil(thread, nowMs);
+            const waiting = waitUntilMs !== null;
             if (marked && marker !== undefined && snoozedUntilMs !== null) {
               // The follow-up run is the wake signal: a visible answer surfaces the thread
               // now, and a failure surfaces too instead of hiding behind the bound.
@@ -517,18 +722,44 @@ export const make = Effect.gen(function* () {
               }
               // Still genuinely owed work near the bound starts a new bound cycle; work that
               // ended without a follow-up run surfaces when the bound expires.
-              if (waiting && snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS) {
-                const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
-                yield* snoozeWaiting(thread.id, untilMs);
-                waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
-                waitingSnoozedIds.add(thread.id);
+              if (
+                waiting &&
+                waitUntilMs !== null &&
+                snoozedUntilMs - nowMs <= WAITING_SNOOZE_EXTEND_BEFORE_MS
+              ) {
+                const wait = waitUntilMs;
+                const untilMs = wait.eventBound
+                  ? Math.max(wait.untilMs, nowMs + CLOCK_WAIT_SNOOZE_MS)
+                  : Math.min(
+                      nowMs + CLOCK_WAIT_SNOOZE_MS,
+                      marker.startedAtMs + WAITING_SNOOZE_TOTAL_MS,
+                    );
+                if (!wait.eventBound && untilMs <= nowMs) {
+                  // The watched work outlived its bound (its watcher died with its process):
+                  // cap the sleep, surface the thread, and do not re-snooze it this cycle.
+                  waitingSnoozes.set(thread.id, { ...marker, capped: true });
+                } else {
+                  yield* snoozeWaiting(thread.id, untilMs, wait.signal);
+                  waitingSnoozes.set(thread.id, {
+                    untilMs,
+                    startedAtMs: marker.startedAtMs,
+                    signal: wait.signal,
+                    eventBound: wait.eventBound,
+                  });
+                  waitingSnoozedIds.add(thread.id);
+                }
               }
               return;
             }
-            if ((snoozedUntilMs !== null && snoozedUntilMs > nowMs) || !waiting) return;
-            const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
-            yield* snoozeWaiting(thread.id, untilMs);
-            waitingSnoozes.set(thread.id, { untilMs, startedAtMs: nowMs });
+            if ((snoozedUntilMs !== null && snoozedUntilMs > nowMs) || waitUntilMs === null) return;
+            const untilMs = waitUntilMs.untilMs;
+            yield* snoozeWaiting(thread.id, untilMs, waitUntilMs.signal);
+            waitingSnoozes.set(thread.id, {
+              untilMs,
+              startedAtMs: nowMs,
+              signal: waitUntilMs.signal,
+              eventBound: waitUntilMs.eventBound,
+            });
             waitingSnoozedIds.add(thread.id);
           }).pipe(
             Effect.catchCauseIf(
@@ -543,10 +774,87 @@ export const make = Effect.gen(function* () {
         { concurrency: 8 },
       );
     }
+    // A thread whose last turn ended only asking the user to decide waits snoozed until
+    // the user answers (a later user message) or the bound expires, so the decision stays
+    // held with its question on top instead of settling into Done. Targeted sweeps only:
+    // the records read is one thread per run completion.
+    if (settings.autoSnoozeWaitingThreads && threadId !== undefined) {
+      for (const thread of threads) {
+        yield* Effect.gen(function* () {
+          const snoozedUntilMs = toMillis(thread.snoozedUntil);
+          const marker = decisionSnoozes.get(thread.id);
+          if (marker !== undefined) {
+            const answeredAtMs = toMillis(thread.latestUserMessageAt);
+            const snoozedAtMs = toMillis(thread.snoozedAt);
+            if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) {
+              decisionSnoozes.delete(thread.id);
+              return;
+            }
+            if (answeredAtMs !== null && snoozedAtMs !== null && answeredAtMs > snoozedAtMs) {
+              yield* orchestrator.dispatch({
+                type: "thread.unsnooze",
+                commandId: CommandId.make(
+                  `server:decision-unsnooze:${thread.id}:${snoozedUntilMs}`,
+                ),
+                threadId: thread.id,
+                reason: "system",
+              });
+              decisionSnoozes.delete(thread.id);
+              return;
+            }
+            decisionSnoozedIds.add(thread.id);
+            return;
+          }
+          const records = yield* projections
+            .getThreadRecords(thread.id, ["messages"])
+            .pipe(Effect.orElseSucceed(() => null));
+          const latestAssistant = (records?.messages ?? [])
+            .filter(
+              (message) =>
+                message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
+            )
+            .sort(
+              (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+            )[0];
+          if (
+            !shouldSnoozeForDecision({
+              waiting: threadWaitsOnBackgroundWork(thread, nowMs),
+              snoozed: snoozedUntilMs !== null && snoozedUntilMs > nowMs,
+              settled: thread.settledOverride === "settled",
+              hasPendingRequest: thread.pendingRuntimeRequest !== null,
+              latestRunCompletedAtMs: toMillis(thread.latestRunCompletedAt),
+              latestAssistantText: latestAssistant?.text ?? null,
+            })
+          ) {
+            return;
+          }
+          const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make(`server:decision-snooze:${thread.id}:${untilMs}`),
+            threadId: thread.id,
+            snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
+            snoozeReason: "signal:decide-prose",
+          });
+          decisionSnoozes.set(thread.id, { untilMs });
+          decisionSnoozedIds.add(thread.id);
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logDebug("decision snooze skipped", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        );
+      }
+    }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
         !waitingSnoozedIds.has(thread.id) &&
+        !decisionSnoozedIds.has(thread.id) &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
@@ -574,6 +882,58 @@ export const make = Effect.gen(function* () {
       );
     });
 
+    // A finished run is not proof the work shipped. Refuse automatic settlement when the
+    // latest assistant message says the work stayed open, is only partly verified, rests
+    // on another thread's promise, or lives only on a branch ahead of the default branch.
+    // Delegated threads settle on their parent's receipt of the result, not on this gate.
+    const settlementGateAllows = Effect.fnUntraced(function* (
+      thread: (typeof candidates)[number],
+      pullRequest: SettlementPullRequest | null,
+    ) {
+      if (isDelegatedAppThread(thread)) return true;
+      const records = yield* projections
+        .getThreadRecords(thread.id, ["messages"])
+        .pipe(Effect.orElseSucceed(() => null));
+      const latestAssistant = (records?.messages ?? [])
+        .filter(
+          (message) =>
+            message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
+        )
+        .sort(
+          (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+        )[0];
+      let branchAheadOfDefault: number | null = null;
+      if (thread.branch !== null) {
+        const cwd =
+          thread.worktreePath ??
+          (yield* projectStore
+            .listShells({ projectIds: [thread.projectId] })
+            .pipe(Effect.orElseSucceed(() => [])))[0]?.workspaceRoot ??
+          null;
+        if (cwd !== null) {
+          branchAheadOfDefault = yield* git.status({ cwd }).pipe(
+            Effect.map((status) => status.aheadOfDefaultCount ?? null),
+            Effect.orElseSucceed(() => null),
+          );
+        }
+      }
+      const mergedPullRequest =
+        pullRequest?.state === "merged" ||
+        (thread.pullRequests ?? []).some((link) => link.snapshot?.state === "merged");
+      const result = evaluateSettlementEvidence({
+        latestAssistantText: latestAssistant?.text ?? null,
+        branchAheadOfDefault,
+        evidence: { mergedPullRequest },
+      });
+      if (!result.allowed) {
+        yield* Effect.logDebug("automatic settlement refused by evidence gate", {
+          threadId: thread.id,
+          reason: settlementRefusalReason(result),
+        });
+      }
+      return result.allowed;
+    });
+
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
@@ -588,6 +948,7 @@ export const make = Effect.gen(function* () {
           ) {
             return null;
           }
+          if (!(yield* settlementGateAllows(thread, null))) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
@@ -629,6 +990,7 @@ export const make = Effect.gen(function* () {
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
         if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if (!(yield* settlementGateAllows(thread, pullRequest))) return thread;
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",

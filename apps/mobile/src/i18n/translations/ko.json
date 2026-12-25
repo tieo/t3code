@@ -62,6 +62,7 @@
   "008cfd4cecc13fd4": ["워크플로 ", ["label"], " 중지"],
   "009cca2f3dd7fb4d": "채팅",
   "00a81a460be9ba18": [["title"], "의 승인 요청 열기"],
+  "00c20f2da77fb89d": "여유 있는 계정으로 이동",
   "00c7d74fcc606d43": "이 요청의 제공자 프로세스를 더 이상 사용할 수 없습니다. 계속하려면 실행을 중단하거나 다시 시작하세요.",
   "00dc6c25d399e444": "에이전트를 중지할 수 없습니다",
   "00e01016036ec853": "이 단계의 메모",
@@ -2422,6 +2423,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "사용량 한도에 도달한 스레드를 여유가 있는 같은 그룹의 다른 계정으로 이동하여 계속 진행합니다.",
   "2d6ab186583e49a7": "대기 중, 다음 차례",
   "2d6b4e67d9dec4b0": "검토할 변경 사항 없음",
   "2d70e3b344c65591": "대화를 표시할 수 없습니다",
@@ -6690,7 +6692,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "메시지 내",
   "7b0aa21dde485b57": "열기",
   "7b0f8e7797f72fc3": ["대화를 ", ["time"], " 이전 상태로 되돌립니다"],
@@ -7587,7 +7588,6 @@
   "8ba15fd303692673": "프로젝트 이름 저장",
   "8ba17ef39c0af4ea": "조기 종료",
   "8bac05ba4a2e72e0": ["로컬 연결 카탈로그를 마이그레이션할 수 없습니다: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -8607,6 +8607,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "브랜치 접두사",
   "99bc9942d9be21fe": "알림을 받으려면 ntfy 설치",
   "99cbd8bf436ad5dd": "활동에 표시",
@@ -8628,6 +8629,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [
     ["environment"],
     "에서 ",
@@ -9163,7 +9165,6 @@
   "a20baba0c6f9c47f": "환경 연결",
   "a2195e7a986c1341": "전송 대기 중",
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "a23040dd4c83ab42": [
     [
@@ -12824,6 +12825,7 @@
   "e6923dd37872e51a": "회색",
   "e69cef7d18483f7d": "사용자 지정 글꼴 크기",
   "e6a12b29a5c2e085": "패키지 검색",
+  "e6a26e148e451b3e": "Decision",
   "e6ab3e7c4aff6946": [["thread"], "의 전체 메시지"],
   "e6b6d7c2d3ae4edf": ["검사, ", ["summary"]],
   "e6b7df5e3fcb94df": "스레드",
@@ -13080,6 +13082,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "이 보기의 이름을 입력하세요.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "일부 변경 사항",
   "ea32f6cc2405afb2": "디스크의 폴더 탐색",
   "ea335a9d9bd63e36": ["자동화: ", ["summary"]],

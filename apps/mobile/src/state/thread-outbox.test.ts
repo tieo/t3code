@@ -88,6 +88,7 @@ import {
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
+import { attachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import { createThreadOutboxManager, ThreadOutboxManagerError } from "./thread-outbox-manager";
 import { expoThreadOutboxStorage, type ThreadOutboxStorage } from "./thread-outbox-storage";
 
@@ -747,6 +748,13 @@ describe("thread outbox", () => {
         interrupted: false,
       }),
     ).toBe("restore");
+  });
+
+  it("retries an upload that a reconnect interrupted instead of handing it back", () => {
+    // What Effect's runPromise and Cause.squash make of a cause that only interrupted.
+    const interrupted = new Error("All fibers interrupted without error");
+    expect(shouldRetryThreadOutboxDelivery(interrupted)).toBe(true);
+    expect(shouldRetryThreadOutboxDelivery(attachmentUploadError(interrupted))).toBe(true);
   });
 
   it("retries every in-flight transport failure by tag, not by message text", () => {

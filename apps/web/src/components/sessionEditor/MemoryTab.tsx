@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentId,
   MemoryFileEntry,
@@ -109,7 +110,7 @@ export function MemoryTab(props: {
   const [error, setError] = useState<string | null>(null);
   const fail = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const cause = squashAtomCommandFailure(result);
-    setError(cause instanceof Error ? cause.message : gt`Something went wrong.`);
+    setError(thrownErrorMessage(cause) ?? gt`Something went wrong.`);
   };
   const problem = error ? (
     <div role="alert" className="p-2 text-xs break-words text-destructive">

@@ -120,7 +120,9 @@ function offerDownload(download: PreviewStreamDownload, m: M) {
         }).catch((cause: unknown) =>
           Dialog.alert(
             m(msg("Could not save the download")),
-            cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+            cause instanceof Error
+              ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+              : undefined,
           ),
         ),
     },
@@ -291,7 +293,7 @@ function PreviewStreamDocumentView({
           Dialog.alert(
             messages(msg("Could not send the files to the page")),
             cause instanceof Error
-              ? (errorDisplayMessage(cause, messages) ?? cause.message)
+              ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
               : undefined,
           ),
       )

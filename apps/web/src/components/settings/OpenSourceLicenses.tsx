@@ -55,7 +55,7 @@ const licenseManifestAtom = Atom.make(
         new LicenseManifestLoadError({
           message:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("The license manifest could not load.")),
         }),
     });
@@ -268,7 +268,7 @@ export function OpenSourceLicensesPanel() {
     result._tag === "Failure" && !result.waiting
       ? Option.match(Cause.findErrorOption(result.cause), {
           onNone: () => gt`The license manifest could not load.`,
-          onSome: (error) => thrownErrorMessage(error, messages) ?? error.message,
+          onSome: (error) => thrownErrorMessage(error, messages) ?? messages(msg("Try again.")),
         })
       : null;
 

@@ -6,6 +6,7 @@ import {
   applyGitStatusStreamEvent,
   formatGeneratedBranchName,
   isBareGitConfig,
+  isValidBranchName,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
   parseGitRemoteRepository,
@@ -335,4 +336,36 @@ describe("formatGeneratedBranchName", () => {
       }),
     ).toBe("feat/add-search");
   });
+  it("keeps a valid custom name exactly as written", () => {
+    expect(
+      formatGeneratedBranchName("Julius/ABC-124.v2", {
+        mode: "custom",
+        prefix: "t3",
+        instructions: "",
+      }),
+    ).toBe("Julius/ABC-124.v2");
+  });
+  it.each([
+    ["Fix: login thing", "Fix-login-thing"],
+    ["feat..weird.lock", "feat.weird-lock"],
+    ["t3/bad name/", "t3/bad-name"],
+    ["@{bad}", "bad"],
+  ])("makes an invalid custom name %s into the valid %s", (raw, expected) => {
+    const formatted = formatGeneratedBranchName(raw, {
+      mode: "custom",
+      prefix: "t3",
+      instructions: "",
+    });
+    expect(formatted).toBe(expected);
+    expect(isValidBranchName(formatted)).toBe(true);
+  });
+  it.each(["main", "t3/fix-login", "Julius/ABC-123"])("accepts branch name %s", (refName) => {
+    expect(isValidBranchName(refName)).toBe(true);
+  });
+  it.each(["fix thing", "fix..thing", "-leading", "a.lock", "a@{b}", "a//b", "trailing."])(
+    "refuses branch name %s",
+    (refName) => {
+      expect(isValidBranchName(refName)).toBe(false);
+    },
+  );
 });

@@ -27,7 +27,6 @@ import type * as Tool from "effect/ai/Tool";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as Claims from "../orchestration-v2/AttachmentClaims.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -202,9 +201,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * A pending upload lives here, so its bytes go first to a signed URL the peer issues and the
-   * attachment takes the peer's id; an id with no file here is the peer's own and passes on.
-   * Nothing is sent unless every file arrived, and uploads already made are discarded on failure.
+   * An attachment's bytes live here (a pending upload or a stored file), so they go first to a
+   * signed URL the peer issues and the attachment takes the peer's id; an id with no file here
+   * is the peer's own and passes on. Nothing is sent unless every file arrived, and uploads
+   * already made are discarded on failure.
    */
   const carryAttachments = Effect.fn("PeerForwarding.carryAttachments")(function* (
     environmentId: EnvironmentId,
@@ -228,12 +228,12 @@ const make = Effect.gen(function* () {
       });
     return yield* Effect.forEach(attachments, (attachment) =>
       Effect.gen(function* () {
-        const path = Claims.attachmentIsPendingUpload(attachment as never)
-          ? resolveAttachmentPathById({
-              attachmentsDir: config.attachmentsDir,
-              attachmentId: attachment.id,
-            })
-          : null;
+        // Any attachment whose bytes live here — a pending upload or a stored file of a
+        // message here — travels; an id with no file here is the peer's own and passes on.
+        const path = resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: attachment.id,
+        });
         if (path === null) return attachment;
         const size = Number(
           (yield* fileSystem.stat(path).pipe(
@@ -300,6 +300,15 @@ const make = Effect.gen(function* () {
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    // Fields this build does not know pass through verbatim: the target
+    // validates with its own schema. Known fields keep the encoded form.
+    const raw =
+      typeof params === "object" && params !== null && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (key !== "environmentId" && value !== undefined && !(key in encoded)) encoded[key] = value;
+    }
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     if (typeof args.clientRequestId === "string") {
@@ -321,6 +330,26 @@ const make = Effect.gen(function* () {
         limits,
         sender,
       );
+    }
+    // A launch carries its first message's attachments nested, not at the top level.
+    const initialMessage = args.initialMessage as
+      | { attachments?: ReadonlyArray<CarriedAttachment> }
+      | undefined;
+    if (
+      initialMessage !== null &&
+      typeof initialMessage === "object" &&
+      Array.isArray(initialMessage.attachments) &&
+      initialMessage.attachments.length > 0
+    ) {
+      args.initialMessage = {
+        ...initialMessage,
+        attachments: yield* carryAttachments(
+          environmentId,
+          initialMessage.attachments,
+          limits,
+          sender,
+        ),
+      };
     }
     return yield* peers.call({
       environmentId,

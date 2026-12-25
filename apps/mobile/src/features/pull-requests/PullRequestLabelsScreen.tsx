@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorText } from "@t3tools/client-runtime/errors";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -92,7 +92,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
               ? gt`Couldn't add ${{ labels: names.join(", ") }}`
               : gt`Couldn't remove ${{ labels: names.join(", ") }}`,
             cause instanceof Error
-              ? (errorDisplayMessage(cause, readMessages()) ?? cause.message)
+              ? errorText(cause, readMessages())
               : gt`The provider refused the change.`,
           );
         };

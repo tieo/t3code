@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useMessages, T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part, msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -207,7 +207,7 @@ function ProjectOverviewContent(props: {
           Dialog.alert(
             gt`Failed to update "${{ project: member.title }}"`,
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : gt`An error occurred.`,
           );
         }
@@ -286,7 +286,7 @@ function ProjectOverviewContent(props: {
                 Dialog.alert(
                   gt`Failed to remove "${{ project: member.title }}"`,
                   error instanceof Error
-                    ? (errorDisplayMessage(error, m) ?? error.message)
+                    ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
                     : gt`An error occurred.`,
                 );
               }

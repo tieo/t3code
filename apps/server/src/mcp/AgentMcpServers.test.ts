@@ -227,6 +227,78 @@ it.effect("reads each enabled provider instance's own home, not the default one"
   ),
 );
 
+it.effect("reads Muse's own settings.json servers, streamable-http included", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(home, ".config", "muse"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(home, ".config", "muse", "settings.json"),
+      JSON.stringify({
+        schema_version: 1,
+        mcpServers: {
+          notes: {
+            type: "streamable-http",
+            url: "https://tracker.example/mcp",
+            headers: { Authorization: "Basic x" },
+          },
+          local: { type: "stdio", command: "local-mcp", args: ["serve"], env: {} },
+        },
+      }),
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.deepStrictEqual(
+      servers.map(({ name, transport, sources }) => ({
+        name,
+        transportType: transport?.type,
+        sources: sources.map(({ agent, file }) => ({ agent, file })),
+      })),
+      [
+        {
+          name: "notes",
+          transportType: "http",
+          sources: [{ agent: "Muse", file: "~/.config/muse/settings.json" }],
+        },
+        {
+          name: "local",
+          transportType: "stdio",
+          sources: [{ agent: "Muse", file: "~/.config/muse/settings.json" }],
+        },
+      ],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.ServerSettingsService.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("claudeAgent")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("muse")]: {
+                driver: ProviderDriverKind.make("muse"),
+                enabled: true,
+              },
+            },
+          }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Codex does", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

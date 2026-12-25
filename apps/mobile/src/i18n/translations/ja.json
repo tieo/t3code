@@ -62,6 +62,7 @@
   "008cfd4cecc13fd4": ["ワークフロー ", ["label"], " を停止"],
   "009cca2f3dd7fb4d": "チャット",
   "00a81a460be9ba18": [["title"], " からの承認を開く"],
+  "00c20f2da77fb89d": "空きのあるアカウントに移動",
   "00c7d74fcc606d43": "このリクエストのプロバイダープロセスは利用できなくなりました。続行するには実行を中断するか再起動してください。",
   "00dc6c25d399e444": "エージェントを停止できませんでした",
   "00e01016036ec853": "このストップのメモ",
@@ -2430,6 +2431,7 @@
       }
     ]
   ],
+  "2d663c444a719aa0": "使用量制限に達したスレッドを、空きのある同じグループの別アカウントに移動して続行します。",
   "2d6ab186583e49a7": "待機中、次の番",
   "2d6b4e67d9dec4b0": "レビューする差分はありません",
   "2d70e3b344c65591": "会話を表示できませんでした",
@@ -6740,7 +6742,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "メッセージ内",
   "7b0aa21dde485b57": "開く",
   "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"],
@@ -7627,7 +7628,6 @@
   "8ba15fd303692673": "プロジェクト名を保存",
   "8ba17ef39c0af4ea": "早期終了",
   "8bac05ba4a2e72e0": ["ローカルの接続カタログを移行できませんでした: ", ["cause"]],
-  "8bb424e9f3a01fd4": "Zen",
   "8bd361a5eab11ad6": [
     [
       "count",
@@ -8638,6 +8638,7 @@
       }
     ]
   ],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "ブランチのプレフィックス",
   "99bc9942d9be21fe": "通知を受け取るには ntfy をインストール",
   "99cbd8bf436ad5dd": "アクティビティに表示",
@@ -8659,6 +8660,7 @@
       }
     ]
   ],
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "99efdf5c165f63db": [
     ["environment"],
     " は ",
@@ -9189,7 +9191,6 @@
   "a20baba0c6f9c47f": "環境を接続",
   "a2195e7a986c1341": "送信待ち",
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "a23040dd4c83ab42": [
     [
@@ -12915,6 +12916,7 @@
   "e6923dd37872e51a": "グレー",
   "e69cef7d18483f7d": "カスタムのフォントサイズ",
   "e6a12b29a5c2e085": "パッケージを検索",
+  "e6a26e148e451b3e": "Decision",
   "e6ab3e7c4aff6946": [["thread"], "の全文"],
   "e6b6d7c2d3ae4edf": ["チェック、", ["summary"]],
   "e6b7df5e3fcb94df": "スレッド",
@@ -13166,6 +13168,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "このビューの名前を入力してください。",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "差分の一部",
   "ea32f6cc2405afb2": "ディスク上のフォルダーを参照",
   "ea335a9d9bd63e36": ["自動化: ", ["summary"]],

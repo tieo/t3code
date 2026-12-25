@@ -57,13 +57,25 @@ const {
   androidInputsChanged,
   archiveFromReceipts,
   askCeiling,
+  classifyGateFailure,
+  isStaleReleaseStarter,
+  lastGateFailure,
   latestAndroidReleaseBase,
   matchingReleaseImage,
+  pendingReleaseJobsToCancel,
   publishedCliCheckBase,
+  releasePriority,
+  REQUIRED_RELEASER_REV,
+  staleCheckoutReason,
   releaseProfile,
+  releaseUnitCollision,
+  releaseUnitRev,
   reusableAndroid,
+  shouldCancelSupersededRelease,
   smallValidationKey,
   stepMem,
+  systemdJobsForUnits,
+  systemdUnitFromCgroup,
   validationKeyMem,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
@@ -575,11 +587,40 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       checkArgs.push("--skip-react-compiler");
       log("React Compiler coverage is included in the web and mobile suite results.");
     }
-    const check = await runLogged("vp", checkArgs, {
+    // A flake (timeout, queue starvation, OOM, transport) retries the checks once;
+    // a real red stops. Either way the taxonomy is published in the log so the
+    // orchestrator following this unit does not have to guess.
+    let check = await runLogged("vp", checkArgs, {
       cwd,
       env,
       log: NodePath.join(logDir, "check-changed.log"),
     });
+    for (let attempt = 0; check !== 0 && attempt < 2; attempt++) {
+      const taxonomy = classifyGateFailure({
+        exitCode: check,
+        logText: NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8"),
+      });
+      console.log(
+        `FORK_GATE_FAILURE ${JSON.stringify({ ...taxonomy, attempt: attempt + 1, exitCode: check })}`,
+      );
+      if (!taxonomy.retry || attempt === 1) break;
+      log(`check:changed gate failure classified as flake (${taxonomy.reason}); retrying once.`);
+      check = await runLogged("vp", checkArgs, {
+        cwd,
+        env,
+        log: NodePath.join(logDir, "check-changed.log"),
+      });
+    }
+    if (check !== 0) {
+      const taxonomy = classifyGateFailure({
+        exitCode: check,
+        logText: NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8"),
+      });
+      log(
+        `Gate failure taxonomy: kind=${taxonomy.kind} retry=${taxonomy.retry} reason=${taxonomy.reason}` +
+          (taxonomy.files.length > 0 ? ` files=${taxonomy.files.join(",")}` : ""),
+      );
+    }
     const asked = /give a run of this change at least (\d+) GiB/.exec(
       NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8").replace(ANSI, ""),
     )?.[1];
@@ -604,10 +645,16 @@ async function steps(values: Map<string, string | true>): Promise<void> {
           const [outcome, step, time] = line.trim().split(/\s{2,}/);
           return outcome === "FAIL" || outcome === "TIMEOUT" ? [`${step}: ${outcome} ${time}`] : [];
         });
+      const taxonomy = classifyGateFailure({
+        exitCode: check,
+        logText: NodeFS.readFileSync(checkLog, "utf8"),
+      });
       failures.push(
         ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
-          (step) => `check:changed: ${step} (${checkLog})`,
+          (step) =>
+            `check:changed: ${step} [gate: ${taxonomy.kind}, ${taxonomy.reason}] (${checkLog})`,
         ),
+        ...(taxonomy.files.length > 0 ? [`failing files: ${taxonomy.files.join(", ")}`] : []),
       );
       if (steps.some((step) => step.startsWith("format: FAIL"))) {
         throw new Error(`Release gate failed before workspace suites:\n${failures.join("\n")}`);
@@ -1388,10 +1435,134 @@ function releaseConnector(
  * follows its log until it ends. A unit already running for the commit is followed, not
  * started twice. The unit writes its exit code last; a unit gone without one died.
  */
+/**
+ * Cancels older same-kind units superseded by this rev (main revs only;
+ * trial units untouched). Returns blocking units (newer descendant active).
+ */
+function supersedeOlderReleaseUnits(
+  sha: string,
+  ownUnit: string,
+  connector: boolean,
+): ReadonlyArray<string> {
+  const git = (args: string[]) => NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
+  // Ancestry needs the objects locally; a shallow or stale checkout just skips coalescing.
+  git(["fetch", "--quiet", "origin", "main"]);
+  const isAncestor = (ancestor: string, descendant: string) =>
+    git(["merge-base", "--is-ancestor", ancestor, descendant]).status === 0;
+  let mainSha: string;
+  try {
+    mainSha = resolveSha("main");
+  } catch {
+    log("Release coalescing skipped: cannot resolve origin/main");
+    return [];
+  }
+  if (!isAncestor(sha, mainSha)) {
+    log(`Release coalescing skipped: ${sha.slice(0, 7)} is not on main`);
+    return [];
+  }
+  const kind = connector ? "connector" : "release";
+  const listUnits = () =>
+    NodeChildProcess.spawnSync(
+      "systemctl",
+      ["--user", "list-units", "fork-release-*", "--all", "--no-legend", "--no-pager"],
+      { encoding: "utf8" },
+    ).stdout ?? "";
+  const blockers: Array<string> = [];
+  const cancelled = new Set<string>();
+  for (const line of listUnits().split(/\r?\n/)) {
+    const [unitName, , activeState] = line.trim().split(/\s+/);
+    if (!unitName || unitName === ownUnit) continue;
+    const parsed = releaseUnitRev(unitName);
+    if (parsed === null || parsed.trial) continue;
+    if (parsed.kind !== kind) continue;
+    const resolved = git(["rev-parse", "--verify", `${parsed.short}^{commit}`]);
+    if (resolved.status !== 0) continue;
+    const otherSha = (resolved.stdout ?? "").trim();
+    if (
+      activeState === "active" &&
+      isStaleReleaseStarter({
+        sameRev: otherSha === sha,
+        newIsAncestorOfOther: isAncestor(sha, otherSha),
+        otherIsAncestorOfMain: isAncestor(otherSha, mainSha),
+      })
+    ) {
+      blockers.push(unitName);
+      continue;
+    }
+    if (
+      !shouldCancelSupersededRelease({
+        sameRev: otherSha === sha,
+        otherIsAncestorOfNew: isAncestor(otherSha, sha),
+        otherIsAncestorOfMain: isAncestor(otherSha, mainSha),
+        newIsAncestorOfMain: true,
+      })
+    ) {
+      continue;
+    }
+    log(`Cancelling superseded ${unitName} (${parsed.short}) for newer release ${sha.slice(0, 7)}`);
+    cancelled.add(unitName);
+    NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unitName], {
+      encoding: "utf8",
+    });
+  }
+  // Queued-but-not-started jobs for the cancelled units would start them again
+  // (or hold the manager) even after the stop; cancel those job ids too.
+  const jobs = NodeChildProcess.spawnSync(
+    "systemctl",
+    ["--user", "list-jobs", "--no-legend", "--no-pager"],
+    { encoding: "utf8" },
+  );
+  for (const job of systemdJobsForUnits(jobs.stdout ?? "")) {
+    if (!cancelled.has(job.unit)) continue;
+    log(`Cancelling queued job ${job.id} for superseded ${job.unit}`);
+    NodeChildProcess.spawnSync("systemctl", ["--user", "cancel", job.id], { encoding: "utf8" });
+  }
+  // A stop is requested synchronously but the unit terminates asynchronously:
+  // spawning now would overlap the dying unit (da2957c/d192a6c overlapped 12s
+  // on 2026-12-24). Wait until every cancelled unit is actually inactive
+  // before the caller starts its own, so exactly one tip unit runs at a time.
+  for (let waited = 0; cancelled.size > 0 && waited < 60; waited++) {
+    const stillActive = listUnits()
+      .split(/\r?\n/)
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([, , activeState]) => activeState === "active")
+      .map(([unitName]) => unitName)
+      .filter((unitName) => cancelled.has(unitName));
+    if (stillActive.length === 0) break;
+    if (waited === 0) log(`Waiting for superseded units to stop: ${stillActive.join(", ")}`);
+    NodeChildProcess.spawnSync("sleep", ["1"]);
+  }
+  return blockers;
+}
+
+/**
+ * Refuses to launch from a checkout predating the releaser serializer: such
+ * checkouts have no supersede logic and would silently bypass coalescing.
+ * The evidence and remedy are named so the caller launches from a current
+ * checkout instead of guessing.
+ */
+function assertReleaserCurrent(): void {
+  const git = (args: string[]) =>
+    NodeChildProcess.spawnSync("git", ["-C", HERE, ...args], { encoding: "utf8" });
+  git(["fetch", "--quiet", "origin", "main"]);
+  const head = git(["rev-parse", "HEAD"]).stdout?.trim();
+  const containsRequired =
+    head === REQUIRED_RELEASER_REV ||
+    git(["merge-base", "--is-ancestor", REQUIRED_RELEASER_REV, "HEAD"]).status === 0;
+  const reason = staleCheckoutReason({ headRev: head, containsRequired });
+  if (reason !== undefined) {
+    throw new Error(
+      `Refusing to launch: ${reason}. Launch from a checkout at ${REQUIRED_RELEASER_REV.slice(0, 7)} or newer (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
+    );
+  }
+}
+
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
+  assertReleaserCurrent();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   const profile = releaseProfile(values.get("profile"), values.has("full"));
-  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${values.has("dry-run") ? "-trial" : ""}`;
+  const priority = releasePriority(values.get("priority"));
+  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${priority === "p0" ? "-p0" : ""}${values.has("dry-run") ? "-trial" : ""}`;
   const unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
   const logFile = NodePath.join(stateDir, `${runId}.log`);
@@ -1406,6 +1577,36 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       }).stdout.trim(),
     );
   NodeFS.mkdirSync(stateDir, { recursive: true });
+  // A launcher systemd-run unit named fork-release-<rev> is the very unit this
+  // process would spawn: following it would follow itself forever (the stall
+  // that held 84ebdbf with no jobs submitted). Run in-process instead.
+  let ownUnit: string | undefined;
+  try {
+    ownUnit = systemdUnitFromCgroup(NodeFS.readFileSync("/proc/self/cgroup", "utf8"));
+  } catch {
+    ownUnit = undefined;
+  }
+  if (releaseUnitCollision(ownUnit, unit)) {
+    log(
+      `Launcher unit ${ownUnit} collides with the release unit ${unit}; running in-process instead of following itself`,
+    );
+    const blocked = supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector"));
+    if (blocked.length > 0) {
+      throw new Error(
+        `Release ${sha.slice(0, 7)} is superseded by ${blocked.join(", ")}; not starting a competing build`,
+      );
+    }
+    await release(values);
+    return 0;
+  }
+  // One tip build at a time on this host: supersede older same-kind units
+  // (also when merely following our own), and never start beside a newer one.
+  const blockers = supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"));
+  if (blockers.length > 0 && !active()) {
+    throw new Error(
+      `Release ${sha.slice(0, 7)} is superseded by ${blockers.join(", ")}; not starting a competing build`,
+    );
+  }
   if (active()) {
     log(`Following ${unit}, already running`);
   } else {
@@ -1455,7 +1656,19 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     follow();
     if (NodeFS.existsSync(exitFile)) {
       follow();
-      return Number(NodeFS.readFileSync(exitFile, "utf8").trim());
+      const code = Number(NodeFS.readFileSync(exitFile, "utf8").trim());
+      if (code !== 0 && NodeFS.existsSync(logFile)) {
+        const taxonomy = lastGateFailure(NodeFS.readFileSync(logFile, "utf8"));
+        if (taxonomy) {
+          log(
+            `Gate failure taxonomy: kind=${taxonomy.kind} retry=${taxonomy.retry} reason=${taxonomy.reason}` +
+              (Array.isArray(taxonomy.files) && taxonomy.files.length > 0
+                ? ` files=${taxonomy.files.join(",")}`
+                : ""),
+          );
+        }
+      }
+      return code;
     }
     if (gone()) {
       // The unit writes its exit code just before it ends; read once more after a pause.
@@ -1469,9 +1682,37 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   }
 }
 
+/**
+ * Priority lane: a p0 build cancels queued (never running) fork jobs of lower
+ * priority on the heavy host, so parity/photos builds are not stuck behind
+ * ordinary revs. Best effort: an unreachable queue loses only the preemption.
+ */
+function preemptPendingReleaseJobs(host: string, priority: string): void {
+  if (priority !== "p0") return;
+  const listed = NodeChildProcess.spawnSync("ssh", [host, "heavy-queue ls --json"], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  if (listed.status !== 0) return;
+  let jobs: unknown;
+  try {
+    jobs = JSON.parse(listed.stdout ?? "{}").jobs;
+  } catch {
+    return;
+  }
+  for (const id of pendingReleaseJobsToCancel(jobs, { newPriority: priority })) {
+    log(`Preempting queued heavy-queue job ${id} on ${host} for p0 release`);
+    NodeChildProcess.spawnSync("ssh", [host, `heavy-queue cancel --pending-only ${id}`], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  }
+}
+
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const priority = releasePriority(values.get("priority"));
   const mem = stringFlag(
     values,
     "mem",
@@ -1504,6 +1745,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
+  if (host && !dryRun) preemptPendingReleaseJobs(host, priority);
 
   const node = heavyHostNode(host);
   // Browser tests miss their timeouts on a busy host's batch cores, so whenever workspace suites
@@ -1545,7 +1787,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       }
       const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
       if (dryRun) delete env.REMOTE_RUN_PRIORITY;
-      else env.REMOTE_RUN_PRIORITY = "release";
+      else env.REMOTE_RUN_PRIORITY = priority === "p0" ? "p0" : "release";
       return new Promise<string>((resolve, reject) => {
         if (stopped !== undefined) return reject(stopped);
         const child = NodeChildProcess.spawn(

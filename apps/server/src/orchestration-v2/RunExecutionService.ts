@@ -65,6 +65,7 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
   isProviderStartFailure,
+  providerStartReportCause,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -2378,14 +2379,20 @@ export const layer: Layer.Layer<
             event.turnItem.threadId === input.run.threadId &&
             endsInRunawayRepetition(event.turnItem.text)
           ) {
-            runawayStopped = true;
             const rootTurn = yield* Ref.get(latestRootProviderTurn);
-            yield* Effect.logWarning("orchestration V2 stopped a turn repeating the same output", {
-              runId: input.run.id,
-              threadId: input.run.threadId,
-              turnItemId: event.turnItem.id,
-            });
-            if (rootTurn !== null)
+            // Latch only once an interrupt is actually dispatched: a detection before the root
+            // turn is known, or a failed interrupt, must retry on the next streaming update
+            // instead of disabling the guard for the rest of the attempt.
+            if (rootTurn !== null) {
+              runawayStopped = true;
+              yield* Effect.logWarning(
+                "orchestration V2 stopped a turn repeating the same output",
+                {
+                  runId: input.run.id,
+                  threadId: input.run.threadId,
+                  turnItemId: event.turnItem.id,
+                },
+              );
               yield* Ref.get(latestProviderThread).pipe(
                 Effect.flatMap((providerThread) =>
                   input.session.interruptTurn({ providerThread, providerTurnId: rootTurn.id }),
@@ -2393,13 +2400,20 @@ export const layer: Layer.Layer<
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
-                    Effect.logWarning("orchestration V2 failed to stop a repeating turn", {
-                      runId: input.run.id,
-                      cause,
-                    }),
+                    Effect.sync(() => {
+                      runawayStopped = false;
+                    }).pipe(
+                      Effect.andThen(
+                        Effect.logWarning("orchestration V2 failed to stop a repeating turn", {
+                          runId: input.run.id,
+                          cause,
+                        }),
+                      ),
+                    ),
                 ),
                 Effect.forkIn(scope),
               );
+            }
           }
           if (
             event.type === "provider_turn.updated" &&
@@ -2971,7 +2985,7 @@ export const layer: Layer.Layer<
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
-              cause,
+              cause: providerStartReportCause(cause),
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),

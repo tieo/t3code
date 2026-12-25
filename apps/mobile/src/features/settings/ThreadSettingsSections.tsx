@@ -214,6 +214,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      moveLimitedThreads?: boolean;
     },
   ) => props.write(patch);
 
@@ -255,6 +256,14 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
+            icon="clock"
+            label={gt`Move to an account with room`}
+            subtitle={gt`Move a thread that hit its usage limit to another account of the same group with room, and continue it there.`}
+            value={uniformMobileSetting(displayTargets, "moveLimitedThreads")}
+            disabled={disabledFor("moveLimitedThreads")}
+            onValueChange={(value) => writeToAll({ moveLimitedThreads: value })}
           />
         </SettingsSection>
       ) : null}

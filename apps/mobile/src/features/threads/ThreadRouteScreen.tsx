@@ -1364,7 +1364,10 @@ function ThreadRouteContent(
     try {
       await recoverFailedThreadDraft(creation);
     } catch (error) {
-      Dialog.alert(gt`Could not restore draft`, errorDisplayMessage(error, m) ?? String(error));
+      Dialog.alert(
+        gt`Could not restore draft`,
+        errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+      );
       return;
     }
     clearPendingThreadCreationOutcome(routeThreadIdentity);

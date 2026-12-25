@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import {
   type EnvironmentId,
   type ProviderDriverKind,
@@ -102,7 +103,9 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       toastManager.add({
         type: "error",
         title: gt`Could not save usage access`,
-        ...(cause instanceof Error ? { description: cause.message } : {}),
+        ...(cause instanceof Error && !isEffectInterruptError(cause)
+          ? { description: cause.message }
+          : {}),
       });
       return;
     }

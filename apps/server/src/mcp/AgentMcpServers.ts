@@ -250,7 +250,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex",
+  driver: "claudeAgent" | "codex" | "muse",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -301,6 +301,18 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const layout = yield* resolveCodexHomeLayout(settings);
     codexFiles.push(path.join(layout.sharedHomePath, "config.toml"));
   }
+  const museFiles: Array<string> = [];
+  for (const instance of enabledInstances(providerInstances, "muse")) {
+    const xdg = variable(instance, "XDG_CONFIG_HOME");
+    const instanceHome = variable(instance, "HOME");
+    const base =
+      xdg.length > 0
+        ? xdg
+        : instanceHome.length > 0
+          ? path.join(instanceHome, ".config")
+          : path.join(home, ".config");
+    museFiles.push(path.join(base, "muse", "settings.json"));
+  }
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
@@ -314,6 +326,14 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       driver: ProviderDriverKind.make("codex"),
       path: file,
       parse: parseCodexToml,
+    })),
+    // Muse's settings.json carries its servers in the shared shape, with
+    // http entries typed streamable-http, which the shared parser reads too.
+    ...unique(museFiles).map((file) => ({
+      agent: "Muse",
+      driver: ProviderDriverKind.make("muse"),
+      path: file,
+      parse: parseMcpServersJson,
     })),
     {
       agent: "Grok Build",

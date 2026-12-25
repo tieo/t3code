@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -64,8 +64,10 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
 );
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
+  const error = squashCause(cause);
+  return error instanceof Error
+    ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
+    : String(error);
 };
 
 /** Something on one environment that is in progress or needs a fix; a working source has none. */
@@ -261,7 +263,9 @@ export function DeviceSourcesSettings(props: {
         type: "error",
         title: gt`Device host not saved`,
         description:
-          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
+          error instanceof Error
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
+            : String(error),
       });
     }
   };

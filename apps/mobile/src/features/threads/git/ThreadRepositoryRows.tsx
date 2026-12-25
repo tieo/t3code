@@ -1,9 +1,7 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -196,11 +194,7 @@ export function ThreadRepositoryRows(props: {
     setAddingName(null);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Could not add ${{ name: repository.name }}`,
-        error instanceof Error ? error.message : String(error),
-      );
+      Dialog.alert(gt`Could not add ${{ name: repository.name }}`, causeDisplayText(result.cause));
       return;
     }
     props.onTaskFolderChange();

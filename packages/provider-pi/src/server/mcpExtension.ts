@@ -6,6 +6,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -43,6 +44,33 @@ type McpTool = {
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
+}
+
+function envStringList(name: string): Set<string> {
+  const raw = env(name);
+  if (raw === undefined) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((entry): entry is string => typeof entry === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+// T3 turns these off for the session; Pi's own mcp.json and skill scan stay
+// the user's files, so the extension filters what Pi would otherwise load.
+const disabledMcpServers = (): Set<string> => envStringList(piMcpConfig.DISABLED_SERVERS_ENV);
+const disabledSkills = (): Set<string> => envStringList(piMcpConfig.DISABLED_SKILLS_ENV);
+
+function stripDisabledSkills(prompt: string, off: ReadonlySet<string>): string {
+  if (off.size === 0) return prompt;
+  return prompt.replace(/<skill>\s*<name>([^<]*)<\/name>[\s\S]*?<\/skill>\s*/g, (block, name) =>
+    off.has(String(name).trim()) ? "" : block,
+  );
 }
 
 function runtimeMode(): RuntimeMode {
@@ -250,14 +278,14 @@ function isMcpToolError(result: unknown): boolean {
   );
 }
 
-function createMcpClient(endpoint: string, token: string) {
+function createMcpClient(endpoint: string, staticHeaders: Record<string, string>) {
   let nextId = 1;
   let sessionId: string | undefined;
 
   const headers = (): Record<string, string> => {
     const next: Record<string, string> = {
       accept: "application/json, text/event-stream",
-      authorization: token.startsWith("Bearer ") ? token : `Bearer ${token}`,
+      ...staticHeaders,
       "content-type": "application/json",
       // Effect's HTTP MCP rejects post-initialize requests without this
       // (400). The worktree client in McpHttpServer tests sends the same
@@ -332,7 +360,133 @@ function createMcpClient(endpoint: string, token: string) {
   };
 }
 
+function createStdioMcpClient(command: string, args: string[], extraEnv: Record<string, string>) {
+  let nextId = 1;
+  let buffer = "";
+  let child: ReturnType<typeof NodeChildProcess.spawn> | undefined;
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+
+  const failAll = (error: Error) => {
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+  };
+
+  const request = (method: string, params?: unknown, signal?: AbortSignal) => {
+    const proc = child;
+    if (proc === undefined || proc.stdin === null)
+      return Promise.reject(new Error("MCP stdio server is not started"));
+    const stdin = proc.stdin;
+    const id = nextId++;
+    const line = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
+    return new Promise<unknown>((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      signal?.addEventListener(
+        "abort",
+        () => {
+          if (pending.delete(id)) reject(new Error("MCP " + method + " aborted"));
+        },
+        { once: true },
+      );
+      stdin.write(line, (error) => {
+        if (error && pending.delete(id))
+          reject(error instanceof Error ? error : new Error(String(error)));
+      });
+    });
+  };
+
+  const notify = (method: string, params?: unknown) => {
+    child?.stdin?.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+  };
+
+  const listTools = async (signal?: AbortSignal) => {
+    const tools: McpTool[] = [];
+    let cursor: string | undefined;
+    do {
+      const result = (await request(
+        "tools/list",
+        cursor === undefined ? {} : { cursor },
+        signal,
+      )) as { tools?: McpTool[]; nextCursor?: string } | undefined;
+      tools.push(...(result?.tools ?? []));
+      cursor = result?.nextCursor;
+    } while (cursor);
+    return tools;
+  };
+
+  return {
+    async connect(signal?: AbortSignal) {
+      const proc = NodeChildProcess.spawn(command, args, {
+        env: { ...process.env, ...extraEnv },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      child = proc;
+      if (proc.stdout === null) throw new Error("MCP stdio server has no stdout pipe");
+      const stdout = proc.stdout;
+      stdout.setEncoding("utf8");
+      stdout.on("data", (chunk: string) => {
+        buffer += chunk;
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf("\n");
+          if (line.length === 0) continue;
+          let parsed: JsonRpcResponse;
+          try {
+            parsed = JSON.parse(line) as JsonRpcResponse;
+          } catch {
+            continue;
+          }
+          if (typeof parsed.id !== "number") continue;
+          const entry = pending.get(parsed.id);
+          if (entry === undefined) continue;
+          pending.delete(parsed.id);
+          if (parsed.error)
+            entry.reject(new Error(parsed.error.message ?? "MCP stdio request failed"));
+          else entry.resolve(parsed.result);
+        }
+      });
+      const fail = (error: Error) => failAll(error);
+      child.on("error", (error) => fail(error instanceof Error ? error : new Error(String(error))));
+      child.on("exit", (code) => fail(new Error("MCP stdio server exited (" + String(code) + ")")));
+      await request(
+        "initialize",
+        {
+          protocolVersion: PROTOCOL,
+          capabilities: {},
+          clientInfo: { name: "t3-pi-mcp", version: "1.0.0" },
+        },
+        signal,
+      );
+      notify("notifications/initialized", {});
+    },
+    listTools,
+    async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
+      return request("tools/call", { name, arguments: args }, signal);
+    },
+  };
+}
+
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  const offMcpServers = disabledMcpServers();
+  const offSkills = disabledSkills();
+  // Pi loads its own mcp.json beside this extension; a server T3 turns off
+  // stays out of the active loadout even when that file configures it.
+  const hideDisabledServerTools = () => {
+    if (
+      offMcpServers.size === 0 ||
+      typeof pi.getActiveTools !== "function" ||
+      typeof pi.setActiveTools !== "function"
+    )
+      return;
+    const prefixes = [...offMcpServers].map((name) => "mcp__" + name + "__");
+    const active = pi.getActiveTools();
+    const kept = active.filter((name) => !prefixes.some((prefix) => name.startsWith(prefix)));
+    if (kept.length !== active.length) pi.setActiveTools(kept);
+  };
   const userInstructionsPath = env(piMcpConfig.USER_INSTRUCTIONS_PATH_ENV);
   let userInstructions = "";
   let userInstructionsError: string | undefined;
@@ -375,7 +529,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      if (
+        name === "" ||
+        seen.has(name) ||
+        offSkills.has(name) ||
+        PI_CURRENCY_NAME_PATTERN.test(name)
+      )
+        continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -670,10 +830,26 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const token = env(piMcpConfig.TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
     pi.on("session_start", async (_event, ctx) => {
+      hideDisabledServerTools();
       ctx.ui.notify(
         "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
         "warning",
       );
+    });
+    pi.on("before_agent_start", (event) => {
+      hideDisabledServerTools();
+      const sections = event.systemPromptOptions?.sections;
+      if (
+        sections &&
+        typeof sections === "object" &&
+        event.systemPromptOptions?.forceSystemPrompt === undefined &&
+        typeof sections.skills === "string"
+      ) {
+        sections.skills = stripDisabledSkills(sections.skills, offSkills);
+        return undefined;
+      }
+      const stripped = stripDisabledSkills(event.systemPrompt, offSkills);
+      return stripped === event.systemPrompt ? undefined : { systemPrompt: stripped };
     });
     return;
   }
@@ -696,7 +872,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     (isDeferred(name) || active.includes("mcp__t3-code__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
-  const client = createMcpClient(endpoint, token);
+  const client = createMcpClient(endpoint, {
+    authorization: token.startsWith("Bearer ") ? token : `Bearer ${token}`,
+  });
   let started: Promise<void> | undefined;
 
   const registerTools = () => {
@@ -785,12 +963,117 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     return attempt;
   };
 
+  // T3's resolved external servers, in this session's file: Pi's own
+  // mcp.json stays the user's. Unreachable ones warn at session_start.
+  const externalServerWarnings: string[] = [];
+  const registerExternalServers = async () => {
+    const serversPath = env(piMcpConfig.SERVERS_PATH_ENV);
+    if (serversPath === undefined) return;
+    let servers: unknown;
+    try {
+      servers = JSON.parse(await NodeFSP.readFile(serversPath, "utf8")) as unknown;
+    } catch {
+      return;
+    }
+    if (!Array.isArray(servers)) return;
+    for (const raw of servers) {
+      const server = raw as { name?: unknown; transport?: Record<string, unknown> } | null;
+      const name = typeof server?.name === "string" ? server.name : undefined;
+      const transport = server?.transport;
+      if (
+        name === undefined ||
+        name === "t3-code" ||
+        name === "t3_code" ||
+        offMcpServers.has(name) ||
+        transport === undefined
+      )
+        continue;
+      const stringRecord = (value: unknown): Record<string, string> => {
+        const out: Record<string, string> = {};
+        if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+          for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+            if (typeof entry === "string") out[key] = entry;
+          }
+        }
+        return out;
+      };
+      const externalClient =
+        transport.type === "http" && typeof transport.url === "string"
+          ? createMcpClient(transport.url, stringRecord(transport.headers))
+          : transport.type === "stdio" && typeof transport.command === "string"
+            ? createStdioMcpClient(
+                transport.command,
+                Array.isArray(transport.args)
+                  ? transport.args.filter((arg): arg is string => typeof arg === "string")
+                  : [],
+                stringRecord(transport.env),
+              )
+            : undefined;
+      if (externalClient === undefined) {
+        externalServerWarnings.push(
+          "MCP server " +
+            name +
+            " has a transport this session cannot use; its tools are unavailable.",
+        );
+        continue;
+      }
+      try {
+        const signal = AbortSignal.timeout(10_000);
+        await externalClient.connect(signal);
+        const tools = await externalClient.listTools(signal);
+        for (const tool of tools) {
+          const toolName = "mcp__" + name + "__" + tool.name;
+          if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+          pi.registerTool({
+            name: toolName,
+            label: tool.name,
+            description: tool.description ?? tool.name,
+            parameters: jsonSchemaToTypebox(tool.inputSchema),
+            ...(supportsExposure
+              ? { outputSchema: mcpOutputSchema(tool), exposure: "direct" as const }
+              : {}),
+            async execute(_toolCallId, params, signal2) {
+              const result = await externalClient.callTool(
+                tool.name,
+                (params ?? {}) as Record<string, unknown>,
+                signal2,
+              );
+              const content = mcpModelContent(result);
+              if (
+                isMcpToolError(result) &&
+                !content.some((part) => part.type === "text" && part.text.length > 0)
+              ) {
+                content.push({
+                  type: "text",
+                  text: "MCP tool " + name + "/" + tool.name + " returned an error",
+                });
+              }
+              return {
+                content,
+                ...(result === undefined
+                  ? {}
+                  : { structuredContent: mcpScriptResult(result as JsonValue) }),
+                details: { server: name, tool: tool.name },
+                ...(isMcpToolError(result) ? { isError: true } : {}),
+              };
+            },
+          });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        externalServerWarnings.push("MCP server " + name + " unavailable: " + message);
+      }
+    }
+  };
+
   // CLI extensions load before builtins, and Pi keeps the first registration
   // of a tool name. Register now so the bridge owns the T3 namespace even when
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
+  await registerExternalServers().catch(() => undefined);
 
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
+    hideDisabledServerTools();
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -852,6 +1135,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // T3 selects the thread's model over RPC after session_start. Eager tools
     // loaded for Pi's default model would stay active after that switch.
     reconcileDiscovery();
+    for (const warning of externalServerWarnings.splice(0)) ctx.ui.notify(warning, "warning");
     try {
       await ensureStarted();
     } catch (error) {
@@ -886,8 +1170,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     ) {
       // A full prompt override bypasses Pi's later section rendering.
       sections.t3_code_orchestration = instructions;
+      if (typeof sections.skills === "string")
+        sections.skills = stripDisabledSkills(sections.skills, offSkills);
       return undefined;
     }
-    return { systemPrompt: event.systemPrompt + "\n\n" + instructions };
+    return {
+      systemPrompt: stripDisabledSkills(event.systemPrompt, offSkills) + "\n\n" + instructions,
+    };
   });
 }

@@ -5,7 +5,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useState } from "react";
-import { useMessages, T, useGT, Var } from "gt-react";
+import { useMessages, T, useGT, Var, msg } from "gt-react";
 
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useProjects, useThreadShell } from "../state/entities";
@@ -118,7 +118,7 @@ export function DevReplayHost() {
       toastManager.add({
         type: "error",
         title: gt`Replay failed`,
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
       }),
     );
   };

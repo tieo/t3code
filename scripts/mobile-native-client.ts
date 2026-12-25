@@ -199,10 +199,38 @@ export const androidSdk = Effect.gen(function* () {
   ];
   for (const sdk of candidates) {
     if (!sdk) continue;
-    const platformTools = path.join(sdk, "platform-tools");
-    if (yield* fs.exists(platformTools).pipe(Effect.orElseSucceed(() => false))) return sdk;
+    // platform-tools alone also matches stub SDK dirs; Gradle needs the full layout.
+    const complete = yield* Effect.forEach(
+      ["platform-tools", "platforms", "build-tools"],
+      (child) => fs.exists(path.join(sdk, child)).pipe(Effect.orElseSucceed(() => false)),
+      { concurrency: "unbounded" },
+    );
+    if (complete.every(Boolean)) return sdk;
   }
   return undefined;
+});
+
+/** Fail before Gradle starts when the SDK or JDK is missing/incomplete, instead of minutes in. */
+const assertAndroidBuildEnvironment = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const sdk = yield* androidSdk;
+  if (!sdk)
+    return yield* new NativeClientError({
+      message:
+        "No complete Android SDK found (needs platform-tools, platforms, and build-tools). Set ANDROID_HOME to a complete SDK installation.",
+    });
+  const javaHome = environment.JAVA_HOME?.trim();
+  const java = javaHome
+    ? yield* fs.exists(path.join(javaHome, "bin", "java")).pipe(Effect.orElseSucceed(() => false))
+    : yield* isCommandAvailable("java");
+  if (!java)
+    return yield* new NativeClientError({
+      message: javaHome
+        ? `JAVA_HOME=${javaHome} has no bin/java. Point JAVA_HOME at a JDK 17 installation.`
+        : "No java found. Set JAVA_HOME to a JDK 17 installation (Gradle cannot use a JRE).",
+    });
 });
 
 export const resolveAdb = Effect.gen(function* () {
@@ -781,11 +809,13 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   ).pipe(Effect.asVoid);
   if (platform === "ios" && !(yield* hasXcode)) return yield* buildIosOnEas(staging);
   if (platform === "android") {
+    yield* assertAndroidBuildEnvironment;
     yield* prebuildAndroid(app, prebuild);
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
+      // A reused daemon keeps the SDK/JDK of whatever environment started it.
+      ["--no-daemon", "app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
       true,
       android,
     );
@@ -837,10 +867,11 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
     });
   yield* command("vp", ["run", "prepare:native"], true);
   if (platform === "android") {
+    yield* assertAndroidBuildEnvironment;
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
+      ["--no-daemon", ":app:assembleDebug", `-PnitroUIAbis=${abi}`],
       true,
       android,
     );
