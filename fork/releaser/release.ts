@@ -1030,6 +1030,9 @@ function build(values: Map<string, string | true>): void {
       "--brand",
       brand,
       ...(values.has("check-base") ? ["--check-base", stringFlag(values, "check-base")] : []),
+      ...(values.has("check-timeout")
+        ? ["--check-timeout", stringFlag(values, "check-timeout")]
+        : []),
       "--out",
       outDir,
       "--logs",
