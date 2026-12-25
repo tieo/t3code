@@ -66,6 +66,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as ErrorReporting from "../../observability/ErrorReporting.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -309,6 +310,10 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   // Optional so compositions without settings simply never auto-accept.
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const errorReporting = Option.getOrElse(
+    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+    () => ErrorReporting.disabled,
+  );
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -366,6 +371,24 @@ const make = Effect.gen(function* () {
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
   ) {
+    yield* Effect.logWarning("handoff.move-failed", {
+      threadId,
+      handoffId: failed.handoffId,
+      environmentId: failed.environmentId,
+      label: failed.label,
+      lastError: failed.lastError,
+    });
+    errorReporting.report({
+      kind: "handoff-move-failed",
+      level: "error",
+      message: `Thread handoff to ${failed.label} failed: ${failed.lastError}`,
+      fingerprint: ["handoff-move-failed", failed.environmentId, failed.lastError],
+      tags: {
+        threadId,
+        handoffId: failed.handoffId,
+        destination: failed.environmentId,
+      },
+    });
     yield* setHandoff(threadId, expected, failed, "failed");
     yield* Effect.gen(function* () {
       const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
