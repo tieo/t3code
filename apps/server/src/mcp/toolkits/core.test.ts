@@ -514,9 +514,15 @@ it.effect(
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const refused = yield* server
-        .callTool({ name: "t3_thread_organize", arguments: { action: "snooze" } })
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: { action: "snooze", threadId },
+        })
         .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
       expect(refused.isError).toBe(true);
@@ -527,10 +533,17 @@ it.effect(
       const result = yield* server
         .callTool({
           name: "t3_thread_organize",
-          arguments: { action: "snooze", snoozeReason: "signal:usage-limit-reset" },
+          arguments: {
+            action: "snooze",
+            snoozeReason: "signal:usage-limit-reset",
+            threadId,
+          },
         })
         .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
       expect(result.content).toEqual([
@@ -546,7 +559,9 @@ it.effect(
     }).pipe(
       Effect.provide(
         layerThreadServer({
-          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+          // No active run: the agent-solvable gate would refuse before the
+          // snoozeReason check this test exercises.
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
           wrapThreads: (real) => ({
             dispatch: (command) =>
               Effect.sync(() => {
