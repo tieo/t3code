@@ -663,11 +663,41 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
       }
       plan.record();
+      // Deferred from the fast pre-publication gate: knip, lint, and types run here,
+      // after publication, with the delta tests already covered by the suites above.
+      log("Running deferred check:changed (knip, lint, types) as post-publication validation...");
+      run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
+      const deferredArgs = ["run", "check:changed", checkBase, "--skip-tests"];
+      if (values.has("check-timeout")) {
+        deferredArgs.push("--timeout", stringFlag(values, "check-timeout"));
+      }
+      const deferred = await runLogged("vp", deferredArgs, {
+        cwd,
+        env,
+        log: NodePath.join(logDir, "check-changed.log"),
+      });
+      if (deferred !== 0) {
+        throw new Error(
+          `Post-publication check:changed failed with ${deferred} (${NodePath.join(logDir, "check-changed.log")})`,
+        );
+      }
       return;
     }
     const checkStart = Date.now();
-    log("Check our changes against the base...");
     const profile = releaseProfile(values.get("profile"), values.has("full"));
+    if (profile === "fast") {
+      // Fast release: the archive build and its exact-artifact smoke test are the
+      // pre-publication gate. check:changed (knip, lint, delta tests) and the
+      // workspace suites run afterwards as post-publication validation.
+      const plan = suitePlan(suites, values, publicConfig, receipts);
+      plan.record();
+      log(
+        "Fast profile: check:changed and workspace suites deferred to post-publication validation.",
+      );
+      log(`Prepublication gate passed in ${elapsed(checkStart)}`);
+      return;
+    }
+    log("Check our changes against the base...");
     run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
     const checkArgs = ["run", "check:changed", checkBase];
     if (values.has("check-timeout")) {

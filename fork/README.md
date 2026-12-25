@@ -157,7 +157,7 @@ deploy ([06_deploy-probe.md](../docs/operations/06_deploy-probe.md)).
 
 | Profile          | Before publication                                                                                               | After publication                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `fast` (default) | Affected checks and tests, plus archive smoke                                                                    | Full workspace suite                                                                          |
+| `fast` (default) | Archive build and its exact-artifact smoke test only                                                             | Affected checks (knip, lint, types), delta tests via the full workspace suite                 |
 | `medium`         | Affected checks and the complete affected suites selected from a matching validated ancestor, plus archive smoke | Remaining workspace suites. If no reusable evidence exists, all suites run before publication |
 | `safe`           | Affected checks, all workspace suites, and archive smoke                                                         | No remaining suites                                                                           |
 
