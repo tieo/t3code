@@ -1511,6 +1511,27 @@ function supersedeOlderReleaseUnits(
     log(`Cancelling superseded ${unitName} (${parsed.short}) for newer release ${sha.slice(0, 7)}`);
     cancelled.add(unitName);
     runUnit(["stop", unitName]);
+    // Tombstone the cancelled rev on the build host: its launcher may
+    // outlive the unit stop (a remote-run serve session) and would
+    // otherwise resubmit fresh phase jobs after this supersede.
+    const marker = `/var/tmp/fork-release-superseded/${otherSha.slice(0, 7)}`;
+    if (remoteHost === undefined) {
+      try {
+        NodeFS.mkdirSync("/var/tmp/fork-release-superseded", { recursive: true });
+        NodeFS.writeFileSync(marker, `${sha}\n`);
+      } catch {
+        /* the unit stop above is the primary signal */
+      }
+    } else {
+      NodeChildProcess.spawnSync(
+        "ssh",
+        [
+          remoteHost,
+          `mkdir -p /var/tmp/fork-release-superseded && printf '%s\n' '${sha}' > ${marker}`,
+        ],
+        { encoding: "utf8" },
+      );
+    }
   }
   // Queued-but-not-started jobs for the cancelled units would start them again
   // (or hold the manager) even after the stop; cancel those job ids too.
@@ -1789,11 +1810,26 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       return await stopRunning(error, steps);
     }
   };
+  const supersededOnWorker = (workerHost: string): boolean => {
+    const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
+    const result =
+      workerHost === NodeOS.hostname()
+        ? NodeChildProcess.spawnSync("test", ["-f", marker], { encoding: "utf8" })
+        : NodeChildProcess.spawnSync("ssh", [workerHost, `test -f ${marker}`], {
+            encoding: "utf8",
+          });
+    return result.status === 0;
+  };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
+    if (!dryRun && supersededOnWorker(workerHost)) {
+      throw new Error(
+        `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
+      );
+    }
     const archiveOnly = kind === "archive";
     const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
     return await (async () => {
@@ -1823,10 +1859,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
             String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
-            // One label per step, never per commit: heavy-queue learns a label's peak from its
-            // past runs and raises an ask below it, so each step's ask follows what it used.
+            // One label per step plus this rev: heavy-queue learns a step's peak across
+            // revs by kind, and the rev suffix lets it serialize releasers per host
+            // (defer other revs, cancel their pending jobs at admission).
             "--label",
-            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}`,
+            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
             ...(kind === "browser" ? ["--quiet"] : []),
