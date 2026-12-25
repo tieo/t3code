@@ -444,6 +444,25 @@ describe("user instruction files", () => {
         home,
       );
       assert.deepStrictEqual(loaded.files, []);
+
+      // From a worktree, Muse loads its own worktree-keyed memory, not the canonical
+      // repo one, so the canonical file is delivered rather than deduped away.
+      const worktree = `${home}/wt`;
+      yield* fileSystem.makeDirectory(`${home}/repo/.git/worktrees/wt`, { recursive: true });
+      yield* fileSystem.makeDirectory(worktree, { recursive: true });
+      yield* fileSystem.writeFileString(
+        `${worktree}/.git`,
+        `gitdir: ${project}/.git/worktrees/wt\n`,
+      );
+      const fromWorktree = yield* loadUserInstructionFiles(
+        [],
+        { cwd: worktree, ...MUSE_INSTRUCTION_SOURCES },
+        home,
+      );
+      assert.deepStrictEqual(
+        fromWorktree.files.map((file) => file.text),
+        ["Canonical memory marker."],
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

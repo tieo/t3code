@@ -253,7 +253,10 @@ export const MUSE_INSTRUCTION_SOURCES: NativeSources = {
   globalFiles: [["~/.config/muse/AGENTS.md", "~/.config/muse/CLAUDE.md"]],
   projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
   projectSearch: "cwd",
-  autoMemoryFiles: ["{canonicalMemory}", "~/.local/share/muse/memory/personal/MEMORY.md"],
+  autoMemoryFiles: [
+    "~/.local/share/muse/memory/projects/{encodedCwdNoDash}-{fnvCwd}/MEMORY.md",
+    "~/.local/share/muse/memory/personal/MEMORY.md",
+  ],
 };
 
 /**

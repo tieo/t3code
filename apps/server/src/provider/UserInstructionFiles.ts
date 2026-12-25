@@ -93,8 +93,15 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // `~` means the seat user's home, not necessarily this server process's (a system server
+  // runs as root while sessions run as the user); derive it from the cwd when it is in a home.
+  const effectiveHome =
+    native.cwd === null
+      ? home
+      : (/^(\/home\/[^/]+|\/Users\/[^/]+)(?:\/|$)/.exec(native.cwd)?.[1] ?? home);
+  const expand = (file: string): string => expandHomePath(file, effectiveHome);
   const choices: Array<ReadonlyArray<string>> = native.globalFiles.map((choice) =>
-    (typeof choice === "string" ? [choice] : choice).map((file) => expandHomePath(file, home)),
+    (typeof choice === "string" ? [choice] : choice).map(expand),
   );
   if (native.cwd !== null && native.projectFileNames.length > 0) {
     const directories = yield* projectDirectories(
@@ -144,13 +151,17 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
   if (native.cwd !== null && native.autoMemoryFiles !== undefined) {
     const encodedCwd = native.cwd.replaceAll("/", "-");
     for (const file of native.autoMemoryFiles) {
-      const expanded = file.includes("{canonicalMemory}")
-        ? file.replaceAll(
-            "{canonicalMemory}",
-            canonicalMemoryFile(home, yield* repoRootOf(native.cwd)),
-          )
-        : file.replaceAll("{encodedCwd}", encodedCwd);
-      choices.push([expandHomePath(expanded, home)]);
+      let expanded = file
+        .replaceAll("{encodedCwd}", encodedCwd)
+        .replaceAll("{encodedCwdNoDash}", encodedCwd.replace(/^-/, ""))
+        .replaceAll("{fnvCwd}", fnv1a64(native.cwd));
+      if (expanded.includes("{canonicalMemory}")) {
+        expanded = expanded.replaceAll(
+          "{canonicalMemory}",
+          canonicalMemoryFile(effectiveHome, yield* repoRootOf(native.cwd)),
+        );
+      }
+      choices.push([expand(expanded)]);
     }
   }
   const candidates: Array<string> = [];
@@ -165,7 +176,7 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
   if (native.ruleDirectories !== undefined) {
     const rules = native.ruleDirectories;
     const directories = [
-      ...rules.global.map((directory) => expandHomePath(directory, home)),
+      ...rules.global.map((directory) => expand(directory)),
       ...(native.cwd === null
         ? []
         : rules.project.map((directory) => path.resolve(native.cwd!, directory))),
@@ -301,7 +312,9 @@ export const loadUserInstructionFiles = Effect.fn("UserInstructionFiles.load")(f
   // The shared canonical memory for this repo: one store every provider reads, in whatever
   // native shape it has. Left out when this provider already loads that file itself.
   if (native.cwd !== null) {
-    const canonical = canonicalMemoryFile(home, yield* repoRootOf(native.cwd));
+    const repoRoot = yield* repoRootOf(native.cwd);
+    const userHome = /^(\/home\/[^/]+|\/Users\/[^/]+)(?:\/|$)/.exec(repoRoot)?.[1] ?? home;
+    const canonical = canonicalMemoryFile(userHome, repoRoot);
     const real = yield* fileSystem.realPath(canonical).pipe(
       Effect.asSome,
       Effect.orElseSucceed(() => Option.none<string>()),
