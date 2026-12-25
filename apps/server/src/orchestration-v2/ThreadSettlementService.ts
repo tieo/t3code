@@ -273,30 +273,6 @@ export const WAITING_SNOOZE_TOTAL_MS = LAST_TURN_WAIT_HOLD_MS;
 const WAITING_SNOOZE_EXTEND_BEFORE_MS = 2 * 60 * 1_000;
 
 /**
- * The last run ended asking the user to decide, with nothing else pending:
- * no background work owed, no card already waiting, not settled or snoozed.
- * Such a thread waits snoozed until the user answers instead of settling.
- */
-export function shouldSnoozeForDecision(args: {
-  readonly waiting: boolean;
-  readonly snoozed: boolean;
-  readonly settled: boolean;
-  readonly hasPendingRequest: boolean;
-  readonly latestRunCompletedAtMs: number | null;
-  readonly latestAssistantText: string | null;
-}): boolean {
-  return (
-    !args.waiting &&
-    !args.snoozed &&
-    !args.settled &&
-    !args.hasPendingRequest &&
-    args.latestRunCompletedAtMs !== null &&
-    args.latestAssistantText !== null &&
-    isDecisionQuestion(args.latestAssistantText)
-  );
-}
-
-/**
  * The last run ended, nothing is pending for the user, and background work the agent started
  * still owes it a wake (a command or subagent from that turn, or work that holds completion).
  * Such a thread has nothing for the user to look at yet, so it waits snoozed instead of
@@ -617,9 +593,6 @@ export const make = Effect.gen(function* () {
     }
   >();
 
-  // Decision snoozes this service set, untilMs included; in memory only, like waiting snoozes.
-  const decisionSnoozes = new Map<ThreadId, { readonly untilMs: number }>();
-
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
     threadId?: ThreadId,
@@ -674,7 +647,6 @@ export const make = Effect.gen(function* () {
     // the user yet: snooze it, and let the follow-up run's completion be the wake signal. The
     // timer is only a bound for a lost wake, extended only while work is still genuinely owed.
     const waitingSnoozedIds = new Set<ThreadId>();
-    const decisionSnoozedIds = new Set<ThreadId>();
     if (settings.autoSnoozeWaitingThreads) {
       const snoozeWaiting = (id: ThreadId, untilMs: number, signal: ThreadWaitSignalKind) =>
         orchestrator.dispatch({
@@ -774,87 +746,10 @@ export const make = Effect.gen(function* () {
         { concurrency: 8 },
       );
     }
-    // A thread whose last turn ended only asking the user to decide waits snoozed until
-    // the user answers (a later user message) or the bound expires, so the decision stays
-    // held with its question on top instead of settling into Done. Targeted sweeps only:
-    // the records read is one thread per run completion.
-    if (settings.autoSnoozeWaitingThreads && threadId !== undefined) {
-      for (const thread of threads) {
-        yield* Effect.gen(function* () {
-          const snoozedUntilMs = toMillis(thread.snoozedUntil);
-          const marker = decisionSnoozes.get(thread.id);
-          if (marker !== undefined) {
-            const answeredAtMs = toMillis(thread.latestUserMessageAt);
-            const snoozedAtMs = toMillis(thread.snoozedAt);
-            if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) {
-              decisionSnoozes.delete(thread.id);
-              return;
-            }
-            if (answeredAtMs !== null && snoozedAtMs !== null && answeredAtMs > snoozedAtMs) {
-              yield* orchestrator.dispatch({
-                type: "thread.unsnooze",
-                commandId: CommandId.make(
-                  `server:decision-unsnooze:${thread.id}:${snoozedUntilMs}`,
-                ),
-                threadId: thread.id,
-                reason: "system",
-              });
-              decisionSnoozes.delete(thread.id);
-              return;
-            }
-            decisionSnoozedIds.add(thread.id);
-            return;
-          }
-          const records = yield* projections
-            .getThreadRecords(thread.id, ["messages"])
-            .pipe(Effect.orElseSucceed(() => null));
-          const latestAssistant = (records?.messages ?? [])
-            .filter(
-              (message) =>
-                message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
-            )
-            .sort(
-              (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
-            )[0];
-          if (
-            !shouldSnoozeForDecision({
-              waiting: threadWaitsOnBackgroundWork(thread, nowMs),
-              snoozed: snoozedUntilMs !== null && snoozedUntilMs > nowMs,
-              settled: thread.settledOverride === "settled",
-              hasPendingRequest: thread.pendingRuntimeRequest !== null,
-              latestRunCompletedAtMs: toMillis(thread.latestRunCompletedAt),
-              latestAssistantText: latestAssistant?.text ?? null,
-            })
-          ) {
-            return;
-          }
-          const untilMs = nowMs + WAITING_SNOOZE_TOTAL_MS;
-          yield* orchestrator.dispatch({
-            type: "thread.snooze",
-            commandId: CommandId.make(`server:decision-snooze:${thread.id}:${untilMs}`),
-            threadId: thread.id,
-            snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(untilMs)),
-            snoozeReason: "signal:decide-prose",
-          });
-          decisionSnoozes.set(thread.id, { untilMs });
-          decisionSnoozedIds.add(thread.id);
-        }).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.logDebug("decision snooze skipped", {
-                threadId: thread.id,
-                cause: Cause.pretty(cause),
-              }),
-          ),
-        );
-      }
-    }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
         !waitingSnoozedIds.has(thread.id) &&
-        !decisionSnoozedIds.has(thread.id) &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
@@ -902,6 +797,12 @@ export const make = Effect.gen(function* () {
         .sort(
           (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
         )[0];
+      if (latestAssistant !== undefined && isDecisionQuestion(latestAssistant.text)) {
+        yield* Effect.logDebug("automatic settlement refused: awaiting user decision", {
+          threadId: thread.id,
+        });
+        return false;
+      }
       let branchAheadOfDefault: number | null = null;
       if (thread.branch !== null) {
         const cwd =

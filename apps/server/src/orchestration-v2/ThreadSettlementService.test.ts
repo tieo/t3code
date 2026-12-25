@@ -214,51 +214,6 @@ describe("waiting snooze bound", () => {
   });
 });
 
-describe("shouldSnoozeForDecision", () => {
-  const eligible = {
-    waiting: false,
-    snoozed: false,
-    settled: false,
-    hasPendingRequest: false,
-    latestRunCompletedAtMs: NOW_MS,
-    latestAssistantText: "All checks pass. Should I deploy now or hold?",
-  };
-
-  it("snoozes only a finished turn ending in a decision question", () => {
-    expect(ThreadSettlementService.shouldSnoozeForDecision(eligible)).toBe(true);
-    expect(
-      ThreadSettlementService.shouldSnoozeForDecision({
-        ...eligible,
-        latestAssistantText: "All checks pass.",
-      }),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, latestAssistantText: null }),
-    ).toBe(false);
-  });
-
-  it("never snoozes over work, a pending card, settlement, or an open snooze", () => {
-    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, waiting: true })).toBe(
-      false,
-    );
-    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, snoozed: true })).toBe(
-      false,
-    );
-    expect(ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, settled: true })).toBe(
-      false,
-    );
-    expect(
-      ThreadSettlementService.shouldSnoozeForDecision({ ...eligible, hasPendingRequest: true }),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.shouldSnoozeForDecision({
-        ...eligible,
-        latestRunCompletedAtMs: null,
-      }),
-    ).toBe(false);
-  });
-});
-
 describe("threadWaitsOnBackgroundWork", () => {
   const latestRunId = RunId.make("run:latest");
   const base = {
@@ -1022,6 +977,13 @@ describe("delegated limit recovery sweep", () => {
     readonly autoResumeLimitedThreads?: boolean;
     readonly hasRunInterruptRequest?: boolean;
     readonly dispatchError?: Orchestrator.OrchestratorDispatchError;
+    readonly messages?: ReadonlyArray<{
+      readonly role: "user" | "assistant";
+      readonly createdBy: "user" | "agent";
+      readonly streaming: boolean;
+      readonly text: string;
+      readonly updatedAt: DateTime.Utc;
+    }>;
   }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1055,6 +1017,7 @@ describe("delegated limit recovery sweep", () => {
               Deferred.succeed(readCandidates, undefined).pipe(Effect.as(options.candidates)),
             getLimitRecoveryCandidates: () => Effect.succeed(options.recoveries ?? []),
             hasRunInterruptRequest: () => Effect.succeed(options.hasRunInterruptRequest ?? false),
+            getThreadRecords: () => Effect.succeed({ messages: options.messages ?? [] }),
           } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
           Layer.succeed(ProjectStore.ProjectStoreV2, {
             listShells: () => Effect.succeed([]),
@@ -1339,6 +1302,32 @@ describe("delegated limit recovery sweep", () => {
               { taskId: "task-asked", kind: "command", description: "build", runId },
             ],
           }),
+        ],
+      });
+      expect(result.dispatched).toEqual([]);
+    }),
+  );
+
+  it.effect("never auto-snoozes a completed thread whose reply asks a follow-up question", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({
+            id: ThreadId.make("thread-drone"),
+            status: "completed",
+            latestRunId: RunId.make("run-1"),
+            latestRunCompletedAt: at(-55),
+            latestUserMessageAt: at(-60_000),
+          }),
+        ],
+        messages: [
+          {
+            role: "assistant",
+            createdBy: "agent",
+            streaming: false,
+            text: "What is your total budget in euros? Should I set that up?",
+            updatedAt: at(-200),
+          },
         ],
       });
       expect(result.dispatched).toEqual([]);
