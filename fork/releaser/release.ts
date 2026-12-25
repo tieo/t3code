@@ -583,6 +583,9 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     const profile = releaseProfile(values.get("profile"), values.has("full"));
     run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
     const checkArgs = ["run", "check:changed", checkBase];
+    if (values.has("check-timeout")) {
+      checkArgs.push("--timeout", stringFlag(values, "check-timeout"));
+    }
     if (profile !== "fast") checkArgs.push("--skip-tests");
     if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
       checkArgs.push("--skip-react-compiler");
@@ -1889,6 +1892,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ...(kind === "browser" ? ["--browser-only"] : []),
             ...(kind === "android" ? ["--android"] : []),
             ...(kind === "checks" && browserElsewhere ? ["--browser-elsewhere"] : []),
+            ...(values.has("check-timeout")
+              ? ["--check-timeout", stringFlag(values, "check-timeout")]
+              : []),
             ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
             ...(values.has("control") ? ["--control", stringFlag(values, "control")] : []),
