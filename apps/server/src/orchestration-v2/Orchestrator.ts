@@ -5066,6 +5066,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // User turns that landed after the title was last generated before the conversation is
+  // considered to have drifted far enough to deserve a fresh title.
+  const TITLE_DRIFT_USER_MESSAGES = 3;
+
+  // A thread's subject can move on long after its title was generated (a connectivity test that
+  // becomes a shopping run). Once enough later user turns have landed since the last completed
+  // generation, title the thread again from the whole conversation. A user-renamed title, a
+  // generation already under way, and threads a generation never completed for stay untouched;
+  // a generation that settles (renamed or unchanged) resets the baseline via completedAt.
+  const retitleDriftedThread = Effect.fn("Orchestrator.retitleDriftedThread")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.status !== "completed") return;
+    const commandId = CommandId.make(`command:drift-thread-title:${run.id}`);
+    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
+    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
+    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+    });
+    const last = thread.lastTitleRegeneration;
+    if (last == null || thread.titleRenamed === true || thread.titleRegeneration != null) return;
+    const completedAtMs = DateTime.toEpochMillis(last.completedAt);
+    const sinceGeneration = messages.filter(
+      (message) =>
+        !isNativeMaintenanceCommand(message) &&
+        DateTime.toEpochMillis(message.createdAt) > completedAtMs,
+    ).length;
+    if (sinceGeneration < TITLE_DRIFT_USER_MESSAGES) return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      [
+        {
+          type: "thread.metadata-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            titleRegeneration: { requestId: commandId, startedAt: now },
+            updatedAt: now,
+          },
+        },
+      ],
+      [effect],
+    );
+  });
+
   /**
    * The attempt whose start a restart cut off, for a held run the provider may have taken. A
    * queued run gets its prompt row only once its start begins, so one without it never went out.
@@ -22271,6 +22319,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* threadDispatch.withLock(threadId, retitleVoiceThread(threadId, run)).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Failed to retitle a voice thread", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+        yield* threadDispatch.withLock(threadId, retitleDriftedThread(threadId, run)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to retitle a drifted thread", {
               threadId,
               runId: run.id,
               cause,

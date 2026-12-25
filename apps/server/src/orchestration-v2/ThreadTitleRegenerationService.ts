@@ -55,13 +55,18 @@ type Outcome =
   | { readonly status: "unchanged" }
   // The initial model could not name the subject yet; the seed title stays until the reply lands.
   | { readonly status: "needsRefinement" }
-  | { readonly status: "failed"; readonly message: string };
+  | { readonly status: "failed"; readonly message: string; readonly retryable: boolean };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
 // Polls every 5 seconds for the first reply before retitling a needsRefinement thread (30 minutes).
 const REFINE_AFTER_REPLY_ATTEMPTS = 360;
+// A failed generation queues a deferred regenerate instead of keeping the seed forever: it waits
+// at least a minute so a struggling provider can recover, and gives up after this many deferrals
+// in a row (the recorded failure stays visible until a generation succeeds or the user retries).
+const FAILURE_RETRY_MIN_WAIT_POLLS = 12;
+const MAX_DEFERRED_FAILURE_RETRIES = 3;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -96,12 +101,10 @@ const make = Effect.gen(function* () {
     readonly outcome: Outcome;
   }) => {
     const { outcome } = input;
-    const recorded: "renamed" | "unchanged" | "failed" | undefined =
-      outcome.status === "needsRefinement"
-        ? "unchanged"
-        : input.kind.type === "regenerate"
-          ? outcome.status
-          : undefined;
+    // Record every settled generation, initial ones too: lastTitleRegeneration is the drift
+    // baseline (when the title was last generated) and where a failure stays visible.
+    const recorded: "renamed" | "unchanged" | "failed" =
+      outcome.status === "needsRefinement" ? "unchanged" : outcome.status;
     return threads
       .dispatch({
         type: "thread.title.regeneration.complete",
@@ -109,14 +112,10 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(outcome.status === "renamed" ? { title: outcome.title } : {}),
-        ...(recorded === undefined
-          ? {}
-          : {
-              outcome: {
-                status: recorded,
-                ...(outcome.status === "failed" ? { message: outcome.message } : {}),
-              },
-            }),
+        outcome: {
+          status: recorded,
+          ...(outcome.status === "failed" ? { message: outcome.message } : {}),
+        },
       })
       .pipe(Effect.asVoid);
   };
@@ -167,31 +166,42 @@ const make = Effect.gen(function* () {
 
   // The initial title ran before any reply existed, so a needsRefinement thread keeps its seed
   // title until the first reply lands; then a normal regeneration names it from the conversation.
-  const refineWhenReplyLands = Effect.fn("ThreadTitleRegenerationService.refineWhenReplyLands")(
-    function* (input: { readonly threadId: ThreadId; readonly requestId: CommandId }) {
-      for (let attempt = 0; attempt < REFINE_AFTER_REPLY_ATTEMPTS; attempt++) {
-        const projection = yield* threads.getThreadRecords(input.threadId, ["messages"], {
-          messageRoles: ["assistant"],
-        });
-        if (
-          projection.thread.titleRenamed === true ||
-          projection.thread.titleRegeneration != null
-        ) {
-          return;
-        }
-        if (projection.messages.some((message) => !message.streaming)) {
-          yield* threads.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`title-refinement:${input.requestId}`),
-            threadId: input.threadId,
-            regenerateTitle: true,
-          });
-          return;
-        }
-        yield* Effect.sleep("5 seconds");
+  // The same wait serves failed generations: queue the regenerate once a reply exists to title
+  // from, and (for failures) the minimum wait has passed so a struggling provider can recover.
+  const dispatchRegenerateWhenReady = Effect.fn(
+    "ThreadTitleRegenerationService.dispatchRegenerateWhenReady",
+  )(function* (input: {
+    readonly threadId: ThreadId;
+    readonly requestId: CommandId;
+    readonly minWaitPolls: number;
+    readonly commandPrefix: string;
+  }) {
+    for (let attempt = 0; attempt < REFINE_AFTER_REPLY_ATTEMPTS; attempt++) {
+      const projection = yield* threads.getThreadRecords(input.threadId, ["messages"], {
+        messageRoles: ["assistant"],
+      });
+      if (projection.thread.titleRenamed === true || projection.thread.titleRegeneration != null) {
+        return;
       }
-    },
-  );
+      if (
+        attempt >= input.minWaitPolls &&
+        projection.messages.some((message) => !message.streaming)
+      ) {
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${input.commandPrefix}:${input.requestId}`),
+          threadId: input.threadId,
+          regenerateTitle: true,
+        });
+        return;
+      }
+      yield* Effect.sleep("5 seconds");
+    }
+  });
+
+  // Consecutive deferred retries per thread, in-process only; a settled generation clears the
+  // streak, and the cap keeps a permanently failing provider from regenerating forever.
+  const deferredFailureRetries = new Map<ThreadId, number>();
 
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
@@ -210,7 +220,11 @@ const make = Effect.gen(function* () {
 
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {
-        return { status: "failed" as const, message: "This thread's project no longer exists." };
+        return {
+          status: "failed" as const,
+          message: "This thread's project no longer exists.",
+          retryable: false,
+        };
       }
 
       let context: {
@@ -251,6 +265,7 @@ const make = Effect.gen(function* () {
         return {
           status: "failed" as const,
           message: "This thread has no messages to title yet.",
+          retryable: false,
         };
       }
       const settings = resolveProjectSettings(
@@ -299,7 +314,13 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+            }).pipe(
+              Effect.as({
+                status: "failed" as const,
+                message: failureMessage(cause),
+                retryable: isRetryableFailure(Cause.squash(cause)),
+              }),
+            ),
       ),
     );
 
@@ -307,8 +328,16 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* complete({ ...input, outcome });
+    if (outcome.status === "renamed" || outcome.status === "unchanged") {
+      deferredFailureRetries.delete(input.threadId);
+    }
     if (outcome.status === "needsRefinement") {
-      yield* refineWhenReplyLands({ threadId: input.threadId, requestId: input.requestId }).pipe(
+      yield* dispatchRegenerateWhenReady({
+        threadId: input.threadId,
+        requestId: input.requestId,
+        minWaitPolls: 0,
+        commandPrefix: "title-refinement",
+      }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
@@ -319,6 +348,34 @@ const make = Effect.gen(function* () {
               }),
         ),
       );
+    }
+    if (outcome.status === "failed") {
+      if (!outcome.retryable) {
+        deferredFailureRetries.delete(input.threadId);
+      } else {
+        const retries = (deferredFailureRetries.get(input.threadId) ?? 0) + 1;
+        if (retries <= MAX_DEFERRED_FAILURE_RETRIES) {
+          deferredFailureRetries.set(input.threadId, retries);
+          yield* dispatchRegenerateWhenReady({
+            threadId: input.threadId,
+            requestId: input.requestId,
+            minWaitPolls: FAILURE_RETRY_MIN_WAIT_POLLS,
+            commandPrefix: "title-retry",
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Thread title failure retry deferral failed", {
+                    threadId: input.threadId,
+                    requestId: input.requestId,
+                    cause,
+                  }),
+            ),
+          );
+        } else {
+          deferredFailureRetries.delete(input.threadId);
+        }
+      }
     }
   });
 
