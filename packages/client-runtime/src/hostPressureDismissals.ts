@@ -14,7 +14,9 @@ export function hostPressureSummary(strained: ReadonlyArray<ShownHostPressure>) 
     return msg`${{ count }} machines need attention`;
   switch (kind) {
     case "memory":
-      return msg`${{ count }} machines are low on memory`;
+      return strained.every((entry) => entry.pressure.memoryCause === "agents-slice")
+        ? msg`${{ count }} machines have agents hitting their memory cap`
+        : msg`${{ count }} machines are low on memory`;
     case "disk":
       return msg`${{ count }} machines are almost out of disk space`;
     case "io":
@@ -24,9 +26,17 @@ export function hostPressureSummary(strained: ReadonlyArray<ShownHostPressure>) 
   }
 }
 
-export function hostPressureTitle(kind: HostPressureKind, name: string | null) {
+export function hostPressureTitle(
+  kind: HostPressureKind,
+  name: string | null,
+  memoryCause?: HostPressure["memoryCause"],
+) {
   switch (kind) {
     case "memory":
+      if (memoryCause === "agents-slice")
+        return name === null
+          ? msg("Agents are hitting their memory cap")
+          : msg`Agents on ${{ name }} are hitting their memory cap`;
       return name === null ? msg("Low on memory") : msg`${{ name }} is low on memory`;
     case "disk":
       return name === null
@@ -48,6 +58,10 @@ export function hostPressureExplanation(
   switch (kind) {
     case "memory":
       if (pressure?.macOSMemory) return macOSMemoryMessage(pressure.macOSMemory, formatBytes);
+      if (pressure?.memoryCause === "agents-slice")
+        return msg(
+          "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
+        );
       return msg(
         "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
       );

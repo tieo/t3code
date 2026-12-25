@@ -66,6 +66,12 @@ export const HostPressure = Schema.Struct({
   ),
   /** Older servers omit it. */
   severeSince: Schema.optionalKey(HostPressureSevereSince),
+  /**
+   * Why memory is stalling, when it is: the host itself is short, or only the agents
+   * slice stalls at its own cap while the host still has memory available. Older
+   * servers omit it, and it is absent while memory is calm.
+   */
+  memoryCause: Schema.optionalKey(Schema.Literals(["host-shortage", "agents-slice"])),
 });
 export type HostPressure = typeof HostPressure.Type;
 

@@ -72,7 +72,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   if (strained.length === 0) return null;
   // One icon in the footer utility row, so warnings never shift the thread list above.
   const fullTitle = m(
-    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),
+    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label, only.pressure.memoryCause),
   );
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
@@ -159,7 +159,7 @@ function KindExplanations(props: {
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       <PopoverTitle>
-        <span className="wrap-anywhere">{m(hostPressureTitle(kind, props.machineName))}</span>
+        <span className="wrap-anywhere">{m(hostPressureTitle(kind, props.machineName, props.pressure?.memoryCause))}</span>
       </PopoverTitle>
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
         {m(hostPressureExplanation(kind, props.pressure, formatBytes))}
@@ -182,7 +182,7 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
           <p className="truncate text-xs font-medium">{entry.label}</p>
           {kinds.length > 1 ? (
             <p className="mt-0.5 text-2xs text-muted-foreground">
-              {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
+              {entry.kinds.map((kind) => m(hostPressureTitle(kind, null, entry.pressure.memoryCause))).join(" · ")}
             </p>
           ) : null}
           {entry.kinds.includes("memory") && entry.pressure.macOSMemory ? (

@@ -277,6 +277,23 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
  * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
  * only while memory is short. An unreadable kind keeps its level.
  */
+/**
+ * Why a raised memory level is raised. While the MemAvailable share is known healthy the host
+ * terms are gated off, so only the agents slice can have raised it; in every other case the
+ * host shortage (or, on macOS, the system pressure level) is the cause a client may name.
+ */
+export function memoryCauseForLevel(
+  level: HostPressureLevel,
+  sample: PressureSample,
+): "host-shortage" | "agents-slice" | undefined {
+  if (level === "none") return undefined;
+  return sample.memoryAvailableShare !== null &&
+    sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
+    sample.darwinMemoryLevel === null
+    ? "agents-slice"
+    : "host-shortage";
+}
+
 export function nextPressureLevels(
   previous: PressureLevels,
   sample: PressureSample,
@@ -1291,8 +1308,10 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
+    const memoryCause = memoryCauseForLevel(next.memory, sample);
     const pressure = {
       ...next,
+      ...(memoryCause === undefined ? {} : { memoryCause }),
       ...(macMemory
         ? {
             macOSMemory: warning
@@ -1308,6 +1327,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         : {}),
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       severeSince: since,
+
     };
     return {
       ...pressure,

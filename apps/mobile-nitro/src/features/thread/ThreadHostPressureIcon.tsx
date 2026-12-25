@@ -34,6 +34,9 @@ export function useThreadHostPressureNote(
     const pressure = configs.get(environmentId)?.hostPressure;
     return pressure === undefined ? "memory" : hostPressureRanking(pressure);
   });
+  const memoryCause = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    rankedBy === "memory" ? configs.get(environmentId)?.hostPressure?.memoryCause : undefined,
+  );
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
@@ -43,9 +46,10 @@ export function useThreadHostPressureNote(
   return rankedBy === "memory"
     ? {
         title: m(msg("Low on memory")),
-        detail: m(
-          msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`,
-        ),
+        detail:
+          memoryCause === "agents-slice"
+            ? m(msg`Using ${{ usage }} while agents on this machine hit their memory cap. Stopping it helps the rest.`)
+            : m(msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`),
       }
     : {
         title: m(msg("Machine overloaded")),

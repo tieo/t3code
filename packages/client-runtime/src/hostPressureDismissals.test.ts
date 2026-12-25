@@ -7,7 +7,13 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
+import {
+  hideHostPressure,
+  hostPressureExplanation,
+  hostPressureSummary,
+  hostPressureTitle,
+  shownHostPressureKinds,
+} from "./hostPressureDismissals.ts";
 
 const studio = EnvironmentId.make("studio");
 const HOUR = 60 * 60 * 1000;
@@ -17,6 +23,22 @@ const machine = (overrides: Partial<HostPressure>) => {
 };
 
 describe("host pressure dismissals", () => {
+  it("names an agents-slice cap stall instead of a low-memory host", () => {
+    const capped = machine({ memory: "severe", memoryCause: "agents-slice" });
+    const text = (message: unknown) => JSON.stringify(message);
+    expect(text(hostPressureTitle("memory", "studio", "agents-slice"))).toContain("memory cap");
+    expect(text(hostPressureTitle("memory", "studio", "agents-slice"))).not.toContain(
+      "low on memory",
+    );
+    expect(text(hostPressureTitle("memory", "studio", "host-shortage"))).toContain(
+      "low on memory",
+    );
+    expect(text(hostPressureSummary([capped]))).toContain("memory cap");
+    expect(text(hostPressureExplanation("memory", capped.pressure, String))).toContain(
+      "memory cap",
+    );
+  });
+
   it("hides until the problem clears, then shows its return", () => {
     const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
     const hidden = hideHostPressure([], [overloaded], "untilClear", 5_000);

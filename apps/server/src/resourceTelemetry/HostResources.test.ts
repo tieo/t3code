@@ -754,6 +754,23 @@ describe("pressure levels", () => {
         agentsMemoryFull: 6,
       }).memory,
     ).toBe("elevated");
+    // The cause a client may name follows the same gate: a healthy share means only the
+    // agents slice raised the level, a short one means the host itself is short.
+    expect(
+      HostResources.memoryCauseForLevel("elevated", {
+        ...quiet,
+        ...healthyShare,
+        agentsMemoryFull: 6,
+      }),
+    ).toBe("agents-slice");
+    expect(
+      HostResources.memoryCauseForLevel("elevated", {
+        ...quiet,
+        memoryAvailableShare: 0.05,
+        memoryFull: 3,
+      }),
+    ).toBe("host-shortage");
+    expect(HostResources.memoryCauseForLevel("none", quiet)).toBeUndefined();
     // And host PSI counts again once the host itself is genuinely short.
     expect(
       HostResources.nextPressureLevels(levels({}), {
