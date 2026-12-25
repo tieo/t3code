@@ -24,6 +24,7 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
+const HANDOFF_CHECKOUT_TIMEOUT_MS = 10 * 60_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
@@ -415,16 +416,24 @@ const make = Effect.gen(function* () {
           : { allowNonZeroExit: options.allowNonZeroExit }),
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new HandoffGitStepError({
-              step: gitSubcommand(args),
-              cause,
-            }),
-        ),
-        // The caller sees only the step; git's own reason goes to the log.
+        Effect.mapError((cause) => {
+          const step = gitSubcommand(args);
+          const detail = isTimeoutError(cause)
+            ? `git ${step} timed out after ${Math.round(cause.timeoutMs / 1000)}s.`
+            : undefined;
+          return new HandoffGitStepError({
+            step,
+            ...(detail === undefined ? {} : { detail }),
+            cause,
+          });
+        }),
+        // The caller sees only the step (or timeout); git's own reason goes to the error log.
         Effect.tapError((error) =>
-          Effect.logWarning("handoff-git.step-failed", { step: error.step, cause: error.cause }),
+          Effect.logError("handoff-git.step-failed", {
+            step: error.step,
+            ...(error.detail === undefined ? {} : { detail: error.detail }),
+            cause: error.cause,
+          }),
         ),
       );
 
@@ -2324,7 +2333,7 @@ const make = Effect.gen(function* () {
             "--",
             ".",
           ],
-          { env: worktreeNoHooksEnv },
+          { env: worktreeNoHooksEnv, timeoutMs: HANDOFF_CHECKOUT_TIMEOUT_MS },
         );
       }
       if (submoduleMode !== "none" && plannedSubmodules.length > 0) {
