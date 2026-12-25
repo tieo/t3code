@@ -1,6 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
+  isMovedThreadId,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -1677,7 +1678,6 @@ export function applyToProjection(
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
-    case "thread.metadata-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
@@ -1709,18 +1709,52 @@ export function applyToProjection(
         ...projection,
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
+    case "thread.metadata-updated": {
+      // A departed handoff on the source row leaves a ghost: the thread lives on the
+      // destination host now, so the source copy must not stay snoozed or listed here.
+      // The destination import copy also records `departed` (landed) — never archive that.
+      const departed = event.payload.handoff?.state === "departed";
+      return {
+        ...base,
+        thread: departed
+          ? {
+              ...event.payload,
+              snoozedUntil: null,
+              snoozedAt: null,
+              snoozeReason: null,
+              lastSnoozeWakeAt:
+                event.payload.snoozedUntil != null
+                  ? event.occurredAt
+                  : event.payload.lastSnoozeWakeAt,
+              archivedAt: isMovedThreadId(event.payload.id)
+                ? event.payload.archivedAt
+                : (event.payload.archivedAt ?? event.occurredAt),
+            }
+          : event.payload,
+      };
+    }
     case "run.created":
-    case "run.updated":
+    case "run.updated": {
+      const previousRun = base.runs.find((run) => run.id === event.payload.id);
+      // Starting a run wakes the thread: a run that just got its first startedAt
+      // must never leave the shell displaying a snooze (transition only, so a
+      // deliberate snooze of an already-running thread is not undone by progress).
+      const runJustStarted = previousRun?.startedAt == null && event.payload.startedAt != null;
       return withLocalVisibleTurnItems({
         ...base,
-        runs: upsertById(
-          base.runs,
-          preserveRunRecordedFields(
-            base.runs.find((run) => run.id === event.payload.id),
-            event.payload,
-          ),
-        ),
+        thread:
+          runJustStarted && base.thread.snoozedUntil != null
+            ? {
+                ...base.thread,
+                snoozedUntil: null,
+                snoozedAt: null,
+                snoozeReason: null,
+                lastSnoozeWakeAt: event.occurredAt,
+              }
+            : base.thread,
+        runs: upsertById(base.runs, preserveRunRecordedFields(previousRun, event.payload)),
       });
+    }
     case "run.background-work-cancelled":
       return {
         ...base,
@@ -3478,7 +3512,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
-              const payloadJson = yield* encodeThreadPayload(event.payload);
+              // Departed source row (see applyToProjection): persist the ghost cleanup —
+              // no snooze, and archived unless this is the destination import copy.
+              const threadPayload =
+                event.type === "thread.metadata-updated" &&
+                event.payload.handoff?.state === "departed"
+                  ? {
+                      ...event.payload,
+                      snoozedUntil: null,
+                      snoozedAt: null,
+                      snoozeReason: null,
+                      lastSnoozeWakeAt:
+                        event.payload.snoozedUntil != null
+                          ? event.occurredAt
+                          : event.payload.lastSnoozeWakeAt,
+                      archivedAt: isMovedThreadId(event.payload.id)
+                        ? event.payload.archivedAt
+                        : (event.payload.archivedAt ?? event.occurredAt),
+                    }
+                  : event.payload;
+              const payloadJson = yield* encodeThreadPayload(threadPayload);
               const payload = parseEncodedPayload(payloadJson);
               const settledAt = nullableStringField(payload, "settledAt");
               if (
@@ -3583,6 +3636,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "run.updated": {
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
+              // Starting a run wakes the thread (see applyToProjection): queued before the
+              // run upsert so the NOT EXISTS transition check still sees the previous row.
+              const startedAt = nullableStringField(payload, "startedAt");
+              if (startedAt !== null) {
+                writes.push(sql`
+              UPDATE orchestration_v2_projection_threads
+              SET payload_json = json_set(
+                payload_json,
+                '$.snoozedUntil', NULL,
+                '$.snoozedAt', NULL,
+                '$.snoozeReason', NULL,
+                '$.lastSnoozeWakeAt', ${startedAt}
+              )
+              WHERE thread_id = ${event.threadId}
+                AND json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs
+                  WHERE run_id = ${event.payload.id}
+                    AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+                )
+            `);
+              }
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runs (
                 run_id,

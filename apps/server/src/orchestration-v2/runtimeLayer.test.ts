@@ -6636,6 +6636,109 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
 });
 
 it.layer(layerTest)("snooze queued runs", (it) => {
+  it.effect("starting a queued run clears the thread snooze", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("snooze-queued:run-start-clears");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: ProjectId.make("snooze-queued-project"),
+        title: "Snooze cleared when a queued run starts",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/snooze-queued",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`active:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`active:${threadId}`),
+        text: "Active run",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`queued:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`queued:${threadId}`),
+        text: "Queued work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      const now = yield* DateTime.now;
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const queuedRun = before.runs.find((run) => run.startedAt === null)!;
+      const snoozedThread = {
+        ...before.thread,
+        snoozedUntil: DateTime.makeUnsafe("2099-07-25T09:00:00.000Z"),
+        snoozedAt: now,
+        snoozeReason: "test: snooze",
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`snoozed:${threadId}`),
+            type: "thread.snoozed",
+            threadId,
+            occurredAt: now,
+            payload: snoozedThread,
+          },
+        ],
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`run-started:${threadId}`),
+            type: "run.updated",
+            threadId,
+            runId: queuedRun.id,
+            occurredAt: now,
+            payload: { ...queuedRun, status: "running" as const, startedAt: now },
+          },
+        ],
+      });
+      const started = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(started.thread.snoozedUntil);
+      assert.isNull(started.thread.snoozedAt);
+      assert.isNull(started.thread.snoozeReason);
+      // A later progress update is not a start: a fresh snooze survives it.
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`resnoozed:${threadId}`),
+            type: "thread.snoozed",
+            threadId,
+            occurredAt: now,
+            payload: snoozedThread,
+          },
+          {
+            id: EventId.make(`run-progress:${threadId}`),
+            type: "run.updated",
+            threadId,
+            runId: queuedRun.id,
+            occurredAt: now,
+            payload: { ...queuedRun, status: "running" as const, startedAt: now },
+          },
+        ],
+      });
+      const progressed = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNotNull(progressed.thread.snoozedUntil);
+    }),
+  );
   it.effect.each([
     "notification",
     "delegated-completion",
