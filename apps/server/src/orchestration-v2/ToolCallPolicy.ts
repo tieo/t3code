@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -84,6 +85,8 @@ export interface GuardStateChange {
   readonly state: "failed" | "recovered";
   readonly provider: string;
   readonly why: string;
+  readonly tool?: string;
+  readonly elapsedMs?: number;
 }
 
 // What a waiting check gets when its guard process ended before answering.
@@ -221,23 +224,36 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
   const failedOpen = Effect.fn("ToolCallPolicy.guardFailedOpen")(function* (
     input: ToolCallCheck,
     why: string,
+    elapsedMs?: number,
   ) {
     yield* report(`${command} ${why}`);
     if (failing) return undefined;
     failing = true;
-    yield* changed({ guard: command, state: "failed", provider: input.provider, why });
+    yield* changed({
+      guard: command,
+      state: "failed",
+      provider: input.provider,
+      why,
+      tool: input.tool_name,
+      ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    });
     return undefined;
   });
 
   const check: GuardCheck = Effect.fn("ToolCallPolicy.guardCheck")(
     function* (input) {
       const id = nextId++;
+      const startedAt = yield* Clock.currentTimeMillis;
       const answer = yield* Deferred.make<unknown>();
       const guard = yield* send(id, answer, requestLine(id, input));
       const output = yield* Deferred.await(answer).pipe(Effect.timeoutOption(CHECK_TIMEOUT));
       if (Option.isNone(output)) {
         guard.waiting.delete(id);
-        return yield* failedOpen(input, `gave no answer within ${Duration.format(CHECK_TIMEOUT)}`);
+        return yield* failedOpen(
+          input,
+          `gave no answer within ${Duration.format(CHECK_TIMEOUT)}`,
+          (yield* Clock.currentTimeMillis) - startedAt,
+        );
       }
       if (output.value === GUARD_GONE) return yield* failedOpen(input, "ended before answering");
       if (failing) {
