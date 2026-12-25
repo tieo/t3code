@@ -1790,6 +1790,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+  it.effect("serves the last known settings when the settings file becomes unreadable", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      let denyReads = false;
+      let settingsPathToDeny: string | undefined;
+      const readFailure = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "readFileString",
+        description: "Forced settings read failure.",
+      });
+      // The service builds its read effects once at layer construction, so the
+      // denial branch must be deferred to execution, not decided at call time.
+      const denyingFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        readFileString: (path, encoding) =>
+          Effect.suspend(() =>
+            denyReads && path === settingsPathToDeny
+              ? Effect.fail(readFailure)
+              : fileSystem.readFileString(path, encoding),
+          ),
+        exists: (path) =>
+          Effect.suspend(() =>
+            denyReads && path === settingsPathToDeny
+              ? Effect.fail(readFailure)
+              : fileSystem.exists(path),
+          ),
+      });
+      const layerSettings = layerServerSettings().pipe(
+        Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, denyingFileSystem)),
+      );
+
+      yield* Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        settingsPathToDeny = (yield* ServerConfig.ServerConfig).settingsPath;
+        yield* serverSettings.updateSettings({ usageHistoryRetentionDays: 42 });
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 42);
+
+        denyReads = true;
+        const blockedUpdate = yield* serverSettings
+          .updateSettings({ usageHistoryRetentionDays: 7 })
+          .pipe(Effect.result);
+        assert.equal(blockedUpdate._tag, "Failure");
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 42);
+
+        denyReads = false;
+        yield* serverSettings.updateSettings({ usageHistoryRetentionDays: 7 });
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 7);
+      }).pipe(Effect.provide(layerSettings));
+    }),
+  );
+
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
