@@ -2146,8 +2146,35 @@ export function deriveMessagesTimelineRows(
     entry.toolLifecycleStatus === "inProgress" &&
     (entry.runId == null ? runlessWorkActive : entry.runId === unsettledRunId);
 
+  const rawResponseBoundaryIndex = input.isWorking
+    ? lastResponseBoundaryIndex(timelineEntries)
+    : -1;
+  const rawBoundaryEntry =
+    rawResponseBoundaryIndex >= 0 ? timelineEntries[rawResponseBoundaryIndex] : undefined;
+  // When Final answers only hides the machine prompt that started the active run, anchor the
+  // working indicator after the user's steer or question-card answer in that run instead of
+  // jumping back above an earlier turn's reply.
+  const activeRunUserInteractionIndex =
+    input.isWorking &&
+    unsettledRunId !== null &&
+    (rawBoundaryEntry === undefined ||
+      (timelineEntryRunId(rawBoundaryEntry) !== unsettledRunId &&
+        (timelineEntryRunId(rawBoundaryEntry) !== null || input.toolCallVisibility === "zen")))
+      ? timelineEntries.findIndex(
+          (entry, index) =>
+            index > rawResponseBoundaryIndex &&
+            ((timelineEntryIsSteer(entry) &&
+              entry.kind === "message" &&
+              entry.message.runId === unsettledRunId) ||
+              (entry.kind === "work" &&
+                entry.entry.questionAnswer !== undefined &&
+                entry.entry.runId === unsettledRunId)),
+        )
+      : -1;
   const activeTurnHeaderIndex = input.isWorking
-    ? lastResponseBoundaryIndex(timelineEntries) + 1
+    ? (activeRunUserInteractionIndex >= 0
+        ? activeRunUserInteractionIndex
+        : rawResponseBoundaryIndex) + 1
     : timelineEntries.length;
 
   const agentDisclosures = new Map<string, AgentDisclosure>();

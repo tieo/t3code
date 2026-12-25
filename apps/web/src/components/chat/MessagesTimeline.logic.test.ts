@@ -1759,6 +1759,14 @@ describe("v2 run and attempt history", () => {
       "user-steer",
       "steered-reply",
     ]);
+    // While that machine-started run is still working after the user steered it, the working
+    // indicator stays directly below the steer instead of jumping above the previous turn's reply.
+    expect(
+      rows([user, final, scheduledSteerPrompt, userSteer], "zen", {
+        ...running,
+        runId: scheduledRunId,
+      }),
+    ).toEqual(["user", "final", "user-steer", "working-indicator-row", "live-activity-row"]);
     const turnCheck = message("message:turn-end-check:1", "user", 10) as Extract<
       TimelineEntry,
       { kind: "message" }
