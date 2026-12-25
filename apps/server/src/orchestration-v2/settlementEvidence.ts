@@ -98,11 +98,32 @@ function firstMatch(patterns: ReadonlyArray<RegExp>, sentences: string[]): strin
   return null;
 }
 
-/** A blocker counts only while open: resolved/cleared blockers in a done report do not refuse. */
+const clearedBlockerLabel =
+  /^(?:[-•]\s*)?(?:(?:open|remaining|active|current|known)\s+)?blockers?\s*:\s*(?:none(?:\s+(?:remaining|left|found|observed|identified|open|active))?|no\s+(?:open\s+|remaining\s+|active\s+)?blockers?|nothing|nil|n\/a|0|zero|-+)\s*[.!?]*$/iu;
+
+const contrastingClause = /\b(?:but|however|except|although|though)\b/iu;
+
+const absentOrClearedBlocker: ReadonlyArray<RegExp> = [
+  /\b(?:no|zero|0|without(?:\s+any)?)\s+(?:(?:open|remaining|active|current|known|further|other|unresolved|outstanding|new|real)\s+)*blockers?\b/iu,
+  /\bblockers?\s*:\s*(?:none(?:\s+(?:remaining|left|found|observed|identified|open|active))?|zero|0|n\/a|nil|nothing)\b(?:\s*[.!?]|\s*$)/iu,
+  /\b(?:not\s+a|no\s+longer\s+a)\s+blocker\b/iu,
+  /\bblocker[-\s]free\b/iu,
+  /\bfree\s+of\s+(?:any\s+)?blockers?\b/iu,
+  /\b(?:resolved|cleared|fixed|lifted|handled|removed|closed|addressed|gone|eliminated)\b/iu,
+];
+
+/** A blocker counts only while open: explicit none/zero and resolved/cleared statements do not refuse. */
 function openBlockerSentence(sentences: string[]): string | null {
   for (const sentence of sentences) {
-    if (!/\bblockers?\b/iu.test(sentence)) continue;
-    if (/\b(?:resolved|cleared|fixed|lifted|handled)\b/iu.test(sentence)) continue;
+    const normalized = sentence.replace(/[*_`]+/gu, "").trim();
+    if (!/\bblockers?\b/iu.test(normalized)) continue;
+    if (clearedBlockerLabel.test(normalized)) continue;
+    if (
+      !contrastingClause.test(normalized) &&
+      absentOrClearedBlocker.some((pattern) => pattern.test(normalized))
+    ) {
+      continue;
+    }
     return sentence;
   }
   return null;

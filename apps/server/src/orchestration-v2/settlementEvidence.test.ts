@@ -71,9 +71,25 @@ describe("settlement evidence gate", () => {
     expect(result.refusals.map((r) => r.kind)).toContain("relay-promise");
   });
 
-  it("refuses an open blocker but allows a resolved one", () => {
+  it("refuses an open blocker but allows resolved or explicit-none blocker statements", () => {
+    // True-positive open blockers
     expect(gate("Done except the deploy blocker remains.").allowed).toBe(false);
+    expect(gate("Blockers: waiting on credentials on host-b.").allowed).toBe(false);
+    expect(gate("**Blockers:** CI is still red on arm64.").allowed).toBe(false);
+    expect(gate("Open blocker: cannot push to origin/main.").allowed).toBe(false);
+    expect(gate("Blockers: none on host-a, but host-b still needs sign-in.").allowed).toBe(false);
+
+    // False-positive explicit none / cleared blockers
     expect(gate("Done; the earlier blocker is resolved.").allowed).toBe(true);
+    expect(gate("Shipped and verified.\nBlockers: none.").allowed).toBe(true);
+    expect(gate("Shipped and verified.\n**Blockers:** none").allowed).toBe(true);
+    expect(gate("- **Blockers:** none remaining.").allowed).toBe(true);
+    expect(gate("Open blockers: N/A").allowed).toBe(true);
+    expect(gate("All checks passed; no blockers.").allowed).toBe(true);
+    expect(gate("No open blockers remain.").allowed).toBe(true);
+    expect(gate("Released with 0 blockers.").allowed).toBe(true);
+    expect(gate("Status: done, blockers: none.").allowed).toBe(true);
+    expect(gate("Blocker-free rollout complete.").allowed).toBe(true);
   });
 
   it("allows read-only report threads", () => {
