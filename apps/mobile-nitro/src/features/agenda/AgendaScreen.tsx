@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   agendaMenu,
+  agendaEmptyState,
   agendaUnavailableHost,
   suggestionsTitle,
 } from "@t3tools/client-runtime/state/agenda";
@@ -421,6 +422,7 @@ export function AgendaScreen() {
     return [pan];
   }, []);
   const empty = order.length === 0 && slot === null;
+  const emptyState = agendaEmptyState(data, list.scope, current?.environmentId);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -549,7 +551,9 @@ export function AgendaScreen() {
             )}
             {empty && (
               <View layout={{ alignItems: "center", paddingTop: 64 }}>
-                {data.known && menu.known ? (
+                {emptyState === "loading" ? (
+                  <ActivityIndicator />
+                ) : emptyState === "nothing" && menu.known ? (
                   <>
                     <Icon name="checkmark.circle" size={40} color={theme.muted} />
                     <Text color={theme.muted} layout={{ marginTop: 8 }}>

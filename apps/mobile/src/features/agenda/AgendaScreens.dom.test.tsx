@@ -103,6 +103,7 @@ function listProps(
     litKey: null,
     footerSpace: 0,
     emptyLabel: "Nothing needs you",
+    emptyState: "nothing",
     projectName: () => "Proj",
     eta: (key) => {
       const found = byKey.get(key);

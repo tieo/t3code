@@ -39,6 +39,26 @@ export function agendaUnavailableHost(
   return labels.length > 0 ? labels.join(", ") : null;
 }
 
+/**
+ * What an Agenda with no rows in its scope stands for. Only the environments the scope reads
+ * count, so an offline host outside a thread's scope neither blanks nor clears that thread.
+ */
+export function agendaEmptyState(
+  data: {
+    readonly hosts: ReadonlyMap<EnvironmentId, string>;
+    readonly unavailable: readonly { readonly environmentId: EnvironmentId }[];
+    readonly loading: readonly EnvironmentId[];
+  },
+  scope: string,
+  currentEnvironmentId: EnvironmentId | null | undefined,
+): "nothing" | "loading" | "unavailable" {
+  const reads = (id: EnvironmentId) =>
+    scope === "all" || !currentEnvironmentId || id === currentEnvironmentId;
+  if (data.unavailable.some((entry) => reads(entry.environmentId))) return "unavailable";
+  if (data.loading.some(reads)) return "loading";
+  return [...data.hosts.keys()].some(reads) ? "nothing" : "unavailable";
+}
+
 export function agendaHosts(environments: readonly Host[]) {
   return distinguish(
     environments
@@ -99,6 +119,7 @@ export function createAgendaAtom(
     const rows: AgendaRow[] = [];
     const hosts = new Map<EnvironmentId, string>();
     const unavailable: { environmentId: EnvironmentId; host: string }[] = [];
+    const loading: EnvironmentId[] = [];
     const enabled = get(environments).filter((m) => m.isEnabled);
     for (const id of last.keys()) if (!enabled.some((m) => m.environmentId === id)) last.delete(id);
     for (const { environmentId, environmentLabel: host, connectionState } of enabled) {
@@ -128,6 +149,8 @@ export function createAgendaAtom(
       } else if (result === null || AsyncResult.isFailure(result)) {
         unavailable.push({ environmentId, host });
         if (result !== null) last.delete(environmentId);
+      } else {
+        loading.push(environmentId);
       }
       for (const item of last.get(environmentId)?.items ?? [])
         rows.push({
@@ -147,7 +170,7 @@ export function createAgendaAtom(
       hosts,
       unavailable,
       assistantBacklog,
-      known: enabled.length > 0 && unavailable.length === 0,
+      loading,
     };
   });
 }

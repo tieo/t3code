@@ -12,8 +12,9 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { useGT, useMessages } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { InboxIcon } from "lucide-react";
+import { InboxIcon, WifiOffIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { AgendaRow, AnswerUndoRow, type RowActions } from "./AgendaRows";
 
@@ -104,8 +105,8 @@ export function AgendaListView({
   actions: RowActions;
   onMore: (section: AgendaSectionIdV3, shown: number) => void;
   onUnreadMessages?: (() => void) | undefined;
-  /** False while the rows are not known yet. */
-  empty: boolean;
+  /** What no rows in scope stand for: nothing open, rows still loading, or a host not read. */
+  empty: "nothing" | "loading" | "unavailable";
   dismiss: {
     readonly state: AnswerDismissState;
     readonly dispatch: (event: AnswerDismissEvent) => void;
@@ -178,13 +179,24 @@ export function AgendaListView({
             ) : null}
           </div>
         ) : null}
-        {!holding && empty ? (
+        {!holding ? (
           <div
-            data-agenda-empty=""
+            data-agenda-empty={empty}
             className="flex flex-col items-center gap-2 px-6 py-16 text-center text-sm text-muted-foreground"
           >
-            <InboxIcon className="size-8" />
-            <p>{gt`Nothing needs you`}</p>
+            {empty === "loading" ? (
+              <Spinner size="lg" tone="muted" />
+            ) : empty === "unavailable" ? (
+              <>
+                <WifiOffIcon className="size-8" />
+                <p>{gt`Unavailable`}</p>
+              </>
+            ) : (
+              <>
+                <InboxIcon className="size-8" />
+                <p>{gt`Nothing needs you`}</p>
+              </>
+            )}
           </div>
         ) : null}
         {list.sections.map((section) => {

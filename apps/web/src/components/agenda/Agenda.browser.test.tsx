@@ -99,7 +99,7 @@ function ListHarness({
         projects={null}
         actions={actions}
         onMore={() => undefined}
-        empty
+        empty="nothing"
         dismiss={dismiss}
       />
     </div>
@@ -460,7 +460,7 @@ it("very full list: 300 rows scrolled never overlap or cut text at 960, 1440 and
           projects={null}
           actions={rowActions()}
           onMore={() => undefined}
-          empty
+          empty="nothing"
           dismiss={noDismiss}
         />
       </div>,

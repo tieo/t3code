@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
-import { agendaUnavailableHost } from "@t3tools/client-runtime/state/agenda";
+import { agendaEmptyState, agendaUnavailableHost } from "@t3tools/client-runtime/state/agenda";
 import {
   agendaEtaDisplay,
   agendaBlockedTarget,
@@ -211,6 +211,7 @@ export function AgendaScreen() {
         litKey={list.track.ticks[0] ?? null}
         footerSpace={insets.bottom + (view !== "idle" || call.failure ? 168 : 96)}
         emptyLabel={list.scope === "chat" ? gt`This chat has no open items` : gt`Nothing needs you`}
+        emptyState={agendaEmptyState(data, list.scope, current?.environmentId)}
         projectName={(row) =>
           row.projectId
             ? (projectNames.get(JSON.stringify([row.environmentId, row.projectId])) ?? null)

@@ -4,6 +4,7 @@ import {
   createAgendaAtom,
   agendaHosts,
   agendaCandidateScopes,
+  agendaEmptyState,
   agendaUnavailableHost,
 } from "@t3tools/client-runtime/state/agenda";
 import { answerComposeMessage } from "@t3tools/client-runtime/state/agenda-answer-flow";
@@ -607,7 +608,7 @@ function AgendaPanel({ current }: AgendaProps) {
               currentKey={null}
               projects={projectNames}
               actions={rowActions}
-              empty={data.known}
+              empty={agendaEmptyState(data, list.scope, current?.environmentId)}
               dismiss={answerDismiss}
               onMore={loadMoreAgenda}
             />

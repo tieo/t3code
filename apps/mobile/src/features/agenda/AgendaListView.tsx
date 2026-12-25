@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/agenda-answer-dismiss";
 import { LegendList } from "@legendapp/list/react-native";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -48,6 +48,8 @@ export type AgendaListViewProps = {
   readonly litKey: string | null;
   readonly footerSpace: number;
   readonly emptyLabel: string;
+  /** What no rows in scope stand for, from agendaEmptyState. */
+  readonly emptyState: "nothing" | "loading" | "unavailable";
   readonly projectName: (row: { environmentId: string; projectId: string | null }) => string | null;
   readonly eta: (key: string) => AgendaEtaDisplay | null;
   readonly blockedTarget: (key: string) => AgendaBlockedTarget;
@@ -89,8 +91,20 @@ export function AgendaListView(props: AgendaListViewProps) {
       contentContainerStyle={{ paddingBottom: props.footerSpace }}
       ListEmptyComponent={
         <View accessibilityRole="text" className="items-center gap-2 px-8 py-16">
-          <SymbolView name="checkmark.circle" size={32} tintColor={colors.muted} />
-          <Text style={{ color: colors.muted }}>{props.emptyLabel}</Text>
+          {props.emptyState === "loading" ? (
+            <ActivityIndicator color={colors.muted} />
+          ) : (
+            <>
+              <SymbolView
+                name={props.emptyState === "unavailable" ? "wifi.slash" : "checkmark.circle"}
+                size={32}
+                tintColor={colors.muted}
+              />
+              <Text style={{ color: colors.muted }}>
+                {props.emptyState === "unavailable" ? gt`Unavailable` : props.emptyLabel}
+              </Text>
+            </>
+          )}
         </View>
       }
       renderItem={({ item }) => {

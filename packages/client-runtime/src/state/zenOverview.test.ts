@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  agendaEmptyState,
   agendaUnavailableHost,
   createAgendaAtom,
   createCandidateSession,
@@ -1153,6 +1154,28 @@ it("agendaUnavailableHost deduplicates host labels, filters by scope, and joins 
   expect(agendaUnavailableHost(entries, "project", three)).toBe("host-b");
   expect(agendaUnavailableHost(entries, "chat", EnvironmentId.make("other"))).toBeNull();
   expect(agendaUnavailableHost([], "all", null)).toBeNull();
+});
+
+it("agendaEmptyState reads only the environments the scope covers", () => {
+  const here = EnvironmentId.make("here");
+  const away = EnvironmentId.make("away");
+  const data = {
+    hosts: new Map([[here, "here"]]),
+    unavailable: [{ environmentId: away }],
+    loading: [] as EnvironmentId[],
+  };
+  expect(agendaEmptyState(data, "thread", here)).toBe("nothing");
+  expect(agendaEmptyState(data, "project", here)).toBe("nothing");
+  expect(agendaEmptyState(data, "all", here)).toBe("unavailable");
+  expect(agendaEmptyState({ ...data, unavailable: [], loading: [here] }, "thread", here)).toBe(
+    "loading",
+  );
+  expect(agendaEmptyState({ ...data, unavailable: [], loading: [away] }, "thread", here)).toBe(
+    "nothing",
+  );
+  expect(agendaEmptyState({ hosts: new Map(), unavailable: [], loading: [] }, "all", null)).toBe(
+    "unavailable",
+  );
 });
 
 it("keeps live suggestion windows across native stack transitions and isolates equal peer refs", async () => {
