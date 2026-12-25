@@ -167,7 +167,9 @@ function run(
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): void {
   const result = NodeChildProcess.spawnSync(command, args, { stdio: "inherit", ...options });
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw new Error(`${command} ${args.join(" ")} failed to start: ${result.error.message}`);
+  }
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
   }
@@ -2054,6 +2056,17 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   );
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
   let cliPublished = false;
+  // Every post-build step names itself on failure: a release that ends right
+  // after the build result used to leave the failing command unreported.
+  const step = <T>(label: string, fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      throw new Error(
+        `publication step "${label}" failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
   try {
     const gate = gateImage(checked);
     const readArchiveReceipt = (output: string): BuildResult => {
@@ -2074,28 +2087,35 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       result = readArchiveReceipt(await worker("archive"));
     }
     const archiveName: string = archiveFromReceipts(sha, gate, result);
-    run("scp", [
-      "-q",
-      ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
-      `${local}/`,
-    ]);
-    const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => l.split(/\s+/) as [string, string]);
-    if (
-      sums.length !== 1 ||
-      sums[0]?.[1] !== archiveName ||
-      sha256(NodePath.join(local, archiveName)) !== sums[0][0]
-    ) {
-      throw new Error(`${archiveName} does not match SHA256SUMS`);
-    }
-    const archiveSha256 = sums[0][0];
-    log(`Verified ${archiveName}`);
+    step("download build output (scp)", () =>
+      run("scp", [
+        "-q",
+        ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
+        `${local}/`,
+      ]),
+    );
+    let archiveSha256 = "";
+    step("verify SHA256SUMS", () => {
+      const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => l.split(/\s+/) as [string, string]);
+      if (
+        sums.length !== 1 ||
+        sums[0]?.[1] !== archiveName ||
+        sha256(NodePath.join(local, archiveName)) !== sums[0][0]
+      ) {
+        throw new Error(`${archiveName} does not match SHA256SUMS`);
+      }
+      archiveSha256 = sums[0][0]!;
+      log(`Verified ${archiveName}`);
+    });
     if (dryRun) {
       log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
     } else {
-      run("gh", [
+      log(`Publishing ${result.tag} with gh release create`);
+      step("publish release (gh release create)", () =>
+        run("gh", [
         "release",
         "create",
         result.tag,
@@ -2109,7 +2129,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         "--notes",
         "",
         "--latest",
-      ]);
+        ]),
+      );
       log(`Published ${result.tag} in ${elapsed(start)}`);
       console.log(
         RESULT_PREFIX +
@@ -2139,11 +2160,14 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         return;
       }
       const apks = await androidPromise;
-      run("scp", [
-        "-q",
-        ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
-        `${local}/`,
-      ]);
+      step("download Android apps (scp)", () =>
+        run("scp", [
+          "-q",
+          ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
+          `${local}/`,
+        ]),
+      );
+      step("verify Android apps", () => {
       for (const { name, sha256: expected } of apks.files) {
         if (sha256(NodePath.join(local, name)) !== expected) {
           throw new Error(`${name} does not match the checksum its build reported`);
@@ -2157,11 +2181,13 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         `${sha256(apkManifest)}  apks.json\n`,
       );
       log(`Verified ${apks.files.map(({ name }) => name).join(", ")}`);
+      });
       if (dryRun) {
         log(`Dry run: ${result.tag} Android apps verified in ${elapsed(start)}, not published`);
         return;
       }
-      run("gh", [
+      step("attach Android apps (gh release upload)", () =>
+        run("gh", [
         "release",
         "upload",
         result.tag,
@@ -2171,7 +2197,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         "--clobber",
         "--repo",
         REPO,
-      ]);
+        ]),
+      );
       log(`Attached Android APKs to ${result.tag} in ${elapsed(start)}`);
       console.log(
         ANDROID_PREFIX +

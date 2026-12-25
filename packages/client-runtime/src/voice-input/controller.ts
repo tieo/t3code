@@ -876,6 +876,9 @@ export class VoiceInputController {
             const prepared = errorCode(error) === "preparation-failed" ? null : transcription;
             this.retainForRetry(recordingUri, capturedDraft.ownerKey, prepared);
           }
+          if (!(error instanceof Error) || error.message !== "voice-operation-busy") {
+            reportClientError({ kind: "voice-transcription-failed", error });
+          }
           this.setFailure(transcriptionFailure(error), "retry");
         }
         return;

@@ -1256,13 +1256,11 @@ it.layer(
         ]);
         yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
         yield* manager.closeOnSettle({ threadId: "thread-1" });
-        expect(ptyAdapter.processes[4]?.killed).toBe(false);
-        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
-        yield* manager.closeOnSettle({ threadId: "thread-1" });
+        // Settling closes every session of the thread, marked or not; thread-2's stays.
         expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
           true,
-          false,
-          false,
+          true,
+          true,
           false,
           true,
         ]);
@@ -1317,7 +1315,7 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("keeps a shell with a childless shell-named foreground job running on settle", () =>
+  it.effect("closes a shell with a childless shell-named foreground job on settle", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "/bin/bash",
@@ -1331,11 +1329,11 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: "thread-1" });
 
-      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+      expect(ptyAdapter.processes[0]?.killed).toBe(true);
     }),
   );
 
-  it.effect("keeps a nested PowerShell running when its thread settles", () =>
+  it.effect("closes a nested PowerShell when its thread settles", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager(5, {
         shellResolver: () => "powershell.exe",
@@ -1349,7 +1347,7 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: input.threadId });
 
-      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual([]);
     }),
   );
 

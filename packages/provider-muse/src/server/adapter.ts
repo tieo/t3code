@@ -30,6 +30,7 @@ import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -166,6 +167,7 @@ interface ActiveTurn {
   nextOrdinal: number;
   flushScheduled: boolean;
   interruptRequested: boolean;
+  foregroundCompleted: boolean;
   compact: boolean;
 }
 
@@ -1108,7 +1110,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           : failure instanceof Error
             ? failure.message
             : "Muse transport failed.";
-        if (turn) yield* finish(turn, "failed", detail, "broken");
+        // A host lost during Muse's end-of-turn reminder wait already delivered
+        // its foreground answer; failHost must not turn that into a failed turn.
+        if (turn)
+          yield* finish(
+            turn,
+            turn.foregroundCompleted && !turn.interruptRequested ? "completed" : "failed",
+            detail,
+            "broken",
+          );
         else {
           yield* updateThread({ status: "error" });
           yield* updateSession("error", detail);
@@ -1358,7 +1368,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
+            // Instances sharing a Muse home share its login, so they must report one account.
+            const museHome = host.initializeResult.museHome;
+            const credentialFingerprint = museHome
+              ? yield* Effect.service(Digest.Digest).pipe(
+                  Effect.provide(Digest.layerWebCrypto),
+                  Effect.flatMap((digest) =>
+                    digest.digestHex(Digest.sha256, new TextEncoder().encode(`muse-home\0${museHome}`)),
+                  ),
+                  Effect.map((hex) => `muse-home:${hex}`),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
+            yield* options.onUsageLimits(
+              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
+            );
           }
           return;
         }
@@ -1519,6 +1543,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             break;
           }
+          case "turn/foregroundCompleted": {
+            // The foreground answer is delivered; only Muse's end-of-turn reminder
+            // child is still running before turn/completed.
+            turn.foregroundCompleted = true;
+            break;
+          }
           case "turn/completed": {
             if (turn.compact) return;
             const result = yield* decode(MuseTurnCompleted, params);
@@ -1548,7 +1578,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 : result.terminal === "cancelled"
                   ? turn.interruptRequested
                     ? "interrupted"
-                    : "cancelled"
+                    : // Muse cancels the main run when its end-of-turn reminder
+                      // wait is cancelled; the delivered foreground answer stands.
+                      turn.foregroundCompleted
+                      ? "completed"
+                      : "cancelled"
                   : "failed";
             yield* finish(
               turn,
@@ -2193,6 +2227,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           nextOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
           flushScheduled: false,
           interruptRequested: false,
+          foregroundCompleted: false,
           compact,
         };
         yield* Effect.gen(function* () {

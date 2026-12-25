@@ -1337,7 +1337,7 @@ export function ProviderInstanceCard({
             <Switch
               checked={enabled}
               disabled={
-                instance.driver === "grok" ||
+                driverOption === undefined ||
                 readOnly ||
                 (projectOverride !== undefined && !canWriteSettings)
               }
@@ -1451,7 +1451,7 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt`Driver`}
       description={
-        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+        liveProvider?.unavailableReason ?? (
           <span>
             <T>
               This instance uses{" "}

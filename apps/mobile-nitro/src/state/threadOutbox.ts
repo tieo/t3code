@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off - The retry backoff runs outside an Effect runtime.
 import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";

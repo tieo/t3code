@@ -235,6 +235,71 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("adds the thread's resolved external MCP servers next to the T3 bridge", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer [REDACTED]",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "neubuy",
+              transport: {
+                type: "http",
+                url: "https://example.test/mcp",
+                headers: [{ name: "Authorization", value: "Basic x", sensitive: true }],
+              },
+            },
+            {
+              name: "local",
+              transport: {
+                type: "stdio",
+                command: "/bin/local",
+                args: ["mcp"],
+                env: [{ name: "A", value: "1", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+      });
+      const fake = yield* makeFakeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      yield* makeHarness(fake, INSTANCE_ID, undefined);
+      const call = yield* fake.takeCall("session/start");
+      assert.deepStrictEqual(call.params.config, {
+        mcpServers: {
+          neubuy: {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "https://example.test/mcp",
+            headers: { Authorization: "Basic x" },
+          },
+          local: {
+            transport: "stdio",
+            mode: "optional",
+            command: "/bin/local",
+            args: ["mcp"],
+            env: { A: "1" },
+          },
+          "t3-code": {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "http://127.0.0.1:43210/mcp",
+            headers: { Authorization: "Bearer [REDACTED]" },
+          },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [
@@ -1260,6 +1325,51 @@ describe("MuseAdapter", () => {
       assert.isTrue(caps.planning.emitsPlanUpdated);
       assert.isTrue(caps.planning.emitsTodoList);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("completes a turn Muse cancels after foreground completion", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+      yield* fake.emit("item/started", {
+        turnId: nativeId,
+        item: {
+          itemId: "reminder",
+          turnId: nativeId,
+          kind: "reminderChild",
+          revision: 1,
+          status: "inProgress",
+        },
+      });
+      // Muse cancels the main run when the end-of-turn reminder wait is cancelled;
+      // the foreground answer already stands, so the turn completes.
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      const terminal = yield* harness.takeEvent("turn.terminal");
+      assert.strictEqual(terminal.status, "completed");
+      assert.strictEqual(terminal.failure, null);
+      assert.strictEqual(terminal.threadDisposition, "reusable");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("completes a foreground-finished turn when the host dies in the reminder wait", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+      yield* fake.disconnect();
+      const terminal = yield* harness.takeEvent("turn.terminal");
+      assert.strictEqual(terminal.status, "completed");
+      assert.strictEqual(terminal.failure, null);
+      assert.strictEqual(terminal.threadDisposition, "broken");
+      assert.isFalse(
+        harness.allEvents.some(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("opens a prompt-and-result child thread for a native subagent", () =>

@@ -22895,5 +22895,6 @@
     ]
   ],
   "fff4e0dabbb7668d": "在分组中新建会话",
-  "fffe0c4762768026": "全部重置"
+  "fffe0c4762768026": "全部重置",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show."
 }

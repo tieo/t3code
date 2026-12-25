@@ -99,10 +99,10 @@ export function fallbackTextGenerationModelSelection(
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
       (driver) => [defaultInstanceIdForDriver(driver), driver] as const,
     ),
-    ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-      TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
-        ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
-        : [],
+    // Configured instances of any driver follow the defaults; the caller\'s enabled check
+    // (and, where snapshots exist, the capability check) decides if they can generate.
+    ...Object.entries(providerInstances).map(
+      ([instanceId, instance]) => [ProviderInstanceId.make(instanceId), instance.driver] as const,
     ),
   ];
   for (const [instanceId, driver] of candidates) {
@@ -131,7 +131,14 @@ export function textGenerationRoomSelection(input: {
   const groupOf = (instanceId: ProviderInstanceId) =>
     input.settings.providerInstances[instanceId]?.seatGroup;
   const group = groupOf(input.rejected.instanceId);
-  const pick = pickBySeatRoom(TEXT_GENERATION_FALLBACK_DRIVERS, (driver) =>
+  // Preferred drivers first, then any other driver present, capability permitting.
+  const driverOrder = [
+    ...TEXT_GENERATION_FALLBACK_DRIVERS,
+    ...input.providers
+      .map((seat) => seat.driver)
+      .filter((driver) => !TEXT_GENERATION_FALLBACK_DRIVERS.includes(driver)),
+  ];
+  const pick = pickBySeatRoom(driverOrder, (driver) =>
     input.providers.flatMap((seat) => {
       if (
         seat.driver !== driver ||
@@ -139,6 +146,7 @@ export function textGenerationRoomSelection(input: {
         groupOf(seat.instanceId) !== group ||
         !seat.enabled ||
         !seat.installed ||
+        !isProviderTextGenerationCapable(seat) ||
         seat.auth.status === "unauthenticated" ||
         seatCannotRun(seat) ||
         !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, seat.instanceId)

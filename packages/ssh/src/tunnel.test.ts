@@ -273,7 +273,7 @@ describe("ssh tunnel scripts", () => {
         const bash = `${directory}/bash`;
         // System profiles can reset HOME. Suppress profile reads while BASH_ENV
         // checks that the launcher still requests Bash login mode.
-        yield* fs.writeFileString(bash, '#!/bin/sh\nexec /bin/bash --noprofile "$@"\n');
+        yield* fs.writeFileString(bash, '#!/bin/sh\nexec bash --noprofile "$@"\n');
         yield* fs.chmod(bash, 0o755);
         yield* fs.writeFileString(
           startupFile,
@@ -1418,8 +1418,9 @@ const canBind = (port) =>
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       // Effect kills a detached command's process group on nonzero exit. A failed SSH
       // command cannot signal the server on the other machine.
+      const { PATH } = yield* HostProcess.Environment;
       const child = yield* spawner.spawn(
-        ChildProcess.make("sh", args, { env: { HOME: home }, detached: false }),
+        ChildProcess.make("sh", args, { env: { HOME: home, PATH }, detached: false }),
       );
       const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
         stream.pipe(Stream.decodeText(), Stream.mkString);
@@ -1446,7 +1447,7 @@ const canBind = (port) =>
       for (const version of versions) {
         const runtimeDir = `${home}/.t3/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
-        // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
+        // The packaged fixture runs on this Node binary regardless of the shell's PATH.
         yield* fs.writeFileString(
           `${runtimeDir}/t3`,
           `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '${version}' "$@"\n`,
