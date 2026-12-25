@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import {
   increment,
   metricAttributes,
@@ -233,9 +234,24 @@ export const layerExecutor: Layer.Layer<
                     ),
                   );
                 if (retry === "exhausted") {
+                  const message = ProviderTurnStartService.startFailureMessage(failure);
+                  const reporting = Option.getOrElse(
+                    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+                    () => ErrorReporting.disabled,
+                  );
+                  reporting.report({
+                    kind: "run-start-retry-exhausted",
+                    level: "error",
+                    message: `Turn start failed after exhausting retries on thread ${effect.threadId}: ${message}`,
+                    fingerprint: ["run-start-retry-exhausted"],
+                    tags: {
+                      threadId: effect.threadId,
+                      runId,
+                    },
+                  });
                   return yield* providerTurnStart.failStartingRun({
                     ...ids,
-                    message: ProviderTurnStartService.startFailureMessage(failure),
+                    message,
                   });
                 }
                 return yield* new OrchestrationEffectExecutionError({

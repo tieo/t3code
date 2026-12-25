@@ -10,7 +10,9 @@ import { routineSpan } from "@t3tools/shared/observability";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -71,6 +73,10 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const recordStopNotice = yield* RunStopNotice.make;
+  const reporting = Option.getOrElse(
+    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+    () => ErrorReporting.disabled,
+  );
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -91,6 +97,17 @@ const makeSweep = Effect.gen(function* () {
       threadId: thread.threadId,
       runId: thread.runId,
       attempts: row.attempts,
+    });
+    reporting.report({
+      kind: "network-resume-gave-up",
+      level: "error",
+      message: `Automatic retries stopped after ${row.attempts} failed attempts on thread ${thread.threadId}`,
+      fingerprint: ["network-resume-gave-up"],
+      tags: {
+        threadId: thread.threadId,
+        runId: thread.runId,
+        attempts: String(row.attempts),
+      },
     });
     yield* recordStopNotice({
       threadId: ThreadId.make(thread.threadId),

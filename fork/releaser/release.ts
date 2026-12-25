@@ -157,6 +157,78 @@ function smokeToolsInDir(root: string, repo: string): void {
   }
 }
 
+// Sends terminal gate/release failures to the host's GlitchTip intake without failing the run itself.
+const ERROR_REPORTING_DSN_ENV = "T3CODE_ERROR_REPORTING_DSN";
+const ERROR_REPORTING_DSN_FILE = NodePath.join(
+  NodeOS.homedir(),
+  ".local/state/glitchtip/dsn/t3code",
+);
+let releaserFailureReported = false;
+
+function readReleaserDsn(): string | null {
+  const fromEnv = process.env[ERROR_REPORTING_DSN_ENV]?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const fromFile = NodeFS.readFileSync(ERROR_REPORTING_DSN_FILE, "utf8").trim();
+    return fromFile === "" ? null : fromFile;
+  } catch {
+    return null;
+  }
+}
+
+function envelopeUrlForDsn(dsn: string): string | null {
+  try {
+    const url = new URL(dsn);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username === "") return null;
+    const segments = url.pathname.split("/").filter((segment) => segment !== "");
+    const projectId = segments.pop();
+    if (!projectId) return null;
+    const prefix = segments.length === 0 ? "" : `/${segments.join("/")}`;
+    const key = encodeURIComponent(decodeURIComponent(url.username));
+    return `${url.protocol}//${url.host}${prefix}/api/${projectId}/envelope/?sentry_key=${key}&sentry_version=7`;
+  } catch {
+    return null;
+  }
+}
+
+async function reportReleaserFailure(input: {
+  readonly kind: string;
+  readonly message: string;
+  readonly fingerprint: ReadonlyArray<string>;
+  readonly tags?: Readonly<Record<string, string>>;
+}): Promise<void> {
+  const dsn = readReleaserDsn();
+  if (!dsn) return;
+  const endpoint = envelopeUrlForDsn(dsn);
+  if (!endpoint) return;
+  const eventId = NodeCrypto.randomUUID().replaceAll("-", "");
+  const envelope =
+    `${JSON.stringify({ event_id: eventId, sent_at: new Date().toISOString() })}\n` +
+    `${JSON.stringify({ type: "event" })}\n` +
+    `${JSON.stringify({
+      event_id: eventId,
+      level: "error",
+      platform: "node",
+      server_name: NodeOS.hostname(),
+      timestamp: Date.now() / 1000,
+      message: input.message.slice(0, 500),
+      fingerprint: input.fingerprint,
+      tags: { surface: "fork-releaser", kind: input.kind, ...input.tags },
+    })}\n`;
+  try {
+    await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-sentry-envelope" },
+      body: envelope,
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    console.error(
+      `[fork-release] could not report failure to GlitchTip: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 function log(message: string): void {
   console.log(`[fork-release ${new Date().toISOString().slice(11, 19)}] ${message}`);
 }
@@ -607,7 +679,21 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       console.log(
         `FORK_GATE_FAILURE ${JSON.stringify({ ...taxonomy, attempt: attempt + 1, exitCode: check })}`,
       );
-      if (!taxonomy.retry || attempt === 1) break;
+      if (!taxonomy.retry || attempt === 1) {
+        releaserFailureReported = true;
+        await reportReleaserFailure({
+          kind: "fork-gate-failure",
+          message: `FORK_GATE_FAILURE (${taxonomy.kind}, exit ${check}): ${taxonomy.reason}`,
+          fingerprint: ["fork-gate-failure", taxonomy.kind],
+          tags: {
+            sha: String(receipts.meta.sha),
+            tag: String(receipts.meta.tag),
+            exitCode: String(check),
+            attempt: String(attempt + 1),
+          },
+        });
+        break;
+      }
       log(`check:changed gate failure classified as flake (${taxonomy.reason}); retrying once.`);
       check = await runLogged("vp", checkArgs, {
         cwd,
@@ -2242,7 +2328,16 @@ try {
     else exitCode = await releaseInUnit(values);
   }
 } catch (error) {
-  console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[fork-release] ${message}`);
+  if (!releaserFailureReported) {
+    await reportReleaserFailure({
+      kind: "fork-release-failure",
+      message: `Fork release failed: ${message}`,
+      fingerprint: ["fork-release-failure"],
+      tags: { mode: mode ?? "release" },
+    });
+  }
   exitCode = 1;
 }
 if (exitFile) NodeFS.writeFileSync(exitFile, `${exitCode}\n`);
