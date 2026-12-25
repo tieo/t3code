@@ -1052,6 +1052,7 @@ const make = Effect.gen(function* () {
     );
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
+  const lastKnownGoodSettings = yield* Ref.make<ServerSettings>(managed.defaults);
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
@@ -1166,27 +1167,58 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A rewrite in flight can deny reads briefly (another user or mode
+  // landing mid-write). That is transient: serve the last known settings
+  // and refuse writers, exactly as a parse failure is handled, instead
+  // of failing every reader until the window passes.
+  const isPermissionDeniedError = (error: ServerSettingsError): boolean =>
+    (error.cause as { readonly reason?: { readonly _tag?: string } } | undefined)?.reason?._tag ===
+    "PermissionDenied";
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let readDenied = false;
+    const noteDenied = (cause: ServerSettingsError) =>
+      Effect.sync(() => {
+        readDenied = true;
+        parseFailure = Option.some(cause);
+      });
 
-    if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
-      if (file.legacy !== undefined) {
-        legacyProviders = file.legacy.providers;
-        legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
+    const exists = yield* readConfigExists.pipe(
+      Effect.catchIf(isPermissionDeniedError, (cause) => noteDenied(cause).pipe(Effect.as(false))),
+    );
+    if (exists) {
+      const raw = yield* readRawConfig.pipe(
+        Effect.catchIf(isPermissionDeniedError, (cause) =>
+          noteDenied(cause).pipe(Effect.as<string | undefined>(undefined)),
+        ),
+      );
+      if (raw !== undefined) {
+        const file = decodeSettingsFile(raw, managed);
+        if (file.legacy !== undefined) {
+          legacyProviders = file.legacy.providers;
+          legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
+        }
+        settings = file.settings;
+        if (file.failure !== undefined) {
+          parseFailure = Option.some(Cause.squash(file.failure));
+          yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+            path: settingsPath,
+            issues: Cause.pretty(file.failure),
+            cause: file.failure,
+          });
+        }
       }
-      settings = file.settings;
-      if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-          path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
-      }
+    }
+    if (readDenied) {
+      settings = yield* Ref.get(lastKnownGoodSettings);
+      yield* Effect.logWarning(
+        "settings.json temporarily unreadable (permission denied), serving last known settings",
+        { path: settingsPath, cause: parseFailure },
+      );
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
@@ -1298,6 +1330,9 @@ const make = Effect.gen(function* () {
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
+    }
+    if (Option.isNone(parseFailure)) {
+      yield* Ref.set(lastKnownGoodSettings, migrated);
     }
     return { settings: migrated, parseFailure };
   });
@@ -1683,6 +1718,7 @@ const make = Effect.gen(function* () {
               settings: next,
               parseFailure: Option.none(),
             });
+            yield* Ref.set(lastKnownGoodSettings, next);
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),

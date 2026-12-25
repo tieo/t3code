@@ -388,7 +388,11 @@ export function useThreadListActions(): {
             if (!checkThreadOperationPermission(m, thread, failureTitle, true)) return false;
             const result = await snoozeMutation({
               environmentId: thread.environmentId,
-              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+              input: {
+                threadId: thread.id,
+                snoozedUntil: step.snoozedUntil,
+                snoozeReason: `user snooze until ${step.snoozedUntil}`,
+              },
             });
             if (result._tag === "Failure") {
               const error = squashCause(result.cause);
@@ -545,6 +549,7 @@ export function useThreadListActions(): {
             input: {
               threadId: thread.id,
               snoozedUntil,
+              snoozeReason: `user snooze until ${snoozedUntil}`,
             },
           }),
         (result) => result._tag === "Success",
@@ -1175,7 +1180,11 @@ export function useThreadListActions(): {
         return (async () => {
           const result = await snoozeMutation({
             environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
+            input: {
+              threadId: thread.id,
+              snoozedUntil,
+              snoozeReason: `user snooze until ${snoozedUntil}`,
+            },
           });
           if (result._tag === "Failure") {
             claim.finish();

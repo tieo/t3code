@@ -1927,11 +1927,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.keepLineCallbacksAfterTruncation,
               ),
             ),
-            child.exitCode.pipe(
-              // Stopping fails with a signal on POSIX and exits 1 through taskkill on Windows.
+            // A signaled process has no exit code, so exitStatus is the readable end state:
+            // naming its signal separates a kill (OOM, scope teardown) from a read failure.
+            child.exitStatus.pipe(
               Effect.matchEffect({
-                onSuccess: (code) =>
-                  Effect.succeed(stoppedAtLimit ? ChildProcessSpawner.ExitCode(0) : code),
+                onSuccess: (status) =>
+                  status._tag === "Exited"
+                    ? Effect.succeed(stoppedAtLimit ? ChildProcessSpawner.ExitCode(0) : status.code)
+                    : stoppedAtLimit
+                      ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+                      : Effect.fail(
+                          new GitCommandError({
+                            ...gitCommandContext(commandInput),
+                            detail: `Git process was terminated by signal ${status.signal}.`,
+                          }),
+                        ),
                 onFailure: (cause) =>
                   stoppedAtLimit
                     ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
@@ -9518,6 +9528,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isTransientGitSpawnFailure = (error: GitCommandError) =>
     error.detail === "Failed to spawn Git process." ||
     error.detail === "Failed to read Git process exit code." ||
+    error.detail.startsWith("Git process was terminated by signal ") ||
     error.detail === "Failed to read Git process output.";
   const retryTransientGitFailure = <A>(
     effect: Effect.Effect<A, GitCommandError>,
