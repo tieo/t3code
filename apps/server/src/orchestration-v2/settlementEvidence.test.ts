@@ -169,4 +169,21 @@ describe("settlement evidence gate", () => {
     expect(gate("Zero unverified changes remain.").allowed).toBe(true);
     expect(gate("Nothing is unverified.").allowed).toBe(true);
   });
+
+  it("allows a report that quotes gate strings and identifiers in code spans", () => {
+    // 2026-12-26: a verified-ancestry report quoted the gate's own reason
+    // string and identifier, plus another thread's refusal, and the gate
+    // read the quotes as the author's own unverified claim.
+    const report = gate(
+      "Verified live on deployed rev `03af318`: `a8fb893fe98` and `0a99aa145b7` are all ancestors of `03af318`, and `strings` on the live `t3` binary confirms `openUnverifiedSentence` and `latest message leaves work unverified`. " +
+        'Live settle gate on another thread refused with `latest message leaves work unverified: "- A pool test pins both halves, but it is compiled only here: this session has no working Chrome, so the browser half is unverified."` ' +
+        "Blockers: none.",
+      0,
+    );
+    expect(report.allowed).toBe(true);
+    // The same words as the author's own unquoted claim still refuse,
+    // including when other code spans surround the claim.
+    expect(gate("Verified live. The browser half is unverified.").allowed).toBe(false);
+    expect(gate("`strings` confirms the fix; the browser half is unverified.").allowed).toBe(false);
+  });
 });

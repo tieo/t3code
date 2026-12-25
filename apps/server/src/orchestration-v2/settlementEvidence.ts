@@ -112,10 +112,19 @@ const absentOrClearedBlocker: ReadonlyArray<RegExp> = [
   /\b(?:resolved|cleared|fixed|lifted|handled|removed|closed|addressed|gone|eliminated)\b/iu,
 ];
 
+// Matching text without backtick-quoted spans: quoted gate output,
+// identifiers, and other threads' refusals are mentions, not this
+// author's claims (see openUnverifiedSentence).
+const withoutCodeSpans = (sentence: string) =>
+  sentence
+    .replace(/`[^`]*`/gu, "")
+    .replace(/[*_`]+/gu, "")
+    .trim();
+
 /** A blocker counts only while open: explicit none/zero and resolved/cleared statements do not refuse. */
 function openBlockerSentence(sentences: string[]): string | null {
   for (const sentence of sentences) {
-    const normalized = sentence.replace(/[*_`]+/gu, "").trim();
+    const normalized = withoutCodeSpans(sentence);
     if (!/\bblockers?\b/iu.test(normalized)) continue;
     if (clearedBlockerLabel.test(normalized)) continue;
     if (
@@ -140,10 +149,16 @@ const compileOnlyNotRun: ReadonlyArray<RegExp> = [
   /\bby\s+compiling(?:\s+it)?,?\s+not\s+(?:by\s+)?running\b/iu,
 ];
 
-/** An explicit unverified or compile-only statement refuses settle unless negated. */
+/**
+ * An explicit unverified or compile-only statement refuses settle unless negated.
+ * Backtick-quoted spans do not count: a report that quotes gate output,
+ * identifiers, or another thread's refusal mentions those strings without
+ * claiming them (2026-12-26: a verified-ancestry report quoting
+ * `latest message leaves work unverified` refused its own thread).
+ */
 function openUnverifiedSentence(sentences: string[]): string | null {
   for (const sentence of sentences) {
-    const normalized = sentence.replace(/[*_`]+/gu, "").trim();
+    const normalized = withoutCodeSpans(sentence);
     if (/\bunverified\b/iu.test(normalized)) {
       if (
         !contrastingClause.test(normalized) &&
