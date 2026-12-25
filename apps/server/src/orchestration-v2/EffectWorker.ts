@@ -45,6 +45,7 @@ import { reportUnstartedSend } from "./StartFailureReport.ts";
 import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
 import {
   closedStartCircuitBreaker,
+  type HostHealth,
   isStartCircuitBreakerOpen,
   readHostHealth,
   recordStartFailure,
@@ -52,6 +53,15 @@ import {
   START_BREAKER_RETRY_DELAY_MS,
   startCircuitBreakerRefusal,
 } from "./hostHealth.ts";
+import {
+  DEFAULT_WAKE_BURST_LIMITER_CONFIG,
+  evaluateWakeBurstAdmission,
+  initialWakeBurstLimiterState,
+  isAutomaticWakeMessage,
+  releaseWakeBurstSlot,
+  wakeBurstTargetForMessage,
+  type WakeBurstLimiterConfig,
+} from "./wakeBurstLimiter.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -63,10 +73,17 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
     cause: Schema.optional(Schema.Defect()),
     /** The wait the failed effect asked for before its next attempt, overriding the default. */
     retryDelayMs: Schema.optional(Schema.Number),
+    /** True when the effect was intentionally deferred (e.g. wake-burst pacing) rather than failed. */
+    deferred: Schema.optional(Schema.Boolean),
   },
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
+
+const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists((error) => isOrchestrationEffectExecutionError(error) && error.deferred === true),
+  );
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -127,7 +144,14 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2Shape
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
-export const layerExecutor: Layer.Layer<
+export interface OrchestrationEffectExecutorOptions {
+  readonly readHostHealth?: () => HostHealth;
+  readonly wakeBurstConfig?: Partial<WakeBurstLimiterConfig>;
+}
+
+export const layerExecutorWithOptions = (
+  executorOptions: OrchestrationEffectExecutorOptions = {},
+): Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
   | ProviderSessionManager.ProviderSessionManagerV2
@@ -141,9 +165,8 @@ export const layerExecutor: Layer.Layer<
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
   | ServerSettings.ServerSettingsService
-> = Layer.effect(
-  OrchestrationEffectExecutorV2,
-  Effect.gen(function* () {
+> => {
+  const make = Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
@@ -157,11 +180,19 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const readHealth = executorOptions.readHostHealth ?? readHostHealth;
+    const wakeBurstConfig: WakeBurstLimiterConfig = {
+      ...DEFAULT_WAKE_BURST_LIMITER_CONFIG,
+      ...executorOptions.wakeBurstConfig,
+    };
     // Session-start circuit breaker: opens on a failure into a saturated host or after
     // repeated start failures, and refuses new starts until the host recovers.
     const startBreaker = yield* Ref.make(closedStartCircuitBreaker);
+    // Wake-burst limiter: paces automatic wakes (snooze-expiry, scheduled, agent/MCP)
+    // when host load/CPU is elevated while leaving direct human user messages exempt.
+    const wakeLimiter = yield* Ref.make(initialWakeBurstLimiterState);
     const recordBreakerFailure = Effect.gen(function* () {
-      const health = readHostHealth();
+      const health = readHealth();
       const nowMs = yield* Clock.currentTimeMillis;
       yield* Ref.update(startBreaker, (state) => recordStartFailure(state, health, nowMs));
       return health;
@@ -169,7 +200,7 @@ export const layerExecutor: Layer.Layer<
     const breakerRefusalNow = Effect.gen(function* () {
       const state = yield* Ref.get(startBreaker);
       const nowMs = yield* Clock.currentTimeMillis;
-      return startCircuitBreakerRefusal(state, readHostHealth(), nowMs);
+      return startCircuitBreakerRefusal(state, readHealth(), nowMs);
     });
     const startRun = Effect.fn("OrchestrationEffectExecutorV2.startRun")(function* (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -191,9 +222,52 @@ export const layerExecutor: Layer.Layer<
           retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
         });
       }
+      const runMessage = yield* projectionStore
+        .getRunMessage(effect.threadId, runId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
+      if (automaticWake) {
+        const health = readHealth();
+        const nowMs = yield* Clock.currentTimeMillis;
+        const target = wakeBurstTargetForMessage(effect.threadId, runMessage);
+        const admission = yield* Ref.modify(wakeLimiter, (state) => {
+          const decision = evaluateWakeBurstAdmission(
+            state,
+            health,
+            nowMs,
+            target,
+            wakeBurstConfig,
+          );
+          return [decision, decision.nextState] as const;
+        });
+        if (!admission.allowed) {
+          yield* Effect.logInfo("Deferring automatic wake under elevated host load", {
+            effectId: effect.id,
+            threadId: effect.threadId,
+            runId,
+            senderKey: target.senderKey,
+            reason: admission.reason,
+            retryDelayMs: admission.retryDelayMs,
+            load1: health.load1,
+            cpus: health.cpus,
+            loadPerCpu: health.loadPerCpu,
+          });
+          return yield* new OrchestrationEffectExecutionError({
+            effectId: effect.id,
+            effectType: effect.request.type,
+            cause: admission.detail,
+            retryDelayMs: admission.retryDelayMs,
+            deferred: true,
+          });
+        }
+      }
+      const releaseWakeSlot = automaticWake
+        ? Ref.update(wakeLimiter, releaseWakeBurstSlot)
+        : Effect.void;
       return yield* providerTurnStart
         .start({ threadId: effect.threadId, runId, willRetry, launchSlot })
         .pipe(
+          Effect.ensuring(releaseWakeSlot),
           Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
           Effect.tapCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.void : recordBreakerFailure,
@@ -228,7 +302,7 @@ export const layerExecutor: Layer.Layer<
                 if (isStartCircuitBreakerOpen(breakerState)) {
                   const nowMs = yield* Clock.currentTimeMillis;
                   const refusal =
-                    startCircuitBreakerRefusal(breakerState, readHostHealth(), nowMs) ??
+                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
                     "start circuit breaker open after repeated start failures";
                   return yield* new OrchestrationEffectExecutionError({
                     effectId: effect.id,
@@ -419,26 +493,28 @@ export const layerExecutor: Layer.Layer<
                 modelSelection: effect.request.modelSelection,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-session.apply-thread-title":
             return providerTurnControl
               .applyThreadTitle({ threadId: effect.threadId, title: effect.request.title })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-turn.start":
@@ -642,13 +718,14 @@ export const layerExecutor: Layer.Layer<
                       );
                   }),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-turn.restart":
@@ -686,13 +763,14 @@ export const layerExecutor: Layer.Layer<
                   // Failed interruption or detach must not report the old process stopped.
                   startRun(effect, effect.request.runId, willRetry, options?.launchSlot),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "runtime-request.respond": {
@@ -732,13 +810,14 @@ export const layerExecutor: Layer.Layer<
                           ),
                         ),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           }
@@ -778,13 +857,14 @@ export const layerExecutor: Layer.Layer<
                           ),
                         ),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "checkpoint.capture":
@@ -801,13 +881,14 @@ export const layerExecutor: Layer.Layer<
                     completedRunId: effect.request.runId,
                   }),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "scheduled-tasks.cleanup":
@@ -899,13 +980,14 @@ export const layerExecutor: Layer.Layer<
                 kind: effect.request.kind,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "run.start-failure.report":
@@ -953,20 +1035,24 @@ export const layerExecutor: Layer.Layer<
                 reason: effect.request.reason,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
         }
       }),
     });
-  }),
-);
+  });
+  return Layer.effect(OrchestrationEffectExecutorV2, make);
+};
+
+export const layerExecutor = layerExecutorWithOptions();
 
 const retryDelayMs = (effect: EffectOutbox.OrchestrationEffectV2, cause: Cause.Cause<unknown>) => {
   const requested = Option.getOrUndefined(Cause.findErrorOption(cause));
@@ -1255,8 +1341,12 @@ export const layerWithOptions = (
           }
 
           const error = Cause.pretty(exit.cause);
-          const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          if (effect.request.type !== "provider-runtime.continue") {
+          const deferred = isDeferredExecutionFailure(exit.cause);
+          const nonRetryable =
+            !deferred && isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          if (deferred) {
+            // Intentional deferral (e.g. wake-burst pacing) already logged at the gate.
+          } else if (effect.request.type !== "provider-runtime.continue") {
             yield* logFailure("Warning")("Orchestration effect execution failed", {
               effectId: effect.id,
               effectType: effect.request.type,
@@ -1280,7 +1370,8 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
+            : !deferred &&
+                effect.attemptCount >= maxAttempts &&
                 (!ownsStartingRun(effect.request) ||
                   cannotSettleRun(exit.cause) ||
                   startFailureWithoutAttemptIds(exit.cause))
@@ -1293,6 +1384,7 @@ export const layerWithOptions = (
                     workerId,
                     error,
                     delayMs: retryDelayMs(effect, exit.cause),
+                    preserveAttemptCount: deferred,
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {

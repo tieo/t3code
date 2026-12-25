@@ -34,6 +34,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import { classifyHostHealth } from "./hostHealth.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -827,4 +828,161 @@ it.effect("a start that hung before its attempt was captured settles by the dura
       },
     ]);
   }),
+);
+
+it.effect(
+  "paces automatic wakes past 3 other threads in 60s when load/core > 1.0, never drops them, and keeps human messages exempt",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; runId: RunId }>>([]);
+      const orchestratorThreadId = ThreadId.make("mcp:c357b71b-34a7-4ae1-96df-8319a87ea3f1");
+      const currentHealth = yield* Ref.make(classifyHostHealth(15, 12)); // 1.25 load/core (> 1.0)
+      const messagesByRun = new Map<
+        RunId,
+        {
+          readonly createdBy: "user" | "agent";
+          readonly senderThreadId?: ThreadId;
+        }
+      >();
+      const targetThreads = Array.from({ length: 5 }, (_, i) => ({
+        threadId: ThreadId.make(`thread:wake-target-${i + 1}`),
+        runId: RunId.make(`run:wake-target-${i + 1}`),
+      }));
+      for (const entry of targetThreads) {
+        messagesByRun.set(entry.runId, {
+          createdBy: "agent",
+          senderThreadId: orchestratorThreadId,
+        });
+      }
+      const humanThreadId = ThreadId.make("thread:human-direct");
+      const humanRunId = RunId.make("run:human-direct");
+      messagesByRun.set(humanRunId, { createdBy: "user" });
+
+      const layerDatabase = SqlitePersistence.layerMemory;
+      const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+        { name: "effect-worker-wake-burst" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: layerDatabase, runEffectWorker: false, settings: {} },
+      );
+      const layerProjection = Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.gen(function* () {
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          return ProjectionStore.ProjectionStoreV2.of({
+            ...projectionStore,
+            getRunMessage: (_threadId, targetRunId) =>
+              Effect.succeed(messagesByRun.get(targetRunId) as never),
+          });
+        }),
+      ).pipe(Layer.provide(baseRuntime));
+      let healthSnapshot = classifyHostHealth(15, 12);
+      const layerExecutor = Layer.fresh(
+        EffectWorker.layerExecutorWithOptions({
+          readHostHealth: () => healthSnapshot,
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            baseRuntime,
+            layerProjection,
+            Layer.succeed(
+              ProviderTurnStartService.ProviderTurnStartServiceV2,
+              ProviderTurnStartService.ProviderTurnStartServiceV2.of({
+                start: ({ threadId: startedThreadId, runId: startedRunId }) =>
+                  Ref.update(started, (existing) => [
+                    ...existing,
+                    { threadId: startedThreadId, runId: startedRunId },
+                  ]),
+                failStartingRun: () => Effect.void,
+                recordStartRetry: () => Effect.succeed({ attempt: 1 }),
+              }),
+            ),
+            Layer.succeed(
+              RunFinalizationService.RunFinalizationService,
+              RunFinalizationService.RunFinalizationService.of({ finalize: () => Effect.void }),
+            ),
+            Layer.succeed(
+              RuntimeRequestService.RuntimeRequestServiceV2,
+              RuntimeRequestService.RuntimeRequestServiceV2.of({ respond: () => Effect.void }),
+            ),
+            Layer.succeed(
+              CheckpointRollbackService.CheckpointRollbackServiceV2,
+              CheckpointRollbackService.CheckpointRollbackServiceV2.of({
+                execute: () => Effect.void,
+              }),
+            ),
+            ServerSettings.layerTest({}),
+            ProviderTurnControlService.layer.pipe(
+              Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
+              Layer.provide(baseRuntime),
+            ),
+          ),
+        ),
+      );
+      const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
+      const layerWorker = EffectWorker.layerWithOptions({ workerId: "wake-burst-worker" }).pipe(
+        Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+      );
+      const layerEnv = Layer.mergeAll(layerOutbox, layerWorker);
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        // Enqueue 5 automatic wakes from the orchestrator thread.
+        yield* outbox.enqueue(
+          targetThreads.map((entry, idx) => ({
+            id: `effect:wake-${idx + 1}`,
+            threadId: entry.threadId,
+            commandId: CommandId.make(`command:wake-${idx + 1}`),
+            request: { type: "provider-turn.start" as const, runId: entry.runId },
+          })),
+        );
+
+        // Drain immediately eligible work: first 3 start, 4th and 5th defer cleanly without burning attempts.
+        yield* worker.drain(10);
+        const afterBurst = yield* Ref.get(started);
+        assert.deepEqual(
+          afterBurst.map((entry) => entry.threadId),
+          targetThreads.slice(0, 3).map((entry) => entry.threadId),
+        );
+        const deferredFourth = yield* outbox.get("effect:wake-4");
+        assert.isTrue(Option.isSome(deferredFourth));
+        if (Option.isSome(deferredFourth)) {
+          assert.equal(deferredFourth.value.status, "pending");
+          assert.equal(deferredFourth.value.attemptCount, 0);
+        }
+
+        // Direct human user message proceeds immediately even while automatic wakes are deferred.
+        yield* outbox.enqueue([
+          {
+            id: "effect:human-direct",
+            threadId: humanThreadId,
+            commandId: CommandId.make("command:human-direct"),
+            request: { type: "provider-turn.start", runId: humanRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        const afterHuman = yield* Ref.get(started);
+        assert.deepEqual(
+          afterHuman.map((entry) => entry.threadId),
+          [...targetThreads.slice(0, 3).map((entry) => entry.threadId), humanThreadId],
+        );
+
+        // Advance clock past the 60s window so deferred wakes become eligible and complete (0 dropped).
+        yield* TestClock.adjust(Duration.seconds(66));
+        yield* Ref.set(currentHealth, classifyHostHealth(15, 12));
+        healthSnapshot = yield* Ref.get(currentHealth);
+        yield* worker.drain(10);
+        const finalStarted = yield* Ref.get(started);
+        assert.deepEqual(
+          finalStarted.map((entry) => entry.threadId),
+          [
+            ...targetThreads.slice(0, 3).map((entry) => entry.threadId),
+            humanThreadId,
+            ...targetThreads.slice(3).map((entry) => entry.threadId),
+          ],
+        );
+      }).pipe(Effect.provide(layerEnv));
+    }),
 );
