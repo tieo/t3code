@@ -721,6 +721,50 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
+  it("does not report low memory while most RAM is available, whatever host PSI says", () => {
+    // Host full avg10 sat above the entry threshold while MemAvailable held at 59% and
+    // the agents slice itself barely stalled, yet the banner read "low on memory". Host PSI
+    // counts cgroups outside T3 held at their own limits, so a healthy available share gates
+    // it off entirely; only the agents slice's own stalls, or a genuinely short host, may
+    // raise the level.
+    const healthyShare = { memoryAvailableShare: 0.59 };
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        ...healthyShare,
+        memoryFull: 2.5,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("none");
+    // The same healthy sample also clears a level an earlier stall raised: 1.8 is below
+    // the elevated exit point (5 * EXIT_RATIO), so the warning does not stick.
+    expect(
+      HostResources.nextPressureLevels(levels({ memory: "elevated" }), {
+        ...quiet,
+        ...healthyShare,
+        memoryFull: 2.5,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("none");
+    // A real agents-slice stall still warns at a healthy host share.
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        ...healthyShare,
+        agentsMemoryFull: 6,
+      }).memory,
+    ).toBe("elevated");
+    // And host PSI counts again once the host itself is genuinely short.
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        memoryAvailableShare: 0.05,
+        memoryFull: 3,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("elevated");
+  });
+
   it("does not call the CPU overloaded while only a job outside T3 waits on its own cpu.max", () => {
     // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
     const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
