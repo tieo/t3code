@@ -47,6 +47,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  type MachineTurnMessageFields,
   machineAuthoredAnswerIds,
   messageIsMachineAuthored,
   workEntryHiddenByToolCallVisibility,
@@ -1884,7 +1885,20 @@ function timelineRowEntries(
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
     const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
     const machineAnswerIds = machineAuthoredAnswerIds(
-      entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
+      entries.flatMap((entry): ReadonlyArray<MachineTurnMessageFields> => {
+        if (entry.kind === "message") return [entry.message];
+        if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) {
+          return [
+            {
+              id: entry.id,
+              role: "user",
+              runId: entry.entry.runId ?? null,
+              createdBy: "user" as const,
+            },
+          ];
+        }
+        return [];
+      }),
     );
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {

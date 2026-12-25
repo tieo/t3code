@@ -1691,6 +1691,74 @@ describe("v2 run and attempt history", () => {
       message: { ...otherAnswerEntry.message, runId: RunId.make("other-run") },
     };
     expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    const mcpRunId = RunId.make("mcp-run");
+    const mcpPrompt: TimelineEntry = {
+      ...otherSessionPrompt,
+      id: "mcp-prompt",
+      message: { ...otherSessionPrompt.message, id: MessageId.make("mcp-prompt"), runId: mcpRunId },
+    };
+    const questionAnswerWork: TimelineEntry = {
+      kind: "work",
+      id: "question-answer",
+      createdAt: at(10),
+      entry: {
+        id: "question-answer",
+        createdAt: at(10),
+        runId: mcpRunId,
+        label: "Answered questions",
+        tone: "info",
+        itemType: "user_input_request",
+        questionAnswer: {
+          requestId: RuntimeRequestId.make("req-drone"),
+          answers: { budget: "500 EUR" },
+          attachmentsByQuestionId: {},
+        },
+      },
+    };
+    const mcpReply: TimelineEntry = {
+      ...otherAnswerEntry,
+      id: "mcp-reply",
+      message: { ...otherAnswerEntry.message, id: MessageId.make("mcp-reply"), runId: mcpRunId },
+    };
+    expect(rows([mcpPrompt, questionAnswerWork, mcpReply], "zen")).toEqual([
+      "question-answer",
+      "mcp-reply",
+    ]);
+    const scheduledRunId = RunId.make("scheduled-steer-run");
+    const scheduledSteerPrompt: TimelineEntry = {
+      ...scheduledPrompt,
+      id: "scheduled-steer-prompt",
+      message: {
+        ...scheduledPrompt.message,
+        id: MessageId.make("scheduled-steer-prompt"),
+        runId: scheduledRunId,
+      },
+    };
+    const userSteerEntry = message("user-steer", "user", 11) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const userSteer: TimelineEntry = {
+      ...userSteerEntry,
+      message: {
+        ...userSteerEntry.message,
+        runId: scheduledRunId,
+        inputIntent: "steer",
+      },
+    };
+    const steeredReply: TimelineEntry = {
+      ...otherAnswerEntry,
+      id: "steered-reply",
+      message: {
+        ...otherAnswerEntry.message,
+        id: MessageId.make("steered-reply"),
+        runId: scheduledRunId,
+      },
+    };
+    expect(rows([scheduledSteerPrompt, userSteer, steeredReply], "zen")).toEqual([
+      "user-steer",
+      "steered-reply",
+    ]);
     const turnCheck = message("message:turn-end-check:1", "user", 10) as Extract<
       TimelineEntry,
       { kind: "message" }

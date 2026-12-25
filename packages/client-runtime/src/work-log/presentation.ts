@@ -588,7 +588,7 @@ export function machineAuthoredAnswerIds(
     if (message.role !== "assistant") {
       const isSteer =
         message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
-      if (isSteer) continue;
+      if (isSteer && messageIsMachineAuthored(message)) continue;
       if (message.runId != null) latestPromptByRunId.set(message.runId, message);
       if (!messageIsTurnCheckPrompt(message)) awaitingPrompt = message;
       continue;

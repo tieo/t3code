@@ -2246,6 +2246,76 @@ describe("buildThreadFeed", () => {
       runId: RunId.make("other-run"),
     };
     expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    const mcpRunId = RunId.make("mcp-run");
+    const mcpRequestId = RuntimeRequestId.make("req-drone");
+    const mcpPrompt: OrchestrationV2TurnItem = {
+      ...userMessage(at(10)),
+      id: TurnItemId.make("mcp-prompt"),
+      messageId: MessageId.make("mcp-prompt"),
+      text: "mcp-prompt",
+      runId: mcpRunId,
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: ThreadId.make("thread-other"),
+    };
+    const mcpQuestion: OrchestrationV2TurnItem = {
+      ...base("mcp-question", at(11), 11),
+      runId: mcpRunId,
+      type: "user_input_request",
+      requestId: mcpRequestId,
+      questions: [],
+      questionAnswer: {
+        requestId: mcpRequestId,
+        answers: { budget: "500 EUR" },
+        attachmentsByQuestionId: {},
+      },
+    };
+    const mcpFoldedAnswer: OrchestrationV2TurnItem = {
+      ...userMessage(at(11)),
+      id: TurnItemId.make("mcp-async-answer"),
+      messageId: MessageId.make(`async-answer:${mcpRequestId}`),
+      text: "500 EUR",
+      runId: mcpRunId,
+      createdBy: "user",
+      creationSource: "web",
+    };
+    const mcpReply: OrchestrationV2TurnItem = {
+      ...assistantMessage(at(12)),
+      id: TurnItemId.make("mcp-reply"),
+      messageId: MessageId.make("mcp-reply"),
+      text: "mcp-reply",
+      runId: mcpRunId,
+    };
+    expect(rows([mcpPrompt, mcpQuestion, mcpFoldedAnswer, mcpReply], "zen")).toEqual([
+      "mcp-question",
+      "mcp-reply",
+    ]);
+    const scheduledSteerRunId = RunId.make("scheduled-steer-run");
+    const scheduledSteerPrompt: OrchestrationV2TurnItem = {
+      ...scheduledPrompt,
+      id: TurnItemId.make("scheduled-steer-prompt"),
+      messageId: MessageId.make("scheduled-steer-prompt"),
+      runId: scheduledSteerRunId,
+    };
+    const userSteer: OrchestrationV2TurnItem = {
+      ...userMessage(at(13)),
+      id: TurnItemId.make("user-steer"),
+      messageId: MessageId.make("user-steer"),
+      text: "user-steer",
+      runId: scheduledSteerRunId,
+      inputIntent: "steer",
+    };
+    const steeredReply: OrchestrationV2TurnItem = {
+      ...assistantMessage(at(14)),
+      id: TurnItemId.make("steered-reply"),
+      messageId: MessageId.make("steered-reply"),
+      text: "steered-reply",
+      runId: scheduledSteerRunId,
+    };
+    expect(rows([scheduledSteerPrompt, userSteer, steeredReply], "zen")).toEqual([
+      "user-steer",
+      "steered-reply",
+    ]);
     const turnCheckPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(10)),
       id: TurnItemId.make("turn-check"),

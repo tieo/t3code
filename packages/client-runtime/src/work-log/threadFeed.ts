@@ -49,6 +49,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  type MachineTurnMessageFields,
   machineAuthoredAnswerIds,
   messageIsMachineAuthored,
   messageIsTurnCheckPrompt as isTurnCheckPrompt,
@@ -2487,7 +2488,25 @@ export function deriveThreadFeedPresentation(
         answering ? activeRunId : null,
         foldRetainedAssistantIds,
         machineAuthoredAnswerIds(
-          feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+          feed.flatMap((entry): ReadonlyArray<MachineTurnMessageFields> => {
+            if (entry.type === "message") return [entry.message];
+            if (entry.type === "activity-group") {
+              const answer = entry.activities.find(
+                (activity) => activity.workEntry.questionAnswer !== undefined,
+              );
+              if (answer !== undefined) {
+                return [
+                  {
+                    id: answer.id,
+                    role: "user",
+                    runId: answer.runId ?? entry.runId ?? null,
+                    createdBy: "user" as const,
+                  },
+                ];
+              }
+            }
+            return [];
+          }),
         ),
       )
     : null;
