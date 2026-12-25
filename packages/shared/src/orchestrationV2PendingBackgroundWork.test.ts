@@ -142,6 +142,82 @@ describe("derivePendingBackgroundWork", () => {
     expect(older.map((task) => task.taskId)).toContain("work-178");
   });
 
+  it("drops poll and command tasks from a provider thread that is no longer active", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash_input",
+      runId: RunId.make("run-1"),
+      providerThreadId: ProviderThreadId.make("pt-old"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: JSON.stringify({ session_id: 58, yield_time_ms: 45000 }),
+      output: JSON.stringify({
+        chunk_id: "exec-58-2",
+        command: "ssh buildhost 'grep -rn app.example /proc/1234/cwd'",
+        execution_state: "background_running",
+        session_id: 58,
+        work_id: "work-58",
+      }),
+    };
+    const latestRun = { id: RunId.make("run-1"), ordinal: 1, status: "completed" as const };
+    // Provider switched: the old session's poll no longer counts as waiting.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll],
+        activeProviderThreadId: "pt-new",
+      }),
+    ).toEqual([]);
+    // Same poll on the active provider thread still counts.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll],
+        activeProviderThreadId: "pt-old",
+      }).map((task) => task.taskId),
+    ).toEqual(["work-58"]);
+    // A still-open command item from the old provider thread drops with it.
+    const command = {
+      id: "cmd-1",
+      type: "command_execution" as const,
+      status: "running" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      providerThreadId: ProviderThreadId.make("pt-old"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: "ssh buildhost 'grep -rn app.example /proc/1234/cwd'",
+    };
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [command],
+        activeProviderThreadId: "pt-new",
+      }),
+    ).toEqual([]);
+    // Subagents are not tied to the active provider thread: a child started
+    // by the old provider still counts while it runs.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [
+          {
+            id: "sub-1",
+            type: "subagent" as const,
+            status: "running" as const,
+            title: "Review",
+            providerThreadId: ProviderThreadId.make("pt-old"),
+          },
+        ],
+        activeProviderThreadId: "pt-new",
+      }).map((task) => task.taskId),
+    ).toEqual(["sub-1"]);
+  });
+
   it("merges a poll's runId into a provider task that has none", () => {
     const poll = {
       id: "poll-1",

@@ -257,6 +257,7 @@ type PendingBackgroundWorkTurnItem = {
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
+  readonly providerThreadId?: OrchestrationV2TurnItem["providerThreadId"] | null;
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
   } | null;
@@ -537,6 +538,17 @@ export function derivePendingBackgroundWork(input: {
       ? input.providerThreads
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
+  // Work reported by a provider thread that is no longer active ended with
+  // that provider session (switch or replacement): its polls and open items
+  // are history, not waiting work. Subagents keep counting: a child started
+  // by the old provider is still owed its completion either way.
+  const fromInactiveProviderThread = (item: PendingBackgroundWorkTurnItem): boolean =>
+    input.activeProviderThreadId !== undefined &&
+    input.activeProviderThreadId !== null &&
+    item.providerThreadId !== undefined &&
+    item.providerThreadId !== null &&
+    String(item.providerThreadId) !== String(input.activeProviderThreadId);
+
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
       if (task.taskId.length === 0) {
@@ -568,6 +580,7 @@ export function derivePendingBackgroundWork(input: {
 
   const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
+    if (item.type !== "subagent" && fromInactiveProviderThread(item)) continue;
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     if (existing !== undefined) {
@@ -602,6 +615,7 @@ export function derivePendingBackgroundWork(input: {
     (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
   );
   for (const poll of latestBackgroundRunningPolls(input.turnItems)) {
+    if (fromInactiveProviderThread(poll.item)) continue;
     if (
       poll.item.runId !== undefined &&
       poll.item.runId !== null &&
