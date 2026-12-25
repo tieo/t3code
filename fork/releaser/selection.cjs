@@ -198,6 +198,27 @@ function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
 const STEP_RUNS = 5;
 
 /**
+ * The checks step's ask: measured fork-checks peaks when at least two runs
+ * carry one (a quarter above the highest), else the recorded asks, else the
+ * fallback. Historical asks alone never hold the ask up: an old worst-case
+ * reservation once kept 16 GiB asked while the hardware sat idle behind it.
+ */
+function checksMemAsk(records, asked, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const peaks = records.filter(
+    (record) =>
+      (record.label === "fork-checks" || record.label?.startsWith("fork-checks-")) &&
+      typeof record.peakGB === "number",
+  );
+  const wanted =
+    peaks.length >= 2
+      ? stepMem(records, "checks", fallback, ceiling)
+      : asked.length > 0
+        ? Math.max(...asked)
+        : fallback;
+  return Math.min(wanted, ceiling);
+}
+
+/**
  * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
  * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
  * and an ask of the whole slice would wait for it to be empty.
@@ -520,6 +541,7 @@ module.exports = {
   reusableAndroid,
   selectSuites,
   stepMem,
+  checksMemAsk,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationSuites,

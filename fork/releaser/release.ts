@@ -74,6 +74,7 @@ const {
   shouldCancelSupersededRelease,
   smallValidationKey,
   stepMem,
+  checksMemAsk,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationKeyMem,
@@ -1135,10 +1136,6 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
       `No recorded check:changed memory for the ${profile} profile; reserving ${CHECK_MEM_FALLBACK} GiB.`,
     );
   }
-  const checks = asked.length > 0 ? Math.max(...asked) : CHECK_MEM_FALLBACK;
-  if (checks > ceiling) {
-    log(`check:changed asked for ${checks} GiB; a step on ${host} asks ${ceiling} GiB at most.`);
-  }
   const records = runsText.split("\n").flatMap((line) => {
     try {
       return [JSON.parse(line) as { label?: string; peakGB?: number }];
@@ -1146,6 +1143,10 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
       return [];
     }
   });
+  const checks = checksMemAsk(records, asked, CHECK_MEM_FALLBACK, ceiling);
+  if (checks > ceiling) {
+    log(`check:changed asked for ${checks} GiB; a step on ${host} asks ${ceiling} GiB at most.`);
+  }
   const asks = {
     checks: String(Math.min(checks, ceiling)),
     archive: String(stepMem(records, "archive", FIRST_MEM.archive, ceiling)),
@@ -1443,6 +1444,7 @@ function supersedeOlderReleaseUnits(
   sha: string,
   ownUnit: string,
   connector: boolean,
+  remoteHost?: string,
 ): ReadonlyArray<string> {
   const git = (args: string[]) => NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
   // Ancestry needs the objects locally; a shallow or stale checkout just skips coalescing.
@@ -1461,12 +1463,19 @@ function supersedeOlderReleaseUnits(
     return [];
   }
   const kind = connector ? "connector" : "release";
+  // Units launched from another workstation run on the build host, invisible
+  // to this host's unit list: serialize there too, or two launchers overlap
+  // on one builder (observed 2026-12-25: two releasers shared one build host for 51 min
+  // while their 14-16 GiB asks reserved the hostMemory room idle work needed).
+  const runUnit = (verb: ReadonlyArray<string>) => {
+    const [command, ...args] =
+      remoteHost === undefined
+        ? ["systemctl", "--user", ...verb]
+        : ["ssh", remoteHost, ["systemctl --user", ...verb].join(" ")];
+    return NodeChildProcess.spawnSync(command!, args, { encoding: "utf8" });
+  };
   const listUnits = () =>
-    NodeChildProcess.spawnSync(
-      "systemctl",
-      ["--user", "list-units", "fork-release-*", "--all", "--no-legend", "--no-pager"],
-      { encoding: "utf8" },
-    ).stdout ?? "";
+    runUnit(["list-units", "fork-release-*", "--all", "--no-legend", "--no-pager"]).stdout ?? "";
   const blockers: Array<string> = [];
   const cancelled = new Set<string>();
   for (const line of listUnits().split(/\r?\n/)) {
@@ -1501,21 +1510,17 @@ function supersedeOlderReleaseUnits(
     }
     log(`Cancelling superseded ${unitName} (${parsed.short}) for newer release ${sha.slice(0, 7)}`);
     cancelled.add(unitName);
-    NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unitName], {
-      encoding: "utf8",
-    });
+    runUnit(["stop", unitName]);
   }
   // Queued-but-not-started jobs for the cancelled units would start them again
   // (or hold the manager) even after the stop; cancel those job ids too.
-  const jobs = NodeChildProcess.spawnSync(
-    "systemctl",
-    ["--user", "list-jobs", "--no-legend", "--no-pager"],
-    { encoding: "utf8" },
-  );
-  for (const job of systemdJobsForUnits(jobs.stdout ?? "")) {
-    if (!cancelled.has(job.unit)) continue;
-    log(`Cancelling queued job ${job.id} for superseded ${job.unit}`);
-    NodeChildProcess.spawnSync("systemctl", ["--user", "cancel", job.id], { encoding: "utf8" });
+  if (remoteHost === undefined) {
+    const jobs = runUnit(["list-jobs", "--no-legend", "--no-pager"]);
+    for (const job of systemdJobsForUnits(jobs.stdout ?? "")) {
+      if (!cancelled.has(job.unit)) continue;
+      log(`Cancelling queued job ${job.id} for superseded ${job.unit}`);
+      runUnit(["cancel", job.id]);
+    }
   }
   // A stop is requested synchronously but the unit terminates asynchronously:
   // spawning now would overlap the dying unit (da2957c/d192a6c overlapped 12s
@@ -1560,6 +1565,7 @@ function assertReleaserCurrent(): void {
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   assertReleaserCurrent();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
+  const buildHost = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
   const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${priority === "p0" ? "-p0" : ""}${values.has("dry-run") ? "-trial" : ""}`;
@@ -1590,7 +1596,12 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     log(
       `Launcher unit ${ownUnit} collides with the release unit ${unit}; running in-process instead of following itself`,
     );
-    const blocked = supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector"));
+    const blocked = [
+      ...supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector")),
+      ...(buildHost === undefined || buildHost === NodeOS.hostname()
+        ? []
+        : supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector"), buildHost)),
+    ];
     if (blocked.length > 0) {
       throw new Error(
         `Release ${sha.slice(0, 7)} is superseded by ${blocked.join(", ")}; not starting a competing build`,
@@ -1601,7 +1612,12 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   }
   // One tip build at a time on this host: supersede older same-kind units
   // (also when merely following our own), and never start beside a newer one.
-  const blockers = supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"));
+  const blockers = [
+    ...supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector")),
+    ...(buildHost === undefined || buildHost === NodeOS.hostname()
+      ? []
+      : supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"), buildHost)),
+  ];
   if (blockers.length > 0 && !active()) {
     throw new Error(
       `Release ${sha.slice(0, 7)} is superseded by ${blockers.join(", ")}; not starting a competing build`,

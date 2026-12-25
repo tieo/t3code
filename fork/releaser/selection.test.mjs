@@ -228,6 +228,18 @@ test("each release step asks a quarter above its recorded peaks, held at the sli
   NodeAssert.equal(stepMem(android, "android", 12, 12), 12);
 });
 
+test("checks ask follows measured peaks, not its own historical asks", () => {
+  const { checksMemAsk } = selection;
+  const run = (peakGB) => ({ label: "fork-checks", peakGB });
+  // Two measured peaks at 10.4 GiB beat a stale 16 GiB ask on record.
+  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12), 13);
+  // One peak is not a measurement yet: recorded asks still stand.
+  NodeAssert.equal(checksMemAsk([run(10.38)], [16], 12), 16);
+  NodeAssert.equal(checksMemAsk([], [9, 11], 12), 11);
+  NodeAssert.equal(checksMemAsk([], [], 12), 12);
+  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 12), 12);
+});
+
 test("a step asks a GiB less than its batch slice holds at most", () => {
   const { askCeiling } = selection;
   NodeAssert.equal(askCeiling("15032385536\n"), 13);
