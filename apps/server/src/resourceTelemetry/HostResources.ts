@@ -211,9 +211,7 @@ function parseProcMemAvailableBytes(meminfo: string): number | null {
 
 const DESKTOP_UI_IDLE_THRESHOLD_MS = 5 * 60 * 1000;
 
-function isLinuxDesktopEnvironment(
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
+function isLinuxDesktopEnvironment(env: Readonly<Record<string, string | undefined>>): boolean {
   const sessionType = env.XDG_SESSION_TYPE?.trim().toLowerCase();
   if (sessionType === "wayland" || sessionType === "x11") return true;
   return Boolean(

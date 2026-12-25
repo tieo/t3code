@@ -1370,9 +1370,7 @@ function releaseConnector(
         "tool/release.ts",
         "bundle-connector",
       ],
-      dryRun
-        ? { cwd }
-        : { cwd, env: { ...process.env, REMOTE_RUN_PRIORITY: "release" } },
+      dryRun ? { cwd } : { cwd, env: { ...process.env, REMOTE_RUN_PRIORITY: "release" } },
     );
     const sums = `${sha256(NodePath.join(cwd, connectorFile))}  ${connectorFile}`;
     if (NodeFS.readFileSync(NodePath.join(cwd, "SHA256SUMS"), "utf8").trim() !== sums) {

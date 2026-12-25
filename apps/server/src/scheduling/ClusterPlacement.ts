@@ -74,10 +74,7 @@ const LIGHT_ROLE_PENALTY: Record<HostNodeRole, number> = {
   desktop: 50,
 };
 
-function isWorkSeatId(
-  seatId: string | undefined,
-  workSeatIds?: ReadonlyArray<string>,
-): boolean {
+function isWorkSeatId(seatId: string | undefined, workSeatIds?: ReadonlyArray<string>): boolean {
   if (seatId === undefined) return false;
   const trimmed = seatId.trim();
   if (trimmed === "") return false;
@@ -122,10 +119,7 @@ export function matchesCapabilities(
   return true;
 }
 
-function rolePenalty(
-  roles: ReadonlyArray<HostNodeRole>,
-  weight: PlacementWorkloadWeight,
-): number {
+function rolePenalty(roles: ReadonlyArray<HostNodeRole>, weight: PlacementWorkloadWeight): number {
   const table = weight === "heavy" ? HEAVY_ROLE_PENALTY : LIGHT_ROLE_PENALTY;
   if (roles.length === 0) {
     return weight === "heavy" ? 100 : 40;
