@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  NodeId,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -34,6 +35,7 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -254,6 +256,60 @@ it.effect("reports a rollback blocked by a held Git index lock only after the la
       yield* Effect.flip(executor.execute(rollback, { willRetry: false }));
     }).pipe(Effect.provide(layer));
     assert.deepEqual(yield* Ref.get(failures), [lockedIndexMessage]);
+  }),
+);
+
+it.effect("bounds a provider turn start that never answers instead of holding the thread", () =>
+  Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const effectId = "effect:worker-turn-start-timeout";
+    const workerId = "worker-turn-start-timeout";
+    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+      id: effectId,
+      commandId: CommandId.make("command:worker-turn-start-timeout"),
+      threadId: ThreadId.make("thread:worker-turn-start-timeout"),
+      request: {
+        type: "provider-turn.start",
+        runId: RunId.make("run:worker-turn-start-timeout"),
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: now,
+      leaseOwner: workerId,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      lastError: null,
+    };
+    const retries = yield* Ref.make<ReadonlyArray<string>>([]);
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      claimNext: () => Effect.succeedSome(claimedEffect),
+      get: () => Effect.succeedSome(claimedEffect),
+      awaitCancellation: () => Effect.never,
+      clearCancellation: () => Effect.void,
+      retry: ({ error }) =>
+        Ref.update(retries, (existing) => [...existing, error]).pipe(Effect.as(true)),
+    });
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: () => Effect.never,
+      }),
+    );
+    const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+      Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+    );
+
+    const runOnce = EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(layerWorker),
+    );
+    const fiber = yield* runOnce.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("151 seconds");
+    assert.equal(yield* Fiber.join(fiber), true);
+    const retryError = (yield* Ref.get(retries))[0];
+    assert.isDefined(retryError);
+    assert.include(retryError, "Timed out");
   }),
 );
 
@@ -500,4 +556,275 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+const staleAttemptId = RunAttemptId.make("run-attempt:stale-start");
+const staleRootNodeId = NodeId.make("node:stale-start");
+
+function staleStartEffect() {
+  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(0));
+  return {
+    id: "effect:stale-start",
+    commandId: CommandId.make("command:stale-start"),
+    threadId,
+    request: { type: "provider-turn.start", runId } as const,
+    status: "running",
+    attemptCount: 1,
+    availableAt: timestamp,
+    leaseOwner: "wedged-worker",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    completedAt: null,
+    lastError: null,
+  } satisfies EffectOutbox.OrchestrationEffectV2;
+}
+
+function sweepLayer(input: {
+  readonly run: unknown;
+  readonly failed: Ref.Ref<
+    ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+  >;
+  readonly terminalized: Ref.Ref<ReadonlyArray<string>>;
+}) {
+  return Layer.mergeAll(
+    Layer.mock(EffectOutbox.EffectOutboxV2)({
+      listStaleStartEffects: () => Effect.succeed([staleStartEffect()]),
+      terminalizeStaleStartEffect: ({ effectId }) =>
+        Ref.update(input.terminalized, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getRun: () => Effect.succeed(input.run as never),
+    }),
+    Layer.succeed(
+      ProviderTurnStartService.ProviderTurnStartServiceV2,
+      ProviderTurnStartService.ProviderTurnStartServiceV2.of({
+        failStartingRun: (settle) =>
+          Ref.update(input.failed, (existing) => [
+            ...existing,
+            {
+              threadId: settle.threadId,
+              runId: settle.runId,
+              attemptId: settle.attemptId,
+              rootNodeId: settle.rootNodeId,
+            },
+          ]),
+        recordStartRetry: () => Effect.succeed({ attempt: 1 }),
+        start: () => Effect.void,
+      }),
+    ),
+  );
+}
+
+it.effect(
+  "sweeping a stale start fails the starting run by its durable ids and terminalizes the row",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Ref.make<
+        ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+      >([]);
+      const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* EffectWorker.sweepStaleStarts.pipe(
+        Effect.provide(
+          sweepLayer({
+            run: {
+              status: "starting",
+              activeAttemptId: staleAttemptId,
+              rootNodeId: staleRootNodeId,
+            },
+            failed,
+            terminalized,
+          }),
+        ),
+      );
+      assert.deepEqual(yield* Ref.get(failed), [
+        {
+          threadId,
+          runId,
+          attemptId: staleAttemptId,
+          rootNodeId: staleRootNodeId,
+        },
+      ]);
+      assert.deepEqual(yield* Ref.get(terminalized), ["effect:stale-start"]);
+    }),
+);
+
+it.effect("sweeping leaves a run that already started alone", () =>
+  Effect.gen(function* () {
+    const failed = yield* Ref.make<
+      ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+    >([]);
+    const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* EffectWorker.sweepStaleStarts.pipe(
+      Effect.provide(
+        sweepLayer({
+          run: {
+            status: "running",
+            activeAttemptId: staleAttemptId,
+            rootNodeId: staleRootNodeId,
+          },
+          failed,
+          terminalized,
+        }),
+      ),
+    );
+    assert.deepEqual(yield* Ref.get(failed), []);
+    assert.deepEqual(yield* Ref.get(terminalized), []);
+  }),
+);
+
+it.effect("sweeping terminalizes an orphaned stale start whose run is gone", () =>
+  Effect.gen(function* () {
+    const failed = yield* Ref.make<
+      ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+    >([]);
+    const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* EffectWorker.sweepStaleStarts.pipe(
+      Effect.provide(sweepLayer({ run: undefined, failed, terminalized })),
+    );
+    assert.deepEqual(yield* Ref.get(failed), []);
+    assert.deepEqual(yield* Ref.get(terminalized), ["effect:stale-start"]);
+  }),
+);
+
+it.effect(
+  "a start failure without attempt ids terminalizes at the attempt budget instead of retrying forever",
+  () =>
+    Effect.gen(function* () {
+      const timestamp = DateTime.formatIso(yield* DateTime.now);
+      const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:start-without-attempt-ids",
+        commandId: CommandId.make("command:start-without-attempt-ids"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+        status: "running",
+        attemptCount: 5,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const failed = yield* Ref.make<ReadonlyArray<string>>([]);
+      const retried = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        claimNext: () => Effect.succeedSome(claimedEffect),
+        get: () => Effect.succeedSome(claimedEffect),
+        awaitCancellation: () => Effect.never,
+        clearCancellation: () => Effect.void,
+        fail: ({ effectId }) =>
+          Ref.update(failed, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
+        retry: ({ effectId }) =>
+          Ref.update(retried, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
+      });
+      const layerExecutor = Layer.succeed(
+        EffectWorker.OrchestrationEffectExecutorV2,
+        EffectWorker.OrchestrationEffectExecutorV2.of({
+          execute: ({ id }) =>
+            Effect.fail(
+              new EffectWorker.OrchestrationEffectExecutionError({
+                effectId: id,
+                effectType: "provider-turn.start",
+                cause: new ProviderTurnStartService.ProviderTurnStartError({ runId }),
+              }),
+            ),
+        }),
+      );
+      const layerWorker = EffectWorker.layerWithOptions({ workerId: "test-worker" }).pipe(
+        Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+      );
+      const worked = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((worker) => worker.runOnce()),
+        Effect.provide(layerWorker),
+      );
+      assert.isTrue(worked);
+      assert.deepEqual(yield* Ref.get(failed), ["effect:start-without-attempt-ids"]);
+      assert.deepEqual(yield* Ref.get(retried), []);
+    }),
+);
+
+it.effect("a start that hung before its attempt was captured settles by the durable run ids", () =>
+  Effect.gen(function* () {
+    const settled = yield* Ref.make<
+      ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+    >([]);
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "effect-worker-start-without-ids" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer: layerDatabase, runEffectWorker: false, settings: {} },
+    );
+    const layerProjection = Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        return ProjectionStore.ProjectionStoreV2.of({
+          ...projectionStore,
+          getRun: () =>
+            Effect.succeed({
+              status: "starting",
+              activeAttemptId: staleAttemptId,
+              rootNodeId: staleRootNodeId,
+            } as never),
+        });
+      }),
+    ).pipe(Layer.provide(baseRuntime));
+    const layer = Layer.fresh(EffectWorker.layerExecutor).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          baseRuntime,
+          layerProjection,
+          Layer.succeed(
+            ProviderTurnStartService.ProviderTurnStartServiceV2,
+            ProviderTurnStartService.ProviderTurnStartServiceV2.of({
+              start: () =>
+                Effect.fail(new ProviderTurnStartService.ProviderTurnStartError({ runId })),
+              failStartingRun: (settle) =>
+                Ref.update(settled, (existing) => [
+                  ...existing,
+                  {
+                    threadId: settle.threadId,
+                    runId: settle.runId,
+                    attemptId: settle.attemptId,
+                    rootNodeId: settle.rootNodeId,
+                  },
+                ]),
+              recordStartRetry: () => Effect.succeed({ attempt: 1 }),
+            }),
+          ),
+          Layer.succeed(
+            RunFinalizationService.RunFinalizationService,
+            RunFinalizationService.RunFinalizationService.of({ finalize: () => Effect.void }),
+          ),
+          Layer.succeed(
+            RuntimeRequestService.RuntimeRequestServiceV2,
+            RuntimeRequestService.RuntimeRequestServiceV2.of({ respond: () => Effect.void }),
+          ),
+          Layer.succeed(
+            CheckpointRollbackService.CheckpointRollbackServiceV2,
+            CheckpointRollbackService.CheckpointRollbackServiceV2.of({
+              execute: () => Effect.void,
+            }),
+          ),
+          ServerSettings.layerTest({}),
+          ProviderTurnControlService.layer.pipe(
+            Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
+            Layer.provide(baseRuntime),
+          ),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* executor.execute(staleStartEffect(), { willRetry: false });
+    }).pipe(Effect.provide(layer));
+    assert.deepEqual(yield* Ref.get(settled), [
+      {
+        threadId,
+        runId,
+        attemptId: staleAttemptId,
+        rootNodeId: staleRootNodeId,
+      },
+    ]);
+  }),
 );

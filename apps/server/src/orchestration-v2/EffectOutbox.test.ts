@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   EventId,
+  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -1003,8 +1004,13 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
               commandId: CommandId.make(`command:${key}:${index}`),
               threadId,
               request: {
-                type: "provider-turn.start" as const,
-                runId: RunId.make(`run:${key}:${index}`),
+                // Steers share the turns lane but carry no execution timeout, so the wedged
+                // executions stay abandoned at the hard cap instead of settling by timeout.
+                type: "provider-turn.steer" as const,
+                providerSessionId: ProviderSessionId.make(`session:${key}:${index}`),
+                providerThreadId: ProviderThreadId.make(`provider-thread:${key}:${index}`),
+                providerTurnId: ProviderTurnId.make(`provider-turn:${key}:${index}`),
+                messageId: MessageId.make(`message:${key}:${index}`),
               },
             })),
           );
@@ -1022,7 +1028,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
 
           const cancelled = yield* outbox.cancelUnsettled({
             threadId: threadIds[0]!,
-            effectTypes: ["provider-turn.start"],
+            effectTypes: ["provider-turn.steer"],
             reason: "user cancelled wedged turn",
           });
           yield* outbox.signalCancellations(cancelled);
@@ -1038,7 +1044,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
               (threadId) =>
                 outbox.cancelUnsettled({
                   threadId,
-                  effectTypes: ["provider-turn.start"],
+                  effectTypes: ["provider-turn.steer"],
                   reason: "fixture complete",
                 }),
               { discard: true },

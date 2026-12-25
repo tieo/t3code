@@ -39,6 +39,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { logFailure } from "../serverShutdown.ts";
+import { forkParked } from "../serverActivation.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnstartedSend } from "./StartFailureReport.ts";
 import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
@@ -98,6 +99,20 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
         isOrchestrationEffectExecutionError(error) &&
         ProviderTurnStartService.isProviderTurnStartRunStateMissingError(error.cause),
     ),
+  );
+
+// A start that hung before its attempt was captured carries no ids to settle by. Retries still
+// get their attempts, but at the budget the row must terminalize instead of requeuing forever
+// with the run stuck in `starting`.
+const startFailureWithoutAttemptIds = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists((error) => {
+      if (!isOrchestrationEffectExecutionError(error)) return false;
+      const inner = error.cause;
+      return (
+        ProviderTurnStartService.isProviderTurnStartError(inner) && inner.attemptId === undefined
+      );
+    }),
   );
 
 export interface OrchestrationEffectExecutorV2Shape {
@@ -273,23 +288,38 @@ export const layerExecutor: Layer.Layer<
                 Effect.andThen(
                   Effect.suspend(() => {
                     const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                    // A failed read cannot identify the attempt. Keep retry ownership
-                    // rather than settling whichever attempt happens to be current.
-                    if (
-                      !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                      failure.attemptId === undefined ||
-                      failure.rootNodeId === undefined
-                    ) {
+                    if (!ProviderTurnStartService.isProviderTurnStartError(failure)) {
                       return Effect.failCause(cause);
                     }
                     const message = ProviderTurnStartService.startFailureMessage(failure).trim();
-                    return providerTurnStart.failStartingRun({
-                      threadId: effect.threadId,
-                      runId,
-                      attemptId: failure.attemptId,
-                      rootNodeId: failure.rootNodeId,
-                      // The cause's text tells a removed or disabled instance apart from a plain failure.
-                      ...(message === "" ? {} : { message }),
+                    const settle = (
+                      attemptId: NonNullable<typeof failure.attemptId>,
+                      rootNodeId: NonNullable<typeof failure.rootNodeId>,
+                    ) =>
+                      providerTurnStart.failStartingRun({
+                        threadId: effect.threadId,
+                        runId,
+                        attemptId,
+                        rootNodeId,
+                        // The cause's text tells a removed or disabled instance apart from a plain failure.
+                        ...(message === "" ? {} : { message }),
+                      });
+                    if (failure.attemptId !== undefined && failure.rootNodeId !== undefined) {
+                      return settle(failure.attemptId, failure.rootNodeId);
+                    }
+                    // The start hung before its attempt was captured, so the failure carries no
+                    // ids. The durable run does: settle by those ids when it is still starting,
+                    // instead of leaving retry ownership to loop on a run nobody settles.
+                    return Effect.gen(function* () {
+                      const run = yield* projectionStore.getRun(effect.threadId, runId);
+                      if (
+                        run?.status !== "starting" ||
+                        run.activeAttemptId == null ||
+                        run.rootNodeId == null
+                      ) {
+                        return yield* Effect.failCause(cause);
+                      }
+                      return yield* settle(run.activeAttemptId, run.rootNodeId);
                     });
                   }),
                 ),
@@ -953,25 +983,36 @@ const retryDelayMs = (effect: EffectOutbox.OrchestrationEffectV2, cause: Cause.C
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
 // so a stop that hangs must give up and fall through to the normal retry/fail path.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
+// Outer guard past the turn start's own 120 s bound: a start that never answers must
+// fall through to the retry/fail path instead of holding its thread forever.
+const TURN_START_EXECUTION_TIMEOUT = Duration.seconds(150);
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
-      ? execution.pipe(
+  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
+    const timeout =
+      effect.request.type === "delegated-tasks.stop"
+        ? DELEGATED_TASKS_STOP_TIMEOUT
+        : effect.request.type === "provider-turn.start" ||
+            effect.request.type === "provider-turn.restart"
+          ? TURN_START_EXECUTION_TIMEOUT
+          : undefined;
+    return timeout === undefined
+      ? execution
+      : execution.pipe(
           Effect.timeoutOrElse({
-            duration: DELEGATED_TASKS_STOP_TIMEOUT,
+            duration: timeout,
             orElse: () =>
               Effect.fail(
                 new OrchestrationEffectExecutionError({
                   effectId: effect.id,
                   effectType: effect.request.type,
-                  cause: `Timed out after ${Duration.format(DELEGATED_TASKS_STOP_TIMEOUT)}.`,
+                  cause: `Timed out after ${Duration.format(timeout)}.`,
                 }),
               ),
           }),
-        )
-      : execution;
+        );
+  };
 
 export class OrchestrationEffectWorkerError extends Schema.TaggedError<OrchestrationEffectWorkerError>()(
   "OrchestrationEffectWorkerError",
@@ -1240,7 +1281,9 @@ export const layerWithOptions = (
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+                (!ownsStartingRun(effect.request) ||
+                  cannotSettleRun(exit.cause) ||
+                  startFailureWithoutAttemptIds(exit.cause))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1466,3 +1509,77 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   );
 
 export const runDaemon = runDaemonWithOptions();
+
+/**
+ * A start row that has not changed in this long has stopped making progress: claimed execution
+ * that hangs never bumps `updated_at`, while every retry does. Twenty minutes is far past the
+ * 120 s start timeout and the breaker retry delays, so a live start never reaches it.
+ */
+export const STALE_START_AFTER = Duration.minutes(20);
+const STALE_START_SWEEP_INTERVAL = Duration.minutes(1);
+const STALE_START_MESSAGE =
+  "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.";
+
+/**
+ * Fails starting runs whose start effect stopped progressing, then terminalizes the row so
+ * queued runs behind it can proceed. Runs that already left `starting` are left alone: their
+ * start effect may still be settling normally. A wedged worker loop cannot starve this sweep,
+ * which runs on its own parked fiber.
+ */
+export const sweepStaleStarts = Effect.gen(function* () {
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const providerTurnStart = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const beforeIso = DateTime.formatIso(
+    DateTime.subtractDuration(yield* DateTime.now, STALE_START_AFTER),
+  );
+  const stale = yield* outbox.listStaleStartEffects({ beforeIso });
+  for (const effect of stale) {
+    yield* Effect.gen(function* () {
+      const runId = effect.request.runId;
+      const run = yield* projectionStore.getRun(effect.threadId, runId);
+      if (run !== undefined && run.status !== "starting") return;
+      if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
+        yield* providerTurnStart.failStartingRun({
+          threadId: effect.threadId,
+          runId,
+          attemptId: run.activeAttemptId,
+          rootNodeId: run.rootNodeId,
+          message: STALE_START_MESSAGE,
+        });
+      }
+      const terminalized = yield* outbox.terminalizeStaleStartEffect({
+        effectId: effect.id,
+        beforeIso,
+        error: `Stale provider turn start swept after ${Duration.format(STALE_START_AFTER)} without progress.`,
+      });
+      if (terminalized) {
+        yield* Effect.logWarning("Swept stale provider turn start", {
+          effectId: effect.id,
+          threadId: effect.threadId,
+          runId,
+          runStatus: run?.status ?? "missing",
+          attemptCount: effect.attemptCount,
+        });
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to sweep stale provider turn start", {
+          effectId: effect.id,
+          cause,
+        }),
+      ),
+    );
+  }
+});
+
+export const layerStaleStartSweeper = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* forkParked(
+      sweepStaleStarts.pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
+        Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
+      ),
+    );
+  }),
+);

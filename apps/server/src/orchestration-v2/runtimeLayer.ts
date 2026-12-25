@@ -544,6 +544,11 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerOrchestratorProvided, Requests.layer)),
   ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  EffectWorker.layerStaleStartSweeper.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerStores, layerProviderTurnStartServiceProvided, ProjectionStore.layer),
+    ),
+  ),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),
