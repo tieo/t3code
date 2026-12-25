@@ -6,6 +6,7 @@ import {
   ProviderTurnId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -46,7 +47,9 @@ it.effect("writes recorded requests in batches, once each, and stamps them for t
     const stamps = yield* sql<{ readonly id: string }>`
       SELECT id FROM orchestration_v2_export_order WHERE kind = 'request' ORDER BY seq`;
     expect(stamps).toHaveLength(2);
-  }).pipe(Effect.provide(ModelRequestStore.layer), Effect.provide(SqlitePersistence.layerMemory)),
+  }).pipe(
+    Effect.provide(Layer.mergeAll(ModelRequestStore.layer, SqlitePersistence.layerMemory)),
+  ),
 );
 
 it.effect("prunes requests older than the retention and their stamps, and keeps newer ones", () =>
@@ -67,5 +70,7 @@ it.effect("prunes requests older than the retention and their stamps, and keeps 
     const stamps = yield* sql<{ readonly id: string }>`
       SELECT id FROM orchestration_v2_export_order WHERE kind = 'request'`;
     expect(stamps).toHaveLength(1);
-  }).pipe(Effect.provide(ModelRequestStore.layer), Effect.provide(SqlitePersistence.layerMemory)),
+  }).pipe(
+    Effect.provide(Layer.mergeAll(ModelRequestStore.layer, SqlitePersistence.layerMemory)),
+  ),
 );
