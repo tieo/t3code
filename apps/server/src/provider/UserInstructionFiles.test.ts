@@ -420,6 +420,29 @@ describe("user instruction files", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("does not duplicate the canonical memory for Muse, which loads it natively", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const project = `${home}/repo`;
+      yield* fileSystem.makeDirectory(`${project}/.git`, { recursive: true });
+      const fnv1a64 = (s: string) => {
+        let h = 0xcbf29ce484222325n;
+        for (const b of new TextEncoder().encode(s)) {
+          h ^= BigInt(b);
+          h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+        }
+        return h.toString(16).padStart(16, "0");
+      };
+      const canonicalDir = `${home}/.local/share/muse/memory/projects/${project.replaceAll("/", "-").replace(/^-/, "")}-${fnv1a64(project)}`;
+      yield* fileSystem.makeDirectory(canonicalDir, { recursive: true });
+      yield* fileSystem.writeFileString(`${canonicalDir}/MEMORY.md`, "Canonical memory marker.");
+
+      const loaded = yield* loadUserInstructionFiles([], { cwd: project, ...MUSE_INSTRUCTION_SOURCES }, home);
+      assert.deepStrictEqual(loaded.files, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("reads imports outside code", () => {
     assert.deepStrictEqual(
       claudeMemoryImports("See @a.md and `@b.md`.\n```\n@c.md\n```\nmail me@d.md\n@~/e.md"),

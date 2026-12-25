@@ -51,7 +51,7 @@ export interface NativeInstructionSources {
   readonly followsImports?: boolean;
   /**
    * Per-session memory files the provider loads by itself for this cwd, such as Claude's
-   * auto-memory `MEMORY.md`. `{encodedCwd}` expands to the cwd with `/` replaced by `-`.
+   * auto-memory `MEMORY.md`. `{encodedCwd}` expands to the cwd with `/` replaced by `-`; `{canonicalMemory}` expands to the shared canonical memory file for the cwd's repo.
    * The shared canonical memory file is left out of delivery when it is among these (or
    * resolves to the same real path), so it is never sent twice.
    */
@@ -253,6 +253,7 @@ export const MUSE_INSTRUCTION_SOURCES: NativeSources = {
   globalFiles: [["~/.config/muse/AGENTS.md", "~/.config/muse/CLAUDE.md"]],
   projectFileNames: [["AGENTS.md", "CLAUDE.md"]],
   projectSearch: "cwd",
+  autoMemoryFiles: ["{canonicalMemory}", "~/.local/share/muse/memory/personal/MEMORY.md"],
 };
 
 /**
