@@ -123,20 +123,38 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
     },
   };
 });
-vi.mock(import("@t3tools/client-runtime/state/peerLinks"), async (importOriginal) => {
+// No importOriginal here: state/connections imports peerLinks and peerLinks imports
+// state/connections, so awaiting the real module inside the mock factory deadlocks
+// the cycle against the pending mock and the file never loads.
+vi.mock(import("@t3tools/client-runtime/state/peerLinks"), async () => {
   const { AsyncResult: EffectAsyncResult, Atom: EffectAtom } = await import("effect/reactivity");
-  const actual = await importOriginal();
   const linkedLinksAtom = EffectAtom.make<
     AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
   >(EffectAsyncResult.success({ links: [] })).pipe(EffectAtom.keepAlive);
   state.linkedLinksAtom = linkedLinksAtom;
+  const stub = () => ({});
   return {
-    ...actual,
     createPeerLinkEnvironmentAtoms: (() => ({
       list: () => linkedLinksAtom,
       names: () => linkedLinksAtom,
       refreshNamesLacking: () => undefined,
     })) as never,
+    createForwardAdoptionAtoms: stub as never,
+    createThreadHandoffEnvironmentAtoms: stub as never,
+    createForwardPairCommand: stub as never,
+    createHandoffPullLinks: stub as never,
+    subscribeMovedThreadDrafts: stub as never,
+    linkedThreadPullState: stub as never,
+    pullLinkedThread: stub as never,
+    linkThroughRoutes: (() => []) as never,
+    peerLinkHealth: stub as never,
+    threadAwaitsAdoption: (() => false) as never,
+    threadCanStartHandoff: (() => false) as never,
+    threadCanChangeProject: (() => false) as never,
+    hostReportsMoveBlockers: (() => false) as never,
+    threadCanMoveNow: (() => false) as never,
+    defaultHandoffTarget: stub as never,
+    threadHandoffClosesComposer: (() => false) as never,
   };
 });
 vi.mock(import("../../state/environments"), async (importOriginal) => {
