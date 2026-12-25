@@ -1,7 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
-  isMovedThreadId,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -1644,6 +1643,35 @@ export function emptyProjection<
   };
 }
 
+const isSnoozeBlockingRunStatus = (status: OrchestrationV2Run["status"]): boolean =>
+  status === "preparing" || status === "queued" || status === "starting" || status === "running";
+
+const clearThreadSnooze = (
+  thread: OrchestrationV2AppThread,
+  wakeAt: DateTime.Utc,
+): OrchestrationV2AppThread => {
+  const { snoozeWakesOnRequest: _clearedWake, ...rest } = thread;
+  return {
+    ...rest,
+    snoozedUntil: null,
+    snoozedAt: null,
+    snoozeReason: null,
+    lastSnoozeWakeAt: thread.snoozedUntil != null ? wakeAt : thread.lastSnoozeWakeAt,
+  };
+};
+
+const normalizeDepartedThread = (
+  thread: OrchestrationV2AppThread,
+  occurredAt: DateTime.Utc,
+): OrchestrationV2AppThread => ({
+  ...clearThreadSnooze(thread, occurredAt),
+  settledOverride: "settled",
+  settledAt: thread.settledAt ?? occurredAt,
+  archivedAt: thread.archivedAt ?? occurredAt,
+  pinnedAt: null,
+  pinOrderKey: null,
+});
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
@@ -1710,48 +1738,25 @@ export function applyToProjection(
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
     case "thread.metadata-updated": {
-      // A departed handoff on the source row leaves a ghost: the thread lives on the
-      // destination host now, so the source copy must not stay snoozed or listed here.
-      // The destination import copy also records `departed` (landed) — never archive that.
+      // Inv-3: A departed handoff source stub must never stay snoozed, pinned, unsettled, or active.
       const departed = event.payload.handoff?.state === "departed";
       return {
         ...base,
-        thread: departed
-          ? {
-              ...event.payload,
-              snoozedUntil: null,
-              snoozedAt: null,
-              snoozeReason: null,
-              lastSnoozeWakeAt:
-                event.payload.snoozedUntil != null
-                  ? event.occurredAt
-                  : event.payload.lastSnoozeWakeAt,
-              archivedAt: isMovedThreadId(event.payload.id)
-                ? event.payload.archivedAt
-                : (event.payload.archivedAt ?? event.occurredAt),
-            }
-          : event.payload,
+        thread: departed ? normalizeDepartedThread(event.payload, event.occurredAt) : event.payload,
       };
     }
     case "run.created":
     case "run.updated": {
       const previousRun = base.runs.find((run) => run.id === event.payload.id);
-      // Starting a run wakes the thread: a run that just got its first startedAt
-      // must never leave the shell displaying a snooze (transition only, so a
-      // deliberate snooze of an already-running thread is not undone by progress).
-      const runJustStarted = previousRun?.startedAt == null && event.payload.startedAt != null;
+      // Inv-1: Any preparing, queued, starting, or running run atomically clears thread snooze.
+      const clearsSnooze =
+        isSnoozeBlockingRunStatus(event.payload.status) &&
+        (base.thread.snoozedUntil != null ||
+          base.thread.snoozedAt != null ||
+          base.thread.snoozeWakesOnRequest !== undefined);
       return withLocalVisibleTurnItems({
         ...base,
-        thread:
-          runJustStarted && base.thread.snoozedUntil != null
-            ? {
-                ...base.thread,
-                snoozedUntil: null,
-                snoozedAt: null,
-                snoozeReason: null,
-                lastSnoozeWakeAt: event.occurredAt,
-              }
-            : base.thread,
+        thread: clearsSnooze ? clearThreadSnooze(base.thread, event.occurredAt) : base.thread,
         runs: upsertById(base.runs, preserveRunRecordedFields(previousRun, event.payload)),
       });
     }
@@ -3216,6 +3221,70 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ),
     );
 
+    // Startup repair for Inv-1 and Inv-3: settle/archive ghost departed rows and clear snooze
+    // on any thread that currently holds a running or queued run.
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET
+        archived_at = COALESCE(archived_at, updated_at),
+        payload_json = json_remove(
+          json_set(
+            payload_json,
+            '$.snoozedUntil', NULL,
+            '$.snoozedAt', NULL,
+            '$.snoozeReason', NULL,
+            '$.settledOverride', 'settled',
+            '$.settledAt', COALESCE(json_extract(payload_json, '$.settledAt'), updated_at),
+            '$.archivedAt', COALESCE(archived_at, updated_at),
+            '$.pinnedAt', NULL,
+            '$.pinOrderKey', NULL
+          ),
+          '$.snoozeWakesOnRequest'
+        )
+      WHERE json_valid(payload_json)
+        AND json_extract(payload_json, '$.handoff.state') = 'departed'
+        AND (
+          archived_at IS NULL
+          OR json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+          OR json_extract(payload_json, '$.settledOverride') IS NOT 'settled'
+          OR json_extract(payload_json, '$.pinnedAt') IS NOT NULL
+        )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not repair departed ghost threads on startup", { cause }),
+      ),
+    );
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_remove(
+        json_set(
+          payload_json,
+          '$.snoozedUntil', NULL,
+          '$.snoozedAt', NULL,
+          '$.snoozeReason', NULL,
+          '$.lastSnoozeWakeAt', COALESCE(json_extract(payload_json, '$.lastSnoozeWakeAt'), updated_at)
+        ),
+        '$.snoozeWakesOnRequest'
+      )
+      WHERE json_valid(payload_json)
+        AND (
+          json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+        )
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id = orchestration_v2_projection_threads.thread_id
+            AND r.status IN ('preparing', 'queued', 'starting', 'running')
+        )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not clear stale snooze on active threads on startup", { cause }),
+      ),
+    );
+
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
       `(${DEFERRED_WORK_ITEM_TYPES.map((type) => `'${type}'`).join(", ")})`,
@@ -3512,24 +3581,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
-              // Departed source row (see applyToProjection): persist the ghost cleanup —
-              // no snooze, and archived unless this is the destination import copy.
+              // Inv-3: Departed source stub is persisted unsnoozed, settled, archived, and unpinned.
               const threadPayload =
                 event.type === "thread.metadata-updated" &&
                 event.payload.handoff?.state === "departed"
-                  ? {
-                      ...event.payload,
-                      snoozedUntil: null,
-                      snoozedAt: null,
-                      snoozeReason: null,
-                      lastSnoozeWakeAt:
-                        event.payload.snoozedUntil != null
-                          ? event.occurredAt
-                          : event.payload.lastSnoozeWakeAt,
-                      archivedAt: isMovedThreadId(event.payload.id)
-                        ? event.payload.archivedAt
-                        : (event.payload.archivedAt ?? event.occurredAt),
-                    }
+                  ? normalizeDepartedThread(event.payload, event.occurredAt)
                   : event.payload;
               const payloadJson = yield* encodeThreadPayload(threadPayload);
               const payload = parseEncodedPayload(payloadJson);
@@ -3636,25 +3692,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "run.updated": {
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
-              // Starting a run wakes the thread (see applyToProjection): queued before the
-              // run upsert so the NOT EXISTS transition check still sees the previous row.
-              const startedAt = nullableStringField(payload, "startedAt");
-              if (startedAt !== null) {
+              // Inv-1: Any preparing, queued, starting, or running run atomically clears thread snooze.
+              if (isSnoozeBlockingRunStatus(event.payload.status)) {
+                const wakeAt = DateTime.formatIso(event.occurredAt);
                 writes.push(sql`
               UPDATE orchestration_v2_projection_threads
-              SET payload_json = json_set(
-                payload_json,
-                '$.snoozedUntil', NULL,
-                '$.snoozedAt', NULL,
-                '$.snoozeReason', NULL,
-                '$.lastSnoozeWakeAt', ${startedAt}
+              SET payload_json = json_remove(
+                json_set(
+                  payload_json,
+                  '$.snoozedUntil', NULL,
+                  '$.snoozedAt', NULL,
+                  '$.snoozeReason', NULL,
+                  '$.lastSnoozeWakeAt', CASE
+                    WHEN json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+                    THEN ${wakeAt}
+                    ELSE json_extract(payload_json, '$.lastSnoozeWakeAt')
+                  END
+                ),
+                '$.snoozeWakesOnRequest'
               )
               WHERE thread_id = ${event.threadId}
-                AND json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_runs
-                  WHERE run_id = ${event.payload.id}
-                    AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+                AND (
+                  json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+                  OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+                  OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
                 )
             `);
               }
@@ -13477,10 +13538,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql``
             }${
               location === "active"
-                ? sql` AND t.archived_at IS NULL`
+                ? sql` AND t.archived_at IS NULL AND ${indexedField("$.handoff.state")} IS NOT 'departed'`
                 : location === "archive"
                   ? sql` AND t.archived_at IS NOT NULL`
-                  : sql``
+                  : threadId === undefined && threadIds === undefined
+                    ? sql` AND (t.archived_at IS NOT NULL OR ${indexedField("$.handoff.state")} IS NOT 'departed')`
+                    : sql``
             }${
               unsettledOnly
                 ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
@@ -13854,6 +13917,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
+              AND ${indexedField("$.handoff.state")} IS NOT 'departed'
               AND (
                 ${indexedField("$.settledOverride")} IS NULL
                 OR (
@@ -14481,7 +14545,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return {
         schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
         snapshotSequence,
-        threads: shells.filter((thread) => thread.archivedAt === null),
+        threads: shells.filter(
+          (thread) => thread.archivedAt === null && thread.handoff?.state !== "departed",
+        ),
         archivedThreads: shells.filter((thread) => thread.archivedAt !== null),
       };
     }, Effect.mapError(shellSnapshotReadError));
@@ -14601,6 +14667,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const activeListedShellSql = sql`
       t.deleted_at IS NULL
       AND t.archived_at IS NULL
+      AND ${indexedField("$.handoff.state")} IS NOT 'departed'
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
     `;
@@ -14628,6 +14695,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_threads_active_shell_idx
                 WHERE t.deleted_at IS NULL
                   AND t.archived_at IS NULL
+                  AND ${indexedField("$.handoff.state")} IS NOT 'departed'
                   AND (
                     ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
                     OR ${indexedField("$.lineage.sideChat")} IS NOT 1
@@ -14792,6 +14860,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads t
         WHERE deleted_at IS NULL
           AND archived_at IS NULL
+          AND ${indexedField("$.handoff.state")} IS NOT 'departed'
           AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
         -- This order lets SQLite read the relationship from the active shell index without parsing each payload.
         ORDER BY updated_at
@@ -15002,6 +15071,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_threads_active_shell_idx
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
+          AND ${indexedField("$.handoff.state")} IS NOT 'departed'
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
       return rows.map((row): ActiveShellIndexEntry => ({
@@ -15078,6 +15148,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           ${archived ? sql`AND t.archived_at IS NOT NULL` : sql`AND t.archived_at IS NULL`}
+          ${!archived && threadId === undefined ? sql`AND ${indexedField("$.handoff.state")} IS NOT 'departed'` : sql``}
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
           ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}

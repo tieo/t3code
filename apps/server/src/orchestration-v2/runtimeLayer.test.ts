@@ -6715,7 +6715,17 @@ it.layer(layerTest)("snooze queued runs", (it) => {
       assert.isNull(started.thread.snoozedUntil);
       assert.isNull(started.thread.snoozedAt);
       assert.isNull(started.thread.snoozeReason);
-      // A later progress update is not a start: a fresh snooze survives it.
+      // Inv-1 & Inv-2: a running thread cannot be snoozed, and a progress update clears stale snooze.
+      const resnoozeExit = yield* Effect.exit(
+        orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`resnooze-cmd:${threadId}`),
+          threadId,
+          snoozedUntil: "2099-07-25T09:00:00.000Z",
+          snoozeReason: "test: snooze",
+        }),
+      );
+      assert.isTrue(Exit.isFailure(resnoozeExit));
       yield* eventSink.write({
         events: [
           {
@@ -6736,7 +6746,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
         ],
       });
       const progressed = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNotNull(progressed.thread.snoozedUntil);
+      assert.isNull(progressed.thread.snoozedUntil);
     }),
   );
   it.effect.each([
@@ -6745,205 +6755,187 @@ it.layer(layerTest)("snooze queued runs", (it) => {
     "scheduled-task",
     "user",
     "limited-user",
-  ] as const)(
-    "only user messages block snooze with a queued %s run, unless a usage limit holds them",
-    (kind) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`snooze-queued:${kind}`);
-        const snoozedUntil = "2099-07-25T09:00:00.000Z";
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`create:${threadId}`),
-          threadId,
-          projectId: ProjectId.make("snooze-queued-project"),
-          title: "Snooze with held queued work",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: "/tmp/snooze-queued",
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`active:${threadId}`),
-          threadId,
-          messageId: MessageId.make(`active:${threadId}`),
-          text: "Active run",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-        const now = yield* DateTime.now;
-        if (kind === "delegated-completion") {
-          yield* eventSink.write({
-            events: [
-              {
-                id: EventId.make(`completion:${threadId}`),
-                type: "run.updated",
-                threadId,
-                runId: activeRun.id,
-                occurredAt: now,
-                payload: {
-                  ...activeRun,
-                  delegatedCompletion: {
-                    disposition: "open",
-                    nextGeneration: 2,
-                    delivery: {
-                      messageId: MessageId.make(`queued:${threadId}`),
-                      generation: 1,
-                      taskIds: [NodeId.make("snooze-queued-task")],
-                    },
-                  },
-                },
-              },
-            ],
-          });
-        }
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`queued:${threadId}`),
-          threadId,
-          messageId: MessageId.make(`queued:${threadId}`),
-          text: "Queued work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          createdBy:
-            kind === "user" || kind === "limited-user" || kind === "scheduled-task"
-              ? "user"
-              : "agent",
-          creationSource:
-            kind === "user" || kind === "limited-user" || kind === "scheduled-task"
-              ? "web"
-              : "server",
-          ...(kind === "notification"
-            ? {
-                notification: {
-                  source: { kind: "background_task" as const },
-                  outcome: "updated" as const,
-                  summary: "Background activity updated",
-                },
-              }
-            : kind === "delegated-completion"
-              ? {
-                  delegatedCompletion: {
-                    parentRunId: activeRun.id,
+  ] as const)("any queued %s run blocks snooze (Inv-2)", (kind) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`snooze-queued:${kind}`);
+      const snoozedUntil = "2099-07-25T09:00:00.000Z";
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: ProjectId.make("snooze-queued-project"),
+        title: "Snooze with held queued work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/snooze-queued",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`active:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`active:${threadId}`),
+        text: "Active run",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      if (kind === "delegated-completion") {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`completion:${threadId}`),
+              type: "run.updated",
+              threadId,
+              runId: activeRun.id,
+              occurredAt: now,
+              payload: {
+                ...activeRun,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 2,
+                  delivery: {
+                    messageId: MessageId.make(`queued:${threadId}`),
                     generation: 1,
                     taskIds: [NodeId.make("snooze-queued-task")],
                   },
-                }
-              : kind === "scheduled-task"
-                ? { scheduledTaskId: ScheduledTaskId.make(`scheduled-task:${threadId}`) }
-                : {}),
-        });
-        if (kind === "limited-user") {
-          yield* eventSink.write({
-            events: [
-              {
-                id: EventId.make(`limited:${threadId}`),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make(`limited:${threadId}`),
-                  type: "error",
-                  threadId,
-                  runId: activeRun.id,
-                  nodeId: activeRun.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: "failed",
-                  title: "Usage limit reached",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  // A proxied provider can report no reset time.
-                  failure: {
-                    class: "usage_limit",
-                    message: "Claude API rate limit reached. Try again later.",
-                    code: "api_error_429",
-                    retryable: true,
-                    resetAt: null,
-                  },
                 },
               },
-            ],
-          });
-        }
-        const beforeRecovery = yield* orchestrator.getThreadProjection(threadId);
-        yield* eventSink.commitCommand({
-          commandId: CommandId.make(`recovery:${threadId}`),
-          threadId,
-          commandType: "provider-runtime.reconcile",
-          acceptedAt: now,
-          events: beforeRecovery.runs.map((run) => ({
-            id: EventId.make(`recovery:${run.id}`),
-            type: "run.updated" as const,
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload:
-              run.status === "queued"
-                ? // A usage limit stops the queue from starting without marking it held.
-                  kind === "limited-user"
-                  ? run
-                  : { ...run, queueHeld: true }
-                : {
-                    ...run,
-                    status: kind === "limited-user" ? ("failed" as const) : ("cancelled" as const),
-                    completedAt: now,
-                  },
-          })),
-          effects: [],
+            },
+          ],
         });
-        const beforeSnooze = yield* orchestrator.getThreadProjection(threadId);
-        assert.isTrue(
-          beforeSnooze.runs.some(
-            (run) => run.status === "queued" && (kind === "limited-user" || run.queueHeld),
-          ),
-        );
-        const snooze = orchestrator.dispatch({
-          type: "thread.snooze",
-          commandId: CommandId.make(`snooze:${threadId}`),
-          threadId,
-          snoozedUntil,
-          snoozeReason: "test: snooze",
+      }
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`queued:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`queued:${threadId}`),
+        text: "Queued work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy:
+          kind === "user" || kind === "limited-user" || kind === "scheduled-task"
+            ? "user"
+            : "agent",
+        creationSource:
+          kind === "user" || kind === "limited-user" || kind === "scheduled-task"
+            ? "web"
+            : "server",
+        ...(kind === "notification"
+          ? {
+              notification: {
+                source: { kind: "background_task" as const },
+                outcome: "updated" as const,
+                summary: "Background activity updated",
+              },
+            }
+          : kind === "delegated-completion"
+            ? {
+                delegatedCompletion: {
+                  parentRunId: activeRun.id,
+                  generation: 1,
+                  taskIds: [NodeId.make("snooze-queued-task")],
+                },
+              }
+            : kind === "scheduled-task"
+              ? { scheduledTaskId: ScheduledTaskId.make(`scheduled-task:${threadId}`) }
+              : {}),
+      });
+      if (kind === "limited-user") {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`limited:${threadId}`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`limited:${threadId}`),
+                type: "error",
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                // A proxied provider can report no reset time.
+                failure: {
+                  class: "usage_limit",
+                  message: "Claude API rate limit reached. Try again later.",
+                  code: "api_error_429",
+                  retryable: true,
+                  resetAt: null,
+                },
+              },
+            },
+          ],
         });
-        if (kind === "user") {
-          const error = yield* snooze.pipe(Effect.flip);
-          assert.equal(error._tag, "OrchestratorDispatchError");
-          assert.equal(error.cause, `Thread ${threadId} has a queued run and cannot be snoozed.`);
-          assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
-        } else {
-          yield* snooze;
-          const snoozed = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(DateTime.formatIso(snoozed.thread.snoozedUntil!), snoozedUntil);
-          assert.deepEqual(snoozed.runs, beforeSnooze.runs);
-          yield* orchestrator.dispatch({
-            type: "thread.unsnooze",
-            commandId: CommandId.make(`unsnooze:${threadId}`),
-            threadId,
-            reason: "user",
-          });
-          const awake = yield* orchestrator.getThreadProjection(threadId);
-          assert.isNull(awake.thread.snoozedUntil);
-          assert.deepEqual(awake.runs, beforeSnooze.runs);
-        }
-      }),
+      }
+      const beforeRecovery = yield* orchestrator.getThreadProjection(threadId);
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make(`recovery:${threadId}`),
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: beforeRecovery.runs.map((run) => ({
+          id: EventId.make(`recovery:${run.id}`),
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            run.status === "queued"
+              ? // A usage limit stops the queue from starting without marking it held.
+                kind === "limited-user"
+                ? run
+                : { ...run, queueHeld: true }
+              : {
+                  ...run,
+                  status: kind === "limited-user" ? ("failed" as const) : ("cancelled" as const),
+                  completedAt: now,
+                },
+        })),
+        effects: [],
+      });
+      const beforeSnooze = yield* orchestrator.getThreadProjection(threadId);
+      assert.isTrue(
+        beforeSnooze.runs.some(
+          (run) => run.status === "queued" && (kind === "limited-user" || run.queueHeld),
+        ),
+      );
+      const snooze = orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`snooze:${threadId}`),
+        threadId,
+        snoozedUntil,
+        snoozeReason: "test: snooze",
+      });
+      const error = yield* snooze.pipe(Effect.flip);
+      assert.equal(error._tag, "OrchestratorDispatchError");
+      assert.equal(error.cause, `Thread ${threadId} has a queued run and cannot be snoozed.`);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
+    }),
   );
 
   it.effect.each(["notification", "scheduled-task", "other-session", "user"] as const)(
-    "a %s message on a snoozed thread keeps the snooze only when automatic",
+    "any %s message on a snoozed thread wakes it (Inv-1)",
     (kind) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6996,12 +6988,9 @@ it.layer(layerTest)("snooze queued runs", (it) => {
             : {}),
         });
         const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
-        if (kind === "user") {
-          assert.isNull(thread.snoozedUntil);
-        } else {
-          assert.isNotNull(thread.snoozedUntil);
-          assert.equal(DateTime.formatIso(thread.snoozedUntil!), snoozedUntil);
-        }
+        assert.isNull(thread.snoozedUntil);
+        assert.isNull(thread.snoozedAt);
+        assert.isUndefined(thread.snoozeWakesOnRequest);
       }),
   );
 });
