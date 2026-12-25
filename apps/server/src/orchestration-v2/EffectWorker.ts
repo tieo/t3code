@@ -1515,7 +1515,7 @@ export const runDaemon = runDaemonWithOptions();
  * that hangs never bumps `updated_at`, while every retry does. Twenty minutes is far past the
  * 120 s start timeout and the breaker retry delays, so a live start never reaches it.
  */
-export const STALE_START_AFTER = Duration.minutes(20);
+const STALE_START_AFTER = Duration.minutes(20);
 const STALE_START_SWEEP_INTERVAL = Duration.minutes(1);
 const STALE_START_MESSAGE =
   "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.";
@@ -1535,8 +1535,13 @@ export const sweepStaleStarts = Effect.gen(function* () {
   );
   const stale = yield* outbox.listStaleStartEffects({ beforeIso });
   for (const effect of stale) {
+    // The listing only returns start/restart rows, both of which carry the run id.
+    const request = effect.request;
+    if (request.type !== "provider-turn.start" && request.type !== "provider-turn.restart") {
+      continue;
+    }
+    const runId = request.runId;
     yield* Effect.gen(function* () {
-      const runId = effect.request.runId;
       const run = yield* projectionStore.getRun(effect.threadId, runId);
       if (run !== undefined && run.status !== "starting") return;
       if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
@@ -1574,12 +1579,10 @@ export const sweepStaleStarts = Effect.gen(function* () {
 });
 
 export const layerStaleStartSweeper = Layer.effectDiscard(
-  Effect.gen(function* () {
-    yield* forkParked(
-      sweepStaleStarts.pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
-        Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
-      ),
-    );
-  }),
+  forkParked(
+    sweepStaleStarts.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
+      Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
+    ),
+  ),
 );

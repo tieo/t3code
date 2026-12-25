@@ -282,14 +282,14 @@ it.effect("bounds a provider turn start that never answers instead of holding th
       lastError: null,
     };
     const retries = yield* Ref.make<ReadonlyArray<string>>([]);
-    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+    const layerOutbox = Layer.succeed(EffectOutbox.EffectOutboxV2, {
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
       clearCancellation: () => Effect.void,
-      retry: ({ error }) =>
+      retry: ({ error }: { readonly error: string }) =>
         Ref.update(retries, (existing) => [...existing, error]).pipe(Effect.as(true)),
-    });
+    } as never);
     const layerExecutor = Layer.succeed(
       EffectWorker.OrchestrationEffectExecutorV2,
       EffectWorker.OrchestrationEffectExecutorV2.of({
@@ -587,14 +587,14 @@ function sweepLayer(input: {
   readonly terminalized: Ref.Ref<ReadonlyArray<string>>;
 }) {
   return Layer.mergeAll(
-    Layer.mock(EffectOutbox.EffectOutboxV2)({
+    Layer.succeed(EffectOutbox.EffectOutboxV2, {
       listStaleStartEffects: () => Effect.succeed([staleStartEffect()]),
-      terminalizeStaleStartEffect: ({ effectId }) =>
+      terminalizeStaleStartEffect: ({ effectId }: { readonly effectId: string }) =>
         Ref.update(input.terminalized, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
-    }),
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       getRun: () => Effect.succeed(input.run as never),
-    }),
+    } as never),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
@@ -707,16 +707,16 @@ it.effect(
       };
       const failed = yield* Ref.make<ReadonlyArray<string>>([]);
       const retried = yield* Ref.make<ReadonlyArray<string>>([]);
-      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      const layerOutbox = Layer.succeed(EffectOutbox.EffectOutboxV2, {
         claimNext: () => Effect.succeedSome(claimedEffect),
         get: () => Effect.succeedSome(claimedEffect),
         awaitCancellation: () => Effect.never,
         clearCancellation: () => Effect.void,
-        fail: ({ effectId }) =>
+        fail: ({ effectId }: { readonly effectId: string }) =>
           Ref.update(failed, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
-        retry: ({ effectId }) =>
+        retry: ({ effectId }: { readonly effectId: string }) =>
           Ref.update(retried, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
-      });
+      } as never);
       const layerExecutor = Layer.succeed(
         EffectWorker.OrchestrationEffectExecutorV2,
         EffectWorker.OrchestrationEffectExecutorV2.of({

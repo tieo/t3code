@@ -1927,13 +1927,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.keepLineCallbacksAfterTruncation,
               ),
             ),
-            // A signaled process has no exit code, so exitStatus is the readable end state:
-            // naming its signal separates a kill (OOM, scope teardown) from a read failure.
-            child.exitStatus.pipe(
+            // A signaled process has no exit code, so exitStatus names its signal, while
+            // exitCode is still awaited: it settles with the process and carries the code.
+            Effect.zipWith(
+              child.exitStatus,
+              child.exitCode.pipe(Effect.option),
+              (status, code) => ({
+                status,
+                code,
+              }),
+            ).pipe(
               Effect.matchEffect({
-                onSuccess: (status) =>
+                onSuccess: ({ status, code }) =>
                   status._tag === "Exited"
-                    ? Effect.succeed(stoppedAtLimit ? ChildProcessSpawner.ExitCode(0) : status.code)
+                    ? Effect.succeed(
+                        stoppedAtLimit
+                          ? ChildProcessSpawner.ExitCode(0)
+                          : code._tag === "Some"
+                            ? code.value
+                            : status.code,
+                      )
                     : stoppedAtLimit
                       ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
                       : Effect.fail(

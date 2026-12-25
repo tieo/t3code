@@ -516,8 +516,8 @@ it.effect("the agent asks without waiting, and the user links the box after its 
         { kind: "user_input" },
       );
 
-      for (const secretStatus of ["pending", "saved"] as const) {
-        yield* a.orchestrator.dispatch({
+      const recordSecret = (secretStatus: "pending" | "saved") =>
+        a.orchestrator.dispatch({
           type: "secret_request.record",
           commandId: CommandId.make("command:secret-" + secretStatus),
           threadId,
@@ -528,22 +528,21 @@ it.effect("the agent asks without waiting, and the user links the box after its 
           reason: "Connect",
           secretStatus,
         });
-        if (secretStatus === "pending") {
-          yield* a.orchestrator.dispatch({
-            type: "thread.snooze",
-            commandId: CommandId.make("command:snooze-secret"),
-            threadId,
-            snoozedUntil: "2099-01-01T00:00:00.000Z",
-            snoozeReason: "test: snooze",
-          });
-          expect((yield* a.projections.getThread(threadId)).snoozedUntil).not.toBeNull();
-        } else {
-          expect((yield* a.projections.getThread(threadId)).snoozedUntil).toBeNull();
-        }
-      }
-
-      // The agent ends its turn; the card stays answerable, and the thread still asks.
+      yield* recordSecret("pending");
+      // A running turn can no longer be snoozed; the turn ends first.
       yield* endRun(a);
+      yield* a.orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("command:snooze-secret"),
+        threadId,
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+        snoozeReason: "test: snooze",
+      });
+      expect((yield* a.projections.getThread(threadId)).snoozedUntil).not.toBeNull();
+      yield* recordSecret("saved");
+      expect((yield* a.projections.getThread(threadId)).snoozedUntil).toBeNull();
+
+      // The agent ended its turn; the card stays answerable, and the thread still asks.
       expect(yield* cardOf(a)).toMatchObject({ status: "waiting", linkStatus: "pending" });
       expect((yield* a.orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest).toMatchObject(
         { kind: "user_input" },

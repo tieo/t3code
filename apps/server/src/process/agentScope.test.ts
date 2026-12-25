@@ -239,7 +239,7 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=stop");
-          expect(agent.args).not.toContain("--property=OOMScoreAdjust=800");
+          expect(agent.args).toContain("--property=OOMScoreAdjust=800");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
