@@ -795,6 +795,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           return { sequence: result.sequence };
         });
         if (input.threadIds === undefined) return yield* organizeOne(input.threadId);
+        // Refusing a shared clock expiry across multiple threads prevents bulk re-snooze sweeps
+        // from parking unrelated threads on one uniform timestamp instead of per-event ETAs.
+        if (
+          input.action === "snooze" &&
+          input.threadIds.length > 1 &&
+          !(input.snoozeReason?.trim() ?? "").startsWith("signal:")
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Bulk snooze with one shared snoozedUntil is refused. Snooze each thread individually with a checkpoint tied to its own event ETA, or use a signal: reason for a signal wake.",
+          });
+        }
         const results: Array<{
           threadId: ThreadId;
           ok: boolean;

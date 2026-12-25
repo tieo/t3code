@@ -819,7 +819,35 @@ it.effect("a snooze made with early wake off drops that flag when it ends", () =
       reason: "user",
     });
     assert.isUndefined((yield* projections.getThread(threadId)).snoozeWakesOnRequest);
+    assert.isNull((yield* projections.getThread(threadId)).snoozeReason);
   }).pipe(Effect.provide(makeTestLayer(undefined, { snoozeWakeOnRequest: false }))),
+);
+
+it.effect("clearing a snooze via mark-unread expiry or settle also clears snoozeReason", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const expired = yield* completeAndSnoozeThread("clear-reason-expiry", 1);
+    yield* TestClock.adjust("2 minutes");
+    yield* orchestrator.dispatch({
+      type: "thread.mark-unread",
+      commandId: CommandId.make("clear-reason-mark-unread"),
+      threadId: expired.threadId,
+    });
+    const afterExpiry = yield* projections.getThread(expired.threadId);
+    assert.isNull(afterExpiry.snoozedUntil);
+    assert.isNull(afterExpiry.snoozeReason);
+
+    const settled = yield* completeAndSnoozeThread("clear-reason-settle", 60);
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("clear-reason-settle-cmd"),
+      threadId: settled.threadId,
+    });
+    const afterSettle = yield* projections.getThread(settled.threadId);
+    assert.isNull(afterSettle.snoozedUntil);
+    assert.isNull(afterSettle.snoozeReason);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect(

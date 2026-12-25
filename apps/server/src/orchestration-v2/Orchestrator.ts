@@ -1520,13 +1520,16 @@ function withSnoozeWake(
   thread: OrchestrationV2AppThread,
   startsWaking: boolean | null,
 ): OrchestrationV2AppThread {
+  const clearsReason = thread.snoozedUntil == null && thread.snoozeReason != null;
   if (
     startsWaking === null &&
+    !clearsReason &&
     (thread.snoozedUntil != null || thread.snoozeWakesOnRequest === undefined)
   )
     return thread;
   const { snoozeWakesOnRequest: _previous, ...rest } = thread;
-  return startsWaking === false ? { ...rest, snoozeWakesOnRequest: false } : rest;
+  const normalized = clearsReason ? { ...rest, snoozeReason: null } : rest;
+  return startsWaking === false ? { ...normalized, snoozeWakesOnRequest: false } : normalized;
 }
 
 function effectiveThreadModelSelection(
@@ -7562,8 +7565,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             activeOrderAt: null,
             snoozedUntil: null,
             snoozedAt: null,
+            snoozeReason: null,
             updatedAt:
-              alreadySettled && thread.snoozedUntil == null && thread.snoozedAt == null
+              alreadySettled &&
+              thread.snoozedUntil == null &&
+              thread.snoozedAt == null &&
+              thread.snoozeReason == null
                 ? thread.updatedAt
                 : now,
           };
@@ -7692,7 +7699,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             lastVisitedAt: markUnreadVisitedAt,
             ...(snoozeExpired
-              ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
+              ? {
+                  snoozedUntil: null,
+                  snoozedAt: null,
+                  snoozeReason: null,
+                  lastSnoozeWakeAt: thread.snoozedUntil,
+                }
               : {}),
           };
         }
@@ -7741,7 +7753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread.snoozedUntil != null &&
                   DateTime.toEpochMillis(thread.snoozedUntil) ===
                     Date.parse(thread.limitRecovery.resetAt)
-                ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
+                ? { snoozedUntil: null, snoozedAt: null, snoozeReason: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
@@ -15083,7 +15095,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
           payload: withSnoozeWake(
-            { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            {
+              ...projection.thread,
+              snoozedUntil: null,
+              snoozedAt: null,
+              snoozeReason: null,
+              updatedAt: now,
+            },
             null,
           ),
         });
@@ -15411,7 +15429,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
           payload: withSnoozeWake(
-            { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            {
+              ...projection.thread,
+              snoozedUntil: null,
+              snoozedAt: null,
+              snoozeReason: null,
+              updatedAt: now,
+            },
             null,
           ),
         });
@@ -15983,7 +16007,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: thread.providerInstanceId,
             occurredAt: now,
             payload: withSnoozeWake(
-              { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+              {
+                ...thread,
+                snoozedUntil: null,
+                snoozedAt: null,
+                snoozeReason: null,
+                updatedAt: now,
+              },
               null,
             ),
           });

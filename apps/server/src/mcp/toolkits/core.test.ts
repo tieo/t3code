@@ -556,6 +556,31 @@ it.effect(
           snoozeReason: "signal:usage-limit-reset",
         },
       ]);
+      const bulkRefused = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: {
+            action: "snooze",
+            threadIds: [threadId, ThreadId.make("mcp-core-snooze-second")],
+            snoozeReason: "waiting on external job",
+            snoozedUntil: "2099-01-01T00:00:00.000Z",
+          },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(bulkRefused.isError).toBe(true);
+      expect(bulkRefused.content).toEqual([
+        {
+          type: "text",
+          text: expect.stringContaining("Bulk snooze with one shared snoozedUntil is refused"),
+        },
+      ]);
+      expect(dispatched).toHaveLength(1);
     }).pipe(
       Effect.provide(
         layerThreadServer({
