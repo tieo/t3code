@@ -186,6 +186,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 thread rename",
   "t3 thread unsettle",
   "t3 thread stop-retrying",
+  "t3 thread exists",
   "t3 thread delete",
   "t3 providers",
   "t3 providers add",

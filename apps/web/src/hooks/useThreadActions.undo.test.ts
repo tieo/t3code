@@ -161,7 +161,11 @@ describe("unpin Undo", () => {
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: threadShell.snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil: threadShell.snoozedUntil,
+        snoozeReason: "user",
+      },
     });
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
       commands.snooze.mock.invocationCallOrder[0]!,
@@ -273,7 +277,7 @@ describe("settle and snooze Undo", () => {
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: { threadId: target.threadId, snoozedUntil, snoozeReason: "user" },
     });
   });
 

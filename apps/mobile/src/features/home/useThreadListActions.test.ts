@@ -30,7 +30,13 @@ const state = vi.hoisted(() => ({
   requests: [] as {
     action: string;
     environmentId: string;
-    input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
+    input: {
+      threadId: string;
+      orderKey?: string;
+      snoozedUntil?: string;
+      snoozeReason?: string;
+      reason?: string;
+    };
   }[],
   dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
   alerts: [] as {
@@ -403,6 +409,7 @@ describe("thread action undo", () => {
     expect(state.requests[3]?.input).toEqual({
       threadId: thread.id,
       snoozedUntil: thread.snoozedUntil,
+      snoozeReason: "user",
     });
     expect(readThreadUndoNotice()).toBeNull();
   });
@@ -664,7 +671,7 @@ describe("bulk thread actions", () => {
       expect.arrayContaining([
         expect.objectContaining({
           action: "snooze",
-          input: { threadId: resnoozed.id, snoozedUntil: priorSnooze },
+          input: { threadId: resnoozed.id, snoozedUntil: priorSnooze, snoozeReason: "user" },
         }),
         expect.objectContaining({
           action: "unsnooze",
