@@ -51,7 +51,7 @@ import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as ClusterPlacement from "../../scheduling/ClusterPlacement.ts";
-import * as ClusterScheduler from "../../scheduling/ClusterScheduler.ts";
+import * as ClusterScheduler from "../../scheduling/ClusterSchedulerTag.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";

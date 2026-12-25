@@ -42,7 +42,7 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
-import * as ClusterScheduler from "../scheduling/ClusterScheduler.ts";
+import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 import { installAgendaJobs } from "../agenda/Changes.ts";
 import { forkParked } from "../serverActivation.ts";
 import {

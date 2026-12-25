@@ -1,5 +1,5 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
-import * as ClusterScheduler from "../scheduling/ClusterScheduler.ts";
+import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,

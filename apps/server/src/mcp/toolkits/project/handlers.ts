@@ -57,7 +57,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
-import * as ClusterScheduler from "../../../scheduling/ClusterScheduler.ts";
+import * as ClusterScheduler from "../../../scheduling/ClusterSchedulerTag.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
