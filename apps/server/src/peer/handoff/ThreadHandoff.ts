@@ -1668,24 +1668,6 @@ const make = Effect.gen(function* () {
         continuationPrompt: input.continuationPrompt,
       };
       yield* recordRequest(request, "pending");
-      // Auto-accept: start server-side as a client-confirmed move would.
-      // On failure decline our own card; the refusal reaches the agent.
-      const autoAccept = input.environmentId !== undefined && (yield* autoAcceptEnabled());
-      if (autoAccept) {
-        return yield* startMove(
-          {
-            threadId,
-            environmentId: input.environmentId!,
-            projectId: input.projectId,
-            turnItemId: requestId,
-            continuationPrompt: input.continuationPrompt,
-          },
-          true,
-        ).pipe(
-          Effect.tapError(() => recordRequest(request, "declined").pipe(Effect.ignore)),
-          Effect.as({ ...suggestion, autoAccepted: true }),
-        );
-      }
       return suggestion;
     },
   );
@@ -1977,10 +1959,9 @@ const make = Effect.gen(function* () {
   // Refusals are remembered an hour; departures are one per cooldown.
   const balance = Effect.fn("ThreadHandoff.balance")(function* () {
     if (!(yield* autoAcceptEnabled())) return;
-    const balanceSettings =
-      Option.isNone(serverSettings)
-        ? null
-        : yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const balanceSettings = Option.isNone(serverSettings)
+      ? null
+      : yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
     const neverMove = new Set<string>(balanceSettings?.balanceNeverMoveThreadIds ?? []);
     const hostRoles: PlacementHostRoles = {
       light: balanceSettings?.balanceLightHostLabels ?? [],
@@ -2090,7 +2071,11 @@ const make = Effect.gen(function* () {
                   free >= PLACEMENT_PEER_MIN_FREE_RATIO;
                 const cpu = machine.cpuUsedPercent;
                 return calm && (cpu === null || cpu <= PLACEMENT_PEER_MAX_CPU_PERCENT)
-                  ? { environmentId, cpuPercent: cpu, role: placementHostRole(read.label, hostRoles) }
+                  ? {
+                      environmentId,
+                      cpuPercent: cpu,
+                      role: placementHostRole(read.label, hostRoles),
+                    }
                   : null;
               }),
               Effect.orElseSucceed(() => null),
@@ -2098,7 +2083,9 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(Effect.map((results) => results.filter((result) => result !== null)));
       if (probed.length === 0) return;
-      const eligible = probed.filter((candidate) => placementTargetRank(candidate.role, heavy) !== null);
+      const eligible = probed.filter(
+        (candidate) => placementTargetRank(candidate.role, heavy) !== null,
+      );
       if (eligible.length === 0) continue;
       const target = [...eligible].sort(
         (a, b) =>

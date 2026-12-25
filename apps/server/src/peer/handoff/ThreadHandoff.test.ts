@@ -1929,7 +1929,6 @@ it.live("handoffAutoAccept refusal reaches the agent and records no card", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-
 it.live("handoffAutoAccept registers the target project when none there has this repository", () =>
   Effect.scoped(
     Effect.gen(function* () {
