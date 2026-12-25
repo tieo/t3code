@@ -1052,10 +1052,7 @@ describe("MuseAdapter", () => {
       const { harness, thread } = yield* openMuse(fake, { replacement });
       const started = yield* startTurn(thread, fake);
       yield* fake.emit("turn/completed", { turnId: started.nativeId, terminal: "completed" });
-      assert.strictEqual(
-        (yield* started.turn.awaitTerminal()).status,
-        "completed",
-      );
+      assert.strictEqual((yield* started.turn.awaitTerminal()).status, "completed");
       const prior = thread.currentProviderThread();
       const priorNativeId = prior.nativeThreadRef?.nativeId;
 
