@@ -31,7 +31,7 @@ import {
   inferRolesFromLegacyLabels,
 } from "./ClusterSchedulerTag.ts";
 
-export { buildLocalHostNodeSnapshot, ClusterScheduler, inferRolesFromLegacyLabels };
+export { ClusterScheduler };
 export type { ClusterSchedulerShape };
 
 const CLUSTER_CACHE_TTL_MS = 5_000;

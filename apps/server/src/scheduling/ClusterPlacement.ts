@@ -11,7 +11,7 @@ export const MAX_MEMORY_FULL_PSI = 10;
 export const MIN_HEADROOM_MEM_GIB = 1.5;
 export const WARM_LOCALITY_BONUS = 25;
 export const HYSTERESIS_THRESHOLD = 35;
-export const DEFAULT_QUEUE_RETRY_AFTER_MS = 10_000;
+const DEFAULT_QUEUE_RETRY_AFTER_MS = 10_000;
 
 export type PlacementWorkloadKind =
   | "new_thread"
@@ -74,7 +74,7 @@ const LIGHT_ROLE_PENALTY: Record<HostNodeRole, number> = {
   desktop: 50,
 };
 
-export function isWorkSeatId(
+function isWorkSeatId(
   seatId: string | undefined,
   workSeatIds?: ReadonlyArray<string>,
 ): boolean {
@@ -122,7 +122,7 @@ export function matchesCapabilities(
   return true;
 }
 
-export function rolePenalty(
+function rolePenalty(
   roles: ReadonlyArray<HostNodeRole>,
   weight: PlacementWorkloadWeight,
 ): number {
@@ -138,7 +138,7 @@ export function rolePenalty(
   return best;
 }
 
-export function localityBonus(workload: Pick<PlacementWorkload, "kind">): number {
+function localityBonus(workload: Pick<PlacementWorkload, "kind">): number {
   return workload.kind === "resumed_thread" ? WARM_LOCALITY_BONUS : 0;
 }
 

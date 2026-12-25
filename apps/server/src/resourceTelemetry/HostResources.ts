@@ -195,14 +195,14 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
   return value === undefined ? null : Number(value);
 }
 
-export function parseProcPsiMetric(text: string): HostPsiMetric {
+function parseProcPsiMetric(text: string): HostPsiMetric {
   return {
     some10: psiAverage(text, "some", "avg10") ?? 0,
     full10: psiAverage(text, "full", "avg10") ?? 0,
   };
 }
 
-export function parseProcMemAvailableBytes(meminfo: string): number | null {
+function parseProcMemAvailableBytes(meminfo: string): number | null {
   const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
   if (available === undefined) return null;
   const bytes = Number(available) * 1024;
@@ -211,7 +211,7 @@ export function parseProcMemAvailableBytes(meminfo: string): number | null {
 
 const DESKTOP_UI_IDLE_THRESHOLD_MS = 5 * 60 * 1000;
 
-export function isLinuxDesktopEnvironment(
+function isLinuxDesktopEnvironment(
   env: Readonly<Record<string, string | undefined>>,
 ): boolean {
   const sessionType = env.XDG_SESSION_TYPE?.trim().toLowerCase();
@@ -221,7 +221,7 @@ export function isLinuxDesktopEnvironment(
   );
 }
 
-export function parseSystemdSeatActiveSession(seatText: string): string | null {
+function parseSystemdSeatActiveSession(seatText: string): string | null {
   const active = /^ACTIVE=([^\s]+)$/m.exec(seatText)?.[1]?.trim();
   return active && /^[A-Za-z0-9._-]+$/.test(active) ? active : null;
 }

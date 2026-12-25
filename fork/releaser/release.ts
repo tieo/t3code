@@ -1370,7 +1370,9 @@ function releaseConnector(
         "tool/release.ts",
         "bundle-connector",
       ],
-      { cwd },
+      dryRun
+        ? { cwd }
+        : { cwd, env: { ...process.env, REMOTE_RUN_PRIORITY: "release" } },
     );
     const sums = `${sha256(NodePath.join(cwd, connectorFile))}  ${connectorFile}`;
     if (NodeFS.readFileSync(NodePath.join(cwd, "SHA256SUMS"), "utf8").trim() !== sums) {
@@ -1845,7 +1847,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       }
       const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
       if (dryRun) delete env.REMOTE_RUN_PRIORITY;
-      else env.REMOTE_RUN_PRIORITY = priority === "p0" ? "p0" : "release";
+      else env.REMOTE_RUN_PRIORITY = "release";
       return new Promise<string>((resolve, reject) => {
         if (stopped !== undefined) return reject(stopped);
         const child = NodeChildProcess.spawn(
