@@ -49,6 +49,13 @@ export interface NativeInstructionSources {
   };
   /** Claude Code also loads the files its memory files import with `@path`. */
   readonly followsImports?: boolean;
+  /**
+   * Per-session memory files the provider loads by itself for this cwd, such as Claude's
+   * auto-memory `MEMORY.md`. `{encodedCwd}` expands to the cwd with `/` replaced by `-`.
+   * The shared canonical memory file is left out of delivery when it is among these (or
+   * resolves to the same real path), so it is never sent twice.
+   */
+  readonly autoMemoryFiles?: ReadonlyArray<string>;
   /** Why this session cannot take the user's files at all; each listed file is then reported. */
   readonly deliveryBlocked?: string;
 }
@@ -165,6 +172,7 @@ export const claudeCodeInstructionSources = (configDir: string): NativeSources =
     absentOf: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
     names: ["AGENTS.md", ".claude/AGENTS.md"],
   },
+  autoMemoryFiles: [`${configDir}/projects/{encodedCwd}/memory/MEMORY.md`],
   // A rule with `paths:` front matter loads only while Claude works on matching files.
   ruleDirectories: {
     global: [`${configDir}/rules`],

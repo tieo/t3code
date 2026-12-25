@@ -10,6 +10,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 
@@ -140,6 +141,12 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
       }
     }
   }
+  if (native.cwd !== null && native.autoMemoryFiles !== undefined) {
+    const encodedCwd = native.cwd.replaceAll("/", "-");
+    for (const file of native.autoMemoryFiles) {
+      choices.push([expandHomePath(file.replaceAll("{encodedCwd}", encodedCwd), home)]);
+    }
+  }
   const candidates: Array<string> = [];
   for (const choice of choices) {
     for (const file of choice) {
@@ -192,6 +199,50 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
   return loaded;
 });
 
+const fnv1a64 = (value: string): string => {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(value)) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
+};
+
+/** The git repo's main checkout directory for a cwd inside it (worktrees resolve to the main path). */
+const repoRootOf = Effect.fnUntraced(function* (cwd: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let directory = path.resolve(cwd);
+  while (true) {
+    const gitPath = path.join(directory, ".git");
+    const info = yield* fileSystem.stat(gitPath).pipe(Effect.option);
+    if (Option.isSome(info)) {
+      if (info.value.type === "Directory") return directory;
+      const text = yield* fileSystem.readFileString(gitPath).pipe(Effect.orElseSucceed(() => ""));
+      const gitDir = /^gitdir:\s*(.+)$/m.exec(text)?.[1];
+      return gitDir === undefined
+        ? directory
+        : path.dirname(path.dirname(path.dirname(path.resolve(directory, gitDir))));
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return path.resolve(cwd);
+    directory = parent;
+  }
+});
+
+/** The shared canonical per-project memory file every provider session gets (see delivery below). */
+const canonicalMemoryFile = (home: string, repoRoot: string): string =>
+  `${home}/.local/share/muse/memory/projects/${repoRoot.replaceAll("/", "-").replace(/^-/, "")}-${fnv1a64(repoRoot)}/MEMORY.md`;
+
+/** Mirrors Claude auto-memory loading: first 200 lines, at most 25KiB. */
+const capMemoryText = (text: string): string => {
+  const lines = text.split("\n").slice(0, 200).join("\n");
+  const encoded = new TextEncoder().encode(lines);
+  return encoded.byteLength <= 25_600
+    ? lines
+    : new TextDecoder().decode(encoded.subarray(0, 25_600));
+};
+
 /**
  * Reads the files in `agentInstructionFiles` for one provider session, leaving out the ones the
  * provider reads by itself. A file is read fresh every time, so an edit reaches the next session.
@@ -201,9 +252,6 @@ export const loadUserInstructionFiles = Effect.fn("UserInstructionFiles.load")(f
   native: NativeInstructionSources,
   home: string = NodeOS.homedir(),
 ) {
-  if (paths.length === 0) {
-    return { files: [], loadedNatively: [], problems: [] } satisfies LoadedUserInstructions;
-  }
   const fileSystem = yield* FileSystem.FileSystem;
   const pathApi = yield* Path.Path;
   const nativeFiles = yield* nativeInstructionFiles(native, home);
@@ -243,6 +291,26 @@ export const loadUserInstructionFiles = Effect.fn("UserInstructionFiles.load")(f
     if (text.value.trim() === "") continue;
     if (blocked !== undefined) problems.push({ path, reason: blocked });
     else files.push({ path, text: text.value });
+  }
+  // The shared canonical memory for this repo: one store every provider reads, in whatever
+  // native shape it has. Left out when this provider already loads that file itself.
+  if (native.cwd !== null) {
+    const canonical = canonicalMemoryFile(home, yield* repoRootOf(native.cwd));
+    const real = yield* fileSystem.realPath(canonical).pipe(
+      Effect.asSome,
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    if (Option.isSome(real) && !seen.has(real.value) && !nativeFiles.has(real.value)) {
+      seen.add(real.value);
+      const text = yield* fileSystem.readFileString(real.value).pipe(
+        Effect.asSome,
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
+      if (Option.isSome(text) && text.value.trim() !== "") {
+        if (blocked !== undefined) problems.push({ path: canonical, reason: blocked });
+        else files.push({ path: canonical, text: capMemoryText(text.value) });
+      }
+    }
   }
   return { files, loadedNatively, problems } satisfies LoadedUserInstructions;
 });

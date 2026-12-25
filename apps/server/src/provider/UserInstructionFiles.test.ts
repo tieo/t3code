@@ -355,6 +355,71 @@ describe("user instruction files", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("injects the canonical repo memory for providers without a native store", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const main = `${home}/repo`;
+      yield* fileSystem.makeDirectory(`${main}/.git/worktrees/wt`, { recursive: true });
+      const worktree = `${home}/wt`;
+      yield* fileSystem.makeDirectory(worktree, { recursive: true });
+      yield* fileSystem.writeFileString(`${worktree}/.git`, `gitdir: ${main}/.git/worktrees/wt\n`);
+      const fnv1a64 = (s: string) => {
+        let h = 0xcbf29ce484222325n;
+        for (const b of new TextEncoder().encode(s)) {
+          h ^= BigInt(b);
+          h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+        }
+        return h.toString(16).padStart(16, "0");
+      };
+      const canonicalDir = `${home}/.local/share/muse/memory/projects/${main.replaceAll("/", "-").replace(/^-/, "")}-${fnv1a64(main)}`;
+      yield* fileSystem.makeDirectory(canonicalDir, { recursive: true });
+      yield* fileSystem.writeFileString(`${canonicalDir}/MEMORY.md`, "Canonical memory marker.");
+
+      const loaded = yield* loadUserInstructionFiles(
+        [],
+        { cwd: worktree, ...PI_INSTRUCTION_SOURCES },
+        home,
+      );
+      assert.deepStrictEqual(
+        loaded.files.map((file) => file.text),
+        ["Canonical memory marker."],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not duplicate the canonical memory for Claude, which loads it natively", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const project = `${home}/repo`;
+      yield* fileSystem.makeDirectory(`${project}/.git`, { recursive: true });
+      const fnv1a64 = (s: string) => {
+        let h = 0xcbf29ce484222325n;
+        for (const b of new TextEncoder().encode(s)) {
+          h ^= BigInt(b);
+          h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+        }
+        return h.toString(16).padStart(16, "0");
+      };
+      const canonicalDir = `${home}/.local/share/muse/memory/projects/${project.replaceAll("/", "-").replace(/^-/, "")}-${fnv1a64(project)}`;
+      yield* fileSystem.makeDirectory(canonicalDir, { recursive: true });
+      yield* fileSystem.writeFileString(`${canonicalDir}/MEMORY.md`, "Canonical memory marker.");
+      const claudeMemory = `${home}/.claude/projects/${project.replaceAll("/", "-")}/memory`;
+      yield* fileSystem.makeDirectory(`${home}/.claude/projects/${project.replaceAll("/", "-")}`, {
+        recursive: true,
+      });
+      yield* fileSystem.symlink(canonicalDir, claudeMemory);
+
+      const loaded = yield* loadUserInstructionFiles(
+        [],
+        { cwd: project, ...claudeCodeInstructionSources(`${home}/.claude`) },
+        home,
+      );
+      assert.deepStrictEqual(loaded.files, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("reads imports outside code", () => {
     assert.deepStrictEqual(
       claudeMemoryImports("See @a.md and `@b.md`.\n```\n@c.md\n```\nmail me@d.md\n@~/e.md"),
