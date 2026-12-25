@@ -427,7 +427,13 @@ function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem
     if (item.type !== "command_execution") continue;
     let parsed: unknown = item.output;
     if (typeof parsed === "string") {
-      if (!parsed.includes("execution_state")) continue;
+      if (
+        !parsed.includes("execution_state") &&
+        !parsed.includes("work_id") &&
+        !parsed.includes("session_id")
+      ) {
+        continue;
+      }
       try {
         parsed = JSON.parse(parsed) as unknown;
       } catch {
@@ -449,8 +455,32 @@ function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem
       newestByKey.set(key, { at, running: record.execution_state === "background_running" });
     }
   }
+  // The underlying command item carries no execution_state keys once it ends
+  // (plain output), so the rescan above never sees it. Link by the command
+  // string the poll itself reports: a terminal command item for the same
+  // command in the same run, at or after the poll, ends the derived task.
+  const terminalCommands = items.filter(
+    (item) =>
+      item.type === "command_execution" &&
+      typeof item.input === "string" &&
+      !isOrchestrationV2WorkActive(item.status),
+  );
   return [...latestByKey.values()]
     .filter((poll) => newestByKey.get(poll.key)?.running === true)
+    .filter(
+      (poll) =>
+        poll.command === null ||
+        !terminalCommands.some(
+          (item) =>
+            item.input === poll.command &&
+            String(item.updatedAt ?? "") >= poll.at &&
+            (item.runId === undefined ||
+              item.runId === null ||
+              poll.item.runId === undefined ||
+              poll.item.runId === null ||
+              String(item.runId) === String(poll.item.runId)),
+        ),
+    )
     .map(({ item, key, command }) => ({ item, key, command }));
 }
 

@@ -89,6 +89,59 @@ describe("derivePendingBackgroundWork", () => {
     ).toEqual([]);
   });
 
+  it("ends a poll-derived task when its command item is terminal, even without execution_state", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: JSON.stringify({ session_id: 178, yield_time_ms: 120000 }),
+      output: JSON.stringify({
+        chunk_id: "exec-178-1",
+        command: "make build && make test",
+        execution_state: "background_running",
+        session_id: 178,
+        work_id: "work-178",
+      }),
+    };
+    const command = (status: "failed" | "running", updatedAt: string) => ({
+      id: "cmd-1",
+      type: "command_execution" as const,
+      status,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt,
+      input: "make build && make test",
+      // Terminal command output is plain text: no execution_state keys.
+      output: "process exited with status 1",
+    });
+    const latestRun = { id: RunId.make("run-1"), ordinal: 1, status: "completed" as const };
+    // Terminal command item after the poll: the derived task is gone.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll, command("failed", "2026-12-23T00:59:02.000Z")],
+      }),
+    ).toEqual([]);
+    // Still-running command item: the poll task stays.
+    const live = derivePendingBackgroundWork({
+      latestRun,
+      providerThreads: [],
+      turnItems: [poll, command("running", "2026-12-23T00:59:02.000Z")],
+    });
+    expect(live.map((task) => task.taskId)).toContain("work-178");
+    // Terminal command item older than the poll: the later poll still wins.
+    const older = derivePendingBackgroundWork({
+      latestRun,
+      providerThreads: [],
+      turnItems: [poll, command("failed", "2026-12-23T00:57:00.000Z")],
+    });
+    expect(older.map((task) => task.taskId)).toContain("work-178");
+  });
+
   it("merges a poll's runId into a provider task that has none", () => {
     const poll = {
       id: "poll-1",
