@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import * as NodeOS from "node:os";
 import { ServerProviderModel, type ServerProviderSkill } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -244,7 +244,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     skillsResult.success.value.code === 0
       ? museSkillsFromListJson(
           skillsResult.success.value.stdout,
-          museEnvironment.HOME?.trim() || homedir(),
+          museEnvironment.HOME?.trim() || NodeOS.homedir(),
         )
       : [];
   // MSP has no auth signal and serves cached models while logged out; failures surface on first turn.

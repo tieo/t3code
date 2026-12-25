@@ -1,11 +1,5 @@
 /**
- * Shared skill roots (`~/.agents/skills`, `~/.claude/skills` and their
- * project counterparts) for drivers whose own runtime does not enumerate
- * them into the provider catalog: Muse lists them itself, OpenCode's
- * server only sees its config-dir roots, and an instance with an isolated
- * config home then reports no skills at all. Scanning the shared roots
- * keeps the composer catalog provider-neutral.
- *
+ * Shared skill roots for drivers that do not enumerate them themselves.
  * @module provider-core/server/sharedSkills
  */
 import type { ServerProviderSkill } from "@t3tools/contracts";
@@ -57,7 +51,7 @@ export function parseSharedSkillMetadata(
     }
   }
   const resolved = name ?? folderName;
-  if (!resolved.trim() || /[\/\\\u0000-\u001f\u007f]/.test(resolved)) return undefined;
+  if (!resolved.trim() || /[/\\\u0000-\u001f\u007f]/.test(resolved)) return undefined;
   return { name: resolved, ...(description ? { description } : {}) };
 }
 
@@ -71,7 +65,7 @@ const discoverSkillsInRoot = Effect.fnUntraced(function* (root: SkillRoot) {
   for (const entry of entries.toSorted((left, right) => left.localeCompare(right))) {
     const skillFile = path.join(root.directory, entry, "SKILL.md");
     const contents = yield* fileSystem.readFileString(skillFile).pipe(
-      Effect.catchCause(() => Effect.succeed(undefined)),
+      Effect.catchCause(() => Effect.undefined),
       Effect.map((text) =>
         text !== undefined && text.length <= MAX_SKILL_FILE_BYTES * 4 ? text : undefined,
       ),

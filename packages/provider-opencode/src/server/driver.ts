@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { homedir } from "node:os";
+import * as NodeOS from "node:os";
 import {
   discoverSharedSkills,
   mergeServerProviderSkills,
@@ -660,15 +660,12 @@ export const OpenCodeDriver: ProviderDriver<
         })),
       ),
     );
-    const sharedHomeDir = processEnv.HOME?.trim() || homedir();
+    const sharedHomeDir = processEnv.HOME?.trim() || NodeOS.homedir();
     const sharedSkillsCache = yield* Ref.make(
       new Map<string, ReadonlyArray<ServerProviderSkill>>(),
     );
-    // Shared roots (~/.agents/skills, ~/.claude/skills and project copies) are
-    // invisible to an isolated-config instance's server; merge them under the
-    // server's own skills so the composer catalog matches other providers.
-    // Cached per cwd: the scan is filesystem IO and must not slow snapshot
-    // recovery paths that run on a test clock.
+    // Merge shared-root skills under the server list; cached per cwd so
+    // snapshot recovery paths never wait on filesystem IO.
     const withSharedSkills =
       (cwd: string) =>
       <A extends { readonly skills: ReadonlyArray<ServerProviderSkill> }, E, R>(
