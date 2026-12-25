@@ -138,4 +138,35 @@ describe("settlement evidence gate", () => {
     expect(gate(null, null).allowed).toBe(true);
     expect(gate("", null).allowed).toBe(true);
   });
+
+  it("refuses unverified or compile-only claims even when shipped, but allows negated phrasing", () => {
+    // Bad fixture: explicit unverified / compiled-only statement
+    const badFixture = gate(
+      "Fix pushed to main and live. The browser half is unverified. I checked that by compiling it, not by running it.",
+      0,
+      { mainCommitVerified: true, deployedRevRecorded: true },
+    );
+    expect(badFixture.allowed).toBe(false);
+    expect(badFixture.refusals.map((r) => r.kind)).toContain("not-done");
+
+    expect(gate("I checked that by compiling it, not by running it.").allowed).toBe(false);
+    expect(gate("A test pins both halves, but it is compiled only here.").allowed).toBe(false);
+    expect(
+      gate("Nothing unverified on the server, but the browser half is unverified.").allowed,
+    ).toBe(false);
+
+    // Good fixture: verified live with zero branch commits off main
+    const goodFixture = gate(
+      "Aligned onto main and settled. Reran the four focused tests on the final merged tree: all pass. Pushed fast-forward to main and verified live: origin/main and the branch both point at 7173400f, zero branch commits are off main.",
+      0,
+      { mainCommitVerified: true, deployedRevRecorded: true },
+    );
+    expect(goodFixture.allowed).toBe(true);
+
+    // Negated phrasing must be allowed
+    expect(gate("Shipped and verified live; nothing unverified.").allowed).toBe(true);
+    expect(gate("All checks passed with no unverified parts.").allowed).toBe(true);
+    expect(gate("Zero unverified changes remain.").allowed).toBe(true);
+    expect(gate("Nothing is unverified.").allowed).toBe(true);
+  });
 });

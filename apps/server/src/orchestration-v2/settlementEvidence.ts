@@ -129,6 +129,37 @@ function openBlockerSentence(sentences: string[]): string | null {
   return null;
 }
 
+const negatedUnverified: ReadonlyArray<RegExp> = [
+  /\b(?:nothing|none)\s+(?:(?:is|remains?|left)\s+)?unverified\b/iu,
+  /\b(?:no|zero|0|without(?:\s+any)?)\s+(?:remaining\s+|open\s+|known\s+)?unverified\b/iu,
+  /\b(?:not|no\s+longer)\s+unverified\b/iu,
+];
+
+const compileOnlyNotRun: ReadonlyArray<RegExp> = [
+  /\b(?:compiled\s+only|only\s+compiled)\b/iu,
+  /\bby\s+compiling(?:\s+it)?,?\s+not\s+(?:by\s+)?running\b/iu,
+];
+
+/** An explicit unverified or compile-only statement refuses settle unless negated. */
+function openUnverifiedSentence(sentences: string[]): string | null {
+  for (const sentence of sentences) {
+    const normalized = sentence.replace(/[*_`]+/gu, "").trim();
+    if (/\bunverified\b/iu.test(normalized)) {
+      if (
+        !contrastingClause.test(normalized) &&
+        negatedUnverified.some((pattern) => pattern.test(normalized))
+      ) {
+        continue;
+      }
+      return sentence;
+    }
+    if (compileOnlyNotRun.some((pattern) => pattern.test(normalized))) {
+      return sentence;
+    }
+  }
+  return null;
+}
+
 export function evaluateSettlementEvidence(input: {
   readonly latestAssistantText: string | null;
   /** Commits ahead of the default branch, or null when git could not be read. */
@@ -156,6 +187,13 @@ export function evaluateSettlementEvidence(input: {
     refusals.push({
       kind: "not-done",
       reason: `latest message leaves a blocker open: "${blocker}"`,
+    });
+  }
+  const unverified = openUnverifiedSentence(sentences);
+  if (unverified !== null) {
+    refusals.push({
+      kind: "not-done",
+      reason: `latest message leaves work unverified: "${unverified}"`,
     });
   }
   const relay = firstMatch(relayPromise, sentences);
