@@ -271,7 +271,13 @@ const make = Effect.gen(function* () {
           ? [ThreadShellUpdates.settle, settleThread({ threadId, commandId })]
           : [
               ThreadShellUpdates.snooze(action),
-              snoozeThread({ threadId, commandId, snoozedUntil: action.snoozedUntil }),
+              snoozeThread({
+                threadId,
+                commandId,
+                snoozedUntil: action.snoozedUntil,
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- stored snooze reason recorded on the thread, not UI copy
+                snoozeReason: `user snooze until ${action.snoozedUntil}`,
+              }),
             ];
       return optimistic(
         thread,

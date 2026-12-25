@@ -534,6 +534,7 @@ it.effect("the agent asks without waiting, and the user links the box after its 
             commandId: CommandId.make("command:snooze-secret"),
             threadId,
             snoozedUntil: "2099-01-01T00:00:00.000Z",
+            snoozeReason: "test: snooze",
           });
           expect((yield* a.projections.getThread(threadId)).snoozedUntil).not.toBeNull();
         } else {
@@ -605,6 +606,7 @@ it.effect("the agent asks without waiting, and the user links the box after its 
         commandId: CommandId.make("command:snooze-link"),
         threadId,
         snoozedUntil: "2099-01-01T00:00:00.000Z",
+        snoozeReason: "test: snooze",
       });
       expect((yield* a.projections.getThread(threadId)).snoozedUntil).not.toBeNull();
 

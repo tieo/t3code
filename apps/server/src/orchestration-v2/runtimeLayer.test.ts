@@ -2790,6 +2790,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make("runtime-async-question-snooze"),
         threadId,
         snoozedUntil: "2099-07-25T09:00:00.000Z",
+        snoozeReason: "test: snooze",
       };
       yield* orchestrator.dispatch(snooze);
       const snoozed = yield* orchestrator.getThreadProjection(threadId);
@@ -3933,6 +3934,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make(`${id}-s`),
           threadId: id,
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
+          snoozeReason: "test: snooze",
         });
       }
       // A subagent saved while subagents still inherited their parent's group never wakes it.
@@ -4054,6 +4056,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("snooze-reopened-group-member"),
         threadId,
         snoozedUntil: "2099-07-25T09:00:00.000Z",
+        snoozeReason: "test: snooze",
       });
       const [thread] = yield* (yield* ProjectionStore.ProjectionStoreV2).getSettlementCandidates(
         threadId,
@@ -6811,6 +6814,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
           commandId: CommandId.make(`snooze:${threadId}`),
           threadId,
           snoozedUntil,
+          snoozeReason: "test: snooze",
         });
         if (kind === "user") {
           const error = yield* snooze.pipe(Effect.flip);
@@ -6861,6 +6865,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
           commandId: CommandId.make(`snooze:${threadId}`),
           threadId,
           snoozedUntil,
+          snoozeReason: "test: snooze",
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -8110,6 +8115,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           commandId: CommandId.make(`recovery:manual-snooze:${scenario}`),
           threadId,
           snoozedUntil: resetAt,
+          snoozeReason: "test: snooze",
         });
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -8352,6 +8358,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                 commandId: CommandId.make(`refused-resume:manual-snooze:${scenario}`),
                 threadId,
                 snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(snoozedUntil)),
+                snoozeReason: "test: snooze",
               })
               .pipe(Effect.asVoid),
           );

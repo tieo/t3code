@@ -760,7 +760,11 @@ describe("IdleCompactionService", () => {
   it.effect.each([
     {
       label: "snoozed",
-      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+      command: {
+        type: "thread.snooze",
+        snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)),
+        snoozeReason: "test: snooze",
+      },
     },
     { label: "settled", command: { type: "thread.settle" } },
   ] as const)("drops an idle compaction that reaches a thread the user $label", (test) =>

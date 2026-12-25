@@ -3929,7 +3929,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     snoozedUntil: IsoDateTime,
-    snoozeReason: Schema.optional(TrimmedNonEmptyString),
+    snoozeReason: TrimmedNonEmptyString,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unsnooze"),

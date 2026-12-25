@@ -753,6 +753,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     "Snooze requires snoozeReason naming the external wait it sleeps on (quota reset, running job, user decision). Threads doing agent-solvable work stay visible.",
                 });
               }
+              // A signal wake sleeps on its signal, not the clock; every other snooze must
+              // name its checkpoint, tied to the named event's ETA. No bare far-future wakes.
+              const signalSnooze = snoozeReason.startsWith("signal:");
+              if (
+                !signalSnooze &&
+                (input.snoozedUntil === undefined || input.snoozedUntil === INDEFINITE_SNOOZE_UNTIL)
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozedUntil naming the checkpoint tied to the event's ETA, or a signal: reason (for example signal:usage-limit-reset) for a signal wake with no clock checkpoint.",
+                });
+              }
               command = {
                 ...common,
                 type: "thread.snooze",

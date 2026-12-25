@@ -770,6 +770,7 @@ const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(functi
     commandId: CommandId.make(`snooze-${name}`),
     threadId,
     snoozedUntil: DateTime.formatIso(snoozedUntil),
+    snoozeReason: "test: snooze",
   });
   return { threadId, completedAt, snoozedUntil };
 });
@@ -1037,6 +1038,7 @@ it.effect(
             commandId: CommandId.make("snooze-live-control"),
             threadId,
             snoozedUntil: "2099-07-25T09:00:00.000Z",
+            snoozeReason: "test: snooze",
           });
         }
         yield* orchestrator.dispatch(
@@ -2569,6 +2571,7 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
         commandId: CommandId.make(`snooze-before-settle-${round}`),
         threadId,
         snoozedUntil: DateTime.formatIso(snoozedUntil),
+        snoozeReason: "test: snooze",
       });
       assert.deepInclude(yield* projections.getThread(threadId), {
         snoozedUntil,
