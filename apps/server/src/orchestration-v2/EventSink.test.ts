@@ -2521,7 +2521,9 @@ it.effect("reports a failure a thread shows to the error intake", () => {
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("reported-failure");
-    yield* sink.write({ events: [threadCreatedEvent("event:reported-thread", makeThread(threadId, now), now)] });
+    yield* sink.write({
+      events: [threadCreatedEvent("event:reported-thread", makeThread(threadId, now), now)],
+    });
     yield* sink.write({
       events: [
         turnItemUpdatedEvent("event:reported-failure", {

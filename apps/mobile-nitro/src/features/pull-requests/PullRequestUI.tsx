@@ -225,7 +225,6 @@ export const DiffStats = memo(function DiffStats(props: {
 /** Error text in the danger color. */
 export function ErrorText(props: { readonly message: string | null }) {
   const theme = useTheme();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the shown failure to the error intake
   useEffect(() => {
     if (props.message !== null) reportShownFailure("banner", props.message);
   }, [props.message]);
