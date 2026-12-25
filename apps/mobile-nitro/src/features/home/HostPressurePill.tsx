@@ -132,7 +132,9 @@ export function HostPressurePill(props: {
 
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(
-    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label, only.pressure.memoryCause),
+    only === null
+      ? hostPressureSummary(strained)
+      : hostPressureTitle(only.kinds[0]!, only.label, only.pressure.memoryCause),
   );
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
 
@@ -329,7 +331,9 @@ function MachinesDetails(props: {
             </Text>
             {kinds.length > 1 ? (
               <Text fontSize={12} color={theme.muted}>
-                {entry.kinds.map((kind) => m(hostPressureTitle(kind, null, entry.pressure.memoryCause))).join(" · ")}
+                {entry.kinds
+                  .map((kind) => m(hostPressureTitle(kind, null, entry.pressure.memoryCause)))
+                  .join(" · ")}
               </Text>
             ) : null}
           </View>

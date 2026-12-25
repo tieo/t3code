@@ -870,6 +870,7 @@
   "09c559484f1464e3": ["稍后处理（", ["count"], "）"],
   "09c824c2dfe2fb8c": "通知",
   "09cc0b4b5cb9b64b": "内存",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09dcfad3da6317c4": "正在检查诊断访问权限…",
   "09e245b0d699fee4": [
     "T3 Code 将在本地下载并安装版本",
@@ -18198,6 +18199,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["中继无法关联环境（", ["reason"], "）。"],
   "cb07d6a2663a0d1d": "尚未配置操作。",
   "cb0baf7653941ff9": ["向进程 ", ["pid"], " 发送 SIGKILL？进程无法拦截此信号。"],
@@ -21008,6 +21010,7 @@
   "e9f4c03a60bb16e0": "来源",
   "e9f7bbee69f6ff6b": [["items"], " 和 ", ["last"]],
   "e9fa2a9e07bc739a": "在单独的页面打开",
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea0324bb5ddefc34": "聊天：新建本地会话",
   "ea08337bcadd35b4": "未找到字体。",
   "ea08b989910e23f7": "请输入完整的所有者/仓库名称。",
@@ -21669,6 +21672,7 @@
   "f134aa83fccea1fb": "堆叠式差异视图",
   "f138564b2bda6c10": "等待中",
   "f138b297bd462725": "Git 操作选项",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f1437ead1647b865": "无法加载文件。请关闭后重试。",
   "f144193ca84271f5": "费用",
   "f144f369ccedfeb3": "工作树 位置 文件夹 目录 路径 驱动器 外部 磁盘",

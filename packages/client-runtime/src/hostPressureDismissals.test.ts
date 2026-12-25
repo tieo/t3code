@@ -30,9 +30,7 @@ describe("host pressure dismissals", () => {
     expect(text(hostPressureTitle("memory", "studio", "agents-slice"))).not.toContain(
       "low on memory",
     );
-    expect(text(hostPressureTitle("memory", "studio", "host-shortage"))).toContain(
-      "low on memory",
-    );
+    expect(text(hostPressureTitle("memory", "studio", "host-shortage"))).toContain("low on memory");
     expect(text(hostPressureSummary([capped]))).toContain("memory cap");
     expect(text(hostPressureExplanation("memory", capped.pressure, String))).toContain(
       "memory cap",

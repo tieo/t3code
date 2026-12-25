@@ -906,6 +906,7 @@
   "09c559484f1464e3": ["Posponer (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Notificaciones",
   "09cc0b4b5cb9b64b": "Memoria",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09dcfad3da6317c4": "Comprobando el acceso al diagnóstico…",
   "09e245b0d699fee4": [
     "T3 Code descargará e instalará la versión",
@@ -19504,6 +19505,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["El relay no pudo vincular el entorno (", ["reason"], ")."],
   "cb07d6a2663a0d1d": "No hay acciones configuradas.",
   "cb0baf7653941ff9": [
@@ -22503,6 +22505,7 @@
   "e9f4c03a60bb16e0": "Origen",
   "e9f7bbee69f6ff6b": [["items"], " y ", ["last"]],
   "e9fa2a9e07bc739a": "Abrir en su propia página",
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea0324bb5ddefc34": "Chat: nuevo local",
   "ea08337bcadd35b4": "No se encontraron fuentes.",
   "ea08b989910e23f7": "Introduce el nombre completo propietario/repositorio.",
@@ -23224,6 +23227,7 @@
   "f134aa83fccea1fb": "Vista de diff apilada",
   "f138564b2bda6c10": "Esperando",
   "f138b297bd462725": "Opciones de acciones de Git",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f1437ead1647b865": "No se pudo cargar el archivo. Ciérralo y vuelve a intentarlo.",
   "f144193ca84271f5": "Coste",
   "f144f369ccedfeb3": "worktree ubicación carpeta directorio ruta unidad disco externo",

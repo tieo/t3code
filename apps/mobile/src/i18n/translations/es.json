@@ -489,6 +489,7 @@
   "09c44e6aaef78c23": "No se pudo hacer checkout de la pull request.",
   "09c559484f1464e3": ["Posponer (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Notificaciones",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09df30a74c408235": "Omitir",
   "09f80834666668e9": "Buscar actualizaciones de proveedores",
   "0a024541e6199e37": ["No se pudo actualizar \"", ["project"], "\""],
@@ -11890,6 +11891,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["El relay no pudo vincular el entorno (", ["reason"], ")."],
   "cb0cedce492117a7": "En caché",
   "cb0dfc74bf4b1a47": "Selecciona una issue",
@@ -13870,6 +13872,7 @@
   "e9e59cea46148bff": "No encontrada",
   "e9f53146af220eef": "Conectar para interactuar",
   "e9f7bbee69f6ff6b": [["items"], " y ", ["last"]],
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea076b9ec2c7dd1b": ["Vídeo no disponible. ", ["detail"]],
   "ea08b989910e23f7": "Introduce el nombre completo propietario/repositorio.",
   "ea11cc4b2e5853c4": "Cada hora",
@@ -14225,6 +14228,7 @@
     " caducó. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
   ],
   "f138564b2bda6c10": "Esperando",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f162c234def3ab67": "Se probaron en este orden. Añade una ruta emparejando de nuevo este entorno con un enlace de otra red.",
   "f164c9289b344ca4": ["en ", ["label"]],
   "f1717c61ed32a017": "No se pudo cargar la página.",
@@ -14450,6 +14454,11 @@
   "f4863adc6ba72b82": "Script de configuración",
   "f48e45a740513248": ["El audio se envía a través de ", ["environment"], " con su clave de API."],
   "f49d6ba6c406a5f7": "Rojo",
+  "f4aae6bf55eba280": [
+    "Using ",
+    ["usage"],
+    " while agents on this machine hit their memory cap. Stopping it helps the rest."
+  ],
   "f4abbd30baa9742f": "OpenRouter no aceptó este código. Vuelve a iniciar sesión.",
   "f4ae9e9654a0e0dc": "Tamaño del texto",
   "f4b11cba3f95acdb": "Widget de la pantalla de inicio",

@@ -278,9 +278,8 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
  * only while memory is short. An unreadable kind keeps its level.
  */
 /**
- * Why a raised memory level is raised. While the MemAvailable share is known healthy the host
- * terms are gated off, so only the agents slice can have raised it; in every other case the
- * host shortage (or, on macOS, the system pressure level) is the cause a client may name.
+ * Why a raised memory level is raised: a healthy share gates the host terms off, so only the
+ * agents slice raised it; otherwise the host shortage (or macOS pressure level) did.
  */
 export function memoryCauseForLevel(
   level: HostPressureLevel,
@@ -1327,7 +1326,6 @@ const make = Effect.fn("makeHostResources")(function* () {
         : {}),
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       severeSince: since,
-
     };
     return {
       ...pressure,

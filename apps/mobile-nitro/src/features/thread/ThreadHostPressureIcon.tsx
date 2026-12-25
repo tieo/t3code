@@ -48,8 +48,12 @@ export function useThreadHostPressureNote(
         title: m(msg("Low on memory")),
         detail:
           memoryCause === "agents-slice"
-            ? m(msg`Using ${{ usage }} while agents on this machine hit their memory cap. Stopping it helps the rest.`)
-            : m(msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`),
+            ? m(
+                msg`Using ${{ usage }} while agents on this machine hit their memory cap. Stopping it helps the rest.`,
+              )
+            : m(
+                msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`,
+              ),
       }
     : {
         title: m(msg("Machine overloaded")),

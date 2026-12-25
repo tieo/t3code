@@ -496,6 +496,7 @@
   "09c44e6aaef78c23": "Pull requesten kunde inte checkas ut.",
   "09c559484f1464e3": ["Snooza (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Aviseringar",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09df30a74c408235": "Hoppa över",
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",
   "0a024541e6199e37": ["Kunde inte uppdatera ”", ["project"], "”"],
@@ -11766,6 +11767,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["Reläet kunde inte länka miljön (", ["reason"], ")."],
   "cb0cedce492117a7": "Cachad",
   "cb0dfc74bf4b1a47": "Välj ett ärende",
@@ -13718,6 +13720,7 @@
   "e9e59cea46148bff": "Saknas",
   "e9f53146af220eef": "Anslut för att interagera",
   "e9f7bbee69f6ff6b": [["items"], " och ", ["last"]],
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea076b9ec2c7dd1b": ["Videon är inte tillgänglig. ", ["detail"]],
   "ea08b989910e23f7": "Ange hela namnet ägare/repo.",
   "ea11cc4b2e5853c4": "Varje timme",
@@ -14069,6 +14072,7 @@
     " har gått ut. Försök igen, eller logga ut från T3 Connect och logga in igen."
   ],
   "f138564b2bda6c10": "Väntar",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f162c234def3ab67": "Provades i den här ordningen. Lägg till en väg genom att parkoppla miljön igen med en länk från ett annat nätverk.",
   "f164c9289b344ca4": ["på ", ["label"]],
   "f1717c61ed32a017": "Sidan kunde inte läsas in.",
@@ -14294,6 +14298,11 @@
   "f4863adc6ba72b82": "Konfigurationsskript",
   "f48e45a740513248": ["Ljudet skickas via ", ["environment"], " med dess API-nyckel."],
   "f49d6ba6c406a5f7": "Röd",
+  "f4aae6bf55eba280": [
+    "Using ",
+    ["usage"],
+    " while agents on this machine hit their memory cap. Stopping it helps the rest."
+  ],
   "f4abbd30baa9742f": "OpenRouter godtog inte den här koden. Logga in igen.",
   "f4ae9e9654a0e0dc": "Textstorlek",
   "f4b11cba3f95acdb": "Hemskärmswidget",

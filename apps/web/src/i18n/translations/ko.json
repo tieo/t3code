@@ -888,6 +888,7 @@
   "09c559484f1464e3": ["다시 알림(", ["count"], ")"],
   "09c824c2dfe2fb8c": "알림",
   "09cc0b4b5cb9b64b": "메모리",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09dcfad3da6317c4": "진단 액세스 확인 중…",
   "09e245b0d699fee4": [
     "T3 Code가 버전",
@@ -18508,6 +18509,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["릴레이가 환경을 연결할 수 없습니다(", ["reason"], ")."],
   "cb07d6a2663a0d1d": "구성된 작업이 없습니다.",
   "cb0baf7653941ff9": [
@@ -21364,6 +21366,7 @@
   "e9f4c03a60bb16e0": "출처",
   "e9f7bbee69f6ff6b": [["items"], " 및 ", ["last"]],
   "e9fa2a9e07bc739a": "전용 페이지에서 열기",
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea0324bb5ddefc34": "채팅: 새 로컬 채팅",
   "ea08337bcadd35b4": "글꼴이 없습니다.",
   "ea08b989910e23f7": "owner/repository 전체 이름을 입력하세요.",
@@ -22048,6 +22051,7 @@
   "f134aa83fccea1fb": "위아래 보기",
   "f138564b2bda6c10": "대기 중",
   "f138b297bd462725": "Git 작업 옵션",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f1437ead1647b865": "파일을 불러올 수 없습니다. 닫고 다시 시도하세요.",
   "f144193ca84271f5": "비용",
   "f144f369ccedfeb3": "워크트리 위치 폴더 디렉터리 경로 드라이브 외장 디스크",

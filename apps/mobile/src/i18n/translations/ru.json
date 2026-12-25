@@ -512,6 +512,7 @@
   "09c44e6aaef78c23": "Не удалось переключиться на пул-реквест.",
   "09c559484f1464e3": ["Отложить (", ["count"], ")"],
   "09c824c2dfe2fb8c": "Уведомления",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09df30a74c408235": "Пропустить",
   "09f80834666668e9": "Проверять обновления провайдеров",
   "0a024541e6199e37": ["Не удалось обновить «", ["project"], "»"],
@@ -12580,6 +12581,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["Relay не смог привязать окружение (", ["reason"], ")."],
   "cb0cedce492117a7": "Из кэша",
   "cb0dfc74bf4b1a47": "Выберите issue",
@@ -14658,6 +14660,7 @@
   "e9e59cea46148bff": "Не найдена",
   "e9f53146af220eef": "Подключиться для взаимодействия",
   "e9f7bbee69f6ff6b": [["items"], " и ", ["last"]],
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea076b9ec2c7dd1b": ["Видео недоступно. ", ["detail"]],
   "ea08b989910e23f7": "Введите полное имя владелец/репозиторий.",
   "ea11cc4b2e5853c4": "Каждый час",
@@ -15021,6 +15024,7 @@
     " истёк. Повторите попытку или выйдите из T3 Connect и войдите снова."
   ],
   "f138564b2bda6c10": "Ожидание",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f162c234def3ab67": "Попытки в этом порядке. Чтобы добавить маршрут, снова выполните сопряжение этого окружения по ссылке из другой сети.",
   "f164c9289b344ca4": ["на ", ["label"]],
   "f1717c61ed32a017": "Не удалось загрузить страницу.",
@@ -15261,6 +15265,11 @@
   "f4863adc6ba72b82": "Скрипт настройки",
   "f48e45a740513248": ["Аудио отправляется через ", ["environment"], " с его API-ключом."],
   "f49d6ba6c406a5f7": "Красный",
+  "f4aae6bf55eba280": [
+    "Using ",
+    ["usage"],
+    " while agents on this machine hit their memory cap. Stopping it helps the rest."
+  ],
   "f4abbd30baa9742f": "OpenRouter не принял этот код. Войдите снова.",
   "f4ae9e9654a0e0dc": "Размер текста",
   "f4b11cba3f95acdb": "Виджет экрана «Домой»",

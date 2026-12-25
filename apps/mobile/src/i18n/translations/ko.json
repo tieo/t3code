@@ -482,6 +482,7 @@
   "09c44e6aaef78c23": "풀 리퀘스트를 체크아웃할 수 없습니다.",
   "09c559484f1464e3": ["다시 알림 (", ["count"], ")"],
   "09c824c2dfe2fb8c": "알림",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09df30a74c408235": "건너뛰기",
   "09f80834666668e9": "제공자 업데이트 확인",
   "0a024541e6199e37": ["\"", ["project"], "\"을(를) 업데이트하지 못했습니다"],
@@ -11241,6 +11242,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["릴레이가 환경을 연결할 수 없습니다(", ["reason"], ")."],
   "cb0cedce492117a7": "캐시됨",
   "cb0dfc74bf4b1a47": "이슈 선택",
@@ -13062,6 +13064,7 @@
   "e9e59cea46148bff": "없음",
   "e9f53146af220eef": "연결하여 상호작용",
   "e9f7bbee69f6ff6b": [["items"], " 및 ", ["last"]],
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea076b9ec2c7dd1b": ["동영상을 사용할 수 없습니다. ", ["detail"]],
   "ea08b989910e23f7": "owner/repository 전체 이름을 입력하세요.",
   "ea11cc4b2e5853c4": "매시간",
@@ -13407,6 +13410,7 @@
     " 세션이 만료되었습니다. 다시 시도하거나 T3 Connect에서 로그아웃한 후 다시 로그인하세요."
   ],
   "f138564b2bda6c10": "대기 중",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f162c234def3ab67": "이 순서로 시도했습니다. 다른 네트워크의 링크로 이 환경을 다시 페어링하면 경로를 추가할 수 있습니다.",
   "f164c9289b344ca4": [["label"], "에서"],
   "f1717c61ed32a017": "페이지를 불러올 수 없습니다.",
@@ -13628,6 +13632,11 @@
     "을(를) 통해 전송됩니다."
   ],
   "f49d6ba6c406a5f7": "빨간색",
+  "f4aae6bf55eba280": [
+    "Using ",
+    ["usage"],
+    " while agents on this machine hit their memory cap. Stopping it helps the rest."
+  ],
   "f4abbd30baa9742f": "OpenRouter가 이 코드를 받아들이지 않았습니다. 다시 로그인하세요.",
   "f4ae9e9654a0e0dc": "텍스트 크기",
   "f4b11cba3f95acdb": "홈 화면 위젯",

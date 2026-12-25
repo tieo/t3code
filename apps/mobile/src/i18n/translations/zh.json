@@ -464,6 +464,7 @@
   "09c44e6aaef78c23": "无法检出该 PR。",
   "09c559484f1464e3": ["稍后处理 (", ["count"], ")"],
   "09c824c2dfe2fb8c": "通知",
+  "09d575d8aaf2b88b": "Agents keep waiting at their own memory cap while the machine still has memory available, so they may stop responding. Stopping the largest agent helps the rest.",
   "09df30a74c408235": "跳过",
   "09f80834666668e9": "检查提供方更新",
   "0a024541e6199e37": ["更新“", ["project"], "”失败"],
@@ -10988,6 +10989,7 @@
       }
     ]
   ],
+  "cb00a3c607f97847": "Agents are hitting their memory cap",
   "cb03dfc4be3fd1f0": ["中继无法关联环境（", ["reason"], "）。"],
   "cb0cedce492117a7": "已缓存",
   "cb0dfc74bf4b1a47": "选择 issue",
@@ -12761,6 +12763,7 @@
   "e9e59cea46148bff": "缺失",
   "e9f53146af220eef": "连接以进行交互",
   "e9f7bbee69f6ff6b": [["items"], " 和 ", ["last"]],
+  "e9fc5d7b6d4bbddb": [["count"], " machines have agents hitting their memory cap"],
   "ea076b9ec2c7dd1b": ["视频不可用。", ["detail"]],
   "ea08b989910e23f7": "请输入完整的所有者/仓库名称。",
   "ea11cc4b2e5853c4": "每小时",
@@ -13094,6 +13097,7 @@
     " 上的登录状态已过期。请重试，或退出 T3 Connect 后重新登录。"
   ],
   "f138564b2bda6c10": "等待中",
+  "f13a56633a2b8c3c": ["Agents on ", ["name"], " are hitting their memory cap"],
   "f162c234def3ab67": "已按此顺序尝试。使用来自其他网络的链接重新配对此环境即可添加路由。",
   "f164c9289b344ca4": ["在 ", ["label"], " 上"],
   "f1717c61ed32a017": "无法加载页面。",
@@ -13311,6 +13315,11 @@
   "f4863adc6ba72b82": "设置脚本",
   "f48e45a740513248": ["音频将通过 ", ["environment"], " 发送，并使用其 API 密钥。"],
   "f49d6ba6c406a5f7": "红色",
+  "f4aae6bf55eba280": [
+    "Using ",
+    ["usage"],
+    " while agents on this machine hit their memory cap. Stopping it helps the rest."
+  ],
   "f4abbd30baa9742f": "OpenRouter 不接受此代码。请重新登录。",
   "f4ae9e9654a0e0dc": "文字大小",
   "f4b11cba3f95acdb": "主屏幕小组件",
