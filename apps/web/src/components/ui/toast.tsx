@@ -97,11 +97,7 @@ function createBufferedToastManager(): BaseToastManager {
     }
     for (const listener of listeners) listener(event);
   });
-  const report = (toast: {
-    type?: string | undefined;
-    title?: unknown;
-    description?: unknown;
-  }) => {
+  const report = (toast: { type?: string | undefined; title?: unknown; description?: unknown }) => {
     if (toast.type === "error") reportShownFailure("toast", toast.title, toast.description);
   };
   return {

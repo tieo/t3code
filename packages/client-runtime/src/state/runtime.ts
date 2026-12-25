@@ -1258,9 +1258,9 @@ export function createEnvironmentRpcCommand<
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),
         Effect.onExit((exit) =>
-          Effect.sync(() => reportRpcExit(options.tag, environmentId, exit, { declared: true })).pipe(
-            Effect.andThen(options.onSettled?.(target, registry, exit) ?? Effect.void),
-          ),
+          Effect.sync(() =>
+            reportRpcExit(options.tag, environmentId, exit, { declared: true }),
+          ).pipe(Effect.andThen(options.onSettled?.(target, registry, exit) ?? Effect.void)),
         ),
       );
     },

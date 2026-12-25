@@ -114,9 +114,7 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
 const decodeSearchText = (text: string) => {
   // Every citation starts with this literal, so text without it cannot change
   // under the transform and skips the regex scan over the whole message.
-  const base = text.includes("[Assistant quote](")
-    ? assistantCitationsToPlainText(text)
-    : text;
+  const base = text.includes("[Assistant quote](") ? assistantCitationsToPlainText(text) : text;
   if (!base.includes("[") || !base.includes("]("))
     return { plain: base, stored: base !== text ? base : null };
 
