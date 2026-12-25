@@ -18,6 +18,8 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -486,5 +488,139 @@ describe("ProviderEventIngestor usage refresh on ended turns", () => {
         assert.equal(harness.refreshCalls.length, 1);
       }).pipe(Effect.provide(harness.layer));
     },
+  );
+});
+
+describe("ProviderEventIngestor zombie tool items", () => {
+  it.effect(
+    "terminalizes a committed bash item whose exec session died, on resume and at turn end",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const zombieRunId = RunId.make("run:ingest-zombie");
+        const deadRun: OrchestrationV2Run = {
+          id: zombieRunId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:zombie-run"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "interrupted",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+        const zombieItem = (id: string, runId: RunId, turnId: ProviderTurnId | null) =>
+          ({
+            type: "command_execution",
+            id: TurnItemId.make(id),
+            threadId,
+            runId,
+            nodeId: NodeId.make(`node:${id}`),
+            providerThreadId: null,
+            providerTurnId: turnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            status: "running",
+            title: null,
+            toolSource: { key: "shell", name: "Shell", kind: "integration" },
+            input: "git push origin main",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          }) satisfies OrchestrationV2TurnItem;
+        const ingestItem = (item: OrchestrationV2TurnItem) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: instanceId,
+            threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            event: { type: "turn_item.updated", driver, turnItem: item },
+          });
+        // Pre-existing zombie: committed running while its run was live,
+        // then the run ends with no terminal item event (exec session died).
+        yield* ingestItem(zombieItem("item:zombie-old", zombieRunId, null));
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId: zombieRunId,
+              occurredAt: now,
+              payload: deadRun,
+            },
+          ],
+        });
+        const resumedThread: OrchestrationV2ProviderThread = {
+          id: providerThreadId,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const onResume = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          event: { type: "provider_thread.updated", driver, providerThread: resumedThread },
+        });
+        const swept = onResume.flatMap((event) =>
+          event.event.type === "turn-item.updated" &&
+          event.event.payload.id === TurnItemId.make("item:zombie-old")
+            ? [event.event.payload]
+            : [],
+        );
+        assert.equal(swept.length, 1);
+        assert.equal(swept[0]!.status, "interrupted");
+        // Turn-end zombie: committed running, then its turn terminates with
+        // no terminal item event (the exec session died mid-turn).
+        const turnId = ProviderTurnId.make("provider-turn:zombie-end");
+        yield* ingestItem(zombieItem("item:zombie-end", originRunId, turnId));
+        const onTerminal = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          runId: originRunId,
+          event: {
+            type: "turn.terminal",
+            driver,
+            providerThreadId,
+            providerTurnId: turnId,
+            runOrdinal: 1,
+            status: "interrupted",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        });
+        const sweptAtEnd = onTerminal.flatMap((event) =>
+          event.event.type === "turn-item.updated" &&
+          event.event.payload.id === TurnItemId.make("item:zombie-end")
+            ? [event.event.payload]
+            : [],
+        );
+        assert.equal(sweptAtEnd.length, 1);
+        assert.equal(sweptAtEnd[0]!.status, "interrupted");
+      }).pipe(Effect.provide(layer)),
   );
 });
