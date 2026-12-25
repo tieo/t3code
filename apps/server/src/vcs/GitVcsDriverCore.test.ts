@@ -2228,6 +2228,62 @@ it.effect.each([
   ),
 );
 
+it.effect("names the signal when Git is killed instead of failing to read its exit code", () =>
+  Effect.gen(function* () {
+    const secret = "secret-token-value";
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected Git command");
+      if (!command.args.includes("signaled-probe")) return Effect.succeed(makeSuccessfulHandle(""));
+      // A signaled process has no exit code, so the spawner's exitCode fails
+      // while exitStatus still reports how the process ended.
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.fail(
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "ChildProcess",
+              method: "exitCode",
+            }),
+          ),
+          exitStatus: Effect.succeed({ _tag: "Signaled", signal: "SIGKILL" }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.encodeText(Stream.make(`fatal: ${secret}`)),
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const error = yield* driver
+      .execute({
+        operation: "GitVcsDriver.test.signaled",
+        cwd,
+        args: ["signaled-probe"],
+      })
+      .pipe(Effect.flip);
+
+    assert.equal(error.operation, "GitVcsDriver.test.signaled");
+    assert.include(error.detail, "SIGKILL");
+    assert.notInclude(error.detail, "Failed to read Git process exit code");
+    assert.notInclude(error.message, secret);
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
