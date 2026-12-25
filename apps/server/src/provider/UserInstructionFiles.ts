@@ -145,7 +145,10 @@ const nativeInstructionFiles = Effect.fn("UserInstructionFiles.nativeInstruction
     const encodedCwd = native.cwd.replaceAll("/", "-");
     for (const file of native.autoMemoryFiles) {
       const expanded = file.includes("{canonicalMemory}")
-        ? file.replaceAll("{canonicalMemory}", canonicalMemoryFile(home, yield* repoRootOf(native.cwd)))
+        ? file.replaceAll(
+            "{canonicalMemory}",
+            canonicalMemoryFile(home, yield* repoRootOf(native.cwd)),
+          )
         : file.replaceAll("{encodedCwd}", encodedCwd);
       choices.push([expandHomePath(expanded, home)]);
     }

@@ -722,11 +722,9 @@ describe("pressure levels", () => {
   });
 
   it("does not report low memory while most RAM is available, whatever host PSI says", () => {
-    // Host full avg10 sat above the entry threshold while MemAvailable held at 59% and
-    // the agents slice itself barely stalled, yet the banner read "low on memory". Host PSI
-    // counts cgroups outside T3 held at their own limits, so a healthy available share gates
-    // it off entirely; only the agents slice's own stalls, or a genuinely short host, may
-    // raise the level.
+    // A healthy MemAvailable share gates the level off even when host PSI sat above the entry
+    // threshold: host PSI counts foreign cgroups at their own limits, so only the agents
+    // slice's own stalls, or a genuinely short host, may raise it.
     const healthyShare = { memoryAvailableShare: 0.59 };
     expect(
       HostResources.nextPressureLevels(levels({}), {

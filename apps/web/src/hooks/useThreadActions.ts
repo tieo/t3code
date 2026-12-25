@@ -1196,6 +1196,7 @@ export function useThreadActions() {
       input: {
         threadId: target.threadId,
         snoozedUntil,
+        snoozeReason: `user snooze until ${snoozedUntil}`,
         ...(opts.commandId !== undefined ? { commandId: opts.commandId } : {}),
       },
     });
@@ -1240,7 +1241,11 @@ export function useThreadActions() {
           case "snooze":
             return snoozeThreadMutation({
               environmentId: target.environmentId,
-              input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
+              input: {
+                threadId: target.threadId,
+                snoozedUntil: step.snoozedUntil,
+                snoozeReason: `user snooze until ${step.snoozedUntil}`,
+              },
             });
         }
       },

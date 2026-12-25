@@ -438,7 +438,11 @@ describe("user instruction files", () => {
       yield* fileSystem.makeDirectory(canonicalDir, { recursive: true });
       yield* fileSystem.writeFileString(`${canonicalDir}/MEMORY.md`, "Canonical memory marker.");
 
-      const loaded = yield* loadUserInstructionFiles([], { cwd: project, ...MUSE_INSTRUCTION_SOURCES }, home);
+      const loaded = yield* loadUserInstructionFiles(
+        [],
+        { cwd: project, ...MUSE_INSTRUCTION_SOURCES },
+        home,
+      );
       assert.deepStrictEqual(loaded.files, []);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
