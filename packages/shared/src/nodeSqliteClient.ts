@@ -455,6 +455,15 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+
+/** First unclaimed reader slot at or after `cursor`, wrapping; -1 when every slot is claimed. */
+export const nextReaderSlot = (claimed: ReadonlyArray<boolean>, cursor: number): number => {
+  for (let offset = 0; offset < claimed.length; offset++) {
+    const slot = (cursor + offset) % claimed.length;
+    if (!claimed[slot]) return slot;
+  }
+  return -1;
+};
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -1140,6 +1149,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       : [];
   // One permit per slot, so a queued read waits for any reader, not one it picked while all were busy.
   const readerAdmission = yield* Semaphore.make(readers.length);
+  let nextReader = 0;
 
   interface Target {
     readonly name: Acquired["connection"];
@@ -1165,8 +1175,14 @@ const make = Effect.fn("makeWithDatabase")(function* (
       const claim = Effect.andThen(
         restore(readerAdmission.take(1)),
         Effect.suspend(() => {
-          // Holding a permit leaves a slot idle; the lowest wins, so idle slots never start a worker.
-          const reader = readers.find((slot) => !slot.claimed)!;
+          // Round-robin from the cursor: always taking the lowest idle slot pinned every
+          // sequential read on reader 0 while its siblings idled.
+          const picked = nextReaderSlot(
+            readers.map((slot) => slot.claimed),
+            nextReader,
+          );
+          const reader = readers[picked]!;
+          nextReader = picked + 1;
           reader.claimed = true;
           const release = Effect.andThen(
             Effect.sync(() => {
