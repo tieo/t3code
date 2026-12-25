@@ -5070,15 +5070,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // considered to have drifted far enough to deserve a fresh title.
   const TITLE_DRIFT_MESSAGES = 6;
 
-  // A thread's subject can move on long after its title was settled (a connectivity test that
-  // becomes a shopping run, a launch name overtaken by an agent-delivered scope change). Once
-  // enough later messages have landed since the last completed generation — or since creation
-  // when none ever completed — title the thread again from the whole conversation, whatever
-  // role carried them. A manual rename on a user-created thread is final, and a generation
-  // already under way blocks re-entry; a settled generation resets the baseline via completedAt.
-  // An agent-created thread's launch name is provisional: it drifts only when an agent-delivered
-  // message arrived after the baseline, so a later manual rename there is not chased by ordinary
-  // conversation alone.
+  // Retitle once enough later messages land past the last completed generation (or creation):
+  // a manual rename on a user-created thread is final; an agent thread's launch name drifts
+  // only on agent-delivered messages after that baseline, never on ordinary conversation.
   const retitleDriftedThread = Effect.fn("Orchestrator.retitleDriftedThread")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
