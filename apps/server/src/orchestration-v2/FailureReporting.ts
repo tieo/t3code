@@ -1,0 +1,68 @@
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
+import * as DateTime from "effect/DateTime";
+
+/** Older failures are history being copied or replayed, not something that just happened. */
+const HISTORY_AGE_MS = 60 * 60 * 1000;
+const MAX_REMEMBERED_RUNS = 500;
+
+/**
+ * Turns committed events into reports for every failure a thread shows: its error items, its
+ * error notices, and a failed run that has no item saying why.
+ */
+export function makeFailureReports() {
+  const runsWithError = new Set<string>();
+  return (
+    events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    nowMs: number,
+  ): ReadonlyArray<ErrorReport> => {
+    const reports: ErrorReport[] = [];
+    const recent = (event: OrchestrationV2DomainEvent) =>
+      nowMs - DateTime.toEpochMillis(event.occurredAt) < HISTORY_AGE_MS;
+    for (const event of events) {
+      if (event.type !== "turn-item.updated" || !recent(event)) continue;
+      const item = event.payload;
+      // A scheduled retry is not a failure yet; the item fails if the retries run out.
+      const failure =
+        item.type === "error" && !(item.retry !== undefined && item.status !== "failed")
+          ? item.failure
+          : undefined;
+      const notice =
+        item.type === "system_notice" && item.level === "error" ? item.message : undefined;
+      if (failure === undefined && notice === undefined) continue;
+      if (item.runId !== null) {
+        runsWithError.add(item.runId);
+        if (runsWithError.size > MAX_REMEMBERED_RUNS) {
+          runsWithError.delete(runsWithError.values().next().value ?? "");
+        }
+      }
+      reports.push({
+        kind: "thread-error",
+        level: failure?.class === "usage_limit" ? "warning" : "error",
+        message:
+          failure === undefined ? (notice ?? "") : `${item.title ?? "Error"}: ${failure.message}`,
+        tags: {
+          thread: event.threadId,
+          ...(failure === undefined ? {} : { failureClass: failure.class }),
+          ...(failure?.code == null ? {} : { code: failure.code }),
+          ...(event.providerInstanceId === undefined
+            ? {}
+            : { providerInstance: event.providerInstanceId }),
+        },
+      });
+    }
+    for (const event of events) {
+      if (event.type !== "run.updated" || event.payload.status !== "failed" || !recent(event)) {
+        continue;
+      }
+      if (runsWithError.has(event.payload.id)) continue;
+      runsWithError.add(event.payload.id);
+      reports.push({
+        kind: "run-failed",
+        message: "Run failed without an error item",
+        tags: { thread: event.threadId, providerInstance: event.payload.providerInstanceId },
+      });
+    }
+    return reports;
+  };
+}

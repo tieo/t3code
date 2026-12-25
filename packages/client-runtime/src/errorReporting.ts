@@ -275,6 +275,24 @@ export function reportClientError(report: ErrorReport, environmentId?: Environme
   installed?.report(report, environmentId);
 }
 
+/**
+ * Reports a failure the app shows the user (error toast, error banner, alert). The title and
+ * detail group it, with ids and numbers normalized; rich (non-text) content is left out.
+ */
+export function reportShownFailure(
+  where: "toast" | "alert" | "banner",
+  title: unknown,
+  detail?: unknown,
+  environmentId?: EnvironmentId,
+): void {
+  if (installed === null) return;
+  const message = [title, detail]
+    .filter((part): part is string => typeof part === "string" && part.trim() !== "")
+    .join(": ");
+  if (message === "") return;
+  installed.report({ kind: `shown-${where}`, message }, environmentId);
+}
+
 /** A thread sync waiting this long without its answer is reported. */
 export const SLOW_THREAD_SYNC_REPORT_AFTER_MS = 15_000;
 const SLOW_THREAD_SYNC_REPEAT_MS = 24 * 60 * 60 * 1000;
@@ -314,20 +332,28 @@ export function reportSlowThreadSync(input: {
   );
 }
 
+const isNotConnected = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  (error as { readonly _tag?: unknown })._tag === "EnvironmentRpcUnavailableError";
+
 /**
- * Reports an RPC that ended in a defect or a protocol failure. Declared domain errors are
- * answers, and an environment that is not connected is the reconnect report's to tell.
+ * Reports an RPC that ended in a defect or a protocol failure. A query's declared domain
+ * errors are answers; a command's (`declared`) are failures its user is shown. And an environment that is not connected is the reconnect report's to tell.
  */
 export function reportRpcExit(
   method: string,
   environmentId: EnvironmentId,
   exit: Exit.Exit<unknown, unknown>,
+  options?: { readonly declared?: boolean },
 ): void {
   if (installed === null || Exit.isSuccess(exit)) return;
   for (const reason of exit.cause.reasons) {
     const error = Cause.isDieReason(reason)
       ? reason.defect
-      : Cause.isFailReason(reason) && isRpcClientError(reason.error)
+      : Cause.isFailReason(reason) &&
+          (isRpcClientError(reason.error) ||
+            (options?.declared === true && !isNotConnected(reason.error)))
         ? reason.error
         : undefined;
     if (error === undefined) continue;

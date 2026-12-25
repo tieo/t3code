@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import type { ErrorReport } from "@t3tools/shared/errorReporting";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -9,6 +10,7 @@ import {
   installClientErrorReporting,
   RECONNECT_STUCK_BOUND_MS,
   reportRpcExit,
+  reportShownFailure,
   reportSlowThreadSync,
 } from "./errorReporting.ts";
 
@@ -313,5 +315,23 @@ describe("reportSlowThreadSync", () => {
     );
     slow(20 * DAY + 1);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("failures the user is shown", () => {
+  it("reports a shown failure and a command's declared error, not a query's", () => {
+    const { sent, reporting } = harness();
+    installClientErrorReporting(reporting);
+    const environmentId = EnvironmentId.make("env-1");
+    reporting.observe(
+      new Map([[environmentId, presentation({ phase: "connected", dsn: "dsn", primary: true })]]),
+    );
+    const declared = Exit.fail({ _tag: "ServerSettingsError" });
+
+    reportRpcExit("server.getSettings", environmentId, declared);
+    expect(sent).toEqual([]);
+    reportRpcExit("server.updateSettings", environmentId, declared, { declared: true });
+    reportShownFailure("toast", "Could not start thread", "the provider refused");
+    expect(sent.map(({ report }) => report.kind)).toEqual(["rpc", "shown-toast"]);
   });
 });

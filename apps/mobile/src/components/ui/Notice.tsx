@@ -1,3 +1,4 @@
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
@@ -18,6 +19,11 @@ export function Notice(props: {
 }) {
   const gt = useGT();
   const danger = props.tone === "danger";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the shown failure to the error intake
+  useEffect(() => {
+    if (danger) reportShownFailure("banner", props.message);
+  }, [danger, props.message]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.

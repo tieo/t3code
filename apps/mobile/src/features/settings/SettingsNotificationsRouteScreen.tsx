@@ -449,7 +449,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         gt`The device preference was saved. Update older environment servers to apply the setting there.`,
       );
     } else if (getAgentAwarenessRegistrationStatus() === "registered") {
-      Dialog.alert(
+      Dialog.notice(
         Platform.OS === "android" ? gt`Ongoing activity enabled` : gt`Live Activities enabled`,
         environmentCount > 0
           ? gt`Agent activity updates are enabled for eligible environments.`

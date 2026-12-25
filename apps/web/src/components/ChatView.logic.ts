@@ -1,3 +1,4 @@
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -1429,6 +1430,9 @@ export function makeThreadErrorSetter(input: {
   return (targetThreadId: ThreadId | null, error: string | null) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
+    if (nextError !== null) {
+      reportShownFailure("banner", nextError, undefined, input.routeThreadRef.environmentId);
+    }
     const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
     const { routeThreadRef, serverThreadRef } = input;
     if (

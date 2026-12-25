@@ -93,7 +93,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, prompt, notice } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -1818,7 +1818,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       setSaving(false);
     });
     if (result._tag === "Success") {
-      alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
+      notice(mNow(msg("Plan saved to workspace")), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       alert(mNow(msg("Could not save plan")), errorDisplayMessage(error, mNow) ?? String(error));

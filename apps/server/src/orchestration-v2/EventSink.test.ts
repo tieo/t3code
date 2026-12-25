@@ -30,6 +30,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -53,8 +54,9 @@ import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -2506,4 +2508,49 @@ it("Agenda separates shorthand actions from reports and advice", () => {
   ])
     assert.deepStrictEqual(extractAgenda("assistant", text).spans, [], text);
   assert.deepStrictEqual(extractAgenda("user", "Still don’t see the export.").spans, []);
+});
+
+it.effect("reports a failure a thread shows to the error intake", () => {
+  const reports: Array<ErrorReport> = [];
+  const reporting = Layer.succeed(ErrorReporting.ErrorReporting, {
+    enabled: true,
+    report: (report) => void reports.push(report),
+    flush: () => Promise.resolve(),
+  });
+  return Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("reported-failure");
+    yield* sink.write({ events: [threadCreatedEvent("event:reported-thread", makeThread(threadId, now), now)] });
+    yield* sink.write({
+      events: [
+        turnItemUpdatedEvent("event:reported-failure", {
+          id: TurnItemId.make("item:reported-failure"),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "failed",
+          title: "Workspace preparation failed",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure: {
+            class: "unknown",
+            message: "Failed to read Git process exit code.",
+            code: null,
+            retryable: null,
+          },
+        }),
+      ],
+    });
+    expect(reports.map((report) => report.message)).toEqual([
+      "Workspace preparation failed: Failed to read Git process exit code.",
+    ]);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(reporting))));
 });

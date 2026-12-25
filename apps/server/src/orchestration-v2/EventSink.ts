@@ -1,3 +1,5 @@
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
+import { makeFailureReports } from "./FailureReporting.ts";
 import {
   CommandId,
   type OrchestrationV2Run,
@@ -21,6 +23,7 @@ import { installAgendaSchema } from "../agenda/Schema.ts";
 import { captureAgendaSource, queueAssistantPass } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -402,6 +405,24 @@ const layerBase: Layer.Layer<
           }),
         );
       });
+    const errorReporting = Option.getOrElse(
+      yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+      () => ErrorReporting.disabled,
+    );
+    const failureReports = makeFailureReports();
+    const reportFailures = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+      errorReporting.enabled
+        ? Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              for (const report of failureReports(
+                events.map((stored) => stored.event),
+                now,
+              )) {
+                errorReporting.report(report);
+              }
+            }),
+          )
+        : Effect.void;
     const runOutcomes = makeRunOutcomeRecorder((threadId) =>
       // One payload row; unlike the shell, it still resolves a deleted child thread.
       projectionStore
@@ -448,6 +469,7 @@ const layerBase: Layer.Layer<
         ),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
+        Effect.andThen(reportFailures(events)),
       );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
