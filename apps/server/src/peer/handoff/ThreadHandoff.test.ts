@@ -1867,10 +1867,13 @@ it.live("handoffAutoAccept refusal reaches the agent and records no card", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      // The box's project no longer names this repository, so the move refuses.
-      yield* git(boxRepo, ["remote", "remove", "origin"]);
+      // Two box projects name this repository, so registration cannot pick
+      // one for the move: it refuses instead of guessing.
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        projectAt("project:box-a", boxRepo),
+        projectAt("project:box-b", boxRepo),
+      ]);
       const turnEnds = yield* Deferred.make<void>();
       const a = yield* makeLaptop(
         laptopRepo,
