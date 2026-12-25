@@ -5,6 +5,8 @@ import {
   EnvironmentId,
   ForwardCompatibleOptional,
   GitRefName,
+  NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -348,3 +350,63 @@ export const ScopedThreadRef = Schema.Struct({
   threadId: ThreadId,
 });
 export type ScopedThreadRef = typeof ScopedThreadRef.Type;
+
+export const HOST_NODE_ROLES = ["hub", "desktop", "worker", "overflow"] as const;
+export const HostNodeRole = Schema.Literals(HOST_NODE_ROLES);
+export type HostNodeRole = typeof HostNodeRole.Type;
+
+export const HostNodeGpuCapability = Schema.Literals(["none", "nvidia-cuda-vulkan"]);
+export type HostNodeGpuCapability = typeof HostNodeGpuCapability.Type;
+
+export const HostNodeCapabilities = Schema.Struct({
+  gpu: HostNodeGpuCapability,
+  emulator: Schema.Boolean,
+  nixBuilder: Schema.Boolean,
+});
+export type HostNodeCapabilities = typeof HostNodeCapabilities.Type;
+
+export const HOST_SEAT_GROUPS = ["personal", "work"] as const;
+export const HostSeatGroup = Schema.Literals(HOST_SEAT_GROUPS);
+export type HostSeatGroup = typeof HostSeatGroup.Type;
+
+export const HostPsiMetric = Schema.Struct({
+  some10: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  full10: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type HostPsiMetric = typeof HostPsiMetric.Type;
+
+export const HostPsiSnapshot = Schema.Struct({
+  cpu: HostPsiMetric,
+  memory: HostPsiMetric,
+  io: HostPsiMetric,
+});
+export type HostPsiSnapshot = typeof HostPsiSnapshot.Type;
+
+export const ZERO_HOST_PSI: HostPsiSnapshot = {
+  cpu: { some10: 0, full10: 0 },
+  memory: { some10: 0, full10: 0 },
+  io: { some10: 0, full10: 0 },
+};
+
+export function defaultMaxConcurrentRuns(cores: number): number {
+  return Math.max(2, Math.floor(cores / 2));
+}
+
+export const HostNodeSnapshot = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  roles: Schema.Array(HostNodeRole),
+  capabilities: HostNodeCapabilities,
+  seatGroups: Schema.Array(HostSeatGroup),
+  maxConcurrentRuns: PositiveInt,
+  sampledAtMs: NonNegativeInt,
+  cores: PositiveInt,
+  cpuUsedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  memTotalGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  memAvailableGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  psi: HostPsiSnapshot,
+  activeRuns: NonNegativeInt,
+  uiActive: Schema.Boolean,
+  draining: Schema.Boolean,
+});
+export type HostNodeSnapshot = typeof HostNodeSnapshot.Type;

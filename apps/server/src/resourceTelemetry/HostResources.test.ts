@@ -1314,3 +1314,87 @@ describe("HostResources pressure on macOS", () => {
     }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
   );
 });
+
+describe("HostResources Linux PSI, MemAvailable, and uiActive", () => {
+  it.effect("samples Linux PSI avg10 and /proc/meminfo MemAvailable on headless hosts", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.availableMemoryBytes, 3 * GiB);
+      expect(snapshot.psi).toEqual({
+        cpu: { some10: 12.5, full10: 0 },
+        memory: { some10: 3.25, full10: 1.5 },
+        io: { some10: 4.1, full10: 0.75 },
+      });
+      assert.strictEqual(snapshot.uiActive, false);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/meminfo": [
+            `MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${3 * 1024 * 1024} kB\n`,
+          ],
+          "/proc/pressure/cpu": ["some avg10=12.50 avg60=8.00 avg300=4.00 total=100\n"],
+          "/proc/pressure/memory": [
+            "some avg10=3.25 avg60=1.00 avg300=0.50 total=100\nfull avg10=1.50 avg60=0.50 avg300=0.10 total=50\n",
+          ],
+          "/proc/pressure/io": [
+            "some avg10=4.10 avg60=2.00 avg300=1.00 total=100\nfull avg10=0.75 avg60=0.25 avg300=0.05 total=20\n",
+          ],
+          "/run/systemd/seats/seat0": ["IS_SEAT0=1\nCAN_GRAPHICAL=1\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "detects active graphical desktop sessions as uiActive and idle/locked as inactive",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = yield* read;
+        assert.strictEqual(snapshot.uiActive, true);
+
+        const nowMs = 1_700_000_000_000;
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            "TYPE=wayland\nSTATE=active\nREMOTE=0\nLOCKED_HINT=no\nIDLE_HINT=no\n",
+            nowMs,
+          ),
+          true,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            `TYPE=wayland\nSTATE=active\nREMOTE=0\nIDLE_HINT=yes\nIDLE_SINCE_HINT=${(nowMs - 6 * 60 * 1000) * 1000}\n`,
+            nowMs,
+          ),
+          false,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            `TYPE=wayland\nSTATE=active\nREMOTE=0\nIDLE_HINT=yes\nIDLE_SINCE_HINT=${(nowMs - 2 * 60 * 1000) * 1000}\n`,
+            nowMs,
+          ),
+          true,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            "TYPE=x11\nSTATE=active\nREMOTE=0\nLOCKED_HINT=yes\n",
+            nowMs,
+          ),
+          false,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive("TYPE=tty\nSTATE=active\nREMOTE=0\n", nowMs),
+          false,
+        );
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            "/run/systemd/seats/seat0": ["IS_SEAT0=1\nACTIVE=2\n"],
+            "/run/systemd/sessions/2": ["TYPE=wayland\nSTATE=active\nREMOTE=0\n"],
+          }),
+        ),
+      ),
+  );
+});

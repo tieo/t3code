@@ -7,6 +7,8 @@ import type {
   HostPressureAgent,
   HostPressureLevel,
   HostPressureSevereSince,
+  HostPsiMetric,
+  HostPsiSnapshot,
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
 import {
@@ -74,6 +76,7 @@ export const HostSystemProbes = Context.Reference<{
   readonly freemem: () => number;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
+  readonly probeUiActive?: () => Promise<boolean>;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
   defaultValue: () => ({
     statfs: (path) => NodeFSP.statfs(path),
@@ -190,6 +193,62 @@ function darwinAvailableMemory(output: string): number | null {
 function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg60"): number | null {
   const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
   return value === undefined ? null : Number(value);
+}
+
+export function parseProcPsiMetric(text: string): HostPsiMetric {
+  return {
+    some10: psiAverage(text, "some", "avg10") ?? 0,
+    full10: psiAverage(text, "full", "avg10") ?? 0,
+  };
+}
+
+export function parseProcMemAvailableBytes(meminfo: string): number | null {
+  const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+  if (available === undefined) return null;
+  const bytes = Number(available) * 1024;
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+const DESKTOP_UI_IDLE_THRESHOLD_MS = 5 * 60 * 1000;
+
+export function isLinuxDesktopEnvironment(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const sessionType = env.XDG_SESSION_TYPE?.trim().toLowerCase();
+  if (sessionType === "wayland" || sessionType === "x11") return true;
+  return Boolean(
+    env.WAYLAND_DISPLAY?.trim() || env.DISPLAY?.trim() || env.XDG_CURRENT_DESKTOP?.trim(),
+  );
+}
+
+export function parseSystemdSeatActiveSession(seatText: string): string | null {
+  const active = /^ACTIVE=([^\s]+)$/m.exec(seatText)?.[1]?.trim();
+  return active && /^[A-Za-z0-9._-]+$/.test(active) ? active : null;
+}
+
+export function parseSystemdSessionUiActive(
+  sessionText: string,
+  nowMs: number,
+  idleThresholdMs: number = DESKTOP_UI_IDLE_THRESHOLD_MS,
+): boolean {
+  if (!sessionText.trim()) return false;
+  const field = (key: string) =>
+    new RegExp(`^${key}=([^\\r\\n]*)$`, "m").exec(sessionText)?.[1]?.trim();
+  const type = field("TYPE")?.toLowerCase();
+  if (type !== "wayland" && type !== "x11") return false;
+  if (field("STATE")?.toLowerCase() !== "active") return false;
+  if (field("REMOTE") === "1") return false;
+  const locked = field("LOCKED_HINT")?.toLowerCase();
+  if (locked === "1" || locked === "yes" || locked === "true") return false;
+  const idleHint = field("IDLE_HINT")?.toLowerCase();
+  if (idleHint === "1" || idleHint === "yes" || idleHint === "true") {
+    const idleSinceRaw = field("IDLE_SINCE_HINT");
+    const idleSinceUsec = idleSinceRaw ? Number(idleSinceRaw) : 0;
+    if (!Number.isFinite(idleSinceUsec) || idleSinceUsec <= 0) return false;
+    const idleMs = nowMs - Math.floor(idleSinceUsec / 1000);
+    if (idleMs >= idleThresholdMs) return false;
+  }
+  return true;
 }
 
 export interface PressureSample {
@@ -1366,10 +1425,25 @@ const make = Effect.fn("makeHostResources")(function* () {
     let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
     let availableMemoryBytes = probes.freemem();
+    let psi: HostPsiSnapshot | undefined;
     if (platform === "linux") {
-      const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+      const [meminfo, cpuPsiText, memoryPsiText, ioPsiText] = yield* Effect.all(
+        [
+          readFile("/proc/meminfo"),
+          readFile("/proc/pressure/cpu"),
+          readFile("/proc/pressure/memory"),
+          readFile("/proc/pressure/io"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      availableMemoryBytes = parseProcMemAvailableBytes(meminfo) ?? availableMemoryBytes;
+      if (cpuPsiText !== "" || memoryPsiText !== "" || ioPsiText !== "") {
+        psi = {
+          cpu: parseProcPsiMetric(cpuPsiText),
+          memory: parseProcPsiMetric(memoryPsiText),
+          io: parseProcPsiMetric(ioPsiText),
+        };
+      }
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -1403,8 +1477,25 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const { disk, disks } = yield* sampleDisks;
+    const sampledAt = DateTime.toEpochMillis(yield* DateTime.now);
+    let uiActive = false;
+    if (probes.probeUiActive) {
+      uiActive = yield* Effect.promise(() => probes.probeUiActive!().catch(() => false)).pipe(
+        Effect.timeoutOption("500 millis"),
+        Effect.map((result) => (result._tag === "Some" ? result.value : false)),
+      );
+    } else if (platform === "linux") {
+      const seatText = yield* readFile("/run/systemd/seats/seat0");
+      const activeSessionId = parseSystemdSeatActiveSession(seatText);
+      if (activeSessionId !== null) {
+        const sessionText = yield* readFile(`/run/systemd/sessions/${activeSessionId}`);
+        uiActive = parseSystemdSessionUiActive(sessionText, sampledAt);
+      } else if (seatText === "" && isLinuxDesktopEnvironment(hostEnv)) {
+        uiActive = true;
+      }
+    }
     return {
-      sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
+      sampledAt,
       cpuUtilization,
       cpuCount,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
@@ -1412,6 +1503,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      ...(psi !== undefined ? { psi } : {}),
+      uiActive,
     };
   });
 

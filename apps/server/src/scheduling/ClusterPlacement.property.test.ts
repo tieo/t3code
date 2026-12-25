@@ -1,0 +1,369 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  HOST_NODE_ROLES,
+  HOST_SEAT_GROUPS,
+  type HostNodeGpuCapability,
+  type HostNodeRole,
+  type HostNodeSnapshot,
+  type HostSeatGroup,
+} from "@t3tools/contracts";
+import * as fc from "fast-check";
+
+import {
+  HYSTERESIS_THRESHOLD,
+  MAX_MEMORY_FULL_PSI,
+  MAX_SNAPSHOT_AGE_MS,
+  MIN_HEADROOM_MEM_GIB,
+  WARM_LOCALITY_BONUS,
+  chooseHost,
+  effectiveSeatGroup,
+  matchesCapabilities,
+  scoreNode,
+  type PlacementRequiredCapabilities,
+  type PlacementWorkload,
+  type PlacementWorkloadKind,
+  type PlacementWorkloadWeight,
+} from "./ClusterPlacement.ts";
+
+const NOW_MS = 1_750_000_000_000;
+
+const arbRole: fc.Arbitrary<HostNodeRole> = fc.constantFrom(...HOST_NODE_ROLES);
+const arbGpu: fc.Arbitrary<HostNodeGpuCapability> = fc.constantFrom("none", "nvidia-cuda-vulkan");
+const arbSeatGroup: fc.Arbitrary<HostSeatGroup> = fc.constantFrom(...HOST_SEAT_GROUPS);
+const arbWeight: fc.Arbitrary<PlacementWorkloadWeight> = fc.constantFrom("light", "heavy");
+const arbKind: fc.Arbitrary<PlacementWorkloadKind> = fc.constantFrom(
+  "new_thread",
+  "resumed_thread",
+  "subagent",
+  "job",
+  "user_local_interactive",
+);
+
+const arbPsiMetric = fc.record({
+  some10: fc.double({ min: 0, max: 100, noNaN: true }),
+  full10: fc.double({ min: 0, max: 30, noNaN: true }),
+});
+
+function arbNodeWithId(id: string): fc.Arbitrary<HostNodeSnapshot> {
+  return fc
+    .record({
+      roles: fc.uniqueArray(arbRole, { minLength: 1, maxLength: 3 }),
+      capabilities: fc.record({
+        gpu: arbGpu,
+        emulator: fc.boolean(),
+        nixBuilder: fc.boolean(),
+      }),
+      seatGroups: fc.uniqueArray(arbSeatGroup, { minLength: 1, maxLength: 2 }),
+      cores: fc.integer({ min: 2, max: 64 }),
+      maxConcurrentRuns: fc.integer({ min: 1, max: 32 }),
+      ageMs: fc.integer({ min: 0, max: 60_000 }),
+      cpuUsedPercent: fc.double({ min: 0, max: 100, noNaN: true }),
+      memTotalGiB: fc.double({ min: 2, max: 128, noNaN: true }),
+      memAvailableRatio: fc.double({ min: 0, max: 1, noNaN: true }),
+      psi: fc.record({
+        cpu: arbPsiMetric,
+        memory: arbPsiMetric,
+        io: arbPsiMetric,
+      }),
+      activeRuns: fc.integer({ min: 0, max: 20 }),
+      uiActive: fc.boolean(),
+      draining: fc.boolean(),
+    })
+    .map((raw) => ({
+      environmentId: EnvironmentId.make(id),
+      roles: raw.roles,
+      capabilities: raw.capabilities,
+      seatGroups: raw.seatGroups,
+      maxConcurrentRuns: raw.maxConcurrentRuns,
+      sampledAtMs: NOW_MS - raw.ageMs,
+      cores: raw.cores,
+      cpuUsedPercent: raw.cpuUsedPercent,
+      memTotalGiB: raw.memTotalGiB,
+      memAvailableGiB: raw.memTotalGiB * raw.memAvailableRatio,
+      psi: raw.psi,
+      activeRuns: raw.activeRuns,
+      uiActive: raw.uiActive,
+      draining: raw.draining,
+    }));
+}
+
+const arbCluster = fc
+  .integer({ min: 1, max: 6 })
+  .chain((count) =>
+    fc.tuple(...Array.from({ length: count }, (_, idx) => arbNodeWithId(`host-${idx}`))),
+  );
+
+const arbCapabilities: fc.Arbitrary<PlacementRequiredCapabilities> = fc.record(
+  {
+    gpu: fc.constantFrom<boolean | HostNodeGpuCapability | undefined>(
+      undefined,
+      false,
+      true,
+      "none",
+      "nvidia-cuda-vulkan",
+    ),
+    emulator: fc.option(fc.boolean(), { nil: undefined }),
+    nixBuilder: fc.option(fc.boolean(), { nil: undefined }),
+  },
+  { requiredKeys: [] },
+);
+
+const arbWorkload: fc.Arbitrary<PlacementWorkload> = fc.record({
+  kind: arbKind,
+  weight: arbWeight,
+  minMemGiB: fc.double({ min: 0, max: 32, noNaN: true }),
+  seatGroup: arbSeatGroup,
+  seatId: fc.constantFrom<string | undefined>(
+    undefined,
+    "claudePersonal",
+    "claudeWork",
+    "seat-corp-1",
+  ),
+  requiredCapabilities: fc.option(arbCapabilities, { nil: undefined }),
+});
+
+function makeHealthyNode(id: string, overrides: Partial<HostNodeSnapshot> = {}): HostNodeSnapshot {
+  return {
+    environmentId: EnvironmentId.make(id),
+    roles: ["worker"],
+    capabilities: { gpu: "none", emulator: false, nixBuilder: false },
+    seatGroups: ["personal"],
+    maxConcurrentRuns: 8,
+    sampledAtMs: NOW_MS - 1_000,
+    cores: 16,
+    cpuUsedPercent: 10,
+    memTotalGiB: 64,
+    memAvailableGiB: 48,
+    psi: {
+      cpu: { some10: 0, full10: 0 },
+      memory: { some10: 0, full10: 0 },
+      io: { some10: 0, full10: 0 },
+    },
+    activeRuns: 0,
+    uiActive: false,
+    draining: false,
+    ...overrides,
+  };
+}
+
+describe("ClusterPlacement.chooseHost property tests", () => {
+  it("enforces work-seat isolation so work seats never land on private hosts", () => {
+    fc.assert(
+      fc.property(
+        arbCluster,
+        arbWorkload,
+        fc.constantFrom<Pick<PlacementWorkload, "seatGroup" | "seatId" | "workSeatIds">>(
+          { seatGroup: "work", seatId: undefined, workSeatIds: undefined },
+          { seatGroup: "personal", seatId: "claudeWork", workSeatIds: undefined },
+          { seatGroup: "personal", seatId: "seat-corp-1", workSeatIds: ["seat-corp-1"] },
+          { seatGroup: "work", seatId: "claudeWork", workSeatIds: undefined },
+        ),
+        (nodes, baseWorkload, workIdentity) => {
+          const workload: PlacementWorkload = {
+            ...baseWorkload,
+            seatGroup: workIdentity.seatGroup,
+            seatId: workIdentity.seatId,
+            workSeatIds: workIdentity.workSeatIds,
+          };
+          expect(effectiveSeatGroup(workload)).toBe("work");
+
+          const decision = chooseHost(workload, nodes, NOW_MS);
+          if (decision.kind === "place") {
+            const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
+            expect(chosen).toBeDefined();
+            expect(chosen!.seatGroups).toContain("work");
+          } else if (nodes.every((n) => !n.seatGroups.includes("work"))) {
+            expect(decision.kind).toBe("reject");
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("enforces desktop protection whenever uiActive is true for non-interactive workloads", () => {
+    fc.assert(
+      fc.property(
+        arbCluster,
+        arbWorkload.filter((w) => w.kind !== "user_local_interactive"),
+        (nodes, workload) => {
+          const decision = chooseHost(workload, nodes, NOW_MS);
+          if (decision.kind === "place") {
+            const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
+            expect(chosen).toBeDefined();
+            expect(chosen!.roles.includes("desktop") && chosen!.uiActive).toBe(false);
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("allows user_local_interactive workloads on an active desktop host", () => {
+    const desktop = makeHealthyNode("desktop-1", {
+      roles: ["desktop"],
+      uiActive: true,
+    });
+    const remoteDecision = chooseHost(
+      {
+        kind: "job",
+        weight: "heavy",
+        minMemGiB: 2,
+        seatGroup: "personal",
+      },
+      [desktop],
+      NOW_MS,
+    );
+    expect(remoteDecision.kind).toBe("queue");
+
+    const localDecision = chooseHost(
+      {
+        kind: "user_local_interactive",
+        weight: "light",
+        minMemGiB: 2,
+        seatGroup: "personal",
+      },
+      [desktop],
+      NOW_MS,
+    );
+    expect(localDecision).toEqual({
+      kind: "place",
+      environmentId: desktop.environmentId,
+      reason: "lowest_score",
+    });
+  });
+
+  it("enforces required capabilities (gpu, emulator, nixBuilder) on every placement", () => {
+    fc.assert(
+      fc.property(arbCluster, arbWorkload, (nodes, workload) => {
+        const decision = chooseHost(workload, nodes, NOW_MS);
+        if (decision.kind === "place") {
+          const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
+          expect(chosen).toBeDefined();
+          expect(matchesCapabilities(chosen!, workload.requiredCapabilities)).toBe(true);
+        } else if (nodes.every((n) => !matchesCapabilities(n, workload.requiredCapabilities))) {
+          expect(decision.kind).toBe("reject");
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("enforces hard health and headroom admission filters on every placement", () => {
+    fc.assert(
+      fc.property(arbCluster, arbWorkload, (nodes, workload) => {
+        const decision = chooseHost(workload, nodes, NOW_MS);
+        if (decision.kind === "place") {
+          const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
+          expect(chosen).toBeDefined();
+          expect(chosen!.draining).toBe(false);
+          expect(NOW_MS - chosen!.sampledAtMs).toBeLessThanOrEqual(MAX_SNAPSHOT_AGE_MS);
+          expect(chosen!.psi.memory.full10).toBeLessThan(MAX_MEMORY_FULL_PSI);
+          expect(chosen!.memAvailableGiB).toBeGreaterThanOrEqual(
+            Math.max(workload.minMemGiB, MIN_HEADROOM_MEM_GIB),
+          );
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("enforces pinning: never places elsewhere, rejects unknown pins, queues busy pins", () => {
+    fc.assert(
+      fc.property(
+        arbCluster,
+        arbWorkload,
+        fc.integer({ min: 0, max: 7 }),
+        (nodes, baseWorkload, pinIndex) => {
+          const pinnedHostId = EnvironmentId.make(`host-${pinIndex}`);
+          const workload: PlacementWorkload = { ...baseWorkload, pinnedHostId };
+          const decision = chooseHost(workload, nodes, NOW_MS);
+
+          if (decision.kind === "place") {
+            expect(decision.environmentId).toBe(pinnedHostId);
+          } else {
+            const pinned = nodes.find((n) => n.environmentId === pinnedHostId);
+            if (pinned === undefined) {
+              expect(decision.kind).toBe("reject");
+            }
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("enforces hysteresis and warm locality bonus for resumed threads", () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0, max: 100, noNaN: true }),
+        fc.double({ min: 0, max: 100, noNaN: true }),
+        fc.integer({ min: 0, max: 16 }),
+        fc.integer({ min: 0, max: 16 }),
+        fc.double({ min: 0, max: 20, noNaN: true }),
+        fc.double({ min: 0, max: 20, noNaN: true }),
+        (currCpu, otherCpu, currRuns, otherRuns, currMemSomePsi, otherMemSomePsi) => {
+          const currentHost = makeHealthyNode("host-current", {
+            roles: ["worker"],
+            cpuUsedPercent: currCpu,
+            activeRuns: currRuns,
+            psi: {
+              cpu: { some10: 0, full10: 0 },
+              memory: { some10: currMemSomePsi, full10: 0 },
+              io: { some10: 0, full10: 0 },
+            },
+          });
+          const otherHost = makeHealthyNode("host-other", {
+            roles: ["worker"],
+            cpuUsedPercent: otherCpu,
+            activeRuns: otherRuns,
+            psi: {
+              cpu: { some10: 0, full10: 0 },
+              memory: { some10: otherMemSomePsi, full10: 0 },
+              io: { some10: 0, full10: 0 },
+            },
+          });
+
+          const workload: PlacementWorkload = {
+            kind: "resumed_thread",
+            weight: "light",
+            minMemGiB: 2,
+            seatGroup: "personal",
+            currentHostId: currentHost.environmentId,
+          };
+
+          const currentScore = scoreNode(currentHost, workload);
+          const otherScore = scoreNode(otherHost, workload);
+          const withoutLocalityScore = scoreNode(currentHost, {
+            ...workload,
+            kind: "new_thread",
+          });
+          expect(withoutLocalityScore - currentScore).toBeCloseTo(WARM_LOCALITY_BONUS, 6);
+
+          const decision = chooseHost(workload, [currentHost, otherHost], NOW_MS);
+          expect(decision.kind).toBe("place");
+          if (decision.kind === "place") {
+            const improvement = currentScore - otherScore;
+            if (improvement < HYSTERESIS_THRESHOLD) {
+              expect(decision.environmentId).toBe(currentHost.environmentId);
+            } else {
+              expect(decision.environmentId).toBe(otherHost.environmentId);
+            }
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it("is deterministic and invariant to input node ordering", () => {
+    fc.assert(
+      fc.property(arbCluster, arbWorkload, (nodes, workload) => {
+        const reversed = [...nodes].toReversed();
+        expect(chooseHost(workload, nodes, NOW_MS)).toEqual(chooseHost(workload, reversed, NOW_MS));
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
