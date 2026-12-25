@@ -16,7 +16,7 @@ export interface HostHealthProbes {
 
 /** Red statuses in the shared host-health file: placement and spawn refuse
  * alike on these; `busy` alone never counts as red. */
-export const HOST_HEALTH_RED_STATUSES: ReadonlySet<string> = new Set(["degraded", "probe-error"]);
+const HOST_HEALTH_RED_STATUSES: ReadonlySet<string> = new Set(["degraded", "probe-error"]);
 
 function systemHostHealthStatus(): string | null {
   try {
@@ -29,7 +29,7 @@ function systemHostHealthStatus(): string | null {
   }
 }
 
-export const systemHostHealthProbes: HostHealthProbes = {
+const systemHostHealthProbes: HostHealthProbes = {
   loadavg: () => NodeOS.loadavg(),
   availableParallelism: () => NodeOS.availableParallelism(),
   hostHealthStatus: systemHostHealthStatus,
@@ -48,7 +48,7 @@ export interface HostHealth {
 }
 
 // Matches the severe CPU grade HostResources derives from loadPerCpu.
-export const HOST_SATURATION_LOAD_PER_CPU = 3;
+const HOST_SATURATION_LOAD_PER_CPU = 3;
 
 export function classifyHostHealth(load1: number, cpus: number): HostHealth {
   const usableCpus = Math.max(1, Math.floor(cpus) || 1);
@@ -86,7 +86,7 @@ export function readHostHealth(probes: HostHealthProbes = systemHostHealthProbes
   };
 }
 
-export const START_FAILURES_TO_OPEN_BREAKER = 3;
+const START_FAILURES_TO_OPEN_BREAKER = 3;
 export const START_BREAKER_COOLDOWN_MS = 30_000;
 /** How long a refused start waits before the worker claims it again. */
 export const START_BREAKER_RETRY_DELAY_MS = 60_000;
