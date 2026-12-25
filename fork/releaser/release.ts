@@ -38,26 +38,34 @@ const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
-// The threads the build is pinned to. Every tool in it sizes
-// its parallelism from the CPUs it may run on; sized to the whole busy host from the low
-// priority batch slice, browser tests starved past their timeouts.
+// The threads the build is pinned to by default, and the ceiling for checks on large build hosts.
+// Every tool in the container sizes its parallelism from the CPUs it may run on; sized to the
+// whole busy host from the low priority batch slice, browser tests starved past their timeouts.
 const BUILD_CPUS = 8;
+const MAX_CHECKS_CPUS = 12;
 // A release waits this long for heavy-queue's room at most, then stops with QUEUE_GAVE_UP, so a
 // stuck queue shows well before a caller's two hour wait runs out.
 const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
-const { pruneReceipts, runStage, writeReusedReceipt } = NodeModule.createRequire(import.meta.url)(
-  "./receipts.cjs",
-);
+const {
+  collectResults,
+  pruneReceipts,
+  runStage,
+  writeReceipt,
+  writeReusedReceipt,
+  writeTimingReport,
+} = NodeModule.createRequire(import.meta.url)("./receipts.cjs");
 // Receipts of releases older than this are removed when a build starts.
 const RECEIPT_DAYS = 180;
 const {
   androidInputsChanged,
   archiveFromReceipts,
   askCeiling,
+  checksCpuAsk,
   classifyGateFailure,
+  cpuAskCeiling,
   isStaleReleaseStarter,
   lastGateFailure,
   latestAndroidReleaseBase,
@@ -323,7 +331,14 @@ const SUITE_COMMANDS: Record<
 > = {
   t3: (root) => [
     "vp",
-    ["run", "test:cached", "--", "--concurrency", String(BUILD_CPUS), "apps/server"],
+    [
+      "run",
+      "test:cached",
+      "--",
+      "--concurrency",
+      String(Math.max(BUILD_CPUS, NodeOS.availableParallelism())),
+      "apps/server",
+    ],
     root,
   ],
 };
@@ -666,40 +681,99 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     // A flake (timeout, queue starvation, OOM, transport) retries the checks once;
     // a real red stops. Either way the taxonomy is published in the log so the
     // orchestrator following this unit does not have to guess.
-    let check = await runLogged("vp", checkArgs, {
-      cwd,
-      env,
-      log: NodePath.join(logDir, "check-changed.log"),
-    });
-    for (let attempt = 0; check !== 0 && attempt < 2; attempt++) {
-      const taxonomy = classifyGateFailure({
-        exitCode: check,
-        logText: NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8"),
-      });
-      console.log(
-        `FORK_GATE_FAILURE ${JSON.stringify({ ...taxonomy, attempt: attempt + 1, exitCode: check })}`,
-      );
-      if (!taxonomy.retry || attempt === 1) {
-        releaserFailureReported = true;
-        await reportReleaserFailure({
-          kind: "fork-gate-failure",
-          message: `FORK_GATE_FAILURE (${taxonomy.kind}, exit ${check}): ${taxonomy.reason}`,
-          fingerprint: ["fork-gate-failure", taxonomy.kind],
-          tags: {
-            sha: String(receipts.meta.sha),
-            tag: String(receipts.meta.tag),
-            exitCode: String(check),
-            attempt: String(attempt + 1),
-          },
-        });
-        break;
+    const receiptScratch = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "check-changed-receipts-"),
+    );
+    const checkStarted = new Date();
+    const runCheckOnce = () => {
+      for (const entry of NodeFS.readdirSync(receiptScratch)) {
+        NodeFS.rmSync(NodePath.join(receiptScratch, entry), { recursive: true, force: true });
       }
-      log(`check:changed gate failure classified as flake (${taxonomy.reason}); retrying once.`);
-      check = await runLogged("vp", checkArgs, {
+      return runLogged("vp", checkArgs, {
         cwd,
-        env,
+        env: { ...env, T3_TEST_RECEIPT_DIR: receiptScratch },
         log: NodePath.join(logDir, "check-changed.log"),
       });
+    };
+    let check: number;
+    try {
+      check = await runCheckOnce();
+      for (let attempt = 0; check !== 0 && attempt < 2; attempt++) {
+        const taxonomy = classifyGateFailure({
+          exitCode: check,
+          logText: NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8"),
+        });
+        console.log(
+          `FORK_GATE_FAILURE ${JSON.stringify({ ...taxonomy, attempt: attempt + 1, exitCode: check })}`,
+        );
+        if (!taxonomy.retry || attempt === 1) {
+          releaserFailureReported = true;
+          await reportReleaserFailure({
+            kind: "fork-gate-failure",
+            message: `FORK_GATE_FAILURE (${taxonomy.kind}, exit ${check}): ${taxonomy.reason}`,
+            fingerprint: ["fork-gate-failure", taxonomy.kind],
+            tags: {
+              sha: String(receipts.meta.sha),
+              tag: String(receipts.meta.tag),
+              exitCode: String(check),
+              attempt: String(attempt + 1),
+            },
+          });
+          break;
+        }
+        log(`check:changed gate failure classified as flake (${taxonomy.reason}); retrying once.`);
+        check = await runCheckOnce();
+      }
+      const { cases, files, unreadable } = collectResults(receiptScratch, cwd);
+      const checkDurationMs = Date.now() - checkStart;
+      const cpus = NodeOS.availableParallelism();
+      writeReceipt(receipts.dir, {
+        ...receipts.meta,
+        stage: "check:changed",
+        reused: false,
+        exitCode: check,
+        startedAt: checkStarted.toISOString(),
+        finishedAt: new Date().toISOString(),
+        durationMs: checkDurationMs,
+        ...(unreadable.length > 0 ? { unreadableReports: unreadable.length } : {}),
+        files,
+        cases,
+      });
+      if (files.length > 0) {
+        const timingFile = NodePath.join(logDir, "test-timings.json");
+        const report = writeTimingReport(timingFile, {
+          meta: receipts.meta,
+          stage: "check:changed",
+          exitCode: check,
+          durationMs: checkDurationMs,
+          cpus,
+          files,
+          unreadableReports: unreadable.length,
+        });
+        const top = report.slowestFiles.slice(0, 10);
+        log(
+          `Test timings (${report.totalFiles} files, ${(report.totalFileDurationMs / 1000).toFixed(1)}s sum, ${cpus} CPUs, report: ${timingFile}): ` +
+            top
+              .map(
+                (f: { file: string; durationMs: number }) =>
+                  `${f.file}=${(f.durationMs / 1000).toFixed(1)}s`,
+              )
+              .join(", "),
+        );
+        console.log(
+          `FORK_GATE_TIMINGS ${JSON.stringify({
+            stage: "check:changed",
+            cpus,
+            durationMs: checkDurationMs,
+            totalFiles: report.totalFiles,
+            totalFileDurationMs: report.totalFileDurationMs,
+            report: timingFile,
+            slowestFiles: report.slowestFiles.slice(0, 15),
+          })}`,
+        );
+      }
+    } finally {
+      NodeFS.rmSync(receiptScratch, { recursive: true, force: true });
     }
     if (check !== 0) {
       const taxonomy = classifyGateFailure({
@@ -1060,13 +1134,14 @@ function build(values: Map<string, string | true>): void {
   if (browserOnly && !process.env.HEAVY_QUEUE_TIMING_CPUS) {
     log("No kept cores named for the browser job; using its whole affinity.");
   }
+  const targetCpus = browserOnly ? BUILD_CPUS : Math.max(BUILD_CPUS, NodeOS.availableParallelism());
   const batchCpus = cpuList
     .split(",")
     .flatMap((range) => {
       const [first, last = first] = range.split("-").map(Number);
       return Array.from({ length: last! - first! + 1 }, (_, offset) => first! + offset);
     })
-    .slice(0, BUILD_CPUS)
+    .slice(0, targetCpus)
     .join(",");
   log(
     `${browserOnly ? "Browser tests" : "Batch build"} on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
@@ -1208,15 +1283,18 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
             `cat scratch/fork-release/cache/${CHECK_MEM_FILE}`,
             `echo ${section}`,
             `grep '"label":"fork-' /var/lib/heavy-queue/runs.jsonl | tail -n 500`,
+            `echo ${section}`,
+            "systemctl show batch.slice -p CPUQuotaPerSecUSec --value",
           ].join("; "),
         ],
         { encoding: "utf8", timeout: 30_000 },
       )
     : undefined;
-  const [ceilingText = "", checkText = "", runsText = ""] = (result?.stdout ?? "").split(
-    `${section}\n`,
-  );
+  const [ceilingText = "", checkText = "", runsText = "", cpuQuotaText = ""] = (
+    result?.stdout ?? ""
+  ).split(`${section}\n`);
   const ceiling = askCeiling(ceilingText);
+  const checksCpu = checksCpuAsk(cpuAskCeiling(cpuQuotaText), MAX_CHECKS_CPUS, BUILD_CPUS);
   let asked: number[] = [];
   try {
     asked = JSON.parse(checkText)[profile] ?? [];
@@ -1241,12 +1319,13 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   }
   const asks = {
     checks: String(Math.min(checks, ceiling)),
+    checksCpu,
     archive: String(stepMem(records, "archive", FIRST_MEM.archive, ceiling)),
     browser: String(stepMem(records, "browser", FIRST_MEM.browser, ceiling)),
     android: String(stepMem(records, "android", FIRST_MEM.android, ceiling)),
   };
   log(
-    `Memory asks in GiB: checks ${asks.checks}, archive ${asks.archive}, browser ${asks.browser}, Android ${asks.android}.`,
+    `Memory asks in GiB: checks ${asks.checks}, archive ${asks.archive}, browser ${asks.browser}, Android ${asks.android}; checks CPU ask: ${asks.checksCpu}.`,
   );
   return asks;
 }
@@ -1950,7 +2029,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   ? asks.android
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
-            String(archiveOnly || kind !== "checks" || profile === "fast" ? 4 : BUILD_CPUS),
+            String(kind === "checks" ? asks.checksCpu : 4),
             // One label per step plus this rev: heavy-queue learns a step's peak across
             // revs by kind, and the rev suffix lets it serialize releasers per host
             // (defer other revs, cancel their pending jobs at admission).

@@ -77,6 +77,34 @@ test("a stage over one passing, one failing and one skipped case leaves one rece
     NodeAssert.equal(receipt.inputFingerprint, "f".repeat(64));
     NodeAssert.equal(receipt.control, null);
     NodeAssert.ok(!JSON.stringify(receipt).includes("AssertionError"));
+    NodeAssert.equal(receipt.files.length, 1);
+    NodeAssert.equal(receipt.files[0].file, "small.test.mjs");
+    NodeAssert.equal(receipt.files[0].status, "fail");
+    NodeAssert.equal(receipt.files[0].pass, 1);
+    NodeAssert.equal(receipt.files[0].fail, 1);
+    NodeAssert.equal(receipt.files[0].skip, 1);
+    NodeAssert.ok(Number.isInteger(receipt.files[0].durationMs));
+
+    const timingPath = NodePath.join(scratch, "logs", "test-timings.json");
+    const report = receipts.writeTimingReport(timingPath, {
+      meta: { tag: "fork-v1-abc1234", sha: "a".repeat(40) },
+      stage: "check:changed",
+      exitCode: 1,
+      durationMs: 1234,
+      cpus: 12,
+      files: [
+        { file: "fast.test.ts", durationMs: 50, status: "pass", pass: 1, fail: 0, skip: 0 },
+        { file: "slow.test.ts", durationMs: 5000, status: "pass", pass: 2, fail: 0, skip: 0 },
+      ],
+    });
+    const written = JSON.parse(NodeFS.readFileSync(timingPath, "utf8"));
+    NodeAssert.equal(report.totalFiles, 2);
+    NodeAssert.equal(written.cpus, 12);
+    NodeAssert.equal(written.totalFileDurationMs, 5050);
+    NodeAssert.deepEqual(
+      written.slowestFiles.map((entry) => entry.file),
+      ["slow.test.ts", "fast.test.ts"],
+    );
 
     await runStage({
       stage: "@t3tools/small",

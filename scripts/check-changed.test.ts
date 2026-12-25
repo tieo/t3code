@@ -406,6 +406,43 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
   expect(result.stdout).toContain("every suite ran: every test loads packages/example/rootEnv.ts");
 });
 
+it("splits multi-file apps/server selections onto test:cached for process-level parallelism", () => {
+  using project = launcherFixture({
+    "apps/server/package.json": JSON.stringify({ name: "t3", scripts: { test: "vp test run" } }),
+    "apps/server/src/a.test.ts": "export {};\n",
+    "apps/server/src/b.test.ts": "export {};\n",
+    "apps/server/src/c.test.ts": "export {};\n",
+    "apps/server/src/d.test.ts": "export {};\n",
+    "packages/example/other.test.ts": "export {};\n",
+  });
+  project.write("apps/server/src/a.test.ts", "export const a = 1;\n");
+  project.write("apps/server/src/b.test.ts", "export const b = 1;\n");
+  project.write("apps/server/src/c.test.ts", "export const c = 1;\n");
+  project.write("apps/server/src/d.test.ts", "export const d = 1;\n");
+  project.write("packages/example/other.test.ts", "export const other = 1;\n");
+  const result = project.run(undefined, ["--concurrency", "4"]);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const calls = project.calls().map(({ args }) => args);
+  expect(calls).toContainEqual([
+    "run",
+    "test:cached",
+    "--",
+    "--concurrency",
+    "4",
+    "apps/server/src/a.test.ts",
+    "apps/server/src/b.test.ts",
+    "apps/server/src/c.test.ts",
+    "apps/server/src/d.test.ts",
+  ]);
+  expect(calls).toContainEqual([
+    "test",
+    "run",
+    "--passWithNoTests",
+    "--maxWorkers=4",
+    "packages/example/other.test.ts",
+  ]);
+});
+
 it("checks the standalone fork launcher and propagates a failing selection test", () => {
   using project = launcherFixture();
   project.write("fork/README.md", "Release changes");

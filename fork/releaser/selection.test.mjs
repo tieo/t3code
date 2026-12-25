@@ -247,6 +247,22 @@ test("a step asks a GiB less than its batch slice holds at most", () => {
   NodeAssert.equal(askCeiling(""), Number.POSITIVE_INFINITY);
 });
 
+test("checks CPU ask scales up to the batch slice quota without exceeding it", () => {
+  const { cpuAskCeiling, checksCpuAsk } = selection;
+  NodeAssert.equal(cpuAskCeiling("12s\n"), 12);
+  NodeAssert.equal(cpuAskCeiling("6s"), 6);
+  NodeAssert.equal(cpuAskCeiling("1500ms"), 1);
+  NodeAssert.equal(cpuAskCeiling("1min 30s"), 90);
+  NodeAssert.equal(cpuAskCeiling("infinity"), Number.POSITIVE_INFINITY);
+  NodeAssert.equal(cpuAskCeiling(""), Number.POSITIVE_INFINITY);
+
+  // A 12-core batch slice gets 12; a 6-core slice stays capped at 6.
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("12s"), 12, 8), 12);
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("24s"), 12, 8), 12);
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("6s"), 12, 8), 6);
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("infinity"), 12, 8), 8);
+});
+
 test("Android builds are skipped only when no mobile inputs or transitive workspace deps changed", () => {
   const { androidInputsChanged } = selection;
   NodeAssert.equal(androidInputsChanged([], packages), false);

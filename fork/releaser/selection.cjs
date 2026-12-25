@@ -229,6 +229,40 @@ function askCeiling(memoryMax) {
     : Number.POSITIVE_INFINITY;
 }
 
+/**
+ * The largest CPU ask (whole cores) a batch step makes on a batch slice whose
+ * CPUQuotaPerSecUSec is `cpuQuota` (e.g. "12s", "6s", "1500ms", "1min 30s", "infinity").
+ */
+function cpuAskCeiling(cpuQuota) {
+  const text = String(cpuQuota ?? "").trim();
+  if (!text || text === "infinity") return Number.POSITIVE_INFINITY;
+  let seconds = 0;
+  let matched = false;
+  for (const part of text.split(/\s+/)) {
+    const match = /^(\d+(?:\.\d+)?)(min|ms|us|s)$/.exec(part);
+    if (!match) return Number.POSITIVE_INFINITY;
+    matched = true;
+    const value = Number(match[1]);
+    const unit = match[2];
+    if (unit === "min") seconds += value * 60;
+    else if (unit === "s") seconds += value;
+    else if (unit === "ms") seconds += value / 1000;
+    else if (unit === "us") seconds += value / 1_000_000;
+  }
+  if (!matched || !Number.isFinite(seconds) || seconds <= 0) return Number.POSITIVE_INFINITY;
+  return Math.max(1, Math.floor(seconds));
+}
+
+/**
+ * The checks step's CPU ask: up to `maxCpus` cores, bounded by the build host's
+ * batch.slice CPUQuotaPerSecUSec so it never exceeds host CPU governance.
+ */
+function checksCpuAsk(cpuCeiling, maxCpus = 12, fallback = 8) {
+  return Number.isFinite(cpuCeiling)
+    ? Math.max(1, Math.min(maxCpus, Math.floor(cpuCeiling)))
+    : fallback;
+}
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
@@ -527,6 +561,8 @@ module.exports = {
   staleCheckoutReason,
   androidInputsChanged,
   askCeiling,
+  checksCpuAsk,
+  cpuAskCeiling,
   archiveFromReceipts,
   classifyGateFailure,
   isStaleReleaseStarter,

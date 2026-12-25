@@ -30,25 +30,95 @@ function casesFromVitestJson(text, root) {
   });
 }
 
+/** Vitest's JSON reporter output as per-file timings, sorted slowest-first. */
+function filesFromVitestJson(text, root) {
+  const report = JSON.parse(text);
+  if (!report || !Array.isArray(report.testResults)) throw new Error("not a vitest JSON report");
+  return report.testResults.map((file) => {
+    const path = NodePath.relative(root, file.name).split(NodePath.sep).join("/");
+    const results = Array.isArray(file.assertionResults) ? file.assertionResults : [];
+    const span =
+      typeof file.startTime === "number" && typeof file.endTime === "number"
+        ? Math.max(0, Math.round(file.endTime - file.startTime))
+        : 0;
+    const sum = results.reduce((total, test) => total + Math.round(test.duration ?? 0), 0);
+    let pass = 0;
+    let fail = 0;
+    let skip = 0;
+    for (const test of results) {
+      const outcome = OUTCOMES[test.status] ?? "skip";
+      if (outcome === "pass") pass++;
+      else if (outcome === "fail") fail++;
+      else skip++;
+    }
+    const status = file.status === "passed" ? "pass" : file.status === "failed" ? "fail" : "skip";
+    return {
+      file: path,
+      durationMs: span > 0 ? span : sum,
+      status,
+      pass,
+      fail,
+      skip,
+    };
+  });
+}
+
 /** Reads every report a stage's vitest processes wrote into `dir`. */
-function collectCases(dir, root) {
+function collectResults(dir, root) {
   const files = NodeFS.existsSync(dir)
     ? NodeFS.readdirSync(dir)
         .filter((name) => name.endsWith(".json"))
         .sort()
     : [];
   const cases = [];
+  const fileTimings = [];
   const unreadable = [];
   for (const name of files) {
     try {
-      cases.push(
-        ...casesFromVitestJson(NodeFS.readFileSync(NodePath.join(dir, name), "utf8"), root),
-      );
+      const raw = NodeFS.readFileSync(NodePath.join(dir, name), "utf8");
+      cases.push(...casesFromVitestJson(raw, root));
+      fileTimings.push(...filesFromVitestJson(raw, root));
     } catch {
       unreadable.push(name);
     }
   }
+  fileTimings.sort((a, b) => b.durationMs - a.durationMs || a.file.localeCompare(b.file));
+  return { cases, files: fileTimings, unreadable };
+}
+
+/** Reads every report a stage's vitest processes wrote into `dir`. */
+function collectCases(dir, root) {
+  const { cases, unreadable } = collectResults(dir, root);
   return { cases, unreadable };
+}
+
+/** Writes a per-file JSON timing report for a gate stage so slow test files are always visible. */
+function writeTimingReport(
+  file,
+  { meta, stage, exitCode, durationMs, cpus, files, unreadableReports },
+) {
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+  const sorted = [...files].sort(
+    (a, b) => b.durationMs - a.durationMs || a.file.localeCompare(b.file),
+  );
+  const totalFileDurationMs = sorted.reduce((sum, entry) => sum + entry.durationMs, 0);
+  const payload = {
+    schema: SCHEMA,
+    ...meta,
+    stage,
+    exitCode,
+    cpus,
+    durationMs,
+    totalFiles: sorted.length,
+    totalFileDurationMs,
+    ...(unreadableReports ? { unreadableReports } : {}),
+    slowestFiles: sorted.slice(0, 30),
+    files: sorted,
+  };
+  const tmp = `${file}.${NodeCrypto.randomUUID().slice(0, 8)}.tmp`;
+  NodeFS.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`);
+  NodeFS.renameSync(tmp, file);
+  return payload;
 }
 
 function tally(cases) {
@@ -118,7 +188,7 @@ async function runStage({
       child.on("error", reject);
       child.on("exit", (status) => resolve(status ?? 1));
     }).finally(() => NodeFS.closeSync(out));
-    const { cases, unreadable } = collectCases(scratch, root);
+    const { cases, files, unreadable } = collectResults(scratch, root);
     writeReceipt(receiptsDir, {
       ...meta,
       stage,
@@ -128,6 +198,7 @@ async function runStage({
       finishedAt: new Date().toISOString(),
       durationMs: Date.now() - started.getTime(),
       ...(unreadable.length > 0 ? { unreadableReports: unreadable.length } : {}),
+      files,
       cases,
     });
     return code;
@@ -155,8 +226,11 @@ function writeReusedReceipt(receiptsDir, { stage, meta, reusedFromSha }) {
 module.exports = {
   casesFromVitestJson,
   collectCases,
+  collectResults,
+  filesFromVitestJson,
   pruneReceipts,
   runStage,
   writeReceipt,
   writeReusedReceipt,
+  writeTimingReport,
 };

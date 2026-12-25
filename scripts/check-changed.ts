@@ -1324,30 +1324,92 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
+    // apps/server sets fileParallelism: false to avoid in-process sqlite/git races; when several
+    // server test files are selected, run them through test:cached so each file gets its own
+    // isolated process and runs in parallel instead of serially on one worker.
     ...((vitestTests.length > 0 || vitest.suites.size > 0) && !input.skipTests
-      ? [
-          {
-            ...command(vitestName, [
-              "test",
-              "run",
-              "--passWithNoTests",
-              // Each worker holds a module graph, a browser worker a browser page too.
-              `--maxWorkers=${concurrency}`,
-              ...vitest.filters,
-            ]),
-            // A whole suite starts as many workers as the machine has cores.
-            ...(vitest.suites.size > 0
-              ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
-              : {
-                  memoryKinds: [
-                    vitest.filters.some((file) => /\.browser\.test\./.test(file))
-                      ? "test (browser)"
-                      : "test",
-                  ],
-                }),
-            serial: true,
-          },
-        ]
+      ? (() => {
+          const isServerFilter = (filter: string) =>
+            filter === "apps/server/" || filter.startsWith("apps/server/");
+          const serverFilters = vitest.every ? [] : vitest.filters.filter(isServerFilter);
+          const splitServer =
+            concurrency > 1 &&
+            (serverFilters.includes("apps/server/") || serverFilters.length >= 4);
+          if (!splitServer) {
+            return [
+              {
+                ...command(vitestName, [
+                  "test",
+                  "run",
+                  "--passWithNoTests",
+                  // Each worker holds a module graph, a browser worker a browser page too.
+                  `--maxWorkers=${concurrency}`,
+                  ...vitest.filters,
+                ]),
+                // A whole suite starts as many workers as the machine has cores.
+                ...(vitest.suites.size > 0
+                  ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
+                  : {
+                      memoryKinds: [
+                        vitest.filters.some((file) => /\.browser\.test\./.test(file))
+                          ? "test (browser)"
+                          : "test",
+                      ],
+                    }),
+                serial: true,
+              },
+            ];
+          }
+          const otherFilters = vitest.filters.filter((filter) => !isServerFilter(filter));
+          const serverStepName = serverFilters.includes("apps/server/")
+            ? "test (apps/server whole)"
+            : `test (apps/server ${serverFilters.length} files)`;
+          const otherSuites = [...vitest.suites.keys()]
+            .filter((dir) => dir !== "apps/server")
+            .sort();
+          const otherStepName =
+            otherSuites.length > 0
+              ? `test (${otherSuites.join(", ")} whole, ${otherFilters.length - otherSuites.length} more files)`
+              : `test (${otherFilters.length} files)`;
+          return [
+            ...(otherFilters.length > 0
+              ? [
+                  {
+                    ...command(otherStepName, [
+                      "test",
+                      "run",
+                      "--passWithNoTests",
+                      `--maxWorkers=${concurrency}`,
+                      ...otherFilters,
+                    ]),
+                    ...(otherSuites.length > 0
+                      ? { weight: concurrency, memoryKinds: ["test (whole suites)"] }
+                      : {
+                          memoryKinds: [
+                            otherFilters.some((file) => /\.browser\.test\./.test(file))
+                              ? "test (browser)"
+                              : "test",
+                          ],
+                        }),
+                    serial: true,
+                  },
+                ]
+              : []),
+            {
+              ...command(serverStepName, [
+                "run",
+                "test:cached",
+                "--",
+                "--concurrency",
+                String(concurrency),
+                ...serverFilters,
+              ]),
+              weight: concurrency,
+              memoryKinds: ["test (whole suites)"],
+              serial: true,
+            },
+          ];
+        })()
       : []),
     ...(nodeTests.length > 0 && !input.skipTests
       ? [
