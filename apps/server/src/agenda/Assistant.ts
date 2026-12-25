@@ -115,7 +115,9 @@ const CACHE_WINDOW_MS = 5 * 60_000;
 const ELSEWHERE_DECISIONS = 3;
 /** Line states shown to the model; "claimed" stays unmarked as the pack was calibrated on it. */
 const OPEN_VERDICTS = new Set(["unverified", "failing", "deferred"]);
-const DAY_MS = 24 * 60 * 60_000;
+// A pass is read once; the daily budget resets at 00:00:00.000Z each UTC day so rolling-window
+// expiry cannot flap paused <-> resumed on every old call aging out.
+const utcDayStart = (iso: string): string => `${iso.slice(0, 10)}T00:00:00.000Z`;
 const SWEEP_EVERY = "1 minute";
 
 // A failed event subscription resubscribes, which re-reads the cursor; the cap keeps a
@@ -833,7 +835,7 @@ const make = Effect.gen(function* () {
         level: "info",
         state: true,
         message: `Agenda assistant reads again after ${paused?.reason}`,
-        fingerprint: ["agenda-assistant-resumed"],
+        fingerprint: ["agenda-assistant-resumed", paused?.reason ?? ""],
       });
     }
     if (next !== null && after !== null && after !== before) {
@@ -1414,7 +1416,7 @@ const make = Effect.gen(function* () {
       if (loaded.askForEtas && Option.isSome(engine)) yield* askForEtas(engine.value, at);
       if (resumeAt !== null && at < resumeAt) return yield* refreshScan();
       const spent = yield* sql<{ readonly usd: number | null }>`SELECT sum(cost_usd) AS usd
-        FROM agenda_assistant_calls WHERE at>${isoPlus(at, -DAY_MS)}`;
+        FROM agenda_assistant_calls WHERE at>=${utcDayStart(at)}`;
       if ((spent[0]?.usd ?? 0) >= loaded.budget) {
         yield* pause(
           { reason: "budget", detail: `$${loaded.budget} a day`, model: null, instance: null },

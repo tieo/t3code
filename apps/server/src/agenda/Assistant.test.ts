@@ -46,6 +46,7 @@ const setup = (
     const prompts = yield* Ref.make<ReadonlyArray<string>>([]);
     const reports: Array<{
       readonly kind: string;
+      readonly fingerprint?: ReadonlyArray<string>;
       readonly tags?: Readonly<Record<string, string>>;
     }> = [];
     const remaining = yield* Ref.make(Array.isArray(model) ? model : []);
@@ -577,6 +578,41 @@ it.effect("waits at the daily budget", () =>
         (yield* (yield* AgendaAssistant.AgendaAssistant).status()).paused?.reason,
         "budget",
       );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("latches budget pause for the UTC day without flapping and resumes the next day", () =>
+  Effect.gen(function* () {
+    const { layer, reports } = yield* setup(["{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      yield* queueTurn;
+      const sql = yield* SqlClient.SqlClient;
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const todayStart = `${nowIso.slice(0, 10)}T00:00:00.000Z`;
+      yield* sql`INSERT INTO agenda_assistant_calls(thread_id,pass,upto_sequence,pack_version,cost_usd,attempts,state,at)
+        VALUES (${thread},'turn',1,'test-1',2.5,1,'applied',${todayStart})`;
+      yield* drain;
+      yield* TestClock.adjust("1 minute");
+      yield* drain;
+      yield* TestClock.adjust("1 hour");
+      yield* drain;
+      assert.deepStrictEqual(
+        reports.map((report) => report.kind),
+        ["agenda-assistant-paused"],
+      );
+      assert.strictEqual(
+        (yield* (yield* AgendaAssistant.AgendaAssistant).status()).paused?.reason,
+        "budget",
+      );
+      yield* TestClock.adjust("24 hours");
+      yield* drain;
+      assert.deepStrictEqual(
+        reports.map((report) => report.kind),
+        ["agenda-assistant-paused", "agenda-assistant-resumed"],
+      );
+      assert.deepStrictEqual(reports[1]?.fingerprint, ["agenda-assistant-resumed", "budget"]);
     }).pipe(Effect.provide(layer));
   }),
 );
