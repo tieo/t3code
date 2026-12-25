@@ -231,7 +231,11 @@ const make = Effect.gen(function* () {
             .resolve(here.workspaceRoot)
             .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
     if (key === undefined) return SCRATCH;
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const matches: Array<{
+      readonly id: ProjectId;
+      readonly title: string;
+      readonly workspaceRoot: string;
+    }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
@@ -246,9 +250,15 @@ const make = Effect.gen(function* () {
     }
     if (matches.length === 0) return SCRATCH;
     if (matches.length === 1) return matches[0]!.id;
+    if (here !== undefined) {
+      const byTitle = matches.filter((project) => project.title === here.title);
+      if (byTitle.length === 1) return byTitle[0]!.id;
+      const byRoot = matches.filter((project) => project.workspaceRoot === here.workspaceRoot);
+      if (byRoot.length === 1) return byRoot[0]!.id;
+    }
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
+      message: `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.environmentId and target.projectId.`,
     });
   });
 
