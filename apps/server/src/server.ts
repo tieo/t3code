@@ -128,6 +128,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as ClusterScheduler from "./scheduling/ClusterScheduler.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
@@ -1074,6 +1075,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Invalidates cached cluster node snapshots on pressure transitions.
+  Layer.effectDiscard(
+    ClusterScheduler.ClusterScheduler.pipe(Effect.flatMap((scheduler) => scheduler.start())),
+  ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
 ).pipe(
@@ -1084,6 +1089,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
+  // Unified cluster placement scheduler across local and linked environments.
+  Layer.provide(ClusterScheduler.layer.pipe(Layer.provide(layerServerSettings))),
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(

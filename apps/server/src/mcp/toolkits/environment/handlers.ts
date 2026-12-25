@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as ClusterScheduler from "../../../scheduling/ClusterScheduler.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -314,13 +315,35 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const scheduler = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+      const [machineRead, node] = yield* Effect.all(
+        [
+          machine,
+          Option.isSome(scheduler)
+            ? scheduler.value.localSnapshot
+            : Effect.gen(function* () {
+                const hostResources = yield* HostResources.HostResources;
+                const snapshot = yield* hostResources.read;
+                return ClusterScheduler.buildLocalHostNodeSnapshot({
+                  environmentId: descriptor.environmentId,
+                  label: descriptor.label,
+                  settings: current,
+                  resources: snapshot,
+                  activeRuns: 0,
+                  draining: false,
+                });
+              }),
+        ],
+        { concurrency: "unbounded" },
+      );
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        machine: yield* machine,
+        machine: machineRead,
+        node,
       };
     }),
   ),

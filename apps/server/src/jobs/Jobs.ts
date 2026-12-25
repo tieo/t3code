@@ -6,12 +6,15 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
   CommandId,
+  type EnvironmentId,
   MessageId,
+  OrchestratorMcpFailure,
+  OrchestratorMcpJobStartInput,
+  OrchestratorMcpJobStartResult,
   T3_JOB_DEFAULT_EXECUTION_MINUTES,
   T3_JOB_DEFAULT_MAX_RUN_MINUTES,
   type T3JobId,
@@ -25,15 +28,21 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Tool from "effect/ai/Tool";
 
 import * as ServerConfig from "../config.ts";
 import * as Notices from "../agenda/Notices.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as ClusterScheduler from "../scheduling/ClusterScheduler.ts";
 import { installAgendaJobs } from "../agenda/Changes.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
@@ -104,12 +113,15 @@ export interface JobsShape {
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
     readonly receiptOnlyOnSuccess?: boolean | undefined;
+    readonly scope?: McpInvocationContext.McpInvocationScope | undefined;
+    readonly allowRemoteCaller?: boolean | undefined;
   }) => Effect.Effect<
     {
       readonly jobId: T3JobId;
       readonly outputPath: string;
       readonly maxRunMinutes: number;
       readonly executionMinutes?: number;
+      readonly environmentId?: EnvironmentId;
     },
     JobsError
   >;
@@ -283,6 +295,13 @@ const handedOverWakeText = (kept: Pick<AgentScope.HandedOverScope, "processes">)
     }),
   ].join("\n");
 
+const RemoteJobStartTool = Tool.make("t3_job_start", {
+  parameters: OrchestratorMcpJobStartInput,
+  success: OrchestratorMcpJobStartResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -292,7 +311,9 @@ const make = Effect.gen(function* () {
   const jobsDir = NodePath.join(stateDir, "jobs");
   const self = yield* resolveSelfInvocation();
   const platform = yield* HostProcess.Platform;
-  const environment = yield* HostProcess.Environment;
+  const schedulerOption = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+  const forwardingOption = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const serverEnvOption = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   const storageError = (operation: string) => (cause: unknown) =>
     new JobsError({ reason: "storage", detail: `Could not ${operation} T3 jobs.`, cause });
 
@@ -339,37 +360,17 @@ const make = Effect.gen(function* () {
         reason: "invalid",
         detail: `cwd must be an existing absolute directory; ${input.cwd} is not.`,
       });
-    const thread = yield* projections
-      .findThread(input.threadId)
-      .pipe(Effect.mapError(storageError("read the thread of")));
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
-      return yield* new JobsError({
-        reason: "invalid",
-        detail: `Thread ${input.threadId} does not exist or is archived, so nothing would read the job's result.`,
-      });
-    const maxRunMinutes = input.maxRunMinutes ?? T3_JOB_DEFAULT_MAX_RUN_MINUTES;
-    const localHost = NodeOS.hostname().split(".")[0]!.toLowerCase();
-    const queueHost = environment.T3CODE_JOB_REMOTE_QUEUE_HOST?.trim();
-    const excludedHosts = [
-      localHost,
-      ...(environment.T3CODE_JOB_REMOTE_EXCLUDE_HOSTS?.split(",")
-        .map((host) => host.trim())
-        .filter(Boolean) ?? []),
-    ];
-    if (
-      input.placement === "capacity" &&
-      (platform !== "linux" ||
-        queueHost === undefined ||
-        !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(queueHost) ||
-        queueHost.split(".")[0]!.toLowerCase() === localHost ||
-        excludedHosts.includes(queueHost))
-    ) {
-      return yield* new JobsError({
-        reason: "invalid",
-        detail:
-          "Capacity placement requires a Linux server with a trusted off-host T3CODE_JOB_REMOTE_QUEUE_HOST.",
-      });
+    if (input.allowRemoteCaller !== true) {
+      const thread = yield* projections
+        .findThread(input.threadId)
+        .pipe(Effect.mapError(storageError("read the thread of")));
+      if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
+        return yield* new JobsError({
+          reason: "invalid",
+          detail: `Thread ${input.threadId} does not exist or is archived, so nothing would read the job's result.`,
+        });
     }
+    const maxRunMinutes = input.maxRunMinutes ?? T3_JOB_DEFAULT_MAX_RUN_MINUTES;
     if (
       input.placement !== "capacity" &&
       (input.memoryGiB !== undefined || input.executionMinutes !== undefined)
@@ -389,6 +390,82 @@ const make = Effect.gen(function* () {
       input.placement === "capacity"
         ? (input.executionMinutes ?? Math.min(T3_JOB_DEFAULT_EXECUTION_MINUTES, maxRunMinutes))
         : undefined;
+    // Unified cluster placement for capacity jobs: pick the best host via live memAvailableGiB + PSI
+    // and execute via PeerForwarding in a transient systemd scope (no static 15 GB reservations).
+    if (input.placement === "capacity" && Option.isSome(schedulerOption)) {
+      const hereId = Option.isSome(serverEnvOption)
+        ? yield* serverEnvOption.value.getEnvironmentId
+        : undefined;
+      const jobScope: McpInvocationContext.McpInvocationScope | undefined =
+        input.scope ??
+        (hereId === undefined
+          ? undefined
+          : {
+              environmentId: hereId,
+              requestNamespace: `job:${input.threadId}`,
+              thread: undefined,
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            });
+      const workload = {
+        kind: "job" as const,
+        weight: "heavy" as const,
+        minMemGiB: input.memoryGiB ?? 4,
+        seatGroup: "personal" as const,
+        ...(hereId === undefined ? {} : { currentHostId: hereId }),
+      };
+      const decision =
+        jobScope !== undefined
+          ? yield* schedulerOption.value.chooseHost(jobScope, workload)
+          : yield* schedulerOption.value.chooseHostFromCache(workload);
+      if (decision.kind === "reject") {
+        return yield* new JobsError({
+          reason: "invalid",
+          detail: `No eligible host for capacity job placement (${decision.reason}).`,
+        });
+      }
+      if (decision.kind === "queue") {
+        return yield* new JobsError({
+          reason: "launch",
+          detail: `Cluster is at capacity for job placement (${decision.reason}); retry after ${Math.ceil(decision.retryAfterMs / 1000)}s.`,
+        });
+      }
+      if (
+        hereId !== undefined &&
+        decision.environmentId !== hereId &&
+        jobScope !== undefined &&
+        Option.isSome(forwardingOption)
+      ) {
+        const forwarded = yield* forwardingOption.value
+          .call(jobScope, RemoteJobStartTool, decision.environmentId, {
+            threadId: input.threadId,
+            command: input.command,
+            cwd: input.cwd,
+            placement: "local",
+            ...(input.label === undefined ? {} : { label: input.label }),
+            maxRunMinutes,
+            ...(input.receiptOnlyOnSuccess === undefined
+              ? {}
+              : { receiptOnlyOnSuccess: input.receiptOnlyOnSuccess }),
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new JobsError({
+                  reason: "launch",
+                  detail: `Failed to start job on ${decision.environmentId}: ${cause.message}`,
+                  cause,
+                }),
+            ),
+          );
+        return {
+          ...forwarded,
+          ...(executionMinutes === undefined ? {} : { executionMinutes }),
+          environmentId: decision.environmentId,
+        };
+      }
+    }
     const jobId = `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
     const dir = NodePath.join(jobsDir, jobId);
     const spec: JobSpec = {
@@ -397,16 +474,6 @@ const make = Effect.gen(function* () {
       cwd: input.cwd,
       maxRunMs: maxRunMinutes * 60_000,
       outputCapBytes: JOB_OUTPUT_CAP_BYTES,
-      ...(executionMinutes !== undefined && queueHost !== undefined
-        ? {
-            capacity: {
-              queueHost,
-              excludedHosts,
-              memoryGiB: input.memoryGiB ?? 4,
-              executionMinutes,
-            },
-          }
-        : {}),
     };
     yield* Effect.try({
       try: () => writeSpec(dir, spec),
@@ -421,10 +488,11 @@ const make = Effect.gen(function* () {
       env,
       survivesRestart: true,
     });
+    const initialWake = input.allowRemoteCaller === true ? "none" : "pending";
     yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
-        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending',
+        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, ${initialWake},
         ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
       Effect.mapError(storageError("record")),
     );

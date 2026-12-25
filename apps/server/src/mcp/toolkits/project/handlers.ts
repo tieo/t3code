@@ -57,6 +57,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as ClusterScheduler from "../../../scheduling/ClusterScheduler.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -620,6 +621,66 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // Unified cluster placement for unpinned new threads: dispatch directly via PeerForwarding
+      // when another host wins chooseHost and holds the matching repository.
+      if (
+        !replaying &&
+        input.environmentId === undefined &&
+        linkOrigin === undefined &&
+        input.delegatedFrom === undefined &&
+        input.workflowRun === undefined
+      ) {
+        const [schedulerOpt, forwardingOpt, rawSettings] = yield* Effect.all(
+          [
+            Effect.serviceOption(ClusterScheduler.ClusterScheduler),
+            Effect.serviceOption(PeerForwarding.PeerForwarding),
+            ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.orElseSucceed(() => null),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (
+          Option.isSome(schedulerOpt) &&
+          Option.isSome(forwardingOpt) &&
+          rawSettings?.handoffAutoAccept === true
+        ) {
+          const decision = yield* schedulerOpt.value.chooseHost(scope, {
+            kind: "new_thread",
+            weight: "light",
+            minMemGiB: 1.5,
+            seatGroup: "personal",
+            seatId: modelSelection.instanceId,
+            currentHostId: scope.environmentId,
+          });
+          if (decision.kind === "reject") {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Cluster placement rejected launch (${decision.reason}).`,
+            });
+          }
+          if (decision.kind === "place" && decision.environmentId !== scope.environmentId) {
+            const remoteProjectId = yield* schedulerOpt.value.resolveRemoteProject(
+              scope,
+              decision.environmentId,
+              projectId,
+            );
+            if (remoteProjectId !== null) {
+              const forwarded = yield* forwardingOpt.value
+                .call(scope, ProjectToolkit.tools.t3_thread_launch, decision.environmentId, {
+                  ...input,
+                  environmentId: decision.environmentId,
+                  projectId: remoteProjectId,
+                })
+                .pipe(Effect.option);
+              if (Option.isSome(forwarded)) {
+                return forwarded.value;
+              }
+            }
+          }
+        }
+      }
       let startedRuntimeMode =
         projectDefaults !== undefined && input.runtimeMode === undefined
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(

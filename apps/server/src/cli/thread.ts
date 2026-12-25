@@ -3,6 +3,7 @@ import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import {
   ModelSelection,
   NonNegativeInt,
+  OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpFailure,
   OrchestratorMcpQueueCancelAllResult,
   OrchestratorMcpQueueList,
@@ -1468,9 +1469,145 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
   return [...delivered, ...queued];
 });
 
+const federatedFlag = Flag.Boolean("federated").pipe(
+  Flag.withDescription(
+    "When not found on this machine, search linked environments over peer links.",
+  ),
+  Flag.withDefault(false),
+);
+
+interface FederatedThreadLocation {
+  readonly exists: boolean;
+  readonly threadId: ThreadId;
+  readonly environmentId: string | null;
+  readonly label: string | null;
+  readonly local: boolean;
+}
+
+export const locateThreadFederated = Effect.fn("cli.thread.locateFederated")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  federated: boolean,
+): Effect.fn.Return<
+  FederatedThreadLocation,
+  ThreadServerUnreachableError | ThreadToolFailedError | ThreadToolMissingError
+> {
+  const localCheck = yield* tools
+    .call("t3_thread_read", { threadId, limit: 1 }, OrchestratorMcpThreadReadResult)
+    .pipe(Effect.option);
+  if (Option.isSome(localCheck)) {
+    return {
+      exists: true,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: true,
+    };
+  }
+  if (!federated) {
+    return {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    };
+  }
+  const linked = yield* tools
+    .call("t3_environment_links", {}, OrchestratorMcpEnvironmentLinksResult)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (linked === null) {
+    return {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    };
+  }
+  const peers = linked.links.filter((link) => link.environmentId !== linked.environmentId);
+  const matches = yield* Effect.forEach(
+    peers,
+    (peer) =>
+      withEnvironment(tools, peer.environmentId)
+        .call("t3_thread_read", { threadId, limit: 1 }, OrchestratorMcpThreadReadResult)
+        .pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.map((result) =>
+            Option.isSome(result)
+              ? ({
+                  exists: true,
+                  threadId,
+                  environmentId: peer.environmentId,
+                  label: peer.label,
+                  local: false,
+                } satisfies FederatedThreadLocation)
+              : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+    { concurrency: 4 },
+  );
+  const found = matches.find((entry) => entry !== null);
+  return (
+    found ?? {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    }
+  );
+});
+
+const threadExistsCommand = Command.make("exists", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  federated: federatedFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Check whether a thread exists on this server or, with --federated, on any linked environment.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.exists")(function* (tools) {
+          const location = yield* locateThreadFederated(
+            tools,
+            threadId,
+            flags.federated && Option.isNone(flags.environment),
+          );
+          if (flags.json) {
+            yield* printJson(location);
+          } else if (location.exists) {
+            yield* Console.log(
+              location.local
+                ? "local"
+                : location.label
+                  ? `${location.environmentId} (${location.label})`
+                  : (location.environmentId ?? "remote"),
+            );
+          }
+          if (!location.exists) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_read",
+              detail: `Thread ${threadId} was not found${flags.federated ? " on this server or any linked environment" : ""}.`,
+            });
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   environment: environmentFlag,
+  federated: federatedFlag,
   thread: threadArgument,
   message: messageArgument,
   outputSchema: outputSchemaFlag,
@@ -1488,15 +1625,28 @@ const threadSendCommand = Command.make("send", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
+          let targetTools = tools;
+          if (flags.federated && Option.isNone(flags.environment)) {
+            const location = yield* locateThreadFederated(tools, threadId, true);
+            if (!location.exists) {
+              return yield* new ThreadToolFailedError({
+                tool: "t3_thread_send",
+                detail: `Thread ${threadId} was not found on this server or any linked environment.`,
+              });
+            }
+            if (!location.local && location.environmentId !== null) {
+              targetTools = withEnvironment(tools, location.environmentId);
+            }
+          }
           // Work already running when this is sent is not this message's to wait for.
-          const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const sent = yield* tools.call(
+          const followWakes = flags.wait ? yield* threadIsIdle(targetTools, threadId) : false;
+          const sent = yield* targetTools.call(
             "t3_thread_send",
             { threadId, message, mode: "queue", ...output },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
-            return yield* finishRun(tools, {
+            return yield* finishRun(targetTools, {
               threadId,
               runId: sent.runId,
               json: flags.json,
@@ -1952,6 +2102,7 @@ export const threadCommand = Command.make("thread").pipe(
   Command.withSubcommands([
     threadListCommand,
     threadActivityCommand,
+    threadExistsCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,

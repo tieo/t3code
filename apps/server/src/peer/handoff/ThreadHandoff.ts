@@ -50,6 +50,8 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import * as HostResources from "../../resourceTelemetry/HostResources.ts";
+import * as ClusterPlacement from "../../scheduling/ClusterPlacement.ts";
+import * as ClusterScheduler from "../../scheduling/ClusterScheduler.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
@@ -1454,9 +1456,6 @@ const make = Effect.gen(function* () {
         );
         return yield* PullProtocol.encode({ state: "departed", handoffId, threadId: landed });
       }
-      const packed = yield* packWorkspace(thread, current);
-      if (packed === undefined)
-        return yield* PullProtocol.refused("The source workspace was not found.");
       const records = yield* threads
         .getThreadRecords(threadId, ["messages"], {
           messageRoles: ["user", "assistant"],
@@ -1477,11 +1476,70 @@ const make = Effect.gen(function* () {
           createdAt: DateTime.formatIso(m.createdAt),
           attachments: m.attachments,
         }));
-      if (records.messages.length > 2000 || messages.some((m) => m.text.length > 200000)) {
-        return yield* PullProtocol.refused("This conversation exceeds the handoff history limit.");
+      if (input.step === "export-chunk") {
+        const page = PullProtocol.paginateRecordsToNdjsonChunk(
+          messages,
+          input.cursor ?? 0,
+          PullProtocol.MAX_HANDOFF_CHUNK_BYTES,
+        );
+        return yield* PullProtocol.encode(
+          {
+            state: "chunk",
+            handoffId,
+            cursor: page.cursor,
+            nextCursor: page.nextCursor,
+            done: page.done,
+            chunkBytes: page.chunk.length,
+          },
+          [page.chunk],
+        );
       }
+      const packed = yield* packWorkspace(thread, current);
+      if (packed === undefined)
+        return yield* PullProtocol.refused("The source workspace was not found.");
       const missing = () => PullProtocol.refused("A handoff file is missing or incomplete.");
-      const files = [yield* fileSystem.readFile(packed.bundlePath).pipe(Effect.mapError(missing))];
+      const bundleBytes = yield* fileSystem
+        .readFile(packed.bundlePath)
+        .pipe(Effect.mapError(missing));
+      const bundleMeta = {
+        branch: packed.branch,
+        tip: packed.tip,
+        snapshot: packed.snapshot,
+        sizeBytes: packed.bundleBytes,
+      };
+      const packageHeader: Extract<PullProtocol.Header, { readonly state: "package" }> = {
+        state: "package",
+        handoffId,
+        title: thread.title,
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        messages,
+        continuationPrompt: current.continuationPrompt ?? DEFAULT_CONTINUATION,
+        bundle: bundleMeta,
+      };
+      const inlineHeaderBytes = yield* PullProtocol.encodedHeaderBytes(packageHeader);
+      if (
+        records.messages.length > 2000 ||
+        messages.some((m) => m.text.length > 200000) ||
+        inlineHeaderBytes > PullProtocol.MAX_HANDOFF_INLINE_BYTES
+      ) {
+        return yield* PullProtocol.encode(
+          {
+            state: "chunked",
+            handoffId,
+            title: thread.title,
+            modelSelection: thread.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            continuationPrompt: current.continuationPrompt ?? DEFAULT_CONTINUATION,
+            totalMessages: messages.length,
+            bundle: bundleMeta,
+          },
+          [bundleBytes],
+        );
+      }
+      const files = [bundleBytes];
       let total = 0;
       for (const m of messages) {
         for (const attachment of m.attachments) {
@@ -1500,25 +1558,7 @@ const make = Effect.gen(function* () {
           files.push(yield* fileSystem.readFile(file).pipe(Effect.mapError(missing)));
         }
       }
-      return yield* PullProtocol.encode(
-        {
-          state: "package",
-          handoffId,
-          title: thread.title,
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-          messages,
-          continuationPrompt: current.continuationPrompt ?? DEFAULT_CONTINUATION,
-          bundle: {
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-            sizeBytes: packed.bundleBytes,
-          },
-        },
-        files,
-      );
+      return yield* PullProtocol.encode(packageHeader, files);
     },
     Effect.scoped,
     (effect, _caller, input) => pulls.withLock(input.threadId, effect),
@@ -1945,38 +1985,28 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
 
-  const PLACEMENT_LOAD_RATIO = 1.5;
-  const PLACEMENT_FREE_RATIO = 0.12;
-  const PLACEMENT_PEER_MAX_CPU_PERCENT = 60;
-  const PLACEMENT_PEER_MIN_FREE_RATIO = 0.2;
-  const PLACEMENT_COOLDOWN_MS = 5 * 60 * 1000;
+  const PLACEMENT_COOLDOWN_MS = 30 * 60 * 1000;
   const PLACEMENT_ATTEMPT_TTL_MS = 60 * 60 * 1000;
+  const ACTIVE_ONLY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
   let lastPlacementAt = 0;
   const placementAttempts = new Map<ThreadId, number>();
+  const schedulerOption = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+  const hostResourcesOption = yield* Effect.serviceOption(HostResources.HostResources);
 
-  // One placement pass: an overloaded host moves its longest-settled thread
-  // to the linked environment with spare capacity, via `start` with no card.
-  // Refusals are remembered an hour; departures are one per cooldown.
+  // Event-driven placement pass: triggered by pressure transitions or run completions.
+  // Evaluates idle/queued threads through ClusterPlacement.chooseHost (hysteresis >= 35,
+  // 30 min cooldown, balanceNeverMoveThreadIds, seatGroups, and desktop uiActive enforced).
   const balance = Effect.fn("ThreadHandoff.balance")(function* () {
     if (!(yield* autoAcceptEnabled())) return;
     const balanceSettings = Option.isNone(serverSettings)
       ? null
       : yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
     const neverMove = new Set<string>(balanceSettings?.balanceNeverMoveThreadIds ?? []);
-    const hostRoles: PlacementHostRoles = {
-      light: balanceSettings?.balanceLightHostLabels ?? [],
-      heavy: balanceSettings?.balanceHeavyHostLabels ?? [],
-      overflow: balanceSettings?.balanceOverflowHostLabels ?? [],
-    };
     const nowMs = yield* Clock.currentTimeMillis;
     for (const [threadId, at] of placementAttempts) {
       if (nowMs - at > PLACEMENT_ATTEMPT_TTL_MS) placementAttempts.delete(threadId);
     }
     if (nowMs - lastPlacementAt < PLACEMENT_COOLDOWN_MS) return;
-    const probes = yield* HostResources.HostSystemProbes;
-    const loadRatio = (probes.loadavg()[0] ?? 0) / Math.max(1, probes.availableParallelism());
-    const freeRatio = probes.freemem() / Math.max(1, probes.totalmem());
-    if (loadRatio < PLACEMENT_LOAD_RATIO && freeRatio > PLACEMENT_FREE_RATIO) return;
     const linked = yield* links.list.pipe(Effect.orElseSucceed(() => []));
     const targets = linked
       .map((link) => link.environmentId)
@@ -1994,18 +2024,11 @@ const make = Effect.gen(function* () {
           (entry.snoozedUntil == null || DateTime.toEpochMillis(entry.snoozedUntil) <= nowMs),
       )
       .sort((a, b) => DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt));
-    // Newborns (no runs yet) move first: placement at birth is what spreads
-    // fresh load, while a settled thread's move only relocates its future
-    // wakes. Within each group the longest-settled still goes first.
     const scouted: Array<{
       readonly entry: (typeof candidates)[number];
       readonly zeroRuns: boolean;
       readonly heavy: boolean;
     }> = [];
-    // Scout until 25 movable candidates are collected, not a fixed prefix:
-    // the oldest-by-updatedAt prefix can be all archived/pinned/running
-    // threads, which would starve placement forever. The scan bound keeps
-    // one pass's shell/record reads finite on hosts with many threads.
     let scanned = 0;
     for (const entry of candidates) {
       if (scouted.length >= 25 || scanned >= 200) break;
@@ -2025,11 +2048,8 @@ const make = Effect.gen(function* () {
       const records = yield* threads
         .getThreadRecords(entry.id, ["runs"], { messageRoles: [] })
         .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-      const latest = records.runs.at(-1);
-      if (
-        latest !== undefined &&
-        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === latest.status)
-      ) {
+      // Rebalance idle or queued threads only; never interrupt an actively running turn.
+      if (records.runs.some((run) => ACTIVE_ONLY_RUN_STATUSES.has(run.status))) {
         continue;
       }
       scouted.push({
@@ -2039,59 +2059,132 @@ const make = Effect.gen(function* () {
       });
     }
     scouted.sort((a, b) => Number(!a.zeroRuns) - Number(!b.zeroRuns));
-    let probed:
-      | ReadonlyArray<{
-          readonly environmentId: EnvironmentId;
-          readonly cpuPercent: number | null;
-          readonly role: PlacementHostRole;
-        }>
-      | undefined;
+    let nodes: ReadonlyArray<import("@t3tools/contracts").HostNodeSnapshot> | undefined;
     for (const { entry, heavy } of scouted) {
       const thread = yield* projections.getThread(entry.id).pipe(Effect.option);
       if (Option.isNone(thread)) continue;
-      probed ??= yield* Effect.forEach(
-        targets,
-        (environmentId) =>
-          forwarding
-            .call(
-              scopeFor(thread.value),
-              EnvironmentToolkit.tools.t3_environment_read,
-              environmentId,
-              { environmentId },
-            )
-            .pipe(
-              Effect.map((read) => {
-                const machine = read.machine;
-                if (machine === undefined) return null;
-                const free =
-                  machine.memoryTotalGb > 0 ? machine.memoryAvailableGb / machine.memoryTotalGb : 0;
-                const calm =
-                  machine.pressure.cpu !== "severe" &&
-                  machine.pressure.memory !== "severe" &&
-                  free >= PLACEMENT_PEER_MIN_FREE_RATIO;
-                const cpu = machine.cpuUsedPercent;
-                return calm && (cpu === null || cpu <= PLACEMENT_PEER_MAX_CPU_PERCENT)
-                  ? {
+      if (nodes === undefined) {
+        if (Option.isSome(schedulerOption)) {
+          nodes = yield* schedulerOption.value.clusterSnapshots(scopeFor(thread.value));
+        } else {
+          const probes = yield* HostResources.HostSystemProbes;
+          const cores = Math.max(1, probes.availableParallelism());
+          const loadRatio = (probes.loadavg()[0] ?? 0) / cores;
+          const memTotalGiB = Math.max(0.1, probes.totalmem() / 1024 ** 3);
+          const memAvailableGiB = Math.max(0, probes.freemem() / 1024 ** 3);
+          const localNode: import("@t3tools/contracts").HostNodeSnapshot = {
+            environmentId: hereId,
+            roles: balanceSettings?.hostRoles?.length ? [...balanceSettings.hostRoles] : ["hub"],
+            capabilities: balanceSettings?.hostCapabilities ?? {
+              gpu: "none",
+              emulator: false,
+              nixBuilder: false,
+            },
+            seatGroups: balanceSettings?.hostSeatGroups?.length
+              ? [...balanceSettings.hostSeatGroups]
+              : ["personal"],
+            maxConcurrentRuns:
+              balanceSettings?.hostMaxConcurrentRuns ?? Math.max(2, Math.floor(cores / 2)),
+            sampledAtMs: nowMs,
+            cores,
+            cpuUsedPercent: Math.min(100, Math.round(loadRatio * 100)),
+            memTotalGiB,
+            memAvailableGiB,
+            psi: {
+              cpu: { some10: loadRatio >= 1.5 ? 25 : 0, full10: 0 },
+              memory: { some10: memAvailableGiB / memTotalGiB <= 0.12 ? 15 : 0, full10: 0 },
+              io: { some10: 0, full10: 0 },
+            },
+            activeRuns: 0,
+            uiActive: false,
+            draining: false,
+          };
+          const hostRoles: PlacementHostRoles = {
+            light: balanceSettings?.balanceLightHostLabels ?? [],
+            heavy: balanceSettings?.balanceHeavyHostLabels ?? [],
+            overflow: balanceSettings?.balanceOverflowHostLabels ?? [],
+          };
+          const peerNodes = yield* Effect.forEach(
+            targets,
+            (environmentId) =>
+              forwarding
+                .call(
+                  scopeFor(thread.value),
+                  EnvironmentToolkit.tools.t3_environment_read,
+                  environmentId,
+                  { environmentId },
+                )
+                .pipe(
+                  Effect.map((read): import("@t3tools/contracts").HostNodeSnapshot | null => {
+                    if (read.node !== undefined) return read.node;
+                    const machine = read.machine;
+                    if (machine === undefined) return null;
+                    const role = placementHostRole(read.label, hostRoles);
+                    const mappedRoles: Array<import("@t3tools/contracts").HostNodeRole> =
+                      role === "heavy"
+                        ? ["worker"]
+                        : role === "overflow"
+                          ? ["overflow"]
+                          : role === "light"
+                            ? ["hub"]
+                            : [];
+                    const peerCores = Math.max(1, Math.floor(machine.cpuCount));
+                    return {
                       environmentId,
-                      cpuPercent: cpu,
-                      role: placementHostRole(read.label, hostRoles),
-                    }
-                  : null;
-              }),
-              Effect.orElseSucceed(() => null),
+                      label: read.label,
+                      roles: mappedRoles,
+                      capabilities: { gpu: "none", emulator: false, nixBuilder: false },
+                      seatGroups: ["personal"],
+                      maxConcurrentRuns: Math.max(2, Math.floor(peerCores / 2)),
+                      sampledAtMs: nowMs,
+                      cores: peerCores,
+                      cpuUsedPercent: machine.cpuUsedPercent ?? 0,
+                      memTotalGiB: machine.memoryTotalGb,
+                      memAvailableGiB: machine.memoryAvailableGb,
+                      psi: {
+                        cpu: { some10: machine.pressure.cpu === "severe" ? 30 : 0, full10: 0 },
+                        memory: {
+                          some10: machine.pressure.memory === "severe" ? 20 : 0,
+                          full10: machine.pressure.memory === "severe" ? 12 : 0,
+                        },
+                        io: { some10: 0, full10: 0 },
+                      },
+                      activeRuns: 0,
+                      uiActive: false,
+                      draining: false,
+                    };
+                  }),
+                  Effect.orElseSucceed(() => null),
+                ),
+            { concurrency: "unbounded" },
+          ).pipe(
+            Effect.map((results) =>
+              results.filter(
+                (result): result is import("@t3tools/contracts").HostNodeSnapshot =>
+                  result !== null,
+              ),
             ),
-        { concurrency: "unbounded" },
-      ).pipe(Effect.map((results) => results.filter((result) => result !== null)));
-      if (probed.length === 0) return;
-      const eligible = probed.filter(
-        (candidate) => placementTargetRank(candidate.role, heavy) !== null,
+          );
+          nodes = [localNode, ...peerNodes];
+        }
+      }
+      if (nodes.length <= 1) return;
+      const decision = ClusterPlacement.chooseHost(
+        {
+          kind: "resumed_thread",
+          weight: heavy ? "heavy" : "light",
+          minMemGiB: 1.5,
+          seatGroup: "personal",
+          seatId: thread.value.modelSelection.instanceId,
+          currentHostId: hereId,
+        },
+        nodes,
+        nowMs,
       );
-      if (eligible.length === 0) continue;
-      const target = [...eligible].sort(
-        (a, b) =>
-          (placementTargetRank(a.role, heavy) ?? 0) - (placementTargetRank(b.role, heavy) ?? 0) ||
-          (a.cpuPercent ?? 0) - (b.cpuPercent ?? 0),
-      )[0]!.environmentId;
+      if (decision.kind !== "place" || decision.environmentId === hereId) {
+        continue;
+      }
+      const target = decision.environmentId;
       placementAttempts.set(entry.id, nowMs);
       const started = yield* start({
         threadId: entry.id,
@@ -2101,7 +2194,7 @@ const make = Effect.gen(function* () {
       if (started._tag === "Success") {
         lastPlacementAt = yield* Clock.currentTimeMillis;
         yield* Effect.log(
-          `ThreadHandoff.balance moved settled thread ${entry.id} to ${target} (local load ratio ${Math.round(loadRatio * 100) / 100})`,
+          `ThreadHandoff.balance moved thread ${entry.id} to ${target} (${decision.reason})`,
         );
         return;
       }
@@ -2118,13 +2211,19 @@ const make = Effect.gen(function* () {
           (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
-        // Placement: spread settled threads off an overloaded host without
-        // anyone asking. Shares the tick cadence; its own cooldown inside.
-        yield* Stream.tick("30 seconds").pipe(
-          Stream.runForEach(() => balance().pipe(Effect.ignoreCause({ log: true }))),
-          Effect.forkIn(handoffs),
-        );
-        // Turns that ended from the snapshot on, during that sweep included, still settle.
+        // Event-driven rebalancing on host pressure transitions (replaces 30 s timer).
+        if (Option.isSome(hostResourcesOption)) {
+          yield* hostResourcesOption.value.pressure.pipe(
+            Stream.filter(
+              (pressure) =>
+                pressure.cpu !== "none" || pressure.memory !== "none" || pressure.io !== "none",
+            ),
+            Stream.runForEach(() => balance().pipe(Effect.ignoreCause({ log: true }))),
+            Effect.forkIn(handoffs),
+          );
+        }
+        // Turns that ended from the snapshot on, during that sweep included, still settle,
+        // and run completions also trigger event-driven rebalancing.
         const ended = Option.match(snapshot, {
           onNone: () => threads.streamReactorEvents("lifecycle"),
           onSome: ({ snapshotSequence }) =>
@@ -2140,14 +2239,28 @@ const make = Effect.gen(function* () {
               // The sweep above skips archived threads, so their moves resume once unarchived.
               event.type === "thread.unarchived",
           ),
-          Stream.map((event) => event.threadId),
+          Stream.map((event) => ({
+            threadId: event.threadId,
+            runEnded: event.type === "run.updated",
+          })),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
+              Stream.flatMap(() =>
+                Stream.fromIterable([...recovering.keys()]).pipe(
+                  Stream.map((threadId) => ({ threadId, runEnded: false })),
+                ),
+              ),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.
-          Stream.runForEach((threadId) => settle(threadId).pipe(Effect.forkIn(handoffs))),
+          Stream.runForEach(({ threadId, runEnded }) =>
+            settle(threadId).pipe(
+              Effect.andThen(
+                runEnded ? balance().pipe(Effect.ignoreCause({ log: true })) : Effect.void,
+              ),
+              Effect.forkIn(handoffs),
+            ),
+          ),
         );
       }).pipe(Effect.ignoreCause({ log: true })),
     );

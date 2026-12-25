@@ -144,6 +144,7 @@ const handlers = {
   ),
   t3_job_start: McpToolAccess.writesOwnerWork("run durable jobs", (input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadId = yield* jobThread(input.threadId);
       return yield* (yield* Jobs.Jobs)
         .start({
@@ -156,6 +157,8 @@ const handlers = {
           label: input.label,
           maxRunMinutes: input.maxRunMinutes,
           executionMinutes: input.executionMinutes,
+          scope,
+          allowRemoteCaller: scope.client?.linked === true,
         })
         .pipe(Effect.mapError(jobFailure));
     }),

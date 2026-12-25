@@ -29,6 +29,7 @@ import {
 import {
   latestRunError,
   launchModelSelection,
+  locateThreadFederated,
   queueListing,
   readLatestMessages,
   resolveProject,
@@ -1320,4 +1321,54 @@ it.effect("queue cuts each message to its first 120 characters", () =>
       ],
     );
   }),
+);
+
+it.effect(
+  "locateThreadFederated finds a remote thread across linked environments when absent locally",
+  () =>
+    Effect.gen(function* () {
+      const calls: Array<{
+        readonly tool: string;
+        readonly args: Readonly<Record<string, unknown>>;
+      }> = [];
+      const tools: ThreadTools = {
+        call: (tool, args, _schema) => {
+          calls.push({ tool, args });
+          if (tool === "t3_thread_read" && args.environmentId === undefined) {
+            return Effect.fail(new ThreadToolFailedError({ tool, detail: "Thread not found." }));
+          }
+          if (tool === "t3_environment_links") {
+            return Effect.succeed({
+              environmentId: "env-hub",
+              links: [
+                { environmentId: "env-worker", label: "worker", access: "full-access" },
+                { environmentId: "env-desktop", label: "desktop", access: "full-access" },
+              ],
+              notListed: "",
+            } as never);
+          }
+          if (tool === "t3_thread_read" && args.environmentId === "env-desktop") {
+            return Effect.succeed({ thread: { id: threadId }, messages: [] } as never);
+          }
+          return Effect.fail(new ThreadToolFailedError({ tool, detail: "Thread not found." }));
+        },
+      };
+
+      const nonFederated = yield* locateThreadFederated(tools, threadId, false);
+      assert.strictEqual(nonFederated.exists, false);
+
+      const federated = yield* locateThreadFederated(tools, threadId, true);
+      assert.deepStrictEqual(federated, {
+        exists: true,
+        threadId,
+        environmentId: "env-desktop",
+        label: "desktop",
+        local: false,
+      });
+      assert.isTrue(
+        calls.some(
+          (call) => call.tool === "t3_thread_read" && call.args.environmentId === "env-desktop",
+        ),
+      );
+    }),
 );

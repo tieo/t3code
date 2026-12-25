@@ -20,6 +20,7 @@ import {
   CliArgsString,
   ForwardCompatibleOptional,
   OmittedWhenNull,
+  PositiveInt,
   ProjectId,
   ThreadCompactWindowTokens,
   ThreadId,
@@ -34,6 +35,9 @@ import { containsSecretReference, SettingsSecretValue } from "./settingsSecretVa
 import {
   EnvironmentMachineKind,
   EnvironmentName,
+  HostNodeCapabilities,
+  HostNodeRole,
+  HostSeatGroup,
   ThreadEnvMode,
   WorktreeSubmodules,
 } from "./environment.ts";
@@ -1699,6 +1703,22 @@ export const ServerSettings = Schema.Struct({
   balanceNeverMoveThreadIds: Schema.Array(ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Declared cluster scheduling roles for this host (hub, desktop, worker, overflow). */
+  hostRoles: Schema.Array(HostNodeRole).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Declared hardware/build capabilities for cluster placement admission. */
+  hostCapabilities: HostNodeCapabilities.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({ gpu: "none" as const, emulator: false, nixBuilder: false }),
+    ),
+  ),
+  /** Seat groups admitted on this host (work seats are isolated from personal-only hosts). */
+  hostSeatGroups: Schema.Array(HostSeatGroup).pipe(
+    Schema.withDecodingDefault(Effect.succeed(["personal" as const])),
+  ),
+  /** Soft concurrency cap override for cluster placement; null derives from core count. */
+  hostMaxConcurrentRuns: Schema.NullOr(PositiveInt).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Which controller can change a thread's provider automatically during failure recovery. */
   providerRecoveryOwner: Schema.Literals(["t3", "external"]).pipe(
@@ -2549,6 +2569,10 @@ export const ServerSettingsPatch = Schema.Struct({
   balanceHeavyHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
   balanceOverflowHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
   balanceNeverMoveThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
+  hostRoles: Schema.optionalKey(Schema.Array(HostNodeRole)),
+  hostCapabilities: Schema.optionalKey(HostNodeCapabilities),
+  hostSeatGroups: Schema.optionalKey(Schema.Array(HostSeatGroup)),
+  hostMaxConcurrentRuns: Schema.optionalKey(Schema.NullOr(PositiveInt)),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

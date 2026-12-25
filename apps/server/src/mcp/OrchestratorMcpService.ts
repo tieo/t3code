@@ -189,6 +189,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ClusterScheduler from "../scheduling/ClusterScheduler.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -3620,11 +3621,41 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
-      const environmentId =
+      let environmentId =
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
+      if (environmentId === undefined && input.target?.environmentId === undefined) {
+        const [schedulerOpt, currentSettings] = yield* Effect.all(
+          [
+            Effect.serviceOption(ClusterScheduler.ClusterScheduler),
+            serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (Option.isSome(schedulerOpt) && currentSettings?.handoffAutoAccept === true) {
+          const weight =
+            input.role === "implementation" || input.role === "test" ? "heavy" : "light";
+          const decision = yield* schedulerOpt.value.chooseHost(callerScope, {
+            kind: "subagent",
+            weight,
+            minMemGiB: 1.5,
+            seatGroup: "personal",
+            seatId: input.target?.providerInstanceId,
+            currentHostId: callerScope.environmentId,
+          });
+          if (decision.kind === "reject") {
+            return yield* failure(
+              "invalid_request",
+              `Cluster placement rejected delegated task (${decision.reason}).`,
+            );
+          }
+          if (decision.kind === "place" && decision.environmentId !== callerScope.environmentId) {
+            environmentId = decision.environmentId;
+          }
+        }
+      }
+      if (environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.

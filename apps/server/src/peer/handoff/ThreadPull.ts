@@ -259,13 +259,14 @@ const make = Effect.gen(function* () {
     )
       return yield* refused("The active move belongs to a different link, project or model.");
     const { sourceEnvironmentId, threadId, turnItemId, projectId } = input;
-    const call = (step: PullProtocol.Request["step"]) =>
+    const call = (step: PullProtocol.Request["step"], cursor?: number) =>
       PullProtocol.exchange(peer, {
         sourceEnvironmentId,
         threadId,
         turnItemId,
         projectId,
         step,
+        ...(cursor === undefined ? {} : { cursor }),
       }).pipe(Effect.provideService(HttpClient.HttpClient, http));
     const remove = fs.remove(file, { force: true }).pipe(Effect.mapError(failed));
     const project = yield* projects
@@ -321,6 +322,73 @@ const make = Effect.gen(function* () {
         if (!project || project.deletedAt !== null)
           return yield* refused("The destination project was not found.");
         const pkg = yield* call("export");
+        if (pkg.result.state === "chunked" && pkg.result.handoffId === result.handoffId) {
+          const chunked = pkg.result;
+          const transcriptPath = path.join(directory, `${key}.ndjson`);
+          yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed));
+          yield* Effect.ensuring(
+            Effect.gen(function* () {
+              yield* PullProtocol.streamNdjsonChunksToFile({
+                destinationPath: transcriptPath,
+                fetchChunk: (cursor) =>
+                  call("export-chunk", cursor).pipe(
+                    Effect.flatMap((page) =>
+                      page.result.state === "chunk" && page.result.handoffId === result.handoffId
+                        ? Effect.succeed({
+                            nextCursor: page.result.nextCursor,
+                            done: page.result.done,
+                            bytes: page.bytes,
+                          })
+                        : Effect.fail(failed()),
+                    ),
+                  ),
+              });
+              const streamedMessages: Array<{
+                readonly role: "user" | "assistant";
+                readonly text: string;
+                readonly createdAt: string;
+                readonly attachments: ReadonlyArray<ChatAttachment>;
+              }> = [];
+              yield* PullProtocol.readNdjsonFileLines(transcriptPath, (line) => {
+                const parsed = JSON.parse(line) as {
+                  readonly role?: "user" | "assistant";
+                  readonly text?: string;
+                  readonly createdAt?: string;
+                };
+                if (
+                  (parsed.role === "user" || parsed.role === "assistant") &&
+                  typeof parsed.text === "string" &&
+                  typeof parsed.createdAt === "string"
+                ) {
+                  streamedMessages.push({
+                    role: parsed.role,
+                    text: parsed.text,
+                    createdAt: parsed.createdAt,
+                    attachments: [],
+                  });
+                }
+              });
+              return yield* receive(
+                intent,
+                {
+                  state: "package",
+                  handoffId: chunked.handoffId,
+                  title: chunked.title,
+                  modelSelection: chunked.modelSelection,
+                  runtimeMode: chunked.runtimeMode,
+                  interactionMode: chunked.interactionMode,
+                  continuationPrompt: chunked.continuationPrompt,
+                  messages: streamedMessages,
+                  bundle: chunked.bundle,
+                },
+                pkg.bytes,
+                project.workspaceRoot,
+              );
+            }),
+            fs.remove(transcriptPath, { force: true }).pipe(Effect.ignore),
+          );
+          return;
+        }
         if (pkg.result.state !== "package" || pkg.result.handoffId !== result.handoffId)
           return yield* failed();
         return yield* receive(intent, pkg.result, pkg.bytes, project.workspaceRoot);

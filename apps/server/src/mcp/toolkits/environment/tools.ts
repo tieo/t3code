@@ -2,6 +2,7 @@ import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
+  HostNodeSnapshot,
   HostPressureLevel,
   McpServerName,
   ModelChainEntry,
@@ -87,6 +88,8 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
     preferences: Schema.Struct(PreferenceFields),
     /** Absent from older servers. */
     machine: Schema.optionalKey(Machine),
+    /** Structured cluster node snapshot for unified placement. Absent from older servers. */
+    node: Schema.optionalKey(HostNodeSnapshot),
   }),
 })
   .annotate(Tool.Readonly, true)

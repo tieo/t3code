@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- streaming large NDJSON chunks directly to disk requires bounded fd writes.
+import * as NodeFS from "node:fs";
+import * as NodeReadline from "node:readline";
 import {
   ChatAttachment,
   GitRefName,
@@ -22,7 +25,9 @@ import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 export const isHandoffError = Schema.is(ThreadHandoffError);
 export const route = "/api/peer-link/thread-handoff";
 export const maxAttachments = 100 * 1024 * 1024;
-const maxHeader = 16 * 1024 * 1024;
+export const MAX_HANDOFF_INLINE_BYTES = 16 * 1024 * 1024;
+export const MAX_HANDOFF_CHUNK_BYTES = 4 * 1024 * 1024;
+const maxHeader = MAX_HANDOFF_INLINE_BYTES;
 const maxBytes = maxHeader + MAX_HANDOFF_BUNDLE_BYTES + maxAttachments;
 const id = Schema.String.check(Schema.isPattern(/^pull-[0-9a-f]{32}$/));
 export const Request = Schema.Struct({
@@ -30,10 +35,17 @@ export const Request = Schema.Struct({
   threadId: ThreadHandoffPullInput.fields.threadId,
   turnItemId: ThreadHandoffPullInput.fields.turnItemId,
   projectId: ThreadHandoffPullInput.fields.projectId,
-  step: Schema.Literals(["prepare", "export", "complete", "abort"]),
+  step: Schema.Literals(["prepare", "export", "export-chunk", "complete", "abort"]),
+  cursor: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type Request = typeof Request.Type;
 const commit = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+const bundleSchema = Schema.Struct({
+  branch: Schema.NullOr(GitRefName),
+  tip: commit,
+  snapshot: commit,
+  sizeBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_HANDOFF_BUNDLE_BYTES })),
+});
 const header = Schema.Union([
   Schema.Struct({ state: Schema.Literal("ready"), handoffId: id }),
   Schema.Struct({ state: Schema.Literal("departed"), handoffId: id, threadId: ThreadId }),
@@ -52,14 +64,28 @@ const header = Schema.Union([
         attachments: Schema.Array(ChatAttachment),
       }),
     ).check(Schema.isMaxLength(2_000)),
-    bundle: Schema.Struct({
-      branch: Schema.NullOr(GitRefName),
-      tip: commit,
-      snapshot: commit,
-      sizeBytes: Schema.Int.check(
-        Schema.isBetween({ minimum: 1, maximum: MAX_HANDOFF_BUNDLE_BYTES }),
-      ),
-    }),
+    bundle: bundleSchema,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("chunked"),
+    handoffId: id,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+    modelSelection: ModelSelection,
+    runtimeMode: RuntimeMode,
+    interactionMode: ProviderInteractionMode,
+    continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)),
+    totalMessages: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    bundle: bundleSchema,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("chunk"),
+    handoffId: id,
+    cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    nextCursor: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    done: Schema.Boolean,
+    chunkBytes: Schema.Int.check(
+      Schema.isBetween({ minimum: 0, maximum: MAX_HANDOFF_CHUNK_BYTES }),
+    ),
   }),
 ]);
 export type Header = typeof header.Type;
@@ -70,6 +96,12 @@ const invalid = () =>
     message: "The linked environment returned an incomplete or invalid handoff.",
   });
 const codec = Schema.fromJsonString(header);
+
+export const encodedHeaderBytes = (value: Header): Effect.Effect<number, ThreadHandoffError> =>
+  Schema.encodeEffect(codec)(value).pipe(
+    Effect.mapError(invalid),
+    Effect.map((json) => Buffer.byteLength(json + "\n", "utf8")),
+  );
 
 // A single bounded response carries the manifest, then the bundle and attachment bytes in order.
 // No download URL or reusable credential is minted for the source files.
@@ -121,6 +153,11 @@ export const exchange = Effect.fn("ThreadPull.exchange")(
       );
       if (size > maxAttachments || bytes.length !== size + result.bundle.sizeBytes)
         return yield* invalid();
+    } else if (result.state === "chunked") {
+      if (bytes.length !== result.bundle.sizeBytes) return yield* invalid();
+    } else if (result.state === "chunk") {
+      if (bytes.length !== result.chunkBytes || bytes.length > MAX_HANDOFF_CHUNK_BYTES)
+        return yield* invalid();
     } else if (bytes.length !== 0) return yield* invalid();
     return { result, bytes };
   },
@@ -145,3 +182,165 @@ export const makeDigest = Effect.gen(function* () {
       )
       .pipe(Effect.map(Hex.encode), Effect.orDie);
 });
+
+export interface PaginatedNdjsonChunk {
+  readonly chunk: Buffer;
+  readonly cursor: number;
+  readonly nextCursor: number | null;
+  readonly done: boolean;
+  readonly lineCount: number;
+}
+
+/**
+ * Paginates an ordered array of JSON-serializable records into bounded NDJSON chunks
+ * (`<= maxChunkBytes`, default 4 MB) by index cursor so large transcripts stream without
+ * exceeding MAX_HANDOFF_INLINE_BYTES.
+ */
+export function paginateRecordsToNdjsonChunk(
+  records: ReadonlyArray<unknown>,
+  cursor: number,
+  maxChunkBytes: number = MAX_HANDOFF_CHUNK_BYTES,
+): PaginatedNdjsonChunk {
+  const start = Math.max(0, Math.min(cursor, records.length));
+  const parts: Array<Buffer> = [];
+  let totalBytes = 0;
+  let index = start;
+  while (index < records.length) {
+    const line = Buffer.from(JSON.stringify(records[index]) + "\n", "utf8");
+    if (line.length > maxChunkBytes) {
+      if (parts.length > 0) break;
+      // Truncate a single record that alone exceeds the chunk bound so streaming always progresses.
+      const truncated = Buffer.from(
+        JSON.stringify({ truncated: true, originalBytes: line.length }) + "\n",
+        "utf8",
+      );
+      parts.push(truncated);
+      totalBytes += truncated.length;
+      index += 1;
+      break;
+    }
+    if (totalBytes + line.length > maxChunkBytes) {
+      break;
+    }
+    parts.push(line);
+    totalBytes += line.length;
+    index += 1;
+  }
+  const done = index >= records.length;
+  return {
+    chunk: parts.length === 0 ? Buffer.alloc(0) : Buffer.concat(parts, totalBytes),
+    cursor: start,
+    nextCursor: done ? null : index,
+    done,
+    lineCount: parts.length,
+  };
+}
+
+/**
+ * Pulls cursor-paginated NDJSON chunks (`<= MAX_HANDOFF_CHUNK_BYTES` each) and writes every
+ * chunk directly to `destinationPath` on disk so memory stays bounded regardless of total size.
+ */
+export const streamNdjsonChunksToFile = Effect.fn("PullProtocol.streamNdjsonChunksToFile")(
+  function* (input: {
+    readonly destinationPath: string;
+    readonly fetchChunk: (cursor: number) => Effect.Effect<
+      {
+        readonly nextCursor: number | null;
+        readonly done: boolean;
+        readonly bytes: Uint8Array;
+      },
+      ThreadHandoffError
+    >;
+  }) {
+    const fd = yield* Effect.try({
+      try: () => NodeFS.openSync(input.destinationPath, "w", 0o600),
+      catch: () =>
+        new ThreadHandoffError({
+          reason: "failed",
+          message: "Could not open handoff transcript file for streaming.",
+        }),
+    });
+    return yield* Effect.ensuring(
+      Effect.gen(function* () {
+        let cursor: number | null = 0;
+        let totalBytes = 0;
+        let chunkCount = 0;
+        while (cursor !== null) {
+          const page: {
+            readonly nextCursor: number | null;
+            readonly done: boolean;
+            readonly bytes: Uint8Array;
+          } = yield* input.fetchChunk(cursor);
+          if (page.bytes.length > MAX_HANDOFF_CHUNK_BYTES) {
+            return yield* invalid();
+          }
+          if (page.bytes.length > 0) {
+            yield* Effect.try({
+              try: () => {
+                NodeFS.writeSync(fd, page.bytes);
+              },
+              catch: () =>
+                new ThreadHandoffError({
+                  reason: "failed",
+                  message: "Could not write handoff transcript chunk to disk.",
+                }),
+            });
+            totalBytes += page.bytes.length;
+          }
+          chunkCount += 1;
+          if (page.done || page.nextCursor === null) {
+            break;
+          }
+          if (page.nextCursor <= cursor) {
+            return yield* invalid();
+          }
+          cursor = page.nextCursor;
+        }
+        return { totalBytes, chunkCount };
+      }),
+      Effect.sync(() => {
+        try {
+          NodeFS.closeSync(fd);
+        } catch {}
+      }),
+    );
+  },
+);
+
+/**
+ * Streams an NDJSON file from disk line-by-line with bounded memory.
+ */
+export const readNdjsonFileLines = (
+  filePath: string,
+  onLine: (line: string, index: number) => void,
+): Effect.Effect<{ readonly lineCount: number }, ThreadHandoffError> =>
+  Effect.tryPromise({
+    try: () =>
+      new Promise<{ readonly lineCount: number }>((resolve, reject) => {
+        const stream = NodeFS.createReadStream(filePath, {
+          encoding: "utf8",
+          highWaterMark: 64 * 1024,
+        });
+        const rl = NodeReadline.createInterface({ input: stream, crlfDelay: Infinity });
+        let lineCount = 0;
+        rl.on("line", (line) => {
+          if (line.length === 0) return;
+          try {
+            onLine(line, lineCount);
+            lineCount += 1;
+          } catch (error) {
+            rl.close();
+            stream.destroy();
+            reject(error);
+          }
+        });
+        rl.on("close", () => resolve({ lineCount }));
+        rl.on("error", reject);
+        stream.on("error", reject);
+      }),
+    catch: () =>
+      new ThreadHandoffError({
+        reason: "failed",
+        message: "Could not read streamed handoff transcript from disk.",
+      }),
+  });

@@ -51,7 +51,7 @@ export const layer = Layer.unwrap(
             status: 409,
             headers,
           });
-        if (input.value.step === "export") {
+        if (input.value.step === "export" || input.value.step === "export-chunk") {
           const current = yield* verify;
           if (
             current._tag === "None" ||

@@ -1,4 +1,5 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import * as ClusterScheduler from "../scheduling/ClusterScheduler.ts";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -11192,7 +11193,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // Turn-start backpressure: consult ClusterPlacement when local capacity is exhausted.
+    let clusterBackpressured = false;
+    if (
+      queueBehindRun === undefined &&
+      startsOrQueuesRun &&
+      !isBufferedProviderNotification({ ...command, delegatedCompletion }) &&
+      command.restartContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined
+    ) {
+      const schedulerOpt = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+      if (Option.isSome(schedulerOpt)) {
+        const localNode = yield* schedulerOpt.value.localSnapshot;
+        const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
+        const decision = yield* schedulerOpt.value.chooseHostFromCache({
+          kind: sentByPerson ? "user_local_interactive" : "resumed_thread",
+          weight: projection.runs.length >= 3 ? "heavy" : "light",
+          minMemGiB: 1.5,
+          seatGroup: "personal",
+          seatId: destination.instanceId,
+          currentHostId: localNode.environmentId,
+        });
+        if (decision.kind === "queue") {
+          clusterBackpressured = true;
+        }
+      }
+    }
+    const shouldQueue = (queueBehindRun !== undefined || clusterBackpressured) && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -11313,14 +11340,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const queueProviderThread =
         activeProviderThread ??
-        projection.providerThreads.find(
-          (candidate) => candidate.id === queueBehindRun.providerThreadId,
-        );
+        (queueBehindRun === undefined
+          ? projection.providerThreads.at(-1)
+          : projection.providerThreads.find(
+              (candidate) => candidate.id === queueBehindRun.providerThreadId,
+            ));
       if (queueProviderThread === undefined) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Active run ${queueBehindRun.id} has no provider thread for queued dispatch.`,
+          cause:
+            queueBehindRun === undefined
+              ? `Thread ${command.threadId} has no provider thread for queued dispatch.`
+              : `Active run ${queueBehindRun.id} has no provider thread for queued dispatch.`,
         });
       }
       const now = yield* DateTime.now;
@@ -11380,7 +11412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        queueBehindRun?.status === "preparing" || worktreeMissingRun !== undefined
           ? null
           : yield* resolveCheckpointCwd(projection.thread, modelSelection).pipe(
               Effect.flatMap((cwd) =>
