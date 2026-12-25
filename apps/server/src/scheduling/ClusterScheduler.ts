@@ -20,6 +20,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
@@ -50,6 +51,7 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const drainingRef = yield* Ref.make(false);
@@ -78,13 +80,17 @@ const make = Effect.gen(function* () {
   });
 
   const localSnapshot: Effect.Effect<HostNodeSnapshot> = Effect.gen(function* () {
-    const [descriptor, settings, resources, activeRuns, draining] = yield* Effect.all(
+    const [descriptor, settings, resources, activeRuns, draining, providers] = yield* Effect.all(
       [
         environment.getDescriptor,
         settingsService.getSettings.pipe(Effect.orDie),
         hostResources.read,
         activeRunsCount,
         Ref.get(drainingRef),
+        Option.match(providerRegistryOption, {
+          onNone: () => Effect.undefined,
+          onSome: (registry) => registry.getProviders.pipe(Effect.orElseSucceed(() => undefined)),
+        }),
       ],
       { concurrency: "unbounded" },
     );
@@ -95,6 +101,7 @@ const make = Effect.gen(function* () {
       resources,
       activeRuns,
       draining,
+      providers,
     });
   });
 
@@ -194,24 +201,55 @@ const make = Effect.gen(function* () {
     return [local, ...peers];
   });
 
+  const resolveWorkloadProvider = Effect.fn("ClusterScheduler.resolveWorkloadProvider")(function* (
+    workload: Parameters<ClusterSchedulerShape["chooseHost"]>[1],
+  ) {
+    if (workload.provider !== undefined || workload.seatId === undefined) {
+      return workload;
+    }
+    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const configuredDriver = Object.entries(settings?.providerInstances ?? {}).find(
+      ([id]) => id === workload.seatId,
+    )?.[1].driver;
+    if (configuredDriver !== undefined) {
+      return { ...workload, provider: configuredDriver };
+    }
+    if (Option.isSome(providerRegistryOption)) {
+      const providers = yield* providerRegistryOption.value.getProviders.pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      const matched = providers.find((provider) => provider.instanceId === workload.seatId);
+      if (matched !== undefined) {
+        return { ...workload, provider: matched.driver };
+      }
+    }
+    return workload;
+  });
+
   const chooseHost: ClusterSchedulerShape["chooseHost"] = Effect.fn("ClusterScheduler.chooseHost")(
     function* (scope, workload) {
-      const [nodes, nowMs] = yield* Effect.all([clusterSnapshots(scope), Clock.currentTimeMillis], {
-        concurrency: "unbounded",
-      });
-      return chooseHostPure(workload, nodes, nowMs);
+      const [resolvedWorkload, nodes, nowMs] = yield* Effect.all(
+        [resolveWorkloadProvider(workload), clusterSnapshots(scope), Clock.currentTimeMillis],
+        { concurrency: "unbounded" },
+      );
+      return chooseHostPure(resolvedWorkload, nodes, nowMs);
     },
   );
 
   const chooseHostFromCache: ClusterSchedulerShape["chooseHostFromCache"] = Effect.fn(
     "ClusterScheduler.chooseHostFromCache",
   )(function* (workload) {
-    const [local, cached, nowMs] = yield* Effect.all(
-      [localSnapshot, Ref.get(peerCacheRef), Clock.currentTimeMillis],
+    const [resolvedWorkload, local, cached, nowMs] = yield* Effect.all(
+      [
+        resolveWorkloadProvider(workload),
+        localSnapshot,
+        Ref.get(peerCacheRef),
+        Clock.currentTimeMillis,
+      ],
       { concurrency: "unbounded" },
     );
     const nodes = cached === null ? [local] : [local, ...cached.peers];
-    return chooseHostPure(workload, nodes, nowMs);
+    return chooseHostPure(resolvedWorkload, nodes, nowMs);
   });
 
   const resolveRemoteProject: ClusterSchedulerShape["resolveRemoteProject"] = Effect.fn(

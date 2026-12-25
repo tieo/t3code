@@ -5,6 +5,7 @@ import {
   type HostNodeSnapshot,
   type HostSeatGroup,
   type ProjectId,
+  type ServerProvider,
   type ServerSettings,
   ZERO_HOST_PSI,
 } from "@t3tools/contracts";
@@ -33,6 +34,34 @@ export function inferRolesFromLegacyLabels(
   return [];
 }
 
+export type UsableProviderSeatInput = Pick<
+  ServerProvider,
+  "instanceId" | "driver" | "enabled" | "installed" | "status" | "auth" | "availability"
+>;
+
+export function isUsableProviderSeat(
+  provider: Pick<ServerProvider, "enabled" | "installed" | "status" | "auth" | "availability">,
+): boolean {
+  if (!provider.enabled || !provider.installed) return false;
+  if (provider.status === "error" || provider.status === "disabled") return false;
+  if (provider.availability === "unavailable") return false;
+  if (provider.auth.status === "unauthenticated") return false;
+  if (provider.auth.status === "unknown" && provider.status !== "ready") return false;
+  return true;
+}
+
+export function usableProvidersOf(
+  providers: ReadonlyArray<UsableProviderSeatInput>,
+): ReadonlyArray<string> {
+  const usable = new Set<string>();
+  for (const provider of providers) {
+    if (!isUsableProviderSeat(provider)) continue;
+    usable.add(provider.driver);
+    usable.add(provider.instanceId);
+  }
+  return [...usable].sort();
+}
+
 export function buildLocalHostNodeSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly label?: string | undefined;
@@ -57,6 +86,7 @@ export function buildLocalHostNodeSnapshot(input: {
   };
   readonly activeRuns: number;
   readonly draining: boolean;
+  readonly providers?: ReadonlyArray<UsableProviderSeatInput> | undefined;
 }): HostNodeSnapshot {
   const cores = Math.max(1, Math.floor(input.resources.cpuCount));
   const roles =
@@ -83,6 +113,9 @@ export function buildLocalHostNodeSnapshot(input: {
     roles: [...roles],
     capabilities: input.settings.hostCapabilities,
     seatGroups: [...seatGroups],
+    ...(input.providers !== undefined
+      ? { usableProviders: [...usableProvidersOf(input.providers)] }
+      : {}),
     maxConcurrentRuns,
     sampledAtMs: Math.max(0, Math.floor(input.resources.sampledAt)),
     cores,

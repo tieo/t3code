@@ -33,6 +33,8 @@ export interface PlacementWorkload {
   readonly weight: PlacementWorkloadWeight;
   readonly minMemGiB: number;
   readonly seatGroup: HostSeatGroup;
+  /** Optional provider driver kind (e.g. `claudeAgent`, `codex`) requiring an authenticated seat on the target host. */
+  readonly provider?: string | undefined;
   /** Optional provider/seat identifier (e.g. `claudeWork`) enforcing work-seat isolation. */
   readonly seatId?: string | undefined;
   /** Optional host-configured list of seat identifiers forced into the `"work"` seat group. */
@@ -119,6 +121,21 @@ export function matchesCapabilities(
   return true;
 }
 
+export function matchesProviderEligibility(
+  node: Pick<HostNodeSnapshot, "usableProviders">,
+  workload: Pick<PlacementWorkload, "provider" | "seatId">,
+): boolean {
+  const requiredProvider = workload.provider?.trim();
+  if (requiredProvider !== undefined && requiredProvider !== "") {
+    return node.usableProviders !== undefined && node.usableProviders.includes(requiredProvider);
+  }
+  const requiredSeat = workload.seatId?.trim();
+  if (requiredSeat !== undefined && requiredSeat !== "" && node.usableProviders !== undefined) {
+    return node.usableProviders.includes(requiredSeat);
+  }
+  return true;
+}
+
 function rolePenalty(roles: ReadonlyArray<HostNodeRole>, weight: PlacementWorkloadWeight): number {
   const table = weight === "heavy" ? HEAVY_ROLE_PENALTY : LIGHT_ROLE_PENALTY;
   if (roles.length === 0) {
@@ -161,6 +178,7 @@ export function scoreNode(node: HostNodeSnapshot, workload: PlacementWorkload): 
 type StaticRejection =
   | "pinned_host_mismatch"
   | "seat_group_isolated"
+  | "provider_not_authenticated"
   | "missing_capabilities"
   | "insufficient_total_memory";
 
@@ -182,6 +200,9 @@ function checkStaticEligibility(
   }
   if (!node.seatGroups.includes(requiredSeatGroup)) {
     return "seat_group_isolated";
+  }
+  if (!matchesProviderEligibility(node, workload)) {
+    return "provider_not_authenticated";
   }
   if (!matchesCapabilities(node, workload.requiredCapabilities)) {
     return "missing_capabilities";
@@ -237,12 +258,16 @@ function summarizeStaticRejectReason(
 ): string {
   if (workload.pinnedHostId !== undefined) {
     if (reasons.has("seat_group_isolated")) return "pinned_host_seat_group_isolated";
+    if (reasons.has("provider_not_authenticated")) return "pinned_host_provider_not_authenticated";
     if (reasons.has("missing_capabilities")) return "pinned_host_missing_capabilities";
     if (reasons.has("insufficient_total_memory")) return "pinned_host_insufficient_total_memory";
     return "pinned_host_not_found";
   }
   if (reasons.has("seat_group_isolated") && reasons.size === 1) {
     return "no_host_matching_seat_group";
+  }
+  if (reasons.has("provider_not_authenticated")) {
+    return "no_host_with_authenticated_provider";
   }
   if (reasons.has("missing_capabilities")) {
     return "no_host_matching_capabilities";

@@ -17,6 +17,7 @@ import * as ClusterScheduler from "../../../scheduling/ClusterSchedulerTag.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { applySettingsChange } from "../../../serverSettingsChange.ts";
@@ -323,7 +324,20 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             ? scheduler.value.localSnapshot
             : Effect.gen(function* () {
                 const hostResources = yield* HostResources.HostResources;
-                const snapshot = yield* hostResources.read;
+                const providerRegistryOption = yield* Effect.serviceOption(
+                  ProviderRegistry.ProviderRegistry,
+                );
+                const [snapshot, providers] = yield* Effect.all(
+                  [
+                    hostResources.read,
+                    Option.match(providerRegistryOption, {
+                      onNone: () => Effect.undefined,
+                      onSome: (registry) =>
+                        registry.getProviders.pipe(Effect.orElseSucceed(() => undefined)),
+                    }),
+                  ],
+                  { concurrency: "unbounded" },
+                );
                 return ClusterScheduler.buildLocalHostNodeSnapshot({
                   environmentId: descriptor.environmentId,
                   label: descriptor.label,
@@ -331,6 +345,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   resources: snapshot,
                   activeRuns: 0,
                   draining: false,
+                  providers,
                 });
               }),
         ],

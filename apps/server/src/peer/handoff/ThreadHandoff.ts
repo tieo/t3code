@@ -2175,6 +2175,9 @@ const make = Effect.gen(function* () {
           weight: heavy ? "heavy" : "light",
           minMemGiB: 1.5,
           seatGroup: "personal",
+          provider:
+            balanceSettings?.providerInstances[thread.value.modelSelection.instanceId]?.driver ??
+            thread.value.modelSelection.instanceId,
           seatId: thread.value.modelSelection.instanceId,
           currentHostId: hereId,
         },

@@ -3641,6 +3641,12 @@ const make = Effect.gen(function* () {
             weight,
             minMemGiB: 1.5,
             seatGroup: "personal",
+            provider:
+              input.target?.driverKind ??
+              (input.target?.providerInstanceId !== undefined
+                ? (currentSettings?.providerInstances[input.target.providerInstanceId]?.driver ??
+                  input.target.providerInstanceId)
+                : undefined),
             seatId: input.target?.providerInstanceId,
             currentHostId: callerScope.environmentId,
           });

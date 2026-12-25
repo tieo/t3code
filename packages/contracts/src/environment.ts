@@ -398,6 +398,8 @@ export const HostNodeSnapshot = Schema.Struct({
   roles: Schema.Array(HostNodeRole),
   capabilities: HostNodeCapabilities,
   seatGroups: Schema.Array(HostSeatGroup),
+  /** Provider drivers and instance IDs with at least one enabled, installed, authenticated/usable seat. */
+  usableProviders: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   maxConcurrentRuns: PositiveInt,
   sampledAtMs: NonNegativeInt,
   cores: PositiveInt,

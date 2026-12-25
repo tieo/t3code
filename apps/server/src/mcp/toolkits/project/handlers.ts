@@ -651,6 +651,9 @@ const launchesThread = McpToolAccess.startsThreads(
             weight: "light",
             minMemGiB: 1.5,
             seatGroup: "personal",
+            provider:
+              rawSettings?.providerInstances[modelSelection.instanceId]?.driver ??
+              modelSelection.instanceId,
             seatId: modelSelection.instanceId,
             currentHostId: scope.environmentId,
           });

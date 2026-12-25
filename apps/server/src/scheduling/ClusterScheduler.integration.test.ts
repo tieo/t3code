@@ -1,12 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, type HostNodeSnapshot, ZERO_HOST_PSI } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type HostNodeSnapshot,
+  ZERO_HOST_PSI,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import * as PullProtocol from "../peer/handoff/PullProtocol.ts";
 import { chooseHost, type PlacementWorkload } from "./ClusterPlacement.ts";
+import { buildLocalHostNodeSnapshot } from "./ClusterSchedulerTag.ts";
 
 const NOW_MS = 1_766_600_000_000;
 
@@ -239,6 +246,146 @@ describe("ClusterScheduler Stage 3 integration", () => {
       environmentId: ENV_HUB,
       reason: "pinned_host",
     });
+  });
+
+  it("refuses to place a thread on a host whose provider seats are signed out", () => {
+    const signedOutOverflow: HostNodeSnapshot = {
+      ...makeClusterNodes(false)[2]!,
+      label: "tv",
+      roles: ["worker"],
+      cpuUsedPercent: 1,
+      memTotalGiB: 64,
+      memAvailableGiB: 58,
+      usableProviders: [],
+    };
+    const signedInHub: HostNodeSnapshot = {
+      ...makeClusterNodes(false)[0]!,
+      cpuUsedPercent: 60,
+      usableProviders: ["claudeAgent", "codex"],
+    };
+
+    // Even though tv has the lowest load and matching seatGroup, it has no signed-in Claude seat.
+    const placed = chooseHost(
+      {
+        kind: "new_thread",
+        weight: "light",
+        minMemGiB: 1.5,
+        seatGroup: "personal",
+        provider: "claudeAgent",
+        seatId: "claudeAgent",
+        currentHostId: ENV_HUB,
+      },
+      [signedOutOverflow, signedInHub],
+      NOW_MS,
+    );
+    expect(placed).toEqual({
+      kind: "place",
+      environmentId: ENV_HUB,
+      reason: "stay_local_best",
+    });
+
+    // When no host reports an authenticated seat for the requested provider, reject instead of placing on a signed-out host.
+    const rejected = chooseHost(
+      {
+        kind: "new_thread",
+        weight: "light",
+        minMemGiB: 1.5,
+        seatGroup: "personal",
+        provider: "codex",
+        seatId: "codex",
+        currentHostId: ENV_HUB,
+      },
+      [signedOutOverflow, { ...signedInHub, usableProviders: ["claudeAgent"] }],
+      NOW_MS,
+    );
+    expect(rejected).toEqual({
+      kind: "reject",
+      reason: "no_host_with_authenticated_provider",
+    });
+
+    // Legacy peers omitting usableProviders are also fail-closed when a provider is required.
+    const legacyPeerRejected = chooseHost(
+      {
+        kind: "new_thread",
+        weight: "light",
+        minMemGiB: 1.5,
+        seatGroup: "personal",
+        provider: "claudeAgent",
+      },
+      [makeClusterNodes(false)[1]!],
+      NOW_MS,
+    );
+    expect(legacyPeerRejected).toEqual({
+      kind: "reject",
+      reason: "no_host_with_authenticated_provider",
+    });
+
+    // buildLocalHostNodeSnapshot includes only enabled, installed, healthy/authenticated providers.
+    const snapshot = buildLocalHostNodeSnapshot({
+      environmentId: ENV_OVERFLOW,
+      label: "tv",
+      settings: {
+        hostRoles: ["overflow"],
+        hostCapabilities: { gpu: "none", emulator: false, nixBuilder: false },
+        hostSeatGroups: ["personal"],
+        hostMaxConcurrentRuns: null,
+        balanceLightHostLabels: [],
+        balanceHeavyHostLabels: [],
+        balanceOverflowHostLabels: [],
+      },
+      resources: {
+        sampledAt: NOW_MS,
+        cpuCount: 8,
+        cpuUtilization: 0.1,
+        totalMemoryBytes: 16 * 1024 ** 3,
+        availableMemoryBytes: 12 * 1024 ** 3,
+      },
+      activeRuns: 0,
+      draining: false,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "error",
+          auth: { status: "unauthenticated" },
+        },
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          status: "warning",
+          auth: { status: "unauthenticated" },
+        },
+        {
+          instanceId: ProviderInstanceId.make("antigravity"),
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+        },
+        {
+          instanceId: ProviderInstanceId.make("muse"),
+          driver: ProviderDriverKind.make("muse"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "unknown" },
+        },
+        {
+          instanceId: ProviderInstanceId.make("muse-broken"),
+          driver: ProviderDriverKind.make("muse"),
+          enabled: true,
+          installed: true,
+          status: "warning",
+          auth: { status: "unknown" },
+        },
+      ],
+    });
+    expect(snapshot.usableProviders).toEqual(["antigravity", "muse"]);
   });
 
   it.effect(
