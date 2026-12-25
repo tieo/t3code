@@ -95,6 +95,29 @@ describe("settlement evidence gate", () => {
     expect(result.allowed).toBe(false);
   });
 
+  it("escalationRef waives branch-ahead and partial refusals", () => {
+    const result = gate("Fix committed on the branch; only test-verified so far.", 2, {
+      escalationRef: "deploy board item 42",
+    });
+    expect(result.allowed).toBe(true);
+  });
+
+  it("escalationRef never waives an explicit not-done", () => {
+    const result = gate("The fix is not done; it stays open.", 0, {
+      escalationRef: "deploy board item 42",
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toContain("not-done");
+  });
+
+  it("escalationRef never waives a relay promise", () => {
+    const result = gate("Landing is promised by another thread in the release gate.", 0, {
+      escalationRef: "deploy board item 42",
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.refusals.map((r) => r.kind)).toContain("relay-promise");
+  });
+
   it("allows an empty final message (quiet scheduled run)", () => {
     expect(gate(null, null).allowed).toBe(true);
     expect(gate("", null).allowed).toBe(true);

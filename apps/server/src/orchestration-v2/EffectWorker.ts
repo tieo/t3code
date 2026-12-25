@@ -1,6 +1,7 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -10,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -39,6 +41,15 @@ import { logFailure } from "../serverShutdown.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnstartedSend } from "./StartFailureReport.ts";
 import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
+import {
+  closedStartCircuitBreaker,
+  isStartCircuitBreakerOpen,
+  readHostHealth,
+  recordStartFailure,
+  recordStartSuccess,
+  START_BREAKER_RETRY_DELAY_MS,
+  startCircuitBreakerRefusal,
+} from "./hostHealth.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -130,96 +141,146 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const startRun = (
+    // Session-start circuit breaker: opens on a failure into a saturated host or after
+    // repeated start failures, and refuses new starts until the host recovers.
+    const startBreaker = yield* Ref.make(closedStartCircuitBreaker);
+    const recordBreakerFailure = Effect.gen(function* () {
+      const health = readHostHealth();
+      const nowMs = yield* Clock.currentTimeMillis;
+      yield* Ref.update(startBreaker, (state) => recordStartFailure(state, health, nowMs));
+      return health;
+    });
+    const breakerRefusalNow = Effect.gen(function* () {
+      const state = yield* Ref.get(startBreaker);
+      const nowMs = yield* Clock.currentTimeMillis;
+      return startCircuitBreakerRefusal(state, readHostHealth(), nowMs);
+    });
+    const startRun = Effect.fn("OrchestrationEffectExecutorV2.startRun")(function* (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
       launchSlot?: LaunchSlot,
-    ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
-        // A start that failed before reaching the provider shows its retry on the run, and the
-        // retries a run already spent on later failures count against the same budget.
-        Effect.catchCauseIf(
-          (cause) =>
-            willRetry &&
-            effect.request.type === "provider-turn.start" &&
-            !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.gen(function* () {
-              const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-              if (
-                !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                failure.attemptId === undefined ||
-                failure.rootNodeId === undefined ||
-                !startNeedsAWait(failure)
-              ) {
-                return yield* Effect.failCause(cause);
-              }
-              const ids = {
-                threadId: effect.threadId,
-                runId,
-                attemptId: failure.attemptId,
-                rootNodeId: failure.rootNodeId,
-              };
-              const retry = yield* providerTurnStart
-                .recordStartRetry({ ...ids, cause: failure })
-                .pipe(
-                  Effect.catchCause((recordCause) =>
-                    Effect.logWarning(
-                      "Could not record a run start retry",
-                      { runId },
-                      recordCause,
-                    ).pipe(Effect.as({ attempt: effect.attemptCount })),
-                  ),
-                );
-              if (retry === "exhausted") {
-                return yield* providerTurnStart.failStartingRun({
-                  ...ids,
-                  message: ProviderTurnStartService.startFailureMessage(failure),
-                });
-              }
-              return yield* new OrchestrationEffectExecutionError({
-                effectId: effect.id,
-                effectType: effect.request.type,
-                cause: failure,
-                retryDelayMs: startRetryDelayMs(retry.attempt),
-              });
-            }),
-        ),
-        Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            logFailure("Error")(
-              "Last run start attempt failed",
-              { effectId: effect.id, effectType: effect.request.type, runId },
-              cause,
-            ).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                  // A failed read cannot identify the attempt. Keep retry ownership
-                  // rather than settling whichever attempt happens to be current.
-                  if (
-                    !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                    failure.attemptId === undefined ||
-                    failure.rootNodeId === undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  const message = ProviderTurnStartService.startFailureMessage(failure).trim();
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
-                    // The cause's text tells a removed or disabled instance apart from a plain failure.
-                    ...(message === "" ? {} : { message }),
+    ) {
+      const refusal = yield* breakerRefusalNow;
+      if (refusal !== null) {
+        yield* Effect.logWarning("Refusing provider turn start: circuit breaker open", {
+          effectId: effect.id,
+          runId,
+          refusal,
+        });
+        return yield* new OrchestrationEffectExecutionError({
+          effectId: effect.id,
+          effectType: effect.request.type,
+          cause: refusal,
+          retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
+        });
+      }
+      return yield* providerTurnStart
+        .start({ threadId: effect.threadId, runId, willRetry, launchSlot })
+        .pipe(
+          Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
+          Effect.tapCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.void : recordBreakerFailure,
+          ),
+          // A start that failed before reaching the provider shows its retry on the run, and the
+          // retries a run already spent on later failures count against the same budget.
+          Effect.catchCauseIf(
+            (cause) =>
+              willRetry &&
+              effect.request.type === "provider-turn.start" &&
+              !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.gen(function* () {
+                const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                if (
+                  !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                  failure.attemptId === undefined ||
+                  failure.rootNodeId === undefined ||
+                  !startNeedsAWait(failure)
+                ) {
+                  return yield* Effect.failCause(cause);
+                }
+                const ids = {
+                  threadId: effect.threadId,
+                  runId,
+                  attemptId: failure.attemptId,
+                  rootNodeId: failure.rootNodeId,
+                };
+                // The failure just recorded may have opened the breaker: refuse the
+                // re-enqueue instead of spending another start on a saturated host.
+                const breakerState = yield* Ref.get(startBreaker);
+                if (isStartCircuitBreakerOpen(breakerState)) {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  const refusal =
+                    startCircuitBreakerRefusal(breakerState, readHostHealth(), nowMs) ??
+                    "start circuit breaker open after repeated start failures";
+                  return yield* new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause: refusal,
+                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
                   });
-                }),
+                }
+                const retry = yield* providerTurnStart
+                  .recordStartRetry({ ...ids, cause: failure })
+                  .pipe(
+                    Effect.catchCause((recordCause) =>
+                      Effect.logWarning(
+                        "Could not record a run start retry",
+                        { runId },
+                        recordCause,
+                      ).pipe(Effect.as({ attempt: effect.attemptCount })),
+                    ),
+                  );
+                if (retry === "exhausted") {
+                  return yield* providerTurnStart.failStartingRun({
+                    ...ids,
+                    message: ProviderTurnStartService.startFailureMessage(failure),
+                  });
+                }
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause: failure,
+                  retryDelayMs: startRetryDelayMs(retry.attempt),
+                });
+              }),
+          ),
+          Effect.catchCauseIf(
+            (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              logFailure("Error")(
+                "Last run start attempt failed",
+                { effectId: effect.id, effectType: effect.request.type, runId },
+                cause,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    // A failed read cannot identify the attempt. Keep retry ownership
+                    // rather than settling whichever attempt happens to be current.
+                    if (
+                      !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                      failure.attemptId === undefined ||
+                      failure.rootNodeId === undefined
+                    ) {
+                      return Effect.failCause(cause);
+                    }
+                    const message = ProviderTurnStartService.startFailureMessage(failure).trim();
+                    return providerTurnStart.failStartingRun({
+                      threadId: effect.threadId,
+                      runId,
+                      attemptId: failure.attemptId,
+                      rootNodeId: failure.rootNodeId,
+                      // The cause's text tells a removed or disabled instance apart from a plain failure.
+                      ...(message === "" ? {} : { message }),
+                    });
+                  }),
+                ),
               ),
-            ),
-        ),
-      );
+          ),
+        );
+    });
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;

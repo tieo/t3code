@@ -15882,6 +15882,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getRuntimeResponseContext(command.threadId, command.requestId)
       .pipe(mapDispatchError(command))).node;
     if (node === undefined) return;
+    // A message-capability answer also travels as an async-answer chat message
+    // (steered, or queued behind the active run). When that message's run is
+    // queued or already ran, the answer reached the agent that way and the
+    // respond delivery failing afterwards is not a lost answer: no banner.
+    const answerRecords = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], {
+        messageIds: [MessageId.make(`async-answer:${command.requestId}`)],
+      })
+      .pipe(mapDispatchError(command));
+    const answerMessage = answerRecords.messages[0];
+    if (answerMessage !== undefined && answerMessage.runId !== null) {
+      const { runs: answerRuns } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [answerMessage.runId],
+        })
+        .pipe(mapDispatchError(command));
+      const answerRun = answerRuns[0];
+      if (
+        answerRun !== undefined &&
+        answerRun.status !== "failed" &&
+        answerRun.status !== "cancelled" &&
+        answerRun.status !== "interrupted"
+      ) {
+        return;
+      }
+    }
     const now = yield* DateTime.now;
     yield* emit(
       events,

@@ -691,7 +691,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
           if (input.action === "settle") {
             return yield* threads
-              .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+              .settleThread({
+                ...common,
+                byOwnAgent: caller?.id === projection.thread.id,
+                ...(input.escalationRef === undefined
+                  ? {}
+                  : { escalationRef: input.escalationRef }),
+              })
               .pipe(Effect.mapError(dispatchFailure));
           }
           if (input.action === "delete" && caller?.id === projection.thread.id) {
@@ -723,6 +729,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   code: "invalid_request",
                   message:
                     "Thread has a pending request for the user; snooze refused so the question stays visible.",
+                });
+              }
+              // Agent-solvable work stays visible: a running agent or a failed
+              // status is work only an agent can clear, not an external wait.
+              // An escalationRef names the owner carrying that work instead.
+              if (
+                shell !== null &&
+                input.escalationRef === undefined &&
+                (shell.activeRunId !== null || shell.status === "failed")
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has agent-solvable work (an active run or a failed status); snooze refused so the work stays visible. Pass escalationRef naming its owner to snooze anyway.",
                 });
               }
               const snoozeReason = input.snoozeReason?.trim();

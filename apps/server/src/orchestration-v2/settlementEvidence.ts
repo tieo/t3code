@@ -9,6 +9,13 @@ export type SettlementEvidence = {
   readonly mainCommitVerified?: boolean;
   /** A deployed revision was recorded for this thread's work. */
   readonly deployedRevRecorded?: boolean;
+  /**
+   * Reference (thread, board item, request) that owns the remaining ship/deploy
+   * step. Waives partial and branch-only refusals only: the caller names where
+   * the rest is tracked instead of settling as if it were done. An explicit
+   * not-done statement is never waived.
+   */
+  readonly escalationRef?: string;
 };
 
 export type SettlementRefusalKind = "not-done" | "partial" | "branch-only" | "relay-promise";
@@ -111,10 +118,12 @@ export function evaluateSettlementEvidence(input: {
   const text = input.latestAssistantText ?? "";
   const sentences = text === "" ? [] : sentencesOf(text);
   const evidence = input.evidence ?? {};
+  const escalationRef = evidence.escalationRef?.trim() ?? "";
   const shipped =
     evidence.mergedPullRequest === true ||
     evidence.mainCommitVerified === true ||
     evidence.deployedRevRecorded === true ||
+    escalationRef !== "" ||
     deployedTextEvidence.test(text);
 
   const hard = firstMatch(hardNotDone, sentences);
@@ -152,8 +161,12 @@ export function evaluateSettlementEvidence(input: {
     }
   }
   // Git ahead-of-default is caller-read state, so only caller-verified
-  // evidence waives it; a text claim of ancestry does not.
-  const branchShipped = evidence.mergedPullRequest === true || evidence.mainCommitVerified === true;
+  // evidence waives it; a text claim of ancestry does not. An escalationRef
+  // also waives it: the caller names who owns landing the commits.
+  const branchShipped =
+    evidence.mergedPullRequest === true ||
+    evidence.mainCommitVerified === true ||
+    escalationRef !== "";
   if (!branchShipped && input.branchAheadOfDefault !== null && input.branchAheadOfDefault > 0) {
     refusals.push({
       kind: "branch-only",

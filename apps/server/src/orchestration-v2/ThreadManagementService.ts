@@ -615,6 +615,8 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly byOwnAgent: boolean;
+    /** Names who owns the remaining ship/deploy step; waives partial/branch-only refusals. */
+    readonly escalationRef?: string;
   }) => Effect.Effect<
     { readonly sequence: number } | { readonly settlesWhenTurnEnds: true },
     | Orchestrator.OrchestratorV2Error
@@ -1955,6 +1957,7 @@ const make = Effect.gen(function* () {
     readonly worktreePath: string | null;
     readonly mergedPullRequest: boolean;
     readonly delegated: boolean;
+    readonly escalationRef?: string;
   }) {
     if (input.delegated) return null;
     const records = yield* orchestrator
@@ -1976,7 +1979,10 @@ const make = Effect.gen(function* () {
     const result = evaluateSettlementEvidence({
       latestAssistantText: latestAssistant?.text ?? null,
       branchAheadOfDefault,
-      evidence: { mergedPullRequest: input.mergedPullRequest },
+      evidence: {
+        mergedPullRequest: input.mergedPullRequest,
+        ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
+      },
     });
     return result.allowed ? null : settlementRefusalReason(result);
   });
@@ -2004,6 +2010,7 @@ const make = Effect.gen(function* () {
           (link) => link.snapshot?.state === "merged",
         ),
         delegated: isDelegatedAppThread(shell),
+        ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
       });
       if (refusal !== null) {
         return yield* new ThreadManagementSettlementRefusedError({
