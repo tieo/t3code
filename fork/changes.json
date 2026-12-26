@@ -13,14 +13,15 @@
     },
     {
       "id": "final-answers-machine-prompts",
-      "summary": "Final answers only also hides machine-sent prompts (hooks, scheduled tasks, turn-end checks, other agents) together with their replies, and completed notifications",
+      "summary": "Final answers only hides automated prompts and completed notifications, keeps replies regardless of prompt author, and preserves a row in populated conversations",
       "terms": [
         "hide machine sent prompts",
         "final answers only hooks",
         "scheduled task prompts in chat",
         "turn end check message hide",
         "final answers only other session replies",
-        "orphaned final answer no prompt context"
+        "orphaned final answer no prompt context",
+        "empty thread hidden messages"
       ],
       "upstream": []
     },
