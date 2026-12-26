@@ -42,6 +42,8 @@ export interface PlacementWorkload {
   readonly requiredCapabilities?: PlacementRequiredCapabilities | undefined;
   readonly pinnedHostId?: EnvironmentId | undefined;
   readonly currentHostId?: EnvironmentId | undefined;
+  /** Hosts the caller already ruled out for this start (e.g. the job's cwd does not exist there). */
+  readonly excludedHostIds?: ReadonlyArray<EnvironmentId> | undefined;
 }
 
 export type PlacementDecision =
@@ -195,6 +197,7 @@ export function scoreNode(node: HostNodeSnapshot, workload: PlacementWorkload): 
 }
 
 type StaticRejection =
+  | "excluded_by_caller"
   | "pinned_host_mismatch"
   | "seat_group_isolated"
   | "provider_auth_unknown"
@@ -216,6 +219,9 @@ function checkStaticEligibility(
   requiredSeatGroup: HostSeatGroup,
   requiredMemGiB: number,
 ): StaticRejection | null {
+  if (workload.excludedHostIds?.includes(node.environmentId)) {
+    return "excluded_by_caller";
+  }
   if (workload.pinnedHostId !== undefined && node.environmentId !== workload.pinnedHostId) {
     return "pinned_host_mismatch";
   }

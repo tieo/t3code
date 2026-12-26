@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -405,35 +406,46 @@ const make = Effect.gen(function* () {
               capabilities: new Set(["orchestration"]),
               issuedAt: 0,
             });
-      const workload = {
-        kind: "job" as const,
-        weight: "heavy" as const,
-        minMemGiB: input.memoryGiB ?? 4,
-        seatGroup: "personal" as const,
-        ...(hereId === undefined ? {} : { currentHostId: hereId }),
-      };
-      const decision =
-        jobScope !== undefined
-          ? yield* schedulerOption.value.chooseHost(jobScope, workload)
-          : yield* schedulerOption.value.chooseHostFromCache(workload);
-      if (decision.kind === "reject") {
-        return yield* new JobsError({
-          reason: "invalid",
-          detail: `No eligible host for capacity job placement (${decision.reason}).`,
-        });
-      }
-      if (decision.kind === "queue") {
-        return yield* new JobsError({
-          reason: "launch",
-          detail: `Cluster is at capacity for job placement (${decision.reason}); retry after ${Math.ceil(decision.retryAfterMs / 1000)}s.`,
-        });
-      }
-      if (
-        hereId !== undefined &&
-        decision.environmentId !== hereId &&
-        jobScope !== undefined &&
-        Option.isSome(forwardingOption)
-      ) {
+      // A host can win placement without having this job's cwd (a checkout
+      // that exists only here): its start then rejects the cwd. Exclude such
+      // hosts and choose again instead of failing the start outright.
+      const ruledOut: Array<EnvironmentId> = [];
+      while (true) {
+        const workload = {
+          kind: "job" as const,
+          weight: "heavy" as const,
+          minMemGiB: input.memoryGiB ?? 4,
+          seatGroup: "personal" as const,
+          ...(hereId === undefined ? {} : { currentHostId: hereId }),
+          ...(ruledOut.length === 0 ? {} : { excludedHostIds: ruledOut }),
+        };
+        const decision =
+          jobScope !== undefined
+            ? yield* schedulerOption.value.chooseHost(jobScope, workload)
+            : yield* schedulerOption.value.chooseHostFromCache(workload);
+        if (decision.kind === "reject") {
+          return yield* new JobsError({
+            reason: "invalid",
+            detail:
+              ruledOut.length === 0
+                ? `No eligible host for capacity job placement (${decision.reason}).`
+                : `No eligible host has the working directory ${input.cwd}; placement candidates without it: ${ruledOut.join(", ")}.`,
+          });
+        }
+        if (decision.kind === "queue") {
+          return yield* new JobsError({
+            reason: "launch",
+            detail: `Cluster is at capacity for job placement (${decision.reason}); retry after ${Math.ceil(decision.retryAfterMs / 1000)}s.`,
+          });
+        }
+        if (
+          hereId === undefined ||
+          decision.environmentId === hereId ||
+          jobScope === undefined ||
+          Option.isNone(forwardingOption)
+        ) {
+          break;
+        }
         const forwarded = yield* forwardingOption.value
           .call(jobScope, RemoteJobStartTool, decision.environmentId, {
             threadId: input.threadId,
@@ -447,20 +459,29 @@ const make = Effect.gen(function* () {
               : { receiptOnlyOnSuccess: input.receiptOnlyOnSuccess }),
           })
           .pipe(
-            Effect.mapError(
-              (cause) =>
-                new JobsError({
-                  reason: "launch",
-                  detail: `Failed to start job on ${decision.environmentId}: ${cause.message}`,
-                  cause,
-                }),
-            ),
+            Effect.map((right) => ({ _tag: "Right" as const, right })),
+            Effect.catchCause((cause) => Effect.succeed({ _tag: "Left" as const, cause })),
           );
-        return {
-          ...forwarded,
-          ...(executionMinutes === undefined ? {} : { executionMinutes }),
-          environmentId: decision.environmentId,
-        };
+        if (forwarded._tag === "Right") {
+          return {
+            ...forwarded.right,
+            ...(executionMinutes === undefined ? {} : { executionMinutes }),
+            environmentId: decision.environmentId,
+          };
+        }
+        const cause = forwarded.cause;
+        const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+        const message = String(
+          (failure as { message?: unknown } | null)?.message ?? Cause.pretty(cause),
+        );
+        if (!message.includes("cwd must be an existing absolute directory")) {
+          return yield* new JobsError({
+            reason: "launch",
+            detail: `Failed to start job on ${decision.environmentId}: ${message}`,
+            cause: failure ?? cause,
+          });
+        }
+        ruledOut.push(decision.environmentId);
       }
     }
     const jobId = `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;

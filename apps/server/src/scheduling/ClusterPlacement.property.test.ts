@@ -177,7 +177,10 @@ describe("ClusterPlacement.chooseHost property tests", () => {
     const placedMixed = chooseHost(workload, [laptopLike, mixedDeclared], NOW_MS, (id, reason) => {
       refused[id] = reason;
     });
-    expect(placedMixed).toMatchObject({ kind: "place", environmentId: mixedDeclared.environmentId });
+    expect(placedMixed).toMatchObject({
+      kind: "place",
+      environmentId: mixedDeclared.environmentId,
+    });
     expect(refused[laptopLike.environmentId]).toBe("seat_group_isolated");
     const personalOnly = makeHealthyNode("personal-host", {
       usableProviders: ["claudeAgent"],
@@ -194,6 +197,34 @@ describe("ClusterPlacement.chooseHost property tests", () => {
     if (placed.kind === "place") {
       expect(placed.environmentId).toBe(personalOnly.environmentId);
     }
+  });
+
+  it("never places on a caller-excluded host, and rejects when all are excluded", () => {
+    const workload: PlacementWorkload = {
+      kind: "job",
+      weight: "heavy",
+      minMemGiB: 4,
+      seatGroup: "personal",
+    };
+    const busy = makeHealthyNode("busy-host", { cpuUsedPercent: 5, memAvailableGiB: 30 });
+    const idle = makeHealthyNode("idle-host", { cpuUsedPercent: 0, memAvailableGiB: 40 });
+    const refused: Record<string, string> = {};
+    const placed = chooseHost(
+      { ...workload, excludedHostIds: [idle.environmentId] },
+      [busy, idle],
+      NOW_MS,
+      (id, reason) => {
+        refused[id] = reason;
+      },
+    );
+    expect(placed).toMatchObject({ kind: "place", environmentId: busy.environmentId });
+    expect(refused[idle.environmentId]).toBe("excluded_by_caller");
+    const rejected = chooseHost(
+      { ...workload, excludedHostIds: [busy.environmentId, idle.environmentId] },
+      [busy, idle],
+      NOW_MS,
+    );
+    expect(rejected).toEqual({ kind: "reject", reason: "no_eligible_host" });
   });
 
   it("treats an unconfigured seat group as unknown, not personal", () => {
