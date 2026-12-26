@@ -549,7 +549,12 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   const outputSchema = Schema.Struct({
     title: Schema.String,
     needsRefinement: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-    verdict: Schema.optional(Schema.Literals(["fit", "unfit"])),
+    // Required in the JSON schema: Codex strict output rejects schemas that omit a
+    // property from required. A reply without a verdict decodes as "unfit", i.e. the
+    // returned title stands, as an absent verdict meant before.
+    verdict: Schema.Literals(["fit", "unfit"]).pipe(
+      Schema.withDecodingDefault(Effect.succeed("unfit")),
+    ),
   });
 
   return { prompt, outputSchema };
