@@ -1942,6 +1942,9 @@ export default function ChatView(props: ChatViewProps) {
             displayName: dispatchedProviderEntry.snapshot.displayName,
             phase: dispatchedProviderStartup.phase,
             ...(dispatchedProviderStartup.waitingToStart ? { waitingToStart: true } : {}),
+            ...(dispatchedProviderStartup.startDeferral === undefined
+              ? {}
+              : { startDeferral: dispatchedProviderStartup.startDeferral }),
           })
         : null;
   const activeRunPreparing = activeActivityRun?.status === "preparing";

@@ -76,7 +76,11 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 export function pendingProviderStartup(
   projection: ThreadStructure | null,
   instanceId: ProviderInstanceId,
-): { readonly phase: string | undefined; readonly waitingToStart?: boolean } | null {
+): {
+  readonly phase: string | undefined;
+  readonly waitingToStart?: boolean;
+  readonly startDeferral?: OrchestrationV2ThreadProjection["runs"][number]["startDeferral"];
+} | null {
   const session = projection?.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === instanceId,
   );
@@ -84,16 +88,26 @@ export function pendingProviderStartup(
   if (phase === undefined && !sessionNeedsLaunch(session)) return null;
   // No phase and no provider turn for the starting run: the server has not begun the
   // launch yet (paced or held), so the send is waiting to start, not starting.
-  const waitingToStart =
-    phase === undefined &&
-    projection !== null &&
-    projection.runs.some(
-      (run) =>
-        run.providerInstanceId === instanceId &&
-        run.status === "starting" &&
-        !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
-    );
-  return { phase, ...(waitingToStart ? { waitingToStart: true as const } : {}) };
+  const waitingRun =
+    phase === undefined && projection !== null
+      ? projection.runs.find(
+          (run) =>
+            run.providerInstanceId === instanceId &&
+            run.status === "starting" &&
+            !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
+        )
+      : undefined;
+  return {
+    phase,
+    ...(waitingRun === undefined
+      ? {}
+      : {
+          waitingToStart: true as const,
+          ...(waitingRun.startDeferral === undefined
+            ? {}
+            : { startDeferral: waitingRun.startDeferral }),
+        }),
+  };
 }
 
 function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {
@@ -177,6 +191,19 @@ export type ProviderDrivers = ReadonlyArray<
   Pick<ServerProvider, "instanceId" | "driver" | "displayName">
 >;
 
+function startDeferralReasonText(
+  reason: NonNullable<OrchestrationV2ThreadProjection["runs"][number]["startDeferral"]>["reason"],
+): string {
+  switch (reason) {
+    case "pressure_hold":
+      return "host pressure";
+    case "local_turn_limit":
+      return "local turn limit";
+    case "capacity_unavailable":
+      return "capacity check";
+  }
+}
+
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
@@ -185,6 +212,8 @@ export function presentProviderStarting(input: {
   readonly phase?: string | undefined;
   /** The server has not begun the provider turn yet (paced, held, or queued behind capacity). */
   readonly waitingToStart?: boolean;
+  /** Why the start waits and when it is next tried, when the server reported both. */
+  readonly startDeferral?: OrchestrationV2ThreadProjection["runs"][number]["startDeferral"];
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
@@ -192,9 +221,17 @@ export function presentProviderStarting(input: {
   const name =
     input.displayName?.trim() ||
     (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
+  // oxlint-disable-next-line effecttsgo/global-date -- The retry countdown is wall-clock time.
+  const nowMs = Date.now();
+  const deferralMinutes =
+    input.startDeferral === undefined
+      ? undefined
+      : Math.max(1, Math.ceil((input.startDeferral.retryAt.epochMilliseconds - nowMs) / 60_000));
   const label =
     input.waitingToStart === true
-      ? msg`Waiting to start`
+      ? input.startDeferral === undefined
+        ? msg`Waiting to start`
+        : msg`Waiting to start: ${{ reason: startDeferralReasonText(input.startDeferral.reason) }} · retry in ${{ minutes: deferralMinutes }}m`
       : name === undefined
         ? msg({ context: "a provider is launching" })`Starting`
         : providerStartingPhase(input.phase, name);
@@ -232,6 +269,7 @@ function providerStarting(
     displayName: provider?.displayName,
     phase,
     waitingToStart,
+    ...(run.startDeferral === undefined ? {} : { startDeferral: run.startDeferral }),
   });
 }
 

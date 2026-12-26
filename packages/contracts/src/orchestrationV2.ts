@@ -1007,6 +1007,14 @@ export const OrchestrationV2QueueHoldReason = Schema.Literals([
 ]);
 export type OrchestrationV2QueueHoldReason = typeof OrchestrationV2QueueHoldReason.Type;
 
+/** Why a starting run's provider turn has not begun yet; absent once it has. */
+export const OrchestrationV2StartDeferralReason = Schema.Literals([
+  "pressure_hold",
+  "local_turn_limit",
+  "capacity_unavailable",
+]);
+export type OrchestrationV2StartDeferralReason = typeof OrchestrationV2StartDeferralReason.Type;
+
 /** `model_list`: an imported session's first run started on the model list's first entry with room. */
 export const OrchestrationV2FullPickReason = Schema.Literal("model_list");
 export type OrchestrationV2FullPickReason = typeof OrchestrationV2FullPickReason.Type;
@@ -1028,6 +1036,13 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeldAt: Schema.optional(Schema.DateTimeUtc),
   /** When a queue a provider failure held is sent again on its own; absent once that is off. */
   queueRetryAt: Schema.optional(Schema.DateTimeUtc),
+  /** Why this starting run still waits for its provider turn, and when it is next tried. */
+  startDeferral: Schema.optional(
+    Schema.Struct({
+      reason: OrchestrationV2StartDeferralReason,
+      retryAt: Schema.DateTimeUtc,
+    }),
+  ),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -3463,6 +3478,12 @@ export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => (
   workStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
   queueHeldAt: Schema.optional(Schema.DateTimeUtcFromString),
   queueRetryAt: Schema.optional(Schema.DateTimeUtcFromString),
+  startDeferral: Schema.optional(
+    Schema.Struct({
+      reason: OrchestrationV2StartDeferralReason,
+      retryAt: Schema.DateTimeUtcFromString,
+    }),
+  ),
   collectsUntil: Schema.optional(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2RunJson = typeof OrchestrationV2RunJson.Type;

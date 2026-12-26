@@ -19,7 +19,7 @@ import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
@@ -547,6 +547,30 @@ describe("thread execution presentation", () => {
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
         ?.providerStartingLabel,
     ).toBe("Waiting to start");
+  });
+
+  it("names the deferral reason and retry wait for a held start", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(DateTime.toEpochMillis(now));
+    try {
+      const startingRun = {
+        ...run("run-deferred-reason", 1, "starting"),
+        startDeferral: {
+          reason: "pressure_hold" as const,
+          retryAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 180_000),
+        },
+      };
+      const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
+      const instanceId = startingRun.providerInstanceId;
+      const driver = ProviderDriverKind.make("acpRegistry");
+
+      expect(
+        deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
+          ?.providerStartingLabel,
+      ).toBe("Waiting to start: host pressure · retry in 3m");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
