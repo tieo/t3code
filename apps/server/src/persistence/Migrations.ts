@@ -516,23 +516,23 @@ const migrationEntries = [
     () => import("./Migrations/182_PullRequestWatchCandidateIndex.ts"),
   ],
   [183, "RemoteResultIndex", () => import("./Migrations/183_RemoteResultIndex.ts")],
-  [184, "DeletedThreadIndex", () => import("./Migrations/184_DeletedThreadIndex.ts")],
-  [185, "RunProviderInstanceIndex", () => import("./Migrations/185_RunProviderInstanceIndex.ts")],
-  [186, "WorkflowStepThreadIndexes", () => import("./Migrations/186_WorkflowStepThreadIndexes.ts")],
+  [184, "ModelRequests", () => import("./Migrations/184_ModelRequests.ts")],
+  [185, "DeletedThreadIndex", () => import("./Migrations/185_DeletedThreadIndex.ts")],
+  [186, "RunProviderInstanceIndex", () => import("./Migrations/186_RunProviderInstanceIndex.ts")],
+  [187, "WorkflowStepThreadIndexes", () => import("./Migrations/187_WorkflowStepThreadIndexes.ts")],
   [
-    187,
+    188,
     "ProviderAutoUpdateReleases",
-    () => import("./Migrations/187_ProviderAutoUpdateReleases.ts"),
+    () => import("./Migrations/188_ProviderAutoUpdateReleases.ts"),
   ],
-  [188, "ScheduledTaskCreatedFrom", () => import("./Migrations/188_ScheduledTaskCreatedFrom.ts")],
-  [189, "ContextHandoffWindowIndex", () => import("./Migrations/189_ContextHandoffWindowIndex.ts")],
+  [189, "ScheduledTaskCreatedFrom", () => import("./Migrations/189_ScheduledTaskCreatedFrom.ts")],
+  [190, "ContextHandoffWindowIndex", () => import("./Migrations/190_ContextHandoffWindowIndex.ts")],
   [
-    190,
+    191,
     "ScopedMessageSearchThreadTriggers",
-    () => import("./Migrations/190_ScopedMessageSearchThreadTriggers.ts"),
+    () => import("./Migrations/191_ScopedMessageSearchThreadTriggers.ts"),
   ],
-  [191, "RefreshEscapeSearchText", () => import("./Migrations/191_RefreshEscapeSearchText.ts")],
-  [192, "ModelRequests", () => import("./Migrations/192_ModelRequests.ts")],
+  [192, "RefreshEscapeSearchText", () => import("./Migrations/192_RefreshEscapeSearchText.ts")],
   [193, "WorkflowStepMessage", () => import("./Migrations/193_WorkflowStepMessage.ts")],
   [196, "DeletedThreadCleanupClaims", () => import("./Migrations/196_DeletedThreadCleanupClaims.ts")],
   [197, "LatestAuthoredMessageIndex", () => import("./Migrations/197_LatestAuthoredMessageIndex.ts")],
@@ -547,7 +547,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 140, 149, 159, 163,
-  171, 173, 175, 178, 191, 197, 198, 199, 201,
+  171, 173, 175, 178, 192, 197, 198, 199, 201,
 ]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
