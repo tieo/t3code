@@ -114,13 +114,6 @@ export function placementSeatGroup(
   return undefined;
 }
 
-/** A host holds a work seat when it declares the work group or a usable/unknown seat is a work seat. */
-export function nodeHoldsWorkSeat(node: HostNodeSnapshot): boolean {
-  if (node.seatGroups.includes("work")) return true;
-  const seats = [...(node.usableProviderInstances ?? []), ...(node.unknownProviderSeats ?? [])];
-  return seats.some((seatId) => isWorkSeatId(seatId));
-}
-
 export function matchesCapabilities(
   node: Pick<HostNodeSnapshot, "capabilities">,
   required?: PlacementRequiredCapabilities,
@@ -227,11 +220,6 @@ function checkStaticEligibility(
     return "pinned_host_mismatch";
   }
   if (!node.seatGroups.includes(requiredSeatGroup)) {
-    return "seat_group_isolated";
-  }
-  // Personal work never lands on a host holding a work seat, even when that
-  // host also declares the personal group (or an older peer still defaults to it).
-  if (requiredSeatGroup === "personal" && nodeHoldsWorkSeat(node)) {
     return "seat_group_isolated";
   }
   if (!matchesProviderEligibility(node, workload)) {

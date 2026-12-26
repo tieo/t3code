@@ -524,7 +524,7 @@ describe("ClusterScheduler Stage 3 integration", () => {
     ).toEqual({ kind: "reject", reason: "provider_auth_unknown" });
   });
 
-  it("advertises no seat group when none is declared, and never personal on a work-seat host", () => {
+  it("advertises exactly the declared seat groups, whatever seats are signed in", () => {
     const resources = {
       sampledAt: NOW_MS,
       cpuCount: 8,
@@ -580,7 +580,8 @@ describe("ClusterScheduler Stage 3 integration", () => {
         },
       ],
     });
-    expect(workHost.seatGroups).toEqual([]);
+    // Declared personal plus a usable work-configured seat: declared groups stand.
+    expect(workHost.seatGroups).toEqual(["personal"]);
     expect(workHost.usableProviderInstances).toEqual(["claudeAgent"]);
   });
 

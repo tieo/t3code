@@ -150,7 +150,7 @@ function makeHealthyNode(id: string, overrides: Partial<HostNodeSnapshot> = {}):
 }
 
 describe("ClusterPlacement.chooseHost property tests", () => {
-  it("never places a personal workload on a host holding a work seat", () => {
+  it("places personal work by declared groups only, never by signed-in seats", () => {
     const workload: PlacementWorkload = {
       kind: "resumed_thread",
       weight: "light",
@@ -159,21 +159,26 @@ describe("ClusterPlacement.chooseHost property tests", () => {
       provider: "claudeAgent",
       seatId: "claudeAgent",
     };
+    // Declared work-only (the employer laptop shape): no personal thread, even
+    // though it also holds a usable personal seat.
     const laptopLike = makeHealthyNode("laptop", {
+      seatGroups: ["work"],
       usableProviders: ["claudeAgent"],
       usableProviderInstances: ["claudeAgent", "claudeWork"],
     });
+    // Declared personal with a usable work seat: personal still places there;
+    // signed-in seats never narrow declared eligibility.
     const mixedDeclared = makeHealthyNode("mixed", {
       seatGroups: ["work", "personal"],
-      usableProviderInstances: ["claudeAgent"],
+      usableProviders: ["claudeAgent"],
+      usableProviderInstances: ["claudeAgent", "claudeWork"],
     });
     const refused: Record<string, string> = {};
-    const rejected = chooseHost(workload, [laptopLike, mixedDeclared], NOW_MS, (id, reason) => {
+    const placedMixed = chooseHost(workload, [laptopLike, mixedDeclared], NOW_MS, (id, reason) => {
       refused[id] = reason;
     });
-    expect(rejected).toEqual({ kind: "reject", reason: "no_host_matching_seat_group" });
+    expect(placedMixed).toMatchObject({ kind: "place", environmentId: mixedDeclared.environmentId });
     expect(refused[laptopLike.environmentId]).toBe("seat_group_isolated");
-    expect(refused[mixedDeclared.environmentId]).toBe("seat_group_isolated");
     const personalOnly = makeHealthyNode("personal-host", {
       usableProviders: ["claudeAgent"],
       usableProviderInstances: ["claudeAgent"],
