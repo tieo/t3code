@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
+import { useProject, useThreadWorkspace } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -1375,6 +1376,7 @@ function UserTimelineRow({
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
+                    linkedSender={row.message.linkedSender}
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
                   />
@@ -1498,6 +1500,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  linkedSender?: OrchestrationV2LinkedSender | undefined;
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
@@ -1540,6 +1543,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               text={props.text}
               renderContextReference={props.renderContextReference}
               skills={props.skills}
+              linkedSender={props.linkedSender}
               markdownCwd={props.markdownCwd}
             />
             {props.quotes.map(({ record, start }) => (
@@ -1577,9 +1581,17 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  linkedSender?: OrchestrationV2LinkedSender | undefined;
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const sender = props.linkedSender;
+  const workspace = useThreadWorkspace(sender ?? null);
+  const project = useProject(
+    sender && workspace
+      ? { environmentId: sender.environmentId, projectId: workspace.projectId }
+      : null,
+  );
   if (props.text.length === 0) {
     return null;
   }
@@ -1602,8 +1614,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   return (
     <ChatMarkdown
       text={text}
-      cwd={props.markdownCwd}
-      threadRef={ctx.threadRef ?? undefined}
+      cwd={sender ? (workspace?.worktreePath ?? project?.workspaceRoot) : props.markdownCwd}
+      threadRef={sender ?? ctx.threadRef ?? undefined}
+      onOpenFilePanel={
+        sender ? () => ctx.onOpenThread(sender.threadId, sender.environmentId) : undefined
+      }
       skills={props.skills}
       className="text-message-foreground user-message-markdown"
       lineBreaks
