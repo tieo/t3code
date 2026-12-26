@@ -81,6 +81,14 @@ describe("fallbackTextGenerationModelSelection", () => {
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
+  it("tries Muse before Claude when both are enabled", () => {
+    expect(
+      fallbackTextGenerationModelSelection(
+        {},
+        (instanceId) => instanceId === "muse" || instanceId === "claudeAgent",
+      ),
+    ).toEqual({ instanceId: "muse", model: "muse-ember-1.1" });
+  });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".
   it("uses Composer 2.5 when only Cursor is enabled", () => {
     expect(

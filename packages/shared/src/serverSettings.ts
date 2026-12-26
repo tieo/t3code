@@ -58,9 +58,9 @@ export function isModelSelectionProviderEnabled(
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
+  "muse",
   "claudeAgent",
   "cursor",
-  "muse",
   "pi",
   "opencode",
   "antigravity",
