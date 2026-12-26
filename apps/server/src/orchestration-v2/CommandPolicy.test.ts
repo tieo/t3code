@@ -471,3 +471,48 @@ layer("CommandPolicyV2", (it) => {
       }),
   );
 });
+
+it("queues a fresh message behind unheld queued runs instead of starting past them", () => {
+  const queuedProjection = (queueHeld: boolean) =>
+    ({
+      runs: [
+        {
+          id: RunId.make("command-policy-queued-run"),
+          status: "queued",
+          queueHeld,
+          providerThreadId: ProviderThreadId.make("command-policy-provider-thread"),
+          userMessageId,
+        },
+      ],
+      runtimeRequests: [],
+      messages: [{ id: userMessageId, text: "first", attachments: [] }],
+      providerThreads: [],
+      providerSessions: [],
+      providerTurns: [],
+    }) as unknown as OrchestrationV2ThreadProjection;
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      queuedProjection(false),
+      { type: "start_immediately" },
+      "auto",
+    ),
+    { type: "queue_after_active" },
+  );
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      queuedProjection(false),
+      { type: "start_immediately" },
+      "steer",
+    ),
+    { type: "queue_after_active" },
+  );
+  // Held runs cannot be promoted either; they must not strand a fresh send behind them.
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      queuedProjection(true),
+      { type: "start_immediately" },
+      "auto",
+    ),
+    { type: "start_immediately" },
+  );
+});
