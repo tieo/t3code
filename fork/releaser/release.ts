@@ -2105,17 +2105,6 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     await Promise.allSettled(pending);
     throw error;
   };
-  // The first failing step ends the release: the others would only finish work nobody publishes.
-  // remote-run stops its heavy-queue job when it gets SIGTERM.
-  const allOrStop = async <T extends readonly unknown[]>(steps: {
-    [K in keyof T]: Promise<T[K]>;
-  }): Promise<T> => {
-    try {
-      return (await Promise.all(steps)) as unknown as T;
-    } catch (error) {
-      return await stopRunning(error, steps);
-    }
-  };
   const supersededOnWorker = (workerHost: string): boolean => {
     const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
     const result =
@@ -2216,10 +2205,15 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           code === 0
             ? resolve(text)
             : reject(
-                new Error(
-                  code === QUEUE_GAVE_UP
-                    ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                    : `Build on ${workerHost} exited with ${code}`,
+                Object.assign(
+                  new Error(
+                    code === QUEUE_GAVE_UP
+                      ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                      : `Build on ${workerHost} exited with ${code}`,
+                  ),
+                  // Keep the worker output: a failed checks phase may still
+                  // carry the gate receipt the browser cross-check needs.
+                  { output: text },
                 ),
               ),
         );
@@ -2232,8 +2226,33 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
     if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
     const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
-    if (receipt.sha !== sha || receipt.imageId !== (await imageId())) {
+    if (receipt.sha !== sha) {
       throw new Error("Web browser tests ran on another commit or release image");
+    }
+    // The release-image cross-check needs the checks gate receipt. When the
+    // checks phase failed without one, the browser result still stands on its
+    // own sha receipt; only an actual image mismatch fails here. The main
+    // release flow still stops on the checks failure itself.
+    let expectedImage: string | undefined;
+    try {
+      expectedImage = await imageId();
+    } catch (error) {
+      const failedOutput = (error as { output?: unknown })?.output;
+      if (typeof failedOutput === "string") {
+        try {
+          expectedImage = gateImage(failedOutput).imageId;
+        } catch {
+          expectedImage = undefined;
+        }
+      }
+    }
+    if (expectedImage !== undefined && receipt.imageId !== expectedImage) {
+      throw new Error("Web browser tests ran on another commit or release image");
+    }
+    if (expectedImage === undefined) {
+      log(
+        `Web browser receipt for ${sha} verified by commit; release-image cross-check unavailable (no gate receipt from the checks phase)`,
+      );
     }
   };
   // The signed Android APKs of the commit, from the build host, as android.ts reported them.
@@ -2297,15 +2316,31 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   if (values.has("validate-only")) {
     const checks = worker("checks");
-    const [output] = await allOrStop<[string, void]>([
-      checks,
-      browserTests(async () => gateImage(await checks).imageId),
-    ]);
-    if (validationKey && output.split("\n").includes(REQUEUE)) {
-      log("Validation inputs changed. Requeuing at full capacity.");
-      await release(values);
-    } else if (!output.includes(`Full validation passed for ${sha} in `)) {
-      throw new Error(`Missing validation result for ${sha}`);
+    const browser = browserTests(async () => gateImage(await checks).imageId);
+    // Deferred phases are independent: both run to completion and both
+    // report, even when one fails. Nothing is published from here, so
+    // stopping the other phase would only lose its result.
+    const [checksResult, browserResult] = await Promise.allSettled([checks, browser]);
+    const describe = (reason: unknown): string =>
+      reason instanceof Error ? reason.message : String(reason);
+    const failures: string[] = [];
+    if (browserResult.status === "rejected") {
+      failures.push(`browser tests: ${describe(browserResult.reason)}`);
+    }
+    if (checksResult.status === "rejected") {
+      failures.push(`validation checks: ${describe(checksResult.reason)}`);
+    } else if (validationKey && checksResult.value.split("\n").includes(REQUEUE)) {
+      if (failures.length === 0) {
+        log("Validation inputs changed. Requeuing at full capacity.");
+        await release(values);
+        return;
+      }
+      failures.push("validation inputs changed; requeue deferred until the browser phase passes");
+    } else if (!checksResult.value.includes(`Full validation passed for ${sha} in `)) {
+      failures.push(`validation checks: missing validation result for ${sha}`);
+    }
+    if (failures.length > 0) {
+      throw new Error(`Post-publication validation failed for ${sha}:\n${failures.join("\n")}`);
     }
     return;
   }
