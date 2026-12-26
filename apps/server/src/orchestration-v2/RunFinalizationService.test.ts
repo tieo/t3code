@@ -275,6 +275,8 @@ it.effect.each([
 
 it.effect("retries a turn-end status read while another Git process holds the index lock", () => {
   let attempts = 0;
+  let locked = true;
+  let recovered = 0;
   const lockedFor = (cwd: string) =>
     new GitCommandError({
       operation: "GitVcsDriver.statusDetails.indexPath",
@@ -291,15 +293,18 @@ it.effect("retries a turn-end status read while another Git process holds the in
         Layer.succeed(VcsStatusBroadcaster.VcsStatusBroadcaster, {
           refreshLocalStatus: (cwd: string) =>
             Effect.suspend(() =>
-              cwd === "/home/user/stale" || ++attempts < 3
+              (cwd === "/home/user/stale" ? locked : ++attempts < 3)
                 ? Effect.fail(lockedFor(cwd))
-                : Effect.succeed({
-                    isRepo: true,
-                    hasPrimaryRemote: false,
-                    isDefaultRef: true,
-                    refName: "main",
-                    hasWorkingTreeChanges: false,
-                    workingTree: { files: [], insertions: 0, deletions: 0 },
+                : Effect.sync(() => {
+                    if (cwd === "/home/user/stale") recovered++;
+                    return {
+                      isRepo: true,
+                      hasPrimaryRemote: false,
+                      isDefaultRef: true,
+                      refName: "main",
+                      hasWorkingTreeChanges: false,
+                      workingTree: { files: [], insertions: 0, deletions: 0 },
+                    };
                   }),
             ),
         } as unknown as VcsStatusBroadcaster.VcsStatusBroadcaster["Service"]),
@@ -340,5 +345,11 @@ it.effect("retries a turn-end status read while another Git process holds the in
       (yield* Fiber.join(stale)).message,
       "Failed to refresh workspace 'stale': GitCommandError: Git command failed",
     );
+    assert.equal(recovered, 0);
+    locked = false;
+    yield* TestClock.adjust("30 seconds");
+    assert.equal(recovered, 1);
+    yield* TestClock.adjust("1 minute");
+    assert.equal(recovered, 1);
   }).pipe(Effect.provide(layer));
 });
