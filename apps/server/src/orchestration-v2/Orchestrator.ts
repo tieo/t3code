@@ -11913,11 +11913,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           jobResultQueue(projection).some((entry) => entry.kind === "job_result")))
         ? latestRun
         : undefined;
-    // An idle thread can still hold queued runs the drain has not reached (held, or
-    // its run-end pass lost the race to this send). A new send queues behind them
-    // instead of jumping the queue; buffered wakes and restart continuations keep
-    // their own lanes.
-    const queuedHead = queuedRunsInDeliveryOrder(projection)[0];
+    // Restart holds keep their place until recovery runs. A stopped or failed
+    // queue must still allow a new turn that can recover it.
+    const queuedHead = queuedRunsInDeliveryOrder(projection).find(
+      (run) =>
+        !run.queueHeld || run.queueHoldReason === "restart" || run.queueHoldReason === "usageLimit",
+    );
     const queuedAhead =
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
