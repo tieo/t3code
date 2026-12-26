@@ -1111,6 +1111,17 @@ function build(values: Map<string, string | true>): void {
       NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
     }
   }
+  // A killed build never reaches the finally that removes its disposable
+  // home, so sweep homes a day old here too; receipts and logs under
+  // cache/receipts stay as the diagnosis evidence.
+  for (const name of NodeFS.readdirSync(root)) {
+    if (!name.startsWith("home-")) continue;
+    const file = NodePath.join(root, name);
+    if (Date.now() - NodeFS.statSync(file).mtimeMs > 24 * 60 * 60 * 1000) {
+      log(`Removing the disposable home of an old build, ${name}`);
+      NodeFS.rmSync(file, { recursive: true, force: true });
+    }
+  }
   const outs = NodePath.join(root, "out");
   for (const name of NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : []) {
     const file = NodePath.join(outs, name);
