@@ -104,11 +104,9 @@ export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): numb
     PRESSURE_DEFERRAL_BASE_MS * 2 ** Math.max(0, consecutiveDeferrals - 1),
   );
 
-// A start held this long is reported, and at twice that it stops yielding to host
-// pressure (the local turn limit still bounds simultaneous starts).
-export const LONG_START_DEFERRAL_REPORT_MS = 300_000;
-export const AGED_START_PRESSURE_BYPASS_MS = 600_000;
-export const AGED_START_LOCAL_BYPASS_MS = 30 * 60_000;
+const LONG_START_DEFERRAL_REPORT_MS = 300_000;
+const AGED_START_PRESSURE_BYPASS_MS = 600_000;
+const AGED_START_LOCAL_BYPASS_MS = 30 * 60_000;
 
 const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
