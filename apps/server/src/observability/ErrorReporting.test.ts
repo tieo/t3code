@@ -43,6 +43,61 @@ describe("ErrorReporting.logger", () => {
     }),
   );
 
+  it.effect("reports a checkpoint baseline timeout by its stable message, without the cause", () =>
+    Effect.gen(function* () {
+      const reports: ErrorReport[] = [];
+      const timeout = Object.assign(new Error("Operation timed out after '5s'"), {
+        _tag: "TimeoutError",
+      });
+      const error = Object.assign(
+        new Error(
+          "Failed to capture checkpoint baseline 180 for scope checkpoint-scope:thread:mcp:abc:name:root.",
+        ),
+        { _tag: "CheckpointBaselineCaptureError", cause: timeout },
+      );
+      yield* Effect.logWarning(
+        "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+        { runId: "run:thread:mcp:abc:ordinal:181", cause: error },
+      ).pipe(
+        Effect.provide(
+          Logger.layer([ErrorReporting.logger(capture(reports), "Warn")], {
+            mergeWithExisting: false,
+          }),
+        ),
+      );
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.error).toBeUndefined();
+      expect(reports[0]?.message).toBe(
+        "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+      );
+      expect(reports[0]?.tags).toEqual({ runId: "run:thread:mcp:abc:ordinal:181" });
+    }),
+  );
+
+  it.effect("still forwards a checkpoint baseline failure that is not a timeout", () =>
+    Effect.gen(function* () {
+      const reports: ErrorReport[] = [];
+      const error = Object.assign(
+        new Error(
+          "Failed to capture checkpoint baseline 3 for scope checkpoint-scope:thread:mcp:abc:name:root.",
+        ),
+        { _tag: "CheckpointBaselineCaptureError", cause: new Error("git failed") },
+      );
+      yield* Effect.logWarning(
+        "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+        { runId: "run:thread:mcp:abc:ordinal:4", cause: error },
+      ).pipe(
+        Effect.provide(
+          Logger.layer([ErrorReporting.logger(capture(reports), "Warn")], {
+            mergeWithExisting: false,
+          }),
+        ),
+      );
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.error).toBe(error);
+    }),
+  );
+
   it.effect("skips non-primitive fields and nested causes stay out of tags", () =>
     Effect.gen(function* () {
       const reports: ErrorReport[] = [];

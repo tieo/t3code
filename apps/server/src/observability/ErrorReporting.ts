@@ -143,6 +143,23 @@ function isInterruption(cause: Cause.Cause<unknown>): boolean {
   });
 }
 
+/**
+ * A baseline capture timing out is the designed fallback: the turn starts without a baseline.
+ * The error's message names the run ordinal and scope, so forwarding it would mint one intake
+ * issue per thread; the log line's own message is stable and groups every occurrence together.
+ */
+function isCheckpointBaselineTimeout(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const tagged = error as { readonly _tag?: unknown; readonly cause?: unknown };
+  if (tagged._tag !== "CheckpointBaselineCaptureError") return false;
+  const cause = tagged.cause;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    (cause as { readonly _tag?: unknown })._tag === "TimeoutError"
+  );
+}
+
 function logText(message: unknown): string | undefined {
   const parts = Array.isArray(message) ? message : [message];
   const text = parts.find((part): part is string => typeof part === "string");
@@ -212,7 +229,7 @@ export const logger = (
       kind: defect !== undefined ? "defect" : "logged",
       level:
         options.logLevel === "Fatal" ? "fatal" : options.logLevel === "Error" ? "error" : "warning",
-      ...(error === undefined ? {} : { error }),
+      ...(error === undefined || isCheckpointBaselineTimeout(error) ? {} : { error }),
       ...(message === undefined ? {} : { message }),
       ...(tags === undefined ? {} : { tags }),
     });
