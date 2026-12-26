@@ -8565,22 +8565,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         left === command.modelSelection.instanceId &&
         leftSelection.model === command.modelSelection.model
           ? { runs: [] }
-          : yield* loadProjectionForCommand(command, ["runs"], {
-              runStatuses: ["queued"],
-              includeLatestExecutedRun: true,
-            });
-      const latest = latestExecutedRun(runs);
+          : yield* loadProjectionForCommand(command, ["runs"], { runStatuses: ["queued"] });
       const pinnedIds = runs.flatMap((run) =>
         run.status === "queued" && run.modelSelection.instanceId === left
           ? [run.userMessageId]
           : [],
       );
+      const latest =
+        pinnedIds.length === 0 || automatic !== undefined
+          ? null
+          : latestExecutedRun(
+              (yield* loadProjectionForCommand(command, ["runs"], {
+                runStatuses: [],
+                includeLatestExecutedRun: true,
+              })).runs,
+            );
       const following =
         pinnedIds.length === 0
           ? []
           : runsFollowingOffLimitedInstance(
               {
-                runs,
+                runs: latest === null ? runs : [...runs, latest],
                 ...(latest == null || automatic !== undefined
                   ? { turnItems: [], providerSessions: [] }
                   : yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
@@ -11556,11 +11561,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           jobResultQueue(projection).some((entry) => entry.kind === "job_result")))
         ? latestRun
         : undefined;
-    // An idle thread can still hold queued runs the drain has not reached (held, or
-    // its run-end pass lost the race to this send). A new send queues behind them
-    // instead of jumping the queue; buffered wakes and restart continuations keep
-    // their own lanes.
-    const queuedHead = queuedRunsInDeliveryOrder(projection)[0];
+    // Restart holds keep their place until recovery runs. A stopped or failed
+    // queue must still allow a new turn that can recover it.
+    const queuedHead = queuedRunsInDeliveryOrder(projection).find(
+      (run) =>
+        !run.queueHeld || run.queueHoldReason === "restart" || run.queueHoldReason === "usageLimit",
+    );
     const queuedAhead =
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
@@ -14228,7 +14234,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       answeredRunId ?? command.usageLimitContinuationOfRunId ?? command.manualContinuationOfRunId;
     const readNotifiedFollowupId = Effect.fnUntraced(function* () {
       const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .getThreadRecords(command.threadId, ["runs", "providerThreads"], {
+          delegatedFollowupsOnly: true,
+        })
         .pipe(mapDispatchError(command));
       const workRunIds = new Set(
         records.providerThreads.flatMap((thread) =>

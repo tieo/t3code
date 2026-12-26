@@ -6146,6 +6146,19 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.notEqual(first.delegatedTaskId, original.id);
 
     yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
+    // A user send would cancel an automatic wake still waiting to start.
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:wake:first-running"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: first.id,
+          occurredAt: now,
+          payload: { ...first, status: "running", startedAt: now },
+        },
+      ],
+    });
     const second = yield* send("user-follow-up", "user");
     yield* closeTask((yield* tasks).find((task) => task.id === second.delegatedTaskId)!);
     // The latest follow-up is closed, so the older open one is not joined.

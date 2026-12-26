@@ -2406,7 +2406,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           dispatchMode: { type: "queue_after_active" },
         });
 
-        // A message sent now lines up behind the wake, not ahead of the capture.
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          before.runs.find((candidate) => candidate.userMessageId === `${threadId}:wake`)?.status,
+          "starting",
+        );
+        // A person can take over until the provider turn begins.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -2422,9 +2427,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         const after = yield* orchestrator.getThreadProjection(threadId);
         const statusOf = (messageId: string) =>
           after.runs.find((candidate) => candidate.userMessageId === messageId)?.status;
-        assert.equal(statusOf(`${threadId}:wake`), "starting");
+        assert.equal(statusOf(`${threadId}:wake`), "interrupted");
         assert.equal(statusOf(`${threadId}:queued`), "queued");
-        assert.equal(statusOf(`${threadId}:later`), "queued");
+        assert.equal(statusOf(`${threadId}:later`), "starting");
         const capture = yield* outbox.get(`effect:checkpoint.capture:${run.id}`);
         assert.equal(Option.getOrThrow(capture).status, "pending");
       }),

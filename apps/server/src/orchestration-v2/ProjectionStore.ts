@@ -748,6 +748,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "latestStartedRunOnly",
   "forkSource",
   "delegatedDeliveriesOnly",
+  "delegatedFollowupsOnly",
   "mailboxDelivery",
   "turnItemRunId",
   "turnItemRunIds",
@@ -776,6 +777,7 @@ export interface ProjectionRecordFilter {
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
   readonly delegatedDeliveriesOnly?: true;
+  readonly delegatedFollowupsOnly?: true;
   readonly mailboxDelivery?: { readonly messageId: MessageId; readonly parentRunId: RunId };
   readonly fullHandoffOmittingItemId?: TurnItemId;
   readonly turnItemId?: TurnItemId;
@@ -6618,6 +6620,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId} AND run_id = ${filter.throughRunId}
                     )`
+              }
+              ${
+                filter?.delegatedFollowupsOnly
+                  ? sql`AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL`
+                  : sql``
               }
               ${
                 filter?.delegatedDeliveriesOnly
