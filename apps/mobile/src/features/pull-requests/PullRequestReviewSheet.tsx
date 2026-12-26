@@ -51,7 +51,7 @@ function useActionSubmission(params: PullRequestParams) {
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
+          ? (errorDisplayMessage(cause, resolveMessage) ?? resolveMessage(msg("Try again.")))
           : gt`The provider could not complete this action. Try again.`,
       );
     }

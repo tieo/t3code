@@ -25,6 +25,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -72,6 +73,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravityAccountEmail,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -87,6 +89,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  type AntigravityAccessProbeResult,
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
@@ -391,7 +394,12 @@ export const AntigravityDriver: ProviderDriver<
   AntigravityUsage.AntigravityUsage
 > = {
   driverKind: DRIVER,
-  metadata: { displayName: "Antigravity", supportsMultipleInstances: true },
+  metadata: {
+    displayName: "Antigravity",
+    supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-instance",
+  },
   configSchema: AntigravitySettings,
   defaultConfig: () => decodeSettings({}),
   usage: AntigravityUsage.antigravityUsageReader,
@@ -1161,7 +1169,20 @@ export const AntigravityDriver: ProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
-      readAccountEmail: usage.accountEmail,
+      // The usage probe names the account; a personal sign-in's profile names it before any probe.
+      readAccountEmail:
+        auth.authMethod === "oauth-personal"
+          ? usage.accountEmail.pipe(
+              Effect.filterOrElse(
+                (email) => Boolean(email),
+                () =>
+                  readAntigravityAccountEmail(profileDirectory).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+              ),
+            )
+          : usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -1174,6 +1195,39 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
+      ...(rememberedMetadata &&
+      cachedStatus?.accessRecovery &&
+      cachedStatus.auth.email &&
+      cachedStatus.message
+        ? {
+            deniedAccount: {
+              email: cachedStatus.auth.email,
+              message: cachedStatus.message,
+              ...(cachedStatus.accessRecovery.deniedAt
+                ? { deniedAt: cachedStatus.accessRecovery.deniedAt }
+                : {}),
+              ...(cachedStatus.accessRecovery.kind === "verification"
+                ? {
+                    verification: {
+                      message: cachedStatus.message,
+                      url: cachedStatus.accessRecovery.url,
+                      linkText: cachedStatus.accessRecovery.label,
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      probeAccess: Effect.suspend((): Effect.Effect<AntigravityAccessProbeResult> =>
+        Effect.flatMap(loadTextGeneration, (service) => service.probeAccess).pipe(
+          Effect.catchCause((cause) =>
+            Effect.succeed({
+              _tag: "Unknown" as const,
+              reason: `Could not load Antigravity text generation: ${Cause.pretty(cause)}`,
+            }),
+          ),
+        ),
+      ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1230,6 +1284,7 @@ export const AntigravityDriver: ProviderDriver<
       ]) {
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
         return yield* makeAntigravityAdapter({
+          captureAccess: provider.captureAccess,
           instanceId,
           selfInvocation,
           environment: processEnvironment,
@@ -1261,22 +1316,27 @@ export const AntigravityDriver: ProviderDriver<
         });
       }),
     });
+    const loadTextGeneration = Effect.promise(
+      () => import("../../textGeneration/AntigravityTextGeneration.ts"),
+    ).pipe(
+      Effect.flatMap(({ makeAntigravityTextGeneration }) =>
+        makeAntigravityTextGeneration({
+          profileDirectory,
+          defaultModel,
+          withProcess: authFlow.withProcess,
+          makeRuntime: (cwd) =>
+            makeRuntime({
+              cwd,
+              mcpServers: [],
+            }),
+        }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER,
-      load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
-        Effect.flatMap(({ makeAntigravityTextGeneration }) =>
-          makeAntigravityTextGeneration({
-            profileDirectory,
-            defaultModel,
-            withProcess: authFlow.withProcess,
-            makeRuntime: (cwd) =>
-              makeRuntime({
-                cwd,
-                mcpServers: [],
-              }),
-          }),
-        ),
-      ),
+      load: loadTextGeneration,
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(

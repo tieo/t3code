@@ -11,6 +11,7 @@ import {
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "./connection/model.ts";
+import { thrownErrorMessage } from "./errors/translatable.ts";
 import {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
@@ -358,6 +359,14 @@ export type RunEnvironmentSpeech = <A, E>(
   signal?: AbortSignal,
 ) => Promise<A>;
 
+type ReadingPart = "source" | "response";
+
+export function readingVoice(voices: readonly string[], selected: string, part?: ReadingPart) {
+  if (!part || voices.length < 2) return selected;
+  const primary = voices.includes(selected) ? selected : voices[0]!;
+  return part === "source" ? (voices.find((voice) => voice !== primary) ?? primary) : primary;
+}
+
 /**
  * Speech made on the read-aloud environment, for clients to play with their own player.
  * `connection` finds a connected environment, or null.
@@ -406,6 +415,7 @@ export function createEnvironmentReadAloud(options: {
       settings: ReadAloudSettings,
       signal: AbortSignal,
       from: number | undefined,
+      part?: ReadingPart,
     ) => {
       const { prepared, provider, model, catalog } = await resolveModel(settings, signal);
       signal.throwIfAborted();
@@ -413,7 +423,14 @@ export function createEnvironmentReadAloud(options: {
         startSpeechSynthesis(prepared, provider, {
           text,
           model,
-          voice: settings.voice,
+          voice:
+            part && catalog.supportsVoiceSelection
+              ? readingVoice(
+                  catalog.models.find((entry) => entry.id === model)?.voices ?? [],
+                  settings.voice,
+                  part,
+                )
+              : settings.voice,
           speed: settings.speed,
           language: settings.language,
           ...(from === undefined ? {} : { from }),
@@ -461,6 +478,10 @@ export interface ReadAloudHost {
   readonly windowsDrivePaths?: boolean | undefined;
   /** Origins whose thread routes the reply shows as the thread's title, not as an address. */
   readonly appOrigins?: ReadonlyArray<string> | undefined;
+  /** Where the response begins in the text; speech before it is read as a spoken lead-in. */
+  readonly responseAt?: number | undefined;
+  /** Called when reading finishes on its own. */
+  readonly onComplete?: (() => void) | undefined;
 }
 
 /** Whether a reading is idle, making speech, playing, paused, or failed, and for which message. */
@@ -488,6 +509,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     signal: AbortSignal,
     from?: number,
+    part?: ReadingPart,
   ) => Promise<SpeechPlayback>,
   getMessages: () => Promise<M> = async () => mSource,
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
@@ -502,6 +524,11 @@ export function createReadAloudController(
       signal: AbortSignal,
     ) => Promise<number | undefined>;
   } = {},
+  fallbackSettings?: (
+    error: unknown,
+    settings: ReadAloudSettings,
+    id: string,
+  ) => ReadAloudSettings | undefined,
 ) {
   let state: ReadAloudState = { id: null, status: "idle" };
   let active: AbortController | null = null;
@@ -569,12 +596,14 @@ export function createReadAloudController(
   let reading: {
     readonly id: string;
     readonly markdown: string;
+    readonly responseAt: number | undefined;
     readonly settings: ReadAloudSettings;
     readonly words: ReadAloudWords;
     readonly speech: ReadAloudSpeech;
   } | null = null;
   // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
   let requests = 0;
+  let preparingId: string | null = null;
   const release = () => {
     reading = null;
     stopFollowing();
@@ -590,6 +619,7 @@ export function createReadAloudController(
   };
   const stop = () => {
     requests++;
+    preparingId = null;
     release();
   };
   /**
@@ -607,8 +637,10 @@ export function createReadAloudController(
     resumeAt?: number,
     host: ReadAloudHost = {},
   ) => {
+    const { responseAt, onComplete } = host;
     const request = ++requests;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
+    preparingId = id;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
@@ -619,6 +651,7 @@ export function createReadAloudController(
       appOrigins: host.appOrigins,
     };
     if (request !== requests) return;
+    preparingId = null;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
@@ -632,7 +665,7 @@ export function createReadAloudController(
     const startPaused = resumeAt !== undefined && paused;
     release();
     if (settings.provider === "off" || !speech.text.slice(offset).trim()) return;
-    reading = { id, markdown, settings, words, speech };
+    reading = { id, markdown, settings, words, speech, responseAt };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
     const leadIn =
@@ -653,80 +686,116 @@ export function createReadAloudController(
       }
       const limit =
         settings.provider === "system" ? undefined : (bufferedSize ?? SPEECH_SYNTHESIS_MAX_TEXT);
-      const chunks = splitReadAloudSpans(speech.text.slice(leadIn), limit)
-        .map((chunk) => ({ ...chunk, start: leadIn + chunk.start }))
-        .filter((chunk) => chunk.start + chunk.text.length > offset);
+      const boundary =
+        responseAt === undefined ? undefined : readAloudBlockFrom(speech, responseAt)?.spokenStart;
+      const spans = (begin: number, end: number, part?: ReadingPart) =>
+        splitReadAloudSpans(speech.text.slice(begin, end), limit).map((chunk) => ({
+          ...chunk,
+          start: begin + chunk.start,
+          part,
+        }));
+      const chunks = (
+        !boundary
+          ? spans(leadIn, speech.text.length)
+          : [
+              ...spans(leadIn, boundary, "source"),
+              ...spans(Math.max(leadIn, boundary), speech.text.length, "response"),
+            ]
+      ).filter((chunk) => chunk.start + chunk.text.length > offset);
       for (const [index, chunk] of chunks.entries()) {
-        publish({ id, status: paused ? "paused" : "loading" });
-        const from = Math.max(0, offset - chunk.start);
-        spokenAt = chunk.start + from;
-        const pending = ahead;
-        ahead = undefined;
-        const next = await (pending ??
-          prepare(
-            chunk.text,
-            reading?.settings ?? settings,
-            owner.signal,
-            from > 0 ? from : undefined,
-          ));
-        if (active !== owner) {
-          dispose(next);
-          return;
-        }
-        playback = next;
-        if (pending && reading) next.setSpeed?.(reading.settings.speed);
-        chunkStart = chunk.start;
-        chunkFrom = chunk.start + from;
-        chunkEnd = chunk.start + chunk.text.length;
-        if (next.words)
-          unfollow = next.words((word) => {
-            if (word) spokenAt = chunk.start + word.start;
-            const position =
-              word && readAloudPosition(speech, chunk.start + word.start, chunk.start + word.end);
-            publishHighlight(position ? { id, ...position } : null);
-          });
-        if (levelListeners.size) followLevels();
-        // Playback can fail while the platform is still activating its audio session.
-        void next.finished.catch(() => {});
-        await waitForResume();
-        if (active !== owner) return;
-        do {
-          starting = true;
-          await next.play();
-          if (active !== owner) return;
-          starting = false;
-          if (paused) {
-            next.pause();
+        for (;;) {
+          const currentSettings: ReadAloudSettings = reading?.settings ?? settings;
+          try {
+            publish({ id, status: paused ? "paused" : "loading" });
+            const from = Math.max(0, offset - chunk.start);
+            spokenAt = chunk.start + from;
+            const pending = ahead;
+            ahead = undefined;
+            const next = await (pending ??
+              prepare(
+                chunk.text,
+                currentSettings,
+                owner.signal,
+                from > 0 ? from : undefined,
+                chunk.part,
+              ));
+            if (active !== owner) {
+              dispose(next);
+              return;
+            }
+            playback = next;
+            if (pending && reading) next.setSpeed?.(reading.settings.speed);
+            chunkStart = chunk.start;
+            chunkFrom = chunk.start + from;
+            chunkEnd = chunk.start + chunk.text.length;
+            if (next.words)
+              unfollow = next.words((word) => {
+                if (word) spokenAt = chunk.start + word.start;
+                const position =
+                  word &&
+                  readAloudPosition(speech, chunk.start + word.start, chunk.start + word.end);
+                publishHighlight(position ? { id, ...position } : null);
+              });
+            if (levelListeners.size) followLevels();
+            // Playback can fail while the platform is still activating its audio session.
+            void next.finished.catch(() => {});
             await waitForResume();
             if (active !== owner) return;
-          } else break;
-        } while (active === owner);
-        publish({ id, status: "playing" });
-        const following = chunks[index + 1];
-        if (
-          bufferedSize &&
-          following &&
-          reading &&
-          reading.settings.speed !== 1 &&
-          active === owner
-        ) {
-          ahead = prepare(following.text, reading.settings, owner.signal);
-          // A failed prefetch is reported when playback reaches that piece.
-          void ahead.then((piece) => piece.finished).catch(() => {});
+            do {
+              starting = true;
+              await next.play();
+              if (active !== owner) return;
+              starting = false;
+              if (paused) {
+                next.pause();
+                await waitForResume();
+                if (active !== owner) return;
+              } else break;
+            } while (active === owner);
+            publish({ id, status: "playing" });
+            const following = chunks[index + 1];
+            if (
+              bufferedSize &&
+              following &&
+              reading &&
+              reading.settings.speed !== 1 &&
+              active === owner
+            ) {
+              ahead = prepare(following.text, reading.settings, owner.signal);
+              // A failed prefetch is reported when playback reaches that piece.
+              void ahead.then((piece) => piece.finished).catch(() => {});
+            }
+            await next.finished;
+            if (active !== owner) return;
+            stopFollowing();
+            dispose(next);
+            playback = null;
+            break;
+          } catch (error) {
+            if (active !== owner) return;
+            const nextSettings: ReadAloudSettings | undefined = fallbackSettings?.(
+              error,
+              reading?.settings ?? currentSettings,
+              id,
+            );
+            if (!nextSettings || !reading) throw error;
+            stopFollowing();
+            if (playback) dispose(playback);
+            playback = null;
+            starting = false;
+            reading = { ...reading, settings: nextSettings };
+          }
         }
-        await next.finished;
-        if (active !== owner) return;
-        stopFollowing();
-        dispose(next);
-        playback = null;
       }
-      if (active === owner) release();
+      if (active === owner) {
+        release();
+        onComplete?.();
+      }
     } catch (error) {
       if (active !== owner) return;
       const message =
-        error instanceof Error
-          ? error.message
-          : (await getMessages())(msg("Could not read this response."));
+        thrownErrorMessage(error, await getMessages()) ??
+        (await getMessages())(msg("Could not read this response."));
       if (active !== owner) return;
       release();
       publish({ id, status: "error", error: message });
@@ -753,6 +822,16 @@ export function createReadAloudController(
       };
     },
     stop,
+    interrupt(id: string, action: "pause" | "stop") {
+      // Formula and emoji preparation can outlive the view before a player owns the id.
+      if (preparingId === id) {
+        requests++;
+        preparingId = null;
+      }
+      if (!isReading(id)) return;
+      if (action === "pause") controller.pause();
+      else release();
+    },
     pause() {
       if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
         return;
@@ -810,7 +889,10 @@ export function createReadAloudController(
      */
     jump(id: string, from: number) {
       return reading && isReading(id)
-        ? start(id, reading.markdown, reading.settings, from, false, undefined, reading.words)
+        ? start(id, reading.markdown, reading.settings, from, false, undefined, {
+            windowsDrivePaths: reading.words.windowsDrivePaths,
+            responseAt: reading.responseAt,
+          })
         : null;
     },
     /**
@@ -824,7 +906,10 @@ export function createReadAloudController(
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
-      return start(id, reading.markdown, reading.settings, from, true, undefined, reading.words);
+      return start(id, reading.markdown, reading.settings, from, true, undefined, {
+        windowsDrivePaths: reading.words.windowsDrivePaths,
+        responseAt: reading.responseAt,
+      });
     },
     /** Reads on at `speed`; players that cannot change rate read again from the current word. */
     setSpeed(speed: number) {
@@ -839,15 +924,10 @@ export function createReadAloudController(
       const from = current.speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(
-            current.id,
-            current.markdown,
-            reading.settings,
-            from,
-            true,
-            spokenAt,
-            current.words,
-          );
+        : start(current.id, current.markdown, reading.settings, from, true, spokenAt, {
+            windowsDrivePaths: current.words.windowsDrivePaths,
+            responseAt: current.responseAt,
+          });
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

@@ -39,12 +39,14 @@ import {
 import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
+  rememberedModelSelection,
   resolveNewDraftStartFromOrigin,
   resolveNewThreadModelSelectionOverride,
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import { resolvePreviousWorktreeSeed } from "../lib/previousWorktreeSeed";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
@@ -186,34 +188,33 @@ export function createNewThreadHandler(router: AnyRouter) {
       project,
     );
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
-    const fallbackResolution = resolveNewThreadModelSelection({
-      defaultSelection:
-        configuredDefaultModelSelection ??
-        (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
-          ? null
-          : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-              targetServerSettings,
-              projectRef.projectId,
-            )),
-      fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-      settings: targetServerSettings,
-      projectId: projectRef.projectId,
-      now: Date.now(),
-    });
-    const projectDefaultModelSelection = fallbackResolution.fallback
-      ? fallbackResolution.selection
-      : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
-    const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
-      resolveNewThreadModelSelectionOverride({
-        projectDefaultSelection: projectDefaultModelSelection ?? null,
+    const resolveModelSelectionOverride = (destinationDraftId: DraftId) => {
+      const override = resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: configuredDefaultModelSelection,
         carrySelection: carryModelSelection,
         carrySourceDraftId:
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+      const providers = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];
+      const resolution = resolveNewThreadModelSelection({
+        defaultSelection:
+          override ??
+          rememberedModelSelection(useComposerDraftStore.getState()) ??
+          resolveProjectDefaultProviderModelSelection(
+            providers,
+            targetServerSettings,
+            projectRef.projectId,
+          ),
+        modelChain: targetServerSettings.modelChain,
+        providers,
+        settings: targetServerSettings,
+        projectId: projectRef.projectId,
+        now: Date.now(),
+      });
+      return resolution.moved ? resolution.selection : override;
+    };
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
@@ -270,6 +271,21 @@ export function createNewThreadHandler(router: AnyRouter) {
       };
       return { envMode, applyProjectFile };
     };
+    // Reusing the last worktree beats the built-in local default, so a new session
+    // continues where the previous one worked. An explicit per-project local
+    // default still wins; callers with workspace options never reach this.
+    const previousWorktreeSeedFor = () =>
+      projectSettings.settings.defaultThreadEnvMode === "local" &&
+      projectSettings.sources.defaultThreadEnvMode !== "environment"
+        ? null
+        : resolvePreviousWorktreeSeed({
+            threads: readThreadShells().filter(
+              (thread) =>
+                thread.environmentId === projectRef.environmentId &&
+                thread.projectId === projectRef.projectId,
+            ),
+            currentWorktreePath: null,
+          });
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
@@ -315,13 +331,22 @@ export function createNewThreadHandler(router: AnyRouter) {
         } else if (!isDraftAlreadyOpen) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
-          workspaceContext = {
-            branch: null,
-            worktreePath: null,
-            envMode: defaultEnvMode.envMode,
-            startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
-            workspaceExplicit: false,
-          };
+          const previousSeed = previousWorktreeSeedFor();
+          workspaceContext = previousSeed
+            ? {
+                branch: previousSeed.branch,
+                worktreePath: previousSeed.worktreePath,
+                envMode: "worktree" as const,
+                startFromOrigin: false,
+                workspaceExplicit: false,
+              }
+            : {
+                branch: null,
+                worktreePath: null,
+                envMode: defaultEnvMode.envMode,
+                startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
+                workspaceExplicit: false,
+              };
         }
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
@@ -417,13 +442,21 @@ export function createNewThreadHandler(router: AnyRouter) {
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
+      const previousSeed =
+        options?.branch === undefined &&
+        options?.worktreePath === undefined &&
+        options?.envMode === undefined &&
+        options?.startFromOrigin === undefined
+          ? previousWorktreeSeedFor()
+          : null;
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
-        branch: options?.branch ?? null,
-        worktreePath: options?.worktreePath ?? null,
-        envMode: initialEnvMode,
-        startFromOrigin: options?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
+        branch: options?.branch ?? previousSeed?.branch ?? null,
+        worktreePath: options?.worktreePath ?? previousSeed?.worktreePath ?? null,
+        envMode: previousSeed ? "worktree" : initialEnvMode,
+        startFromOrigin:
+          options?.startFromOrigin ?? (previousSeed ? false : startFromOriginFor(initialEnvMode)),
         ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
           ? { workspaceExplicit: true }
           : {}),

@@ -1315,6 +1315,8 @@ export class LocalSpeechSynthesis extends Context.Service<
      * a model; undefined where local models cannot run.
      */
     readonly wordTiming: Effect.Effect<SpeechSynthesisModelInstall | undefined>;
+    /** The process of the loaded synthesis model, if one runs. */
+    readonly workerPid: Effect.Effect<number | undefined>;
     /** Times the words of a transcript in its audio, once the word timing model is installed. */
     readonly align: (
       request: Parameters<LocalAlignmentModel["align"]>[0],
@@ -2033,6 +2035,7 @@ const make = Effect.gen(function* () {
     remove,
     prepare,
     stream,
+    workerPid: Effect.sync(() => (worker?.model.alive ? worker.model.pid : undefined)),
     wordTiming,
     align,
   });

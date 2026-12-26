@@ -1,4 +1,6 @@
 import { type MessageResolver } from "../../i18n/messages";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import {
   isProviderSwitchFixed,
   managedProviderEnableDenial,
@@ -19,11 +21,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, DownloadIcon, LayersIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import { normalizeProviderAccentColor } from "../../providerInstances";
+import {
+  normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
+} from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";
@@ -45,6 +50,13 @@ export interface ProjectOverrideControl {
   readonly onReset: () => void;
 }
 
+/** Writes the time of a last successful check in the user's clock format. */
+export function useProviderStatusTime() {
+  const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (iso: string) => formatDayAwareTimestamp(iso, timestampFormat, undefined, undefined, m);
+}
+
 /** What the provider list and the open provider both say about it. */
 export function providerInstanceView(
   {
@@ -61,6 +73,7 @@ export function providerInstanceView(
     readonly isUpdateDispatching: boolean;
   },
   resolve: MessageResolver,
+  formatTime?: (iso: string) => string,
 ) {
   const switchedOn = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
   // On in some of a project's checkouts still runs there, so its status shows.
@@ -70,7 +83,7 @@ export function providerInstanceView(
     switchedOn,
     enabled,
     tone: providerStatusTone(provider, enabled),
-    summary: getProviderInstanceSummary(provider, enabled, resolve),
+    summary: getProviderInstanceSummary(provider, enabled, resolve, formatTime),
     versionLabel: installedProviderVersion(provider),
     version: providerVersionState(provider, { enabled, dispatching: isUpdateDispatching }, resolve),
     hasCompatibilityWarning: enabled && hasProviderCompatibilityWarning(provider),
@@ -85,6 +98,7 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
       driverKind={instance.driver}
       displayName={providerInstanceName(instance)}
       accentColor={accentColor}
+      badgeIcon={instance.badgeIcon}
       acpRegistryAgentId={
         local ? undefined : (readProviderConfigText(instance.config, "agentId") ?? undefined)
       }
@@ -93,7 +107,10 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
           ? undefined
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
-      showBadge={Boolean(accentColor)}
+      showBadge={
+        Boolean(accentColor) || normalizeProviderBadgeIcon(instance.badgeIcon) !== undefined
+      }
+      nameTooltip={false}
       className="h-5 min-w-5"
       size="compact"
       iconClassName="size-4 text-foreground/80"

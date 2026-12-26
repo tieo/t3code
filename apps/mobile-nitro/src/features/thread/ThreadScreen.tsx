@@ -47,6 +47,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
+import { useThreadSyncStatus } from "./threadSyncStatus.ts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -538,7 +539,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (missingWorkspace !== null) return;
     const result = await resumeThreadRun(
       threadRef,
-      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+      appAtomRegistry.get(composerSettingsAtom(threadRef)),
     );
     if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
@@ -1127,7 +1128,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
+  const syncStatus = useThreadSyncStatus(threadRef, m);
+  const canRetrySync = syncStatus?.view.kind === "failed" && syncStatus.view.retryable;
   const headerActions = [
+    ...(Platform.OS === "android" && inspectorPreview === undefined
+      ? [{ id: "agenda", title: m(msg("Agenda")), systemImage: "checklist" }]
+      : []),
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1137,6 +1143,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "chevron.left",
           },
         ]),
+    ...(canRetrySync
+      ? [{ id: "sync-retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }]
+      : []),
     ...(inspectorPreview === undefined
       ? []
       : [
@@ -1381,7 +1390,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           minimization="automatic"
           title={{
             text: header.title,
-            subtitle: header.subtitle,
+            subtitle: syncStatus?.label ?? header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
           {...(inspectorPreview !== undefined
@@ -1412,8 +1421,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 actions: {
                   items: headerActions,
                   onSelect: (id) => {
-                    if (id === "back-to-agents") {
+                    if (id === "agenda") {
+                      navigation.push("Agenda", threadRef);
+                    } else if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
+                    } else if (id === "sync-retry") {
+                      void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {
+                        environmentId,
+                        input: { threadId },
+                      });
                     } else if (id === "maximize") {
                       inspectorPreview?.onMaximize();
                     } else if (id === "host-pressure" && hostPressure !== null) {

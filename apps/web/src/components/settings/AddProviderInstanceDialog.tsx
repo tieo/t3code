@@ -25,11 +25,12 @@ import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceBadgeIcon,
   type ProviderInstanceEnvironmentVariable,
 } from "@t3tools/contracts/providerInstance";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -57,6 +58,7 @@ import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearch
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderBadgeIconPicker } from "./ProviderBadgeIconPicker";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderEnvironmentSection } from "./ProviderEnvironmentSection";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
@@ -102,6 +104,7 @@ interface Draft {
   /** Null while the name is the suggested one. */
   readonly label: string | null;
   readonly accentColor: string;
+  readonly badgeIcon?: ProviderInstanceBadgeIcon | undefined;
   /** Null while the ID follows the name. */
   readonly instanceIdOverride: string | null;
   readonly config: Record<string, unknown> | undefined;
@@ -457,14 +460,17 @@ export function AddProviderInstanceDialog({
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label }),
+      instance: {
+        ...newProviderInstance({ ...draft, driver, label }),
+        ...(draft.badgeIcon ? { badgeIcon: draft.badgeIcon } : {}),
+      },
     });
     setIsSaving(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`The settings update failed.`;
       if (closed.current) {
         toastManager.add({
@@ -712,6 +718,17 @@ export function AddProviderInstanceDialog({
                             value={draft.accentColor || undefined}
                             onCommit={(accentColor) => updateDraft({ accentColor })}
                             layout="inline"
+                          />
+                        }
+                      />
+                      <SettingsRow
+                        title={gt`Badge`}
+                        description={gt`Shown on the logo in place of the initials.`}
+                        control={
+                          <ProviderBadgeIconPicker
+                            displayName={label || definition.label}
+                            value={draft.badgeIcon}
+                            onCommit={(badgeIcon) => updateDraft({ badgeIcon })}
                           />
                         }
                       />

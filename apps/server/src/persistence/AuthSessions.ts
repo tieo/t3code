@@ -20,6 +20,7 @@ import {
   type PersistenceErrorCorrelation,
   PersistenceSqlError,
 } from "./Errors.ts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 
 export const AuthSessionClientMetadataRecord = Schema.Struct({
   label: Schema.NullOr(Schema.String),
@@ -42,6 +43,8 @@ export const AuthSessionRecord = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   proofKeyThumbprint: Schema.NullOr(Schema.String),
+  /** An agent client's access level; null for other sessions and agent rows from before it was kept. */
+  agentAccess: Schema.NullOr(AuthMcpClientAccess),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -54,6 +57,7 @@ export const CreateAuthSessionInput = Schema.Struct({
   issuedAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
   proofKeyThumbprint: Schema.optionalKey(Schema.String),
+  agentAccess: Schema.optionalKey(AuthMcpClientAccess),
 });
 export type CreateAuthSessionInput = typeof CreateAuthSessionInput.Type;
 
@@ -109,6 +113,15 @@ export const SetAuthSessionLastConnectedAtInput = Schema.Struct({
 });
 export type SetAuthSessionLastConnectedAtInput = typeof SetAuthSessionLastConnectedAtInput.Type;
 
+export const SetAuthSessionAgentAccessInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  scopes: AuthEnvironmentScopes,
+  agentAccess: AuthMcpClientAccess,
+  /** Records the level only where none is kept yet, so it never undoes a change. */
+  onlyIfUnset: Schema.Boolean,
+});
+export type SetAuthSessionAgentAccessInput = typeof SetAuthSessionAgentAccessInput.Type;
+
 export class AuthSessionRepository extends Context.Service<
   AuthSessionRepository,
   {
@@ -140,6 +153,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly setLastConnectedAt: (
       input: SetAuthSessionLastConnectedAtInput,
     ) => Effect.Effect<void, AuthSessionRepositoryError>;
+    /** Changes a live session's access level and scopes together; false when none changed. */
+    readonly setAgentAccess: (
+      input: SetAuthSessionAgentAccessInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly getProofKeyThumbprint: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<string>, AuthSessionRepositoryError>;
@@ -165,6 +182,7 @@ const AuthSessionDbRow = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   proofKeyThumbprint: Schema.NullOr(Schema.String),
+  agentAccess: Schema.NullOr(AuthMcpClientAccess),
 });
 
 const AuthSessionRawDbRow = Schema.Struct({
@@ -183,6 +201,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
   proofKeyThumbprint: Schema.Unknown,
+  agentAccess: Schema.Unknown,
 });
 
 const decodeAuthSessionDbRow = Schema.decodeUnknownEffect(AuthSessionDbRow);
@@ -206,6 +225,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
     proofKeyThumbprint: row.proofKeyThumbprint,
+    agentAccess: row.agentAccess,
   };
 }
 
@@ -228,6 +248,21 @@ function toPersistenceSqlOrDecodeError(
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
+  // Kept out of the numbered migrations, so the fork's schema never takes an id upstream may
+  // use. Safe on every start: a fresh database, an old one, or a CLI starting beside the server.
+  const hasAgentAccess = sql<{ readonly name: string }>`PRAGMA table_info(auth_sessions)`.pipe(
+    Effect.map((columns) => columns.some((column) => column.name === "agent_access")),
+  );
+  if (!(yield* hasAgentAccess.pipe(Effect.orDie))) {
+    yield* sql`ALTER TABLE auth_sessions ADD COLUMN agent_access TEXT`.pipe(
+      // Another process may have added it between the read and the change.
+      Effect.catch((cause) =>
+        hasAgentAccess.pipe(Effect.flatMap((added) => (added ? Effect.void : Effect.fail(cause)))),
+      ),
+      Effect.orDie,
+    );
+  }
+
   const insertSessionRow = (ignoreExisting: boolean) =>
     SqlSchema.void({
       Request: CreateAuthSessionInput,
@@ -247,7 +282,8 @@ export const make = Effect.gen(function* () {
           issued_at,
           expires_at,
           revoked_at,
-          proof_key_thumbprint
+          proof_key_thumbprint,
+          agent_access
         )
         VALUES (
           ${input.sessionId},
@@ -263,7 +299,8 @@ export const make = Effect.gen(function* () {
           ${input.issuedAt},
           ${input.expiresAt},
           NULL,
-          ${input.proofKeyThumbprint ?? null}
+          ${input.proofKeyThumbprint ?? null},
+          ${input.agentAccess ?? null}
         )
         ${ignoreExisting ? sql`ON CONFLICT(session_id) DO NOTHING` : sql``}
       `,
@@ -291,7 +328,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          proof_key_thumbprint AS "proofKeyThumbprint"
+          proof_key_thumbprint AS "proofKeyThumbprint",
+          agent_access AS "agentAccess"
         FROM auth_sessions
         WHERE session_id = ${sessionId}
       `,
@@ -336,7 +374,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          proof_key_thumbprint AS "proofKeyThumbprint"
+          proof_key_thumbprint AS "proofKeyThumbprint",
+          agent_access AS "agentAccess"
         FROM auth_sessions
         WHERE revoked_at IS NULL
           AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})
@@ -379,6 +418,20 @@ export const make = Effect.gen(function* () {
           AND revoked_at IS NULL
           AND expires_at > ${now}
           AND (${onlyIfExpiresBy ?? null} IS NULL OR expires_at <= ${onlyIfExpiresBy ?? null})
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
+  const setAgentAccessRows = SqlSchema.findAll({
+    Request: SetAuthSessionAgentAccessInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, scopes, agentAccess, onlyIfUnset }) =>
+      sql`
+        UPDATE auth_sessions
+        SET agent_access = ${agentAccess}, scopes = ${JSON.stringify(scopes)}
+        WHERE session_id = ${sessionId}
+          AND revoked_at IS NULL
+          ${onlyIfUnset ? sql`AND agent_access IS NULL` : sql``}
         RETURNING session_id AS "sessionId"
       `,
   });
@@ -555,6 +608,18 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
+  const setAgentAccess: AuthSessionRepository["Service"]["setAgentAccess"] = (input) =>
+    setAgentAccessRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.setAgentAccess:query",
+          "AuthSessionRepository.setAgentAccess:encodeRequest",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const setLastConnectedAt: AuthSessionRepository["Service"]["setLastConnectedAt"] = (input) =>
     setLastConnectedAtRow(input).pipe(
       Effect.mapError(
@@ -602,6 +667,7 @@ export const make = Effect.gen(function* () {
     extend,
     revokeAllExcept,
     setLastConnectedAt,
+    setAgentAccess,
     getProofKeyThumbprint,
     revokeByProofKey,
   } satisfies AuthSessionRepository["Service"];

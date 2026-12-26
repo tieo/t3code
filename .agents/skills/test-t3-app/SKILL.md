@@ -19,7 +19,12 @@ Never run against `~/.t3/userdata` or set `VITE_HTTP_URL` or `VITE_WS_URL`.
 
 Test with meaningful project and thread data. Read
 [references/sqlite-fixtures.md](references/sqlite-fixtures.md) only when
-inspecting or seeding SQLite. Stop the test server before direct fixture writes.
+inspecting or seeding SQLite, and
+[references/provider-access-fixtures.md](references/provider-access-fixtures.md)
+when a check needs a provider whose access was refused. Stop the test server
+before direct fixture writes.
+
+Where `vp` is not on `PATH`, run `pnpm install` and call `node_modules/.bin/vp`.
 
 ## Drive agent turns for free
 

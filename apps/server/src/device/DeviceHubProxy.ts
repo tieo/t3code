@@ -68,7 +68,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "x-forwarded-proto",
 ]);
 
-const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
+export const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.upgrade?.toLowerCase() === "websocket";
 
 const forwardHeaders = (request: HttpServerRequest.HttpServerRequest, origin: string) => {
@@ -96,7 +96,7 @@ export const upstreamWebSocketConstructor = Layer.effect(
   }),
 ).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor));
 
-const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
+export const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
   request: HttpServerRequest.HttpServerRequest,
   upstreamUrl: string,
   protocols: ReadonlyArray<string> = [],

@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CHATGPT_ACCOUNT_HINT,
@@ -366,15 +367,17 @@ export function ProviderAccount(props: {
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    state !== null && (active || state.phase === "cancelled")
+    state !== null && (active || state.phase === "failed" || state.phase === "cancelled")
       ? signInHint === null
         ? state.message
         : m(signInHint)
-      : signedOutOfAgent && !signedIn && provider.enabled
-        ? m(msg("Signed out."))
-        : install !== null && install.kind !== "offer" && !signedIn
-          ? install.status
-          : providerAccountStatus(provider, state, { discovering }, m);
+      : provider.unknownSince !== undefined
+        ? m(msg`Status unknown since ${{ time: formatMessageTimestamp(provider.unknownSince) }}`)
+        : signedOutOfAgent && !signedIn && provider.enabled
+          ? m(msg("Signed out."))
+          : install !== null && install.kind !== "offer" && !signedIn
+            ? install.status
+            : providerAccountStatus(provider, state, { discovering }, m);
   const methods = signInChoices(state?.methods ?? []);
   const footer =
     showCallback && !callbackIsCode

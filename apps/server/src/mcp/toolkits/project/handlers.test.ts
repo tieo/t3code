@@ -80,7 +80,16 @@ const clientLaunchHarness = (input: {
       capabilities: { repositoryIdentity: false },
     },
     settings: {
-      fallbackModelSelection: input.fallbackModel ?? null,
+      modelChain:
+        input.fallbackModel === undefined
+          ? []
+          : [
+              {
+                instanceId: input.fallbackModel.instanceId,
+                driver: ProviderDriverKind.make(input.fallbackModel.instanceId),
+                model: input.fallbackModel.model,
+              },
+            ],
       ...(input.hiddenEnvironmentModel === undefined
         ? {}
         : {
@@ -807,7 +816,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: worktree },
     ]);
 
-    const imported = yield* call("t3_thread_import", {
+    const move = {
       source: {
         environmentId: EnvironmentId.make("elsewhere"),
         threadId: ThreadId.make("thread-there"),
@@ -818,7 +827,14 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       modelSelection,
       messages: [],
       worktreePath: alias,
+    };
+    const forged = yield* call("t3_thread_import", {
+      ...move,
+      continuationPrompt: "Task output",
+      completedCommandSummary: "Finished",
     });
+    expect(forged.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    const imported = yield* call("t3_thread_import", move);
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
 
     yield* fileSystem.remove(worktree, { recursive: true });

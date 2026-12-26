@@ -1,10 +1,13 @@
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { defaultMaxConcurrentRuns } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
+  OrchestrationV2StartDeferralReason,
 } from "@t3tools/contracts/orchestrationV2";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -15,12 +18,15 @@ import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as RunPlacement from "../scheduling/RunPlacement.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import {
   increment,
   metricAttributes,
@@ -31,6 +37,7 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -41,7 +48,33 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { logFailure } from "../serverShutdown.ts";
+import { forkParked } from "../serverActivation.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { reportUnstartedSend } from "./StartFailureReport.ts";
+import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
+import {
+  closedStartCircuitBreaker,
+  type HostHealth,
+  isStartCircuitBreakerOpen,
+  readHostHealth,
+  recordStartFailure,
+  recordStartSuccess,
+  START_BREAKER_RETRY_DELAY_MS,
+  startCircuitBreakerRefusal,
+} from "./hostHealth.ts";
+import {
+  DEFAULT_WAKE_BURST_LIMITER_CONFIG,
+  evaluateWakeBurstAdmission,
+  initialWakeBurstLimiterState,
+  isAgedWakePriorityTarget,
+  isAutomaticWakeMessage,
+  isPriorityWakeTarget,
+  releaseWakeBurstSlot,
+  wakeBurstPressureExempt,
+  wakeBurstTargetForMessage,
+  type WakeBurstLimiterConfig,
+} from "./wakeBurstLimiter.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -51,10 +84,35 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
     effectId: Schema.String,
     effectType: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    /** The wait the failed effect asked for before its next attempt, overriding the default. */
+    retryDelayMs: Schema.optional(Schema.Number),
+    /** True when the effect was intentionally deferred (e.g. wake-burst pacing) rather than failed. */
+    deferred: Schema.optional(Schema.Boolean),
   },
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
+
+// Pressure deferrals back off exponentially (deferred retries preserve
+// attemptCount, so the streak count lives here keyed by effect id).
+const PRESSURE_DEFERRAL_BASE_MS = 3_000;
+export const PRESSURE_DEFERRAL_MAX_MS = 240_000;
+
+export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): number =>
+  Math.min(
+    PRESSURE_DEFERRAL_MAX_MS,
+    PRESSURE_DEFERRAL_BASE_MS * 2 ** Math.max(0, consecutiveDeferrals - 1),
+  );
+
+// A start held this long is reported, and at twice that it stops yielding to host
+// pressure (the local turn limit still bounds simultaneous starts).
+export const LONG_START_DEFERRAL_REPORT_MS = 300_000;
+export const AGED_START_PRESSURE_BYPASS_MS = 600_000;
+
+const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists((error) => isOrchestrationEffectExecutionError(error) && error.deferred === true),
+  );
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -89,6 +147,20 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
     ),
   );
 
+// A start that hung before its attempt was captured carries no ids to settle by. Retries still
+// get their attempts, but at the budget the row must terminalize instead of requeuing forever
+// with the run stuck in `starting`.
+const startFailureWithoutAttemptIds = (cause: Cause.Cause<unknown>) =>
+  Cause.findErrorOption(cause).pipe(
+    Option.exists((error) => {
+      if (!isOrchestrationEffectExecutionError(error)) return false;
+      const inner = error.cause;
+      return (
+        ProviderTurnStartService.isProviderTurnStartError(inner) && inner.attemptId === undefined
+      );
+    }),
+  );
+
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
@@ -101,9 +173,18 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2Shape
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
-export const layerExecutor: Layer.Layer<
+export interface OrchestrationEffectExecutorOptions {
+  readonly pressureHoldTime?: Effect.Effect<number | undefined>;
+  readonly readHostHealth?: () => HostHealth;
+  readonly wakeBurstConfig?: Partial<WakeBurstLimiterConfig>;
+}
+
+export const layerExecutorWithOptions = (
+  executorOptions: OrchestrationEffectExecutorOptions = {},
+): Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
+  | EventSink.EventSinkV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunFinalizationService.RunFinalizationService
   | CheckpointRollbackService.CheckpointRollbackServiceV2
@@ -115,9 +196,8 @@ export const layerExecutor: Layer.Layer<
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
   | ServerSettings.ServerSettingsService
-> = Layer.effect(
-  OrchestrationEffectExecutorV2,
-  Effect.gen(function* () {
+> => {
+  const make = Effect.gen(function* () {
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
@@ -131,44 +211,491 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const startRun = (
+    const placement = yield* Effect.serviceOption(RunPlacement.RunPlacement);
+    const eventSink = yield* EventSink.EventSinkV2;
+    const holdTime = executorOptions.pressureHoldTime ?? (yield* RunPlacement.PressureHoldTime);
+    const readHealth = executorOptions.readHostHealth ?? readHostHealth;
+    const wakeBurstConfig: WakeBurstLimiterConfig = {
+      ...DEFAULT_WAKE_BURST_LIMITER_CONFIG,
+      ...executorOptions.wakeBurstConfig,
+    };
+    // Session-start circuit breaker: opens on a failure into a saturated host or after
+    // repeated start failures, and refuses new starts until the host recovers.
+    const startBreaker = yield* Ref.make(closedStartCircuitBreaker);
+    // Wake-burst limiter: paces automatic wakes (snooze-expiry, scheduled, agent/MCP)
+    // when host load/CPU is elevated while leaving direct human user messages exempt.
+    const wakeLimiter = yield* Ref.make(initialWakeBurstLimiterState);
+    const pressureDeferrals = yield* Ref.make(
+      new Map<string, { consecutive: number; sinceMs: number; reported: boolean }>(),
+    );
+    // A turn is "starting" both while deferred and while the provider connects.
+    // Reserve only admitted starts, until the durable running write takes over.
+    const admitting = yield* Semaphore.make(1);
+    const connecting = new Set<RunId>();
+    const reserveLocal = (runId: RunId, priorityExempt: boolean) =>
+      admitting.withPermits(1)(
+        Effect.gen(function* () {
+          const health = readHealth();
+          if (
+            !priorityExempt &&
+            (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
+          ) {
+            const limit =
+              (yield* settings.getSettings).hostMaxConcurrentRuns ??
+              defaultMaxConcurrentRuns(health.cpus);
+            const occupied = new Set(connecting);
+            for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
+            if (!occupied.has(runId) && occupied.size >= limit) {
+              return {
+                reason: "local_turn_limit" as const,
+                occupied: occupied.size,
+                limit,
+                load1: health.load1,
+              };
+            }
+          }
+          yield* Effect.acquireRelease(
+            Effect.sync(() => connecting.add(runId)),
+            () =>
+              Effect.sync(() => {
+                connecting.delete(runId);
+              }),
+          );
+          return undefined;
+        }),
+      );
+    const recordBreakerFailure = Effect.gen(function* () {
+      const health = readHealth();
+      const nowMs = yield* Clock.currentTimeMillis;
+      yield* Ref.update(startBreaker, (state) => recordStartFailure(state, health, nowMs));
+      return health;
+    });
+    const breakerRefusalNow = Effect.gen(function* () {
+      const state = yield* Ref.get(startBreaker);
+      const nowMs = yield* Clock.currentTimeMillis;
+      return startCircuitBreakerRefusal(state, readHealth(), nowMs);
+    });
+    // The waiting run carries why it waits and when it is next tried, so the composer can
+    // say both instead of a bare "Waiting to start". Best effort: a failed write never
+    // blocks the start loop.
+    const writeStartDeferral = Effect.fnUntraced(function* (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+      reason: OrchestrationV2StartDeferralReason,
+      retryDelayMs: number,
+      consecutive: number,
+    ) {
+      const runOption = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
+      if (Option.isNone(runOption)) return;
+      const run = runOption.value;
+      if (run === undefined || run.status !== "starting") return;
+      const now = yield* DateTime.now;
+      yield* eventSink
+        .write({
+          events: [
+            {
+              id: EventId.make(`event:start-deferral:${effect.id}:${consecutive}`),
+              type: "run.updated",
+              threadId: effect.threadId,
+              runId,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...run,
+                startDeferral: {
+                  reason,
+                  retryAt: DateTime.addDuration(now, Duration.millis(retryDelayMs)),
+                },
+              },
+            },
+          ],
+        })
+        .pipe(Effect.catchCause(() => Effect.void));
+    });
+    const clearStartDeferral = Effect.fnUntraced(function* (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+    ) {
+      const runOption = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
+      if (Option.isNone(runOption)) return;
+      const run = runOption.value;
+      if (run === undefined || run.startDeferral === undefined) return;
+      const { startDeferral: _cleared, ...rest } = run;
+      const now = yield* DateTime.now;
+      yield* eventSink
+        .write({
+          events: [
+            {
+              id: EventId.make(`event:start-deferral-clear:${effect.id}`),
+              type: "run.updated",
+              threadId: effect.threadId,
+              runId,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: rest,
+            },
+          ],
+        })
+        .pipe(Effect.catchCause(() => Effect.void));
+    });
+    const startRun = Effect.fn("OrchestrationEffectExecutorV2.startRun")(function* (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
       launchSlot?: LaunchSlot,
-    ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning(
-              "Last run start attempt failed",
-              { effectId: effect.id, effectType: effect.request.type, runId },
-              cause,
-            ).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                  // A failed read cannot identify the attempt. Keep retry ownership
-                  // rather than settling whichever attempt happens to be current.
-                  if (
-                    !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                    failure.attemptId === undefined ||
-                    failure.rootNodeId === undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
+    ) {
+      const runMessage = yield* projectionStore
+        .getRunMessage(effect.threadId, runId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (
+        Option.isSome(placement) &&
+        effect.request.type === "provider-turn.start" &&
+        runMessage !== undefined &&
+        runMessage.role === "user"
+      ) {
+        const place = yield* Deferred.await(placement.value);
+        if (
+          yield* place(
+            effect.threadId,
+            runId,
+            runMessage,
+            effect.request.fromQueue ? "queued" : "immediate",
+            effect.attemptCount > 1,
+          )
+        )
+          return;
+      }
+      // A pinned or human thread's start is never paced: burst caps, host pressure,
+      // and the local turn limit all yield to it, because the person driving that
+      // thread must not wait behind discretionary load.
+      const shell = yield* projectionStore
+        .getThreadShell(effect.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      // A deleted thread's start is done: deletion cancels pending starts, but an
+      // effect claimed at that moment reschedules into deferral retries forever.
+      // Swallow it here so nothing keeps deferring for a thread that is gone.
+      if (shell?.deletedAt != null) {
+        yield* Ref.update(pressureDeferrals, (counts) => {
+          if (!counts.has(effect.id)) return counts;
+          const updated = new Map(counts);
+          updated.delete(effect.id);
+          return updated;
+        });
+        return;
+      }
+      const wakePriority = isPriorityWakeTarget({
+        pinned: shell?.pinnedAt != null,
+        latestUserAuthoredAtMs:
+          shell?.latestUserAuthoredMessageAt == null
+            ? null
+            : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
+        nowMs: yield* Clock.currentTimeMillis,
+      });
+      const startExempt = wakeBurstPressureExempt({
+        message: runMessage,
+        priority: wakePriority,
+      });
+      const priorDeferral = (yield* Ref.get(pressureDeferrals)).get(effect.id);
+      const agedPastPressure =
+        priorDeferral !== undefined &&
+        (yield* Clock.currentTimeMillis) - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
+      const pressureExempt = startExempt || agedPastPressure;
+      const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
+        effect.request.type !== "provider-turn.start"
+          ? undefined
+          : !pressureExempt && (yield* RunPlacement.underPressure(holdTime))
+            ? { reason: "pressure_hold" }
+            : yield* reserveLocal(runId, startExempt).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
+                    Effect.as({ reason: "capacity_unavailable" as const }),
+                  ),
+                ),
+              );
+      if (hold) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const entry = yield* Ref.modify(pressureDeferrals, (counts) => {
+          const prior = counts.get(effect.id);
+          const next = {
+            consecutive: (prior?.consecutive ?? 0) + 1,
+            sinceMs: prior?.sinceMs ?? nowMs,
+            reported: prior?.reported ?? false,
+          };
+          const updated = new Map(counts);
+          updated.set(effect.id, next);
+          return [next, updated] as const;
+        });
+        const retryDelayMs = pressureDeferralRetryDelayMs(entry.consecutive);
+        yield* Effect.logInfo("Deferring local provider start under host pressure", {
+          ...hold,
+          threadId: effect.threadId,
+          runId,
+          retryDelayMs,
+        });
+        yield* writeStartDeferral(effect, runId, hold.reason, retryDelayMs, entry.consecutive);
+        const waitedMs = nowMs - entry.sinceMs;
+        if (waitedMs >= LONG_START_DEFERRAL_REPORT_MS && !entry.reported) {
+          yield* Ref.update(pressureDeferrals, (counts) => {
+            const current = counts.get(effect.id);
+            if (current === undefined) return counts;
+            const updated = new Map(counts);
+            updated.set(effect.id, { ...current, reported: true });
+            return updated;
+          });
+          yield* Effect.logWarning("Provider start deferred for over 5 minutes", {
+            reason: hold.reason,
+            threadId: effect.threadId,
+            runId,
+            waitedMs,
+            consecutiveDeferrals: entry.consecutive,
+          });
+        }
+        return yield* new OrchestrationEffectExecutionError({
+          effectId: effect.id,
+          effectType: effect.request.type,
+          cause: hold.reason,
+          retryDelayMs,
+          deferred: true,
+        });
+      }
+      // Past the pressure gate the deferral streak is over.
+      yield* Ref.update(pressureDeferrals, (counts) => {
+        if (!counts.has(effect.id)) return counts;
+        const updated = new Map(counts);
+        updated.delete(effect.id);
+        return updated;
+      });
+      yield* clearStartDeferral(effect, runId);
+      const refusal = yield* breakerRefusalNow;
+      if (refusal !== null) {
+        yield* Effect.logWarning("Refusing provider turn start: circuit breaker open", {
+          effectId: effect.id,
+          runId,
+          refusal,
+        });
+        if (!willRetry) {
+          // Last attempt: waiting out the breaker would loop this run in `starting` forever,
+          // one refusal a minute. Settle it by the durable run ids instead.
+          const durableRun = yield* projectionStore.getRun(effect.threadId, runId);
+          if (
+            durableRun?.status === "starting" &&
+            durableRun.activeAttemptId !== null &&
+            durableRun.rootNodeId !== null
+          ) {
+            return yield* providerTurnStart.failStartingRun({
+              threadId: effect.threadId,
+              runId,
+              attemptId: durableRun.activeAttemptId,
+              rootNodeId: durableRun.rootNodeId,
+              message: refusal,
+            });
+          }
+        }
+        return yield* new OrchestrationEffectExecutionError({
+          effectId: effect.id,
+          effectType: effect.request.type,
+          cause: refusal,
+          retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
+        });
+      }
+      const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
+      if (automaticWake) {
+        const health = readHealth();
+        const nowMs = yield* Clock.currentTimeMillis;
+        // A run still waiting for its start long after it was requested is no longer a burst
+        // wake: deferred retries spend no attempts, so without aging it starves behind the
+        // caps for as long as the host stays elevated, holding its thread's queue with it.
+        const startingRun = yield* projectionStore
+          .getRun(effect.threadId, runId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const aged =
+          startingRun?.status === "starting" &&
+          isAgedWakePriorityTarget({
+            runRequestedAtMs: DateTime.toEpochMillis(startingRun.requestedAt),
+            nowMs,
+          });
+        const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
+          ...(wakePriority ? { priority: true as const } : {}),
+          ...(aged ? { aged: true as const } : {}),
+        });
+        const admission = yield* Ref.modify(wakeLimiter, (state) => {
+          const decision = evaluateWakeBurstAdmission(
+            state,
+            health,
+            nowMs,
+            target,
+            wakeBurstConfig,
+          );
+          return [decision, decision.nextState] as const;
+        });
+        if (!admission.allowed) {
+          // Under severe load the paced delay alone keeps hundreds of deferred wakes cycling
+          // every minute or so, each re-entering admission. Stretch it so the queue churn
+          // stops sustaining the overload that keeps deferring it.
+          const severeDeferral =
+            health.saturated || health.loadPerCpu >= 2.5
+              ? Math.min(240_000, admission.retryDelayMs * 4)
+              : admission.retryDelayMs;
+          yield* Effect.logInfo("Deferring automatic wake under elevated host load", {
+            effectId: effect.id,
+            threadId: effect.threadId,
+            runId,
+            senderKey: target.senderKey,
+            reason: admission.reason,
+            retryDelayMs: severeDeferral,
+            load1: health.load1,
+            cpus: health.cpus,
+            loadPerCpu: health.loadPerCpu,
+          });
+          return yield* new OrchestrationEffectExecutionError({
+            effectId: effect.id,
+            effectType: effect.request.type,
+            cause: admission.detail,
+            retryDelayMs: severeDeferral,
+            deferred: true,
+          });
+        }
+      }
+      const releaseWakeSlot = automaticWake
+        ? Ref.update(wakeLimiter, releaseWakeBurstSlot)
+        : Effect.void;
+      return yield* providerTurnStart
+        .start({ threadId: effect.threadId, runId, willRetry, launchSlot })
+        .pipe(
+          Effect.ensuring(releaseWakeSlot),
+          Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
+          Effect.tapCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.void : recordBreakerFailure,
+          ),
+          // A start that failed before reaching the provider shows its retry on the run, and the
+          // retries a run already spent on later failures count against the same budget.
+          Effect.catchCauseIf(
+            (cause) =>
+              willRetry &&
+              effect.request.type === "provider-turn.start" &&
+              !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.gen(function* () {
+                const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                if (
+                  !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                  failure.attemptId === undefined ||
+                  failure.rootNodeId === undefined ||
+                  !startNeedsAWait(failure)
+                ) {
+                  return yield* Effect.failCause(cause);
+                }
+                const ids = {
+                  threadId: effect.threadId,
+                  runId,
+                  attemptId: failure.attemptId,
+                  rootNodeId: failure.rootNodeId,
+                };
+                // The failure just recorded may have opened the breaker: refuse the
+                // re-enqueue instead of spending another start on a saturated host.
+                const breakerState = yield* Ref.get(startBreaker);
+                if (isStartCircuitBreakerOpen(breakerState)) {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  const refusal =
+                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
+                    "start circuit breaker open after repeated start failures";
+                  return yield* new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause: refusal,
+                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
                   });
-                }),
+                }
+                const retry = yield* providerTurnStart
+                  .recordStartRetry({ ...ids, cause: failure })
+                  .pipe(
+                    Effect.catchCause((recordCause) =>
+                      Effect.logWarning(
+                        "Could not record a run start retry",
+                        { runId },
+                        recordCause,
+                      ).pipe(Effect.as({ attempt: effect.attemptCount })),
+                    ),
+                  );
+                if (retry === "exhausted") {
+                  const message = ProviderTurnStartService.startFailureMessage(failure);
+                  const reporting = Option.getOrElse(
+                    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+                    () => ErrorReporting.disabled,
+                  );
+                  reporting.report({
+                    kind: "run-start-retry-exhausted",
+                    level: "error",
+                    message: `Turn start failed after exhausting retries on thread ${effect.threadId}: ${message}`,
+                    fingerprint: ["run-start-retry-exhausted"],
+                    tags: {
+                      threadId: effect.threadId,
+                      runId,
+                    },
+                  });
+                  return yield* providerTurnStart.failStartingRun({
+                    ...ids,
+                    message,
+                  });
+                }
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause: failure,
+                  retryDelayMs: startRetryDelayMs(retry.attempt),
+                });
+              }),
+          ),
+          Effect.catchCauseIf(
+            (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              logFailure("Error")(
+                "Last run start attempt failed",
+                { effectId: effect.id, effectType: effect.request.type, runId },
+                cause,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    if (!ProviderTurnStartService.isProviderTurnStartError(failure)) {
+                      return Effect.failCause(cause);
+                    }
+                    const message = ProviderTurnStartService.startFailureMessage(failure).trim();
+                    const settle = (
+                      attemptId: NonNullable<typeof failure.attemptId>,
+                      rootNodeId: NonNullable<typeof failure.rootNodeId>,
+                    ) =>
+                      providerTurnStart.failStartingRun({
+                        threadId: effect.threadId,
+                        runId,
+                        attemptId,
+                        rootNodeId,
+                        // The cause's text tells a removed or disabled instance apart from a plain failure.
+                        ...(message === "" ? {} : { message }),
+                      });
+                    if (failure.attemptId !== undefined && failure.rootNodeId !== undefined) {
+                      return settle(failure.attemptId, failure.rootNodeId);
+                    }
+                    // The start hung before its attempt was captured, so the failure carries no
+                    // ids. The durable run does: settle by those ids when it is still starting,
+                    // instead of leaving retry ownership to loop on a run nobody settles.
+                    return Effect.gen(function* () {
+                      const run = yield* projectionStore.getRun(effect.threadId, runId);
+                      if (
+                        run?.status !== "starting" ||
+                        run.activeAttemptId == null ||
+                        run.rootNodeId == null
+                      ) {
+                        return yield* Effect.failCause(cause);
+                      }
+                      return yield* settle(run.activeAttemptId, run.rootNodeId);
+                    });
+                  }),
+                ),
               ),
-            ),
-        ),
-      );
+          ),
+        );
+    }, Effect.scoped);
     const failUnreleasedHandoff = Effect.fn("OrchestrationEffectExecutorV2.failUnreleasedHandoff")(
       function* (
         threadId: ThreadId,
@@ -265,37 +792,40 @@ export const layerExecutor: Layer.Layer<
                 modelSelection: effect.request.modelSelection,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-session.apply-thread-title":
             return providerTurnControl
               .applyThreadTitle({ threadId: effect.threadId, title: effect.request.title })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-turn.start":
             return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                isOrchestrationEffectExecutionError(cause)
+                  ? cause
+                  : new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
               ),
             );
           case "provider-turn.interrupt": {
@@ -495,13 +1025,14 @@ export const layerExecutor: Layer.Layer<
                       );
                   }),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "provider-turn.restart": {
@@ -543,13 +1074,14 @@ export const layerExecutor: Layer.Layer<
               // Failed interruption or detach must not report the old process stopped.
               yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
             }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                isOrchestrationEffectExecutionError(cause)
+                  ? cause
+                  : new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
               ),
             );
           }
@@ -590,13 +1122,14 @@ export const layerExecutor: Layer.Layer<
                           ),
                         ),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           }
@@ -636,13 +1169,14 @@ export const layerExecutor: Layer.Layer<
                           ),
                         ),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "checkpoint.capture":
@@ -659,13 +1193,14 @@ export const layerExecutor: Layer.Layer<
                     completedRunId: effect.request.runId,
                   }),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
           case "scheduled-tasks.cleanup":
@@ -757,15 +1292,53 @@ export const layerExecutor: Layer.Layer<
                 kind: effect.request.kind,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
+          case "run.start-failure.report":
+            return reportUnstartedSend({
+              threadId: effect.threadId,
+              runId: effect.request.runId,
+            }).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          case "queue.job-results-start":
+            return threads.startQueuedRuns(effect.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          case "queue.failure-retry":
+            return threads.retryFailureHold(effect.threadId, effect.request.failedRunId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
@@ -774,43 +1347,70 @@ export const layerExecutor: Layer.Layer<
                 reason: effect.request.reason,
               })
               .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isOrchestrationEffectExecutionError(cause)
+                    ? cause
+                    : new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: effect.request.type,
+                        cause,
+                      }),
                 ),
               );
         }
       }),
     });
-  }),
-);
+  });
+  return Layer.effect(OrchestrationEffectExecutorV2, make);
+};
+
+export const layerExecutor = layerExecutorWithOptions();
+
+const retryDelayMs = (effect: EffectOutbox.OrchestrationEffectV2, cause: Cause.Cause<unknown>) => {
+  const requested = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (isOrchestrationEffectExecutionError(requested) && requested.retryDelayMs !== undefined) {
+    return requested.retryDelayMs;
+  }
+  // A provider start that fails transiently, as when the service manager agents launch under
+  // restarts, needs seconds to clear, not the milliseconds other effects retry in.
+  return effect.request.type === "provider-turn.start" && startNeedsAWait(requested)
+    ? startRetryDelayMs(effect.attemptCount)
+    : Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1));
+};
 
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
 // so a stop that hangs must give up and fall through to the normal retry/fail path.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
+// Outer guard past the turn start's own 120 s bound: a start that never answers must
+// fall through to the retry/fail path instead of holding its thread forever.
+const TURN_START_EXECUTION_TIMEOUT = Duration.seconds(150);
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
-      ? execution.pipe(
+  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
+    const timeout =
+      effect.request.type === "delegated-tasks.stop"
+        ? DELEGATED_TASKS_STOP_TIMEOUT
+        : effect.request.type === "provider-turn.start" ||
+            effect.request.type === "provider-turn.restart"
+          ? TURN_START_EXECUTION_TIMEOUT
+          : undefined;
+    return timeout === undefined
+      ? execution
+      : execution.pipe(
           Effect.timeoutOrElse({
-            duration: DELEGATED_TASKS_STOP_TIMEOUT,
+            duration: timeout,
             orElse: () =>
               Effect.fail(
                 new OrchestrationEffectExecutionError({
                   effectId: effect.id,
                   effectType: effect.request.type,
-                  cause: `Timed out after ${Duration.format(DELEGATED_TASKS_STOP_TIMEOUT)}.`,
+                  cause: `Timed out after ${Duration.format(timeout)}.`,
                 }),
               ),
           }),
-        )
-      : execution;
+        );
+  };
 
 export class OrchestrationEffectWorkerError extends Schema.TaggedError<OrchestrationEffectWorkerError>()(
   "OrchestrationEffectWorkerError",
@@ -1065,9 +1665,13 @@ export const layerWithOptions = (
           }
 
           const error = Cause.pretty(exit.cause);
-          const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          if (effect.request.type !== "provider-runtime.continue") {
-            yield* Effect.logWarning("Orchestration effect execution failed", {
+          const deferred = isDeferredExecutionFailure(exit.cause);
+          const nonRetryable =
+            !deferred && isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          if (deferred) {
+            // Intentional deferral (e.g. wake-burst pacing) already logged at the gate.
+          } else if (effect.request.type !== "provider-runtime.continue") {
+            yield* logFailure("Warning")("Orchestration effect execution failed", {
               effectId: effect.id,
               effectType: effect.request.type,
               attemptCount: effect.attemptCount,
@@ -1090,8 +1694,11 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : !deferred &&
+                effect.attemptCount >= maxAttempts &&
+                (!ownsStartingRun(effect.request) ||
+                  cannotSettleRun(exit.cause) ||
+                  startFailureWithoutAttemptIds(exit.cause))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1100,7 +1707,8 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: retryDelayMs(effect, exit.cause),
+                    preserveAttemptCount: deferred,
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
@@ -1317,3 +1925,125 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   );
 
 export const runDaemon = runDaemonWithOptions();
+
+/**
+ * A start whose row is older than this, whose attempt still has no provider turn, and whose
+ * row has stopped being updated has stopped making progress. Twenty minutes is far past the
+ * 120 s start timeout and the bounded start-retry delays, so a live start never reaches it.
+ * A start still cycling through those retries is requeued instead (see the active window).
+ */
+const STALE_START_AFTER = Duration.minutes(20);
+/**
+ * A stale start whose row was still updated within this window is cycling through deferral
+ * retries (pressure retries at most 4 minutes out, breaker refusals every minute), not
+ * wedged: the sweeper restarts its age window instead of failing the run.
+ */
+const STALE_START_ACTIVE_WINDOW_MS = 10 * 60_000;
+const STALE_START_SWEEP_INTERVAL = Duration.minutes(1);
+const STALE_START_MESSAGE =
+  "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.";
+
+/**
+ * Fails starting runs whose start effect stopped progressing, then terminalizes the row so
+ * queued runs behind it can proceed. Runs that already left `starting` are left alone: their
+ * start effect may still be settling normally. A wedged worker loop cannot starve this sweep,
+ * which runs on its own parked fiber.
+ */
+export const sweepStaleStarts = Effect.gen(function* () {
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const providerTurnStart = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const beforeIso = DateTime.formatIso(
+    DateTime.subtractDuration(yield* DateTime.now, STALE_START_AFTER),
+  );
+  const stale = yield* outbox.listStaleStartEffects({ beforeIso });
+  for (const effect of stale) {
+    // The listing only returns start/restart rows, both of which carry the run id.
+    const request = effect.request;
+    if (request.type !== "provider-turn.start" && request.type !== "provider-turn.restart") {
+      continue;
+    }
+    const runId = request.runId;
+    yield* Effect.gen(function* () {
+      const context = yield* projectionStore.getTurnStartContext(effect.threadId, runId);
+      const run = context.runs.find((candidate) => candidate.id === runId);
+      if (run !== undefined && run.status !== "starting") return;
+      // A start can retry for a long time without progress: breaker refusals re-enter every
+      // minute with the attempt still pending and no provider turn assigned. Only an attempt
+      // that left pending or holds a provider turn counts as progress worth waiting for.
+      const attempt =
+        run?.activeAttemptId !== null && run?.activeAttemptId !== undefined
+          ? context.attempts.find((candidate) => candidate.id === run.activeAttemptId)
+          : undefined;
+      if (
+        attempt !== undefined &&
+        (attempt.status !== "pending" || attempt.providerTurnId !== null)
+      ) {
+        return;
+      }
+      // Still cycling through deferral retries (the row's own retry scheduling keeps
+      // updating it): restart the age window so the turn starts by itself when load
+      // settles, instead of failing a message the person would have to resend.
+      const updatedMs = Date.parse(effect.updatedAt);
+      if (
+        run !== undefined &&
+        Number.isFinite(updatedMs) &&
+        (yield* DateTime.now).pipe(DateTime.toEpochMillis) - updatedMs <
+          STALE_START_ACTIVE_WINDOW_MS
+      ) {
+        const refreshed = yield* outbox.refreshStaleStartEffect({
+          effectId: effect.id,
+          beforeIso,
+        });
+        if (refreshed) {
+          yield* Effect.logWarning("Requeued actively retrying stale start", {
+            effectId: effect.id,
+            threadId: effect.threadId,
+            runId,
+            attemptCount: effect.attemptCount,
+          });
+          return;
+        }
+      }
+      if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
+        yield* providerTurnStart.failStartingRun({
+          threadId: effect.threadId,
+          runId,
+          attemptId: run.activeAttemptId,
+          rootNodeId: run.rootNodeId,
+          message: STALE_START_MESSAGE,
+        });
+      }
+      const terminalized = yield* outbox.terminalizeStaleStartEffect({
+        effectId: effect.id,
+        beforeIso,
+        error: `Stale provider turn start swept after ${Duration.format(STALE_START_AFTER)} without progress.`,
+      });
+      if (terminalized) {
+        yield* Effect.logWarning("Swept stale provider turn start", {
+          effectId: effect.id,
+          threadId: effect.threadId,
+          runId,
+          runStatus: run?.status ?? "missing",
+          attemptCount: effect.attemptCount,
+        });
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to sweep stale provider turn start", {
+          effectId: effect.id,
+          cause,
+        }),
+      ),
+    );
+  }
+});
+
+export const layerStaleStartSweeper = Layer.effectDiscard(
+  forkParked(
+    sweepStaleStarts.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
+      Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
+    ),
+  ),
+);

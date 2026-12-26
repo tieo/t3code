@@ -356,6 +356,9 @@ function baseSnapshot(
       modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
       input.probe?.supportsAudioInput === true,
     ),
+    ...(input.probe?.probe.usageLimits === undefined
+      ? {}
+      : { usageLimits: input.probe.probe.usageLimits }),
     ...(input.probe === undefined
       ? {}
       : {
@@ -663,6 +666,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     snapshotOmitsDisplayName: true,
     supportsMultipleInstances: true,
     hasDefaultInstance: false,
+    nativeSignIn: "requires-enabled",
   },
   configSchema: AcpRegistrySettings,
   defaultConfig: () => decodeSettings({}),

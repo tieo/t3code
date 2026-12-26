@@ -10,6 +10,7 @@ import {
   type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   type AuthGrantScope,
+  type AuthMcpClientAccess,
   AuthOrchestrationReadScope,
   type AuthPairingLink,
   AuthRelayConfigureScope,
@@ -68,6 +69,8 @@ export interface AccessClientSession {
   readonly current: boolean;
   /** See `AuthClientSession`. */
   readonly proofKeyThumbprint?: string;
+  /** Set for agent clients; null when the server cannot tell their level yet. */
+  readonly agentAccess?: AuthMcpClientAccess | null;
 }
 
 /** Newest first. */

@@ -1,7 +1,7 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
@@ -894,7 +894,7 @@ function ThreadDetailBody(
     } catch (error) {
       Dialog.alert(
         gt`Could not update goal`,
-        error instanceof Error ? error.message : gt`Try again.`,
+        thrownErrorMessage(error, messages) ?? gt`Try again.`,
       );
     }
     setGoalCommandPending(false);
@@ -1249,9 +1249,12 @@ function ThreadDetailBody(
     readonly collapsed: boolean;
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
+  const userInputToggled =
+    userInputToggle !== null && userInputToggle.requestId === activeUserInputRequestId;
+  const userInputCollapsed = userInputToggled && userInputToggle.collapsed;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
-    activeUserInputRequestId !== null ||
+    (activeUserInputRequestId !== null && !userInputCollapsed) ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
@@ -1301,9 +1304,6 @@ function ThreadDetailBody(
     setUsageLimitsPanel((current) =>
       current !== null && current.threadKey === threadKey ? null : current,
     );
-  const userInputToggled =
-    userInputToggle !== null && userInputToggle.requestId === activeUserInputRequestId;
-  const userInputCollapsed = userInputToggled && userInputToggle.collapsed;
   // A height React sets from keyboard state lags the sticky translation by a Yoga pass and
   // flashes over the nav header on the way up, so the usage panel reserves the keyboard instead.
   const [lastKnownKeyboardHeight, setLastKnownKeyboardHeight] = useState(0);
@@ -1382,7 +1382,8 @@ function ThreadDetailBody(
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
-  const questionBottomInset = activeUserInputRequestId !== null ? composerBottomInset : 0;
+  const questionBottomInset =
+    activeUserInputRequestId !== null && !userInputCollapsed ? composerBottomInset : 0;
   const composerPanelsHeightStyle = useAnimatedStyle(() => ({
     maxHeight: pendingUserInputMaxHeight.value + questionBottomInset,
     flexGrow: 0,
@@ -2215,8 +2216,8 @@ function ThreadDetailBody(
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={
-                          activeUserInputRequestId !== null
-                            ? { paddingBottom: composerBottomInset }
+                          questionBottomInset > 0
+                            ? { paddingBottom: questionBottomInset }
                             : undefined
                         }
                         onLayout={
@@ -2245,6 +2246,7 @@ function ThreadDetailBody(
                         ) : null}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard
+                            key={props.activePendingUserInput.requestId}
                             environmentId={props.environmentId}
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
@@ -2334,7 +2336,7 @@ function ThreadDetailBody(
                             : (props.promptSuggestion ?? null)
                         }
                         placeholder={
-                          props.activePendingApproval
+                          props.activePendingApproval && props.activePendingUserInput === null
                             ? props.activePendingApproval.supportsFeedback
                               ? gt`Send feedback to decline this request`
                               : gt`Send a message to decline and redirect the agent`

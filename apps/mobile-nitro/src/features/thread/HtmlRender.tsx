@@ -19,6 +19,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
@@ -28,6 +29,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -37,7 +39,7 @@ import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = Platform.OS === "android" ? 48 : 32;
 const FULL_SCREEN_GUTTER = 16;
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
@@ -73,7 +75,7 @@ function readOverflowMessage(message: unknown): Overflow | null {
     : null;
 }
 
-function htmlRenderResource(attachmentId: string, title: string) {
+export function htmlRenderResource(attachmentId: string, title: string) {
   return {
     _tag: "attachment",
     attachmentId,
@@ -314,6 +316,32 @@ export function TimelineHtmlRender(props: {
   const height = htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
   const page = useHtmlRenderPage(props.environmentId, resource);
+  const open = () =>
+    navigation.navigate("HtmlRender", {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
+      attachmentId,
+      title,
+    });
+  const expand = (
+    <View
+      layout={{
+        width: 28,
+        height: 28,
+        alignItems: "center",
+        justifyContent: "center",
+        borderWidth: 1,
+      }}
+      style={{
+        background: themeColorWithAlpha(theme.card, 0.8),
+        borderColor: themeColorWithAlpha(theme.border, 0.6),
+        cornerRadius: 14,
+      }}
+    >
+      <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />
+    </View>
+  );
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -325,32 +353,28 @@ export function TimelineHtmlRender(props: {
         }}
       >
         {page.uri !== null ? (
-          <Pressable
-            onPress={() =>
-              navigation.navigate("HtmlRender", {
-                environmentId: props.environmentId,
-                threadId: props.threadId,
-                ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
-                attachmentId,
-                title,
-              })
-            }
-            accessibilityTitle={m(msg`Open ${{ title }}`)}
-            layout={{
-              width: 28,
-              height: 28,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-            }}
-            style={{
-              background: themeColorWithAlpha(theme.card, 0.8),
-              borderColor: themeColorWithAlpha(theme.border, 0.6),
-              cornerRadius: 14,
-            }}
-          >
-            <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />
-          </Pressable>
+          Platform.OS === "android" ? (
+            <View
+              layout={{
+                width: ACTION_ROW_HEIGHT,
+                height: ACTION_ROW_HEIGHT,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {expand}
+              <MenuOverlay
+                accessibilityTitle={m(msg`Open ${{ title }}`)}
+                items={[]}
+                onSelect={() => {}}
+                onPress={open}
+              />
+            </View>
+          ) : (
+            <Pressable onPress={open} accessibilityTitle={m(msg`Open ${{ title }}`)}>
+              {expand}
+            </Pressable>
+          )
         ) : null}
       </View>
       <View layout={{ height }}>

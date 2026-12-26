@@ -34,6 +34,30 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
             updatedAt: at,
           },
         });
+        // An import names a project after its session, not its folder: that is a rename.
+        assert.strictEqual(Option.getOrNull(yield* projects.get(projectId))?.hasCustomTitle, true);
+        const folderTitled = ProjectId.make("project-folder-titled");
+        yield* projects.apply({
+          ...event,
+          ...meta,
+          aggregateId: folderTitled,
+          sequence: 1,
+          eventId: EventId.make("event-folder-titled-created"),
+          type: "project.created",
+          payload: {
+            projectId: folderTitled,
+            title: "cardiag",
+            workspaceRoot: "/work/cardiag/",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        assert.strictEqual(
+          Option.getOrNull(yield* projects.get(folderTitled))?.hasCustomTitle,
+          false,
+        );
         yield* projects.apply({
           ...event,
           ...meta,

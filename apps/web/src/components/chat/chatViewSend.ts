@@ -5,6 +5,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
+  thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, getMessages, msg, plural, part } from "gt-react";
@@ -132,7 +133,7 @@ export async function startFanoutThread(input: {
       stackedThreadToast({
         type: "error",
         title: m(msg`Could not start ${{ model: input.model }}`),
-        description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
+        description: thrownErrorMessage(error) ?? m(msg("Failed to send message.")),
         ...(retainedThreadId
           ? {
               timeout: 0,
@@ -413,7 +414,7 @@ export async function rewindToMessage(input: {
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error: thrownErrorMessage(error) ?? m(msg("Failed to revert thread state.")),
     };
   }
 }

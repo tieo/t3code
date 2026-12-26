@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
+import { HostPsiSnapshot } from "./environment.ts";
 import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
@@ -66,6 +67,8 @@ export const HostPressure = Schema.Struct({
   ),
   /** Older servers omit it. */
   severeSince: Schema.optionalKey(HostPressureSevereSince),
+  /** Why memory stalls: host shortage, or the agents slice at its cap. Absent while calm. */
+  memoryCause: Schema.optionalKey(Schema.Literals(["host-shortage", "agents-slice"])),
 });
 export type HostPressure = typeof HostPressure.Type;
 
@@ -145,6 +148,10 @@ export const HostResourcesSnapshot = Schema.Struct({
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
+  /** Linux PSI avg10 percentages from `/proc/pressure/{cpu,memory,io}`; absent on non-Linux or older servers. */
+  psi: Schema.optionalKey(HostPsiSnapshot),
+  /** True on desktop hosts with an active non-idle interactive graphical session; false on headless hosts. */
+  uiActive: Schema.optionalKey(Schema.Boolean),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

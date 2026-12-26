@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -126,6 +127,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   wrapped: "star",
+  zenOverview: Platform.OS === "android" ? "checklist" : "square.grid.2x2",
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
@@ -487,6 +489,17 @@ function OpenCommandPaletteContent() {
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openAppLink({ kind: "usage" }),
+      },
+      {
+        key: "zenOverview",
+        kind: "action",
+        title: m(
+          Platform.OS === "android"
+            ? msg("Agenda")
+            : msg({ context: "command, opens the Zen overview of every session" })`Zen overview`,
+        ),
+        searchTerms: ["zen", "sessions", "needs you", "results"],
+        run: () => openAppLink({ kind: "zen" }),
       },
       {
         key: "archive",

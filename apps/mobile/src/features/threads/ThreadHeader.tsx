@@ -40,12 +40,19 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { Platform } from "react-native";
+import type { ReactNode } from "react";
+import { openAgenda } from "../agenda/openAgenda";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
+  /** Android draws it in place of the title and subtitle; iOS shows `subtitle`. */
+  readonly titleContent?: ReactNode;
+  /** Opens the sync details where the header has no room to show them, on iOS. */
+  readonly syncAction?: AppBarAction;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -123,11 +130,27 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (menu.settle) {
+      titleMenu.push({
+        id: menu.settle,
+        title: gt({ context: "verb, thread action" })`Settle`,
+        icon: "checkmark",
+        onPress: () => void triage.settleThread(thread),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (!props.draft)
+    actions.push({
+      accessibilityLabel: Platform.OS === "android" ? gt`Agenda` : gt`Opens the Zen overview`,
+      icon: Platform.OS === "android" ? "checklist" : "water.waves",
+      iconScale: 20 / 24,
+      separateBackground: false,
+      onPress: openAgenda,
+    });
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -158,6 +181,7 @@ export function ThreadHeader(props: {
       },
     });
   }
+  if (props.syncAction) actions.unshift(props.syncAction);
   const threadMenu =
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
@@ -170,6 +194,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
+      titleContent={props.titleContent}
       onBackToList={goBack}
       backInSplitView={
         props.onReturnToThread

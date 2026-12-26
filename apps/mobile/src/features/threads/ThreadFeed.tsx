@@ -456,6 +456,9 @@ import {
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+import { SessionMessageEditor } from "./SessionMessageEditor";
+import { ThreadFullPickDivider } from "./thread-handoff-row";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
@@ -2289,7 +2292,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPlaybackStart={props.onPlaybackStart}
       />
       {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
+        <View className="mt-1 flex-row flex-wrap items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
             text={renderedText}
@@ -2298,6 +2301,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
+          {!message.streaming ? (
+            <SessionMessageEditor
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+              action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
+            />
+          ) : null}
           <AssistantShareButton
             text={renderedText}
             iconColor={iconSubtleColor}
@@ -2325,6 +2336,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             {props.formatMessageTime(message.updatedAt)}
           </Text>
         </View>
+      ) : null}
+      {!message.streaming ? (
+        <SessionMessageEditor
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          messageId={message.id}
+        />
       ) : null}
     </Animated.View>
   );
@@ -3189,7 +3207,22 @@ function renderFeedEntry(
                   tintColor={iconSubtleColor}
                 />
               ) : null}
+              {!entry.pendingMessage && !message.streaming ? (
+                <SessionMessageEditor
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  action={{ button: 28, icon: 13, tintColor: iconSubtleColor }}
+                />
+              ) : null}
             </View>
+          ) : null}
+          {!entry.pendingMessage && !message.streaming ? (
+            <SessionMessageEditor
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+            />
           ) : null}
         </Animated.View>
       );
@@ -5466,6 +5499,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <ThreadContextDivider
               label={gt`New session`}
               icon="arrow.clockwise"
+              iconColor={iconSubtleColor}
+            />
+          ) : null}
+          {info.item.type === "message" &&
+          !isCompactionCommandFeedEntry(info.item) &&
+          info.item.message.projectedItem?.item.type === "user_message" &&
+          info.item.message.projectedItem.item.modelSwitch &&
+          !sameModelSwitch(
+            info.item.message.projectedItem.item.modelSwitch,
+            info.item.message.projectedItem.item.fullPick,
+          ) ? (
+            <ThreadModelSwitchNote
+              environmentId={props.environmentId}
+              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
+            />
+          ) : null}
+          {info.item.type === "message" &&
+          info.item.message.projectedItem?.item.type === "user_message" &&
+          info.item.message.projectedItem.item.fullPick ? (
+            <ThreadFullPickDivider
+              environmentId={props.environmentId}
+              fullPick={info.item.message.projectedItem.item.fullPick}
               iconColor={iconSubtleColor}
             />
           ) : null}

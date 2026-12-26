@@ -8,7 +8,7 @@ import {
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, msg } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -65,7 +65,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     const { cause } = failure;
     setError(
       cause instanceof Error
-        ? (errorDisplayMessage(cause, messages) ?? cause.message)
+        ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
         : gt`The environment's settings haven't loaded yet.`,
     );
   };

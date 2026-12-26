@@ -23,11 +23,13 @@ import {
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
+  delegatedTaskRuns,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartCancelledBackgroundWorkNote,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
@@ -57,6 +59,39 @@ const turnFor = (source: OrchestrationV2Run) => ({
   runAttemptId: source.activeAttemptId,
   providerThreadId: source.providerThreadId!,
   status: "completed" as const,
+});
+
+it("recovers an older follow-up task through an untagged fallback chain", () => {
+  const taskId = NodeId.make("node:job-follow-up");
+  const job = run(16, claudeThread, { delegatedTaskId: taskId, status: "failed" });
+  const switched = run(17, codexThread, { manualContinuationOfRunId: job.id, status: "failed" });
+  const retried = run(18, claudeThread, {
+    manualContinuationOfRunId: switched.id,
+    status: "failed",
+  });
+  const other = run(19, claudeThread, {
+    delegatedTaskId: NodeId.make("node:separate-follow-up"),
+    manualContinuationOfRunId: retried.id,
+  });
+  const later = run(20, codexThread, { manualContinuationOfRunId: other.id });
+  const projection = { runs: [job, switched, retried, other, later], messages: [] };
+  assert.deepEqual(delegatedTaskRuns(projection, taskId), [job, switched, retried]);
+});
+
+it("identifies cancelled work and recommends a durable wait only when work was lost", () => {
+  const note = restartCancelledBackgroundWorkNote(lost);
+  assert.include(note, "server restarted");
+  assert.include(note, "cancelled");
+  assert.include(note, "- subagent: Background subagent test");
+  assert.include(note, "t3_job_start");
+
+  const kept = restartCancelledBackgroundWorkNote(
+    [{ kind: "shell", label: "build" }],
+    "server_restart",
+    true,
+  );
+  assert.include(kept, "- shell (kept running): build");
+  assert.notInclude(kept, "t3_job_start");
 });
 
 it("keeps the note for the provider thread that lost the work across a provider switch", () => {

@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentTurnedOff } from "@t3tools/client-runtime/state/connections";
@@ -127,7 +128,9 @@ export function useThreadHandoffBannerItem(
                       stackedThreadToast({
                         type: "error",
                         title: gt`Could not make it a normal thread`,
-                        ...(error instanceof Error ? { description: error.message } : {}),
+                        ...(error instanceof Error && !isEffectInterruptError(error)
+                          ? { description: error.message }
+                          : {}),
                       }),
                     );
                   });
@@ -170,7 +173,9 @@ export function useThreadHandoffBannerItem(
                   stackedThreadToast({
                     type: "error",
                     title: gt`Could not cancel the move`,
-                    ...(error instanceof Error ? { description: error.message } : {}),
+                    ...(error instanceof Error && !isEffectInterruptError(error)
+                      ? { description: error.message }
+                      : {}),
                   }),
                 );
               });

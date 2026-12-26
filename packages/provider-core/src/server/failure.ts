@@ -8,8 +8,8 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { GoogleAccountVerificationUrl } from "@t3tools/contracts/googleAccount";
 import {
-  GoogleAccountVerificationUrl,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
@@ -17,6 +17,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { isNetworkFailure } from "@t3tools/shared/providerNetworkFailure";
+import { isSeatFailure, isSeatFailureCode } from "@t3tools/shared/providerSeatFailure";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -24,6 +26,17 @@ import * as Option from "effect/Option";
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
+
+export class ClaudeSeatUnavailableError extends Schema.TaggedError<ClaudeSeatUnavailableError>()(
+  "ClaudeSeatUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "Claude could not start because this host has no eligible account.";
+  }
+}
+
+const isClaudeSeatUnavailableError = Schema.is(ClaudeSeatUnavailableError);
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
@@ -51,8 +64,28 @@ const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
 const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large\b/u;
+// Anthropic's size refusal carries no status code: "Request too large (max 32MB). ...".
+const REQUEST_TOO_LARGE_LIMIT = /^\s*Request too large \(max \d+\s*[KMG]i?B\)/iu;
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
+
+export function isOversizedProviderRequest(
+  failure:
+    | { readonly code?: string | null; readonly message?: string | undefined }
+    | null
+    | undefined,
+): boolean {
+  const { code, message } = failure ?? {};
+  return (
+    code === "api_error_413" ||
+    code === "413" ||
+    (message !== undefined &&
+      (message === REQUEST_TOO_LARGE_MESSAGE ||
+        REQUEST_TOO_LARGE_STATUS.test(message) ||
+        REQUEST_TOO_LARGE_LIMIT.test(message) ||
+        REQUEST_TOO_LARGE_REASON.test(message)))
+  );
+}
 
 const PROVIDER_FAILURE_CATEGORIES: Partial<
   Record<string, { readonly summary: string; readonly guidance: string }>
@@ -129,6 +162,8 @@ function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
   readonly code?: string;
+  readonly processExited?: true;
+  readonly seatRefusal?: Error;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -149,6 +184,11 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
       switch (tag) {
+        case "ClaudeSeatUnavailableError":
+          if (isClaudeSeatUnavailableError(cause)) {
+            return { known: cause.message, category: categoryMessage(), seatRefusal: cause };
+          }
+          break;
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
         case "ContextHandoffBackgroundWorkError":
@@ -305,6 +345,30 @@ function processExitStatus(exited: object): string {
   return typeof code === "number" && Number.isSafeInteger(code) ? ` with code ${code}` : "";
 }
 
+// Each proves the provider process ended before it read the turn: Claude's exit before its first
+// message, and an ACP agent lost while starting a turn, whose prompt goes out only afterwards.
+const PROVIDER_START_FAILURE_TAGS: ReadonlySet<unknown> = new Set([
+  "ClaudeCodeStartupExitError",
+  "AcpProcessExitedError",
+  "AcpInputStreamEndedError",
+]);
+
+/** Whether a failed turn start ended because the provider process exited before reading it. */
+export function isProviderStartFailure(cause: unknown): boolean {
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
+    seen.add(cause);
+    if (Cause.isCause(cause)) {
+      cause = Cause.squash(cause);
+      continue;
+    }
+    if (typeof cause !== "object") return false;
+    if (PROVIDER_START_FAILURE_TAGS.has((cause as Record<string, unknown>)._tag)) return true;
+    cause = (cause as Record<string, unknown>).cause;
+  }
+  return false;
+}
+
 /**
  * The curated message of a domain error in a failure's cause chain, if any.
  * Callers that pass their own `message` to `makeProviderFailure` check it
@@ -312,6 +376,11 @@ function processExitStatus(exited: object): string {
  */
 export function knownProviderFailureMessage(cause: unknown): string | undefined {
   return curatedCauseMessages(cause).known;
+}
+
+// A launcher refusal has no run-specific details. Keep its stable error ahead of the run wrapper.
+export function providerStartReportCause(cause: Cause.Cause<unknown>) {
+  return curatedCauseMessages(cause).seatRefusal ?? cause;
 }
 
 function stringField(value: unknown, key: "message" | "code" | "details"): string | undefined {
@@ -386,14 +455,19 @@ export function makeProviderFailure(input: {
   readonly quotedFrom?: string | undefined;
   readonly code?: string | null | undefined;
   readonly class?: OrchestrationV2ProviderFailureClass;
+  /** The adapter's driver, so only its own seat rules apply; without it every driver's do. */
+  readonly driver?: string;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
-  const requestTooLarge =
-    input.message !== undefined &&
-    (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
+  const rawCode =
+    input.code ??
+    stringField(input.cause, "code") ??
+    curated.code ??
+    (curated.processExited ? "process_exited" : null);
+  const requestTooLarge = isOversizedProviderRequest({ code: rawCode, message: input.message });
   const quoted =
     input.quotedFrom !== undefined && input.message?.trim()
       ? `${input.quotedFrom}: ${input.message.trim()}`
@@ -402,17 +476,34 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (quoted ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? curated.code ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
+  // Every adapter builds its failures here, so one connectivity reading covers all of them. An
+  // adapter's own limit, permission or validation reading is never overridden.
+  const failureClass =
+    (input.class === undefined ||
+      input.class === "unknown" ||
+      input.class === "provider_error" ||
+      input.class === "transport_error") &&
+    isNetworkFailure({ message: rawMessage, code })
+      ? "network"
+      : // A seat reading never overrides a limit, connectivity or validation reading.
+        input.class !== "usage_limit" &&
+          input.class !== "network" &&
+          input.class !== "validation_error" &&
+          (curated.seatRefusal !== undefined ||
+            isSeatFailure({ message: rawMessage, driver: input.driver }) ||
+            isSeatFailureCode(code))
+        ? "seat_unavailable"
+        : (input.class ?? "unknown");
 
   return {
-    class: input.class ?? "unknown",
+    class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
+    ...(failureClass === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
@@ -452,7 +543,12 @@ export function makeProviderFailureTurnItem(input: {
     parentItemId: null,
     ordinal: input.itemOrdinal,
     status: "failed",
-    title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
+    title:
+      input.failure.class === "usage_limit"
+        ? "Usage limit reached"
+        : input.failure.class === "seat_unavailable"
+          ? "Seat unavailable"
+          : "Provider error",
     startedAt: input.retryStartedAt ?? input.occurredAt,
     completedAt: input.occurredAt,
     updatedAt: input.occurredAt,

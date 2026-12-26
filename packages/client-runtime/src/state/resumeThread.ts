@@ -27,6 +27,8 @@ export async function resumeThread<E>(input: {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly modelSelection: ModelSelection | null;
+  /** The thread model the composer showed when `modelSelection` was picked. */
+  readonly modelPickBasis: ModelSelection | null;
   readonly messageId: MessageId;
   readonly createdAt: string;
   readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
@@ -60,6 +62,9 @@ export async function resumeThread<E>(input: {
         threadId: thread.id,
         manualContinuationOfRunId: input.resumableRunId,
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.modelSelection && input.modelPickBasis
+          ? { modelPickBasis: input.modelPickBasis }
+          : {}),
         message: {
           messageId: input.messageId,
           role: "user",

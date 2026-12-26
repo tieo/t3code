@@ -89,6 +89,17 @@ export const GitRefName = Schema.String.pipe(
 
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+/** Tokens of context after which a thread's agent compacts; Claude Code reads only this range. */
+export const ThreadCompactWindowTokens = Schema.Int.check(
+  Schema.isBetween({ minimum: 100_000, maximum: 1_000_000 }),
+);
+
+// Claude Code and Codex take a compaction window per session; no other driver offers one.
+const COMPACT_WINDOW_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+
+/** Whether a provider driver applies a thread's compaction window. */
+export const driverSupportsCompactWindow = (driver: string) => COMPACT_WINDOW_DRIVERS.has(driver);
+
 export const PortSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
 
 export const DpopFailureReason = Schema.Literals([

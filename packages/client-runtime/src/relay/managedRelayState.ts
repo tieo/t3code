@@ -17,6 +17,8 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
+import { squashCause } from "../errors/interrupts.ts";
 
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
@@ -294,7 +296,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   readonly i18nMessage?: MarkedText;
   readonly traceId: string | null;
 } {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   const traceId = findErrorTraceId(error);
   if (isManagedRelayRequestFailedError(error) && error.relayError) {
     return { ...translatableMessage(...relayProtectedErrorText(error.relayError)), traceId };
@@ -356,11 +358,11 @@ export function createManagedRelayQueryManager(
             options?.onQueryEvent?.({ ...input, phase: "success" });
             return;
           }
-          const error = Cause.squash(exit.cause);
+          const error = squashCause(exit.cause);
           options?.onQueryEvent?.({
             ...input,
             phase: "failure",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorDisplayMessage(error) ?? String(error),
             traceId: findErrorTraceId(error),
           });
         }),

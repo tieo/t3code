@@ -76,6 +76,7 @@ import {
   scheduledResponseContext,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { workspaceAssistantInstructions } from "../../apps/server/src/orchestration-v2/workspaceAssistant.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -455,6 +456,7 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
+    workspaceAssistant: Schema.optional(Schema.Boolean),
     /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
     sideChat: Schema.optional(
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
@@ -1461,7 +1463,12 @@ export const buildMessages = (sample: Sample) => {
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
-    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    [
+      testCase.setup.workspaceAssistant ? workspaceAssistantInstructions : "",
+      sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
     userText,
   );
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
@@ -3315,6 +3322,8 @@ const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
 // lets a sample wait out a busy spell, with jitter so samples do not retry in step.
 const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("1 minute")]).pipe(
   Schedule.jittered,
+  // retryTransient can extend the backoff to a full quota reset. Leave that sample ungraded.
+  Schedule.while(HttpClient.retryAfterAtMost("1 minute")),
 );
 
 const postModel = Effect.fn("evaluateMcpToolUse.postModel")(function* (
@@ -3684,6 +3693,7 @@ const Flags = Schema.Struct({
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
   "diff-design": Schema.Literals(DIFF_DESIGNS),
+  "ordinary-context": Schema.Boolean,
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
@@ -3728,6 +3738,7 @@ const main = Effect.gen(function* () {
       arm: { ...string, default: "tools" },
       // How pull_request_read returns a diff on a pull request machine, to compare designs.
       "diff-design": { ...string, default: "current" },
+      "ordinary-context": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -3817,6 +3828,7 @@ const main = Effect.gen(function* () {
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,
+          ...(flags["ordinary-context"] ? { workspaceAssistant: false } : {}),
           priorTurns,
         },
       };
@@ -3962,6 +3974,9 @@ const main = Effect.gen(function* () {
       kind,
       pattern,
       role: testCase.setup.role,
+      ...(testCase.setup.workspaceAssistant === undefined
+        ? {}
+        : { context: testCase.setup.workspaceAssistant ? "assistant" : "ordinary" }),
       arm: flags.arm,
       ...(testCase.setup.world?.pullRequestMachine ? { diffDesign: config.diffDesign } : {}),
       shellModel: config.shellModel,

@@ -18,6 +18,8 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
+
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -78,7 +80,9 @@ function notifyRetainedScopesChanged(): void {
   for (const listener of retainedScopeListeners) {
     try {
       listener();
-    } catch {}
+    } catch (error) {
+      reportClientError({ kind: "background-activity-listener-failed", error });
+    }
   }
 }
 

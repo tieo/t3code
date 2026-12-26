@@ -8,6 +8,7 @@ import {
   type ProjectOverrideControl,
   providerInstanceView,
   ProviderTitleIcon,
+  useProviderStatusTime,
 } from "./ProviderInstanceParts";
 
 /** A link can open a provider whose row is scrolled out of the list. Leaves the page where it is. */
@@ -44,8 +45,13 @@ export function ProviderInstanceRow({
   readonly onSelect: () => void;
 }) {
   const m = useMessages();
+  const formatTime = useProviderStatusTime();
   const { name, enabled, tone, summary, version, versionLabel, hasCompatibilityWarning } =
-    providerInstanceView({ instance, provider, projectOverride, isUpdateDispatching }, m);
+    providerInstanceView(
+      { instance, provider, projectOverride, isUpdateDispatching },
+      m,
+      formatTime,
+    );
   // Next to a green dot, the plan alone says it is signed in.
   const plan = version.progress === null ? summary.account : undefined;
   const versionWarning = version.problem !== null || hasCompatibilityWarning;

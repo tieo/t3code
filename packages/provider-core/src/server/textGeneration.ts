@@ -80,6 +80,8 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
   /** The model would not title the thread, so `title` is not one. */
   declined?: boolean | undefined;
+  /** Regeneration judgment: "fit" keeps the previous title verbatim, "unfit" renames to title. */
+  verdict?: "fit" | "unfit" | undefined;
 }
 
 export interface ReviewGuideStackLayer {
@@ -119,9 +121,30 @@ export interface TranscriptionPostProcessingInput {
 
 export interface TranscriptionPostProcessingResult {
   transcription: string;
+  /** The model that answered, which differs from the one asked for after a fallback. */
+  ranOn?: ModelSelection;
+}
+
+/** A free-form prompt for the Agenda's own model calls: the assistant, its checks, explanations. */
+export interface AgendaTextGenerationInput {
+  cwd: string;
+  /** Fixed across calls: a runner with a system prompt sends it there, so the provider caches it. */
+  system?: string | undefined;
+  prompt: string;
+  modelSelection: ModelSelection;
+}
+
+export interface AgendaTextGenerationResult {
+  answer: string;
+  /** The model that answered, which differs from the one asked for after a fallback. */
+  ranOn?: ModelSelection;
 }
 
 export interface ProviderTextGeneration {
+  readonly generateAgendaText: (
+    input: AgendaTextGenerationInput,
+  ) => Effect.Effect<AgendaTextGenerationResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -4,10 +4,7 @@ import {
   type LinkableMachine,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
-import {
-  connectLinkedEnvironment,
-  type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
+import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
   createPeerLinkEnvironmentAtoms,
   createThreadHandoffEnvironmentAtoms,
@@ -31,6 +28,14 @@ import {
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
+import {
+  connectLinkedThread,
+  linkedConnectState,
+  type LinkedEnvironmentConnectState,
+  waitForPresent,
+} from "@t3tools/client-runtime/linked-thread";
+import * as Option from "effect/Option";
+import { environmentSession } from "./server.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
@@ -77,13 +82,10 @@ export function useLinkableMachines(
   });
 }
 
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string };
-
 /**
  * Connects this app to the environment `target` lives in. One step when the linking environment
- * can get a pairing for this app.
+ * can get a pairing for this app; with the forward's pairing code from the linked machine when it
+ * asked for one.
  */
 export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const mayPair = useAtomValue(
@@ -91,23 +93,23 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   );
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
   const quiet = { reportFailure: false, reportDefect: false } as const;
-  const connect = async () => {
+  const connect = async (forwardPairingCode?: string) => {
     setState({ phase: "connecting" });
-    const outcome = await connectLinkedEnvironment({
-      label: target.label,
-      requestPairing: async () => {
-        if (!mayPair) return null;
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          peerLinkEnvironment.pairClient,
-          {
-            environmentId: target.viaEnvironmentId,
-            input: { environmentId: target.environmentId },
-          },
-          quiet,
-        );
-        return result._tag === "Success" ? result.value : null;
-      },
+    const prepared = environmentSession.preparedConnectionValueAtom(target.viaEnvironmentId);
+    const outcome = await connectLinkedThread({
+      target,
+      ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
+      mayPair,
+      // A reconnect right after a server restart has no address for a moment.
+      viaHttpBaseUrl: () =>
+        waitForPresent(
+          () => Option.getOrNull(appAtomRegistry.get(prepared))?.httpBaseUrl || null,
+          (notify) => appAtomRegistry.subscribe(prepared, notify),
+        ),
+      pairClient: (request) =>
+        runAtomCommand(appAtomRegistry, peerLinkEnvironment.pairClient, request, quiet),
+      pairForward: (request) =>
+        runAtomCommand(appAtomRegistry, peerLinkEnvironment.pairForward, request, quiet),
       reaches: async (host) => {
         const result = await runAtomCommand(
           appAtomRegistry,
@@ -130,14 +132,11 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         return result._tag === "Success";
       },
     });
-    setState(
-      outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
-        : { phase: "idle" },
-    );
+    const next = linkedConnectState(outcome);
+    setState(next);
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**

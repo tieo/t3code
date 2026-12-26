@@ -6,7 +6,7 @@ import {
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
-import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+import { isReasoningOptionId } from "@t3tools/shared/reasoningDefault";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -16,7 +16,7 @@ export { selectableProviderOptionChoices } from "@t3tools/shared/model";
 export function isReasoningControl(descriptor: ProviderOptionDescriptor): boolean {
   return (
     (descriptor.type === "select" && descriptor.role === "reasoning") ||
-    REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)
+    (descriptor.role === undefined && isReasoningOptionId(descriptor.id))
   );
 }
 

@@ -23,7 +23,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
@@ -235,7 +235,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
                 : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
           description: canCopyToClipboard
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Showing the full value instead.`,
         }),
       );
@@ -565,7 +565,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to create pairing URL.`;
       toastManager.add(
         stackedThreadToast({

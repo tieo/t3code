@@ -10,6 +10,7 @@ import {
   type MarkedText,
   errorDisplayMessage,
   Marked,
+  errorText,
 } from "@t3tools/client-runtime/errors";
 import {
   type AttachmentAddition,
@@ -141,7 +142,9 @@ class ZipFailureError extends Schema.TaggedError<ZipFailureError>()("ZipFailureE
 const isZipFailureError = Schema.is(ZipFailureError);
 
 function errorMessage(cause: unknown, fallback: string, m: M) {
-  return cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
+  return cause instanceof Error
+    ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+    : fallback;
 }
 
 async function readArchiveBody(
@@ -851,10 +854,7 @@ function ZipEntryView(props: {
           setContent({
             status: "failed",
             reason: "unreadable",
-            detail:
-              cause instanceof Error
-                ? (errorDisplayMessage(cause, readMessages()) ?? cause.message)
-                : null,
+            detail: cause instanceof Error ? errorText(cause, readMessages()) : null,
           });
       });
     return () => {

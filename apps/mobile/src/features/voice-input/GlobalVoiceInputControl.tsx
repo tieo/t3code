@@ -12,6 +12,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
+import { useSpeechInstallProgress } from "./speechInstall";
 
 const PILL_HEIGHT = 36;
 const ERROR_MAX_WIDTH = 280;
@@ -45,9 +46,11 @@ function EdgeDictationPill() {
   const { fabClearance } = useAndroidControlSizing();
   const gt = useGT();
   const resolveMessage = useMessages();
+  const speechInstall = useSpeechInstallProgress();
   const presentation = resolveVoiceComposerPresentation(
     voice.state,
     resolveMessage,
+    speechInstall,
     voice.rawAudio,
   );
   const phase = voice.state.phase;

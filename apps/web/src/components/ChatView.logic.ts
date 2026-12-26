@@ -1,4 +1,5 @@
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -1425,6 +1426,9 @@ export function makeThreadErrorSetter(input: {
   return (targetThreadId: ThreadId | null, error: string | null) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
+    if (nextError !== null) {
+      reportShownFailure("banner", nextError, undefined, input.routeThreadRef.environmentId);
+    }
     const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
     const { routeThreadRef, serverThreadRef } = input;
     if (
@@ -1566,7 +1570,10 @@ export function planComposerTurn(input: {
   const isFirstMessage =
     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
   const shouldCreateWorktree =
-    isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
+    isFirstMessage &&
+    input.sendEnvMode === "worktree" &&
+    !input.worktreePath &&
+    !input.isScratchProject;
   // A stale Claude session compacts before this message so the turn does not re-read the
   // old history. The message queues behind the /compact run, since steering into it is
   // rejected.

@@ -4,6 +4,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Hex from "effect/encoding/Hex";
 import type * as Tool from "effect/ai/Tool";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
@@ -12,6 +13,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as PeerEnvironmentForward from "../../../peer/PeerEnvironmentForward.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   isThreadManagementError,
@@ -26,6 +29,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
+import { peerForwardBasePath } from "@t3tools/contracts/peerLink";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
   scope: McpInvocationContext.McpInvocationScope,
@@ -79,24 +83,64 @@ export const layer = McpToolAccess.toLayer(
     return {
       // A pending upload belongs to its caller until a send claims it, so
       // linked callers may stage the uploads their own sends need.
-      t3_attachment_prepare_upload: McpToolAccess.writes(
-        (input) =>
+      t3_attachment_prepare_upload: McpToolAccess.afterForwarding(
+        McpToolAccess.writes(
+          (input) =>
+            Effect.gen(function* () {
+              const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
+                Effect.provideService(AssetSigner.AssetSigner, assetSigner),
+                Effect.mapError(unavailable),
+              );
+              const scope = yield* McpInvocationContext.McpInvocationContext;
+              yield* uploadOwners.record(
+                result.attachmentId,
+                McpInvocationContext.pendingUploadOwner(scope),
+              );
+              const { origin } = scope;
+              return origin === undefined
+                ? result
+                : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+            }),
+          { linkedCallers: "allowed" },
+        ),
+        (_params, target, result) =>
           Effect.gen(function* () {
-            const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
-              Effect.provideService(AssetSigner.AssetSigner, assetSigner),
-              Effect.mapError(unavailable),
-            );
-            const scope = yield* McpInvocationContext.McpInvocationContext;
-            yield* uploadOwners.record(
-              result.attachmentId,
-              McpInvocationContext.pendingUploadOwner(scope),
-            );
-            const { origin } = scope;
-            return origin === undefined
-              ? result
-              : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
+            const invocation = yield* McpInvocationContext.McpInvocationContext;
+            const { origin } = invocation;
+            const relativeUrl = `${peerForwardBasePath(target).slice(0, -1)}${result.relativeUrl}`;
+            const base = {
+              attachmentId: result.attachmentId,
+              relativeUrl,
+              expiresAt: result.expiresAt,
+            };
+            // MCP-only links have no forward HTTP session (origin URL answers
+            // needs_code); the direct signed route needs no pairing beyond
+            // the link. Thread-bound callers take it first.
+            const directUrl = Effect.gen(function* () {
+              const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+              if (Option.isNone(links)) return Option.none<string>();
+              const resolved = yield* links.value.resolve(target).pipe(Effect.option);
+              return Option.isSome(resolved)
+                ? Option.some(`${resolved.value.url}${result.relativeUrl}`)
+                : Option.none();
+            });
+            if (invocation.thread !== undefined) {
+              const direct = yield* directUrl;
+              if (Option.isSome(direct)) return { ...base, uploadUrl: direct.value };
+            } else {
+              const forward = yield* Effect.serviceOption(
+                PeerEnvironmentForward.PeerEnvironmentForward,
+              );
+              const forwardOk = Option.isSome(forward)
+                ? yield* forward.value.target(target).pipe(Effect.option)
+                : Option.none();
+              if (Option.isNone(forwardOk)) {
+                const direct = yield* directUrl;
+                if (Option.isSome(direct)) return { ...base, uploadUrl: direct.value };
+              }
+            }
+            return origin === undefined ? base : { ...base, uploadUrl: `${origin}${relativeUrl}` };
           }),
-        { linkedCallers: "allowed" },
       ),
       t3_attachment_discard: McpToolAccess.writes(
         (input) =>

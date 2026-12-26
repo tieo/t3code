@@ -27,6 +27,8 @@ const TABLER_GLYPHS: Record<string, string> = {
   "git.issue": "IconCircleDot",
   robot: "IconRobot",
   "user.exclamation": "IconUserExclamation",
+  // SF Symbols has no double check mark; info items show delivered and seen with it.
+  "checkmark.double": "IconChecks",
 };
 
 type SvgNode = readonly [string, Record<string, string>];

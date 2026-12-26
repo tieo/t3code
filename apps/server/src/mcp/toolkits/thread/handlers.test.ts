@@ -3,22 +3,37 @@ import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
+import * as DateTime from "effect/DateTime";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");
-  const entry = (text: string) =>
+  const entry = (text: string, held = false) =>
     queueEntry(
       {
-        runs: [{ id: runId, status: "queued", userMessageId: MessageId.make("message-1") }],
+        runs: [
+          {
+            id: runId,
+            status: "queued",
+            requestedAt: DateTime.makeUnsafe(0),
+            userMessageId: MessageId.make("message-1"),
+            ...(held ? { queueHeld: true, queueHoldReason: "restart" } : {}),
+          },
+        ],
         messages: [{ id: MessageId.make("message-1"), text }],
       } as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
       runId,
       1000,
+      1,
     );
 
   expect(entry(`${"a".repeat(999)}🇺🇸`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry(`${"a".repeat(999)}ကါ`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
+  expect(entry("Hold this until recovery", true)).toMatchObject({
+    position: 1,
+    queueHeld: true,
+    queueHoldReason: "restart",
+  });
 });
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {

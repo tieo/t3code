@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  liveQuestionRequestIds,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -177,8 +178,16 @@ interface ThreadSteerInput {
   readonly activeRunId: Run["id"] | null | undefined;
 }
 
-export function threadCanSteer(projection: Projection | null, input: ThreadSteerInput): boolean;
 /** For a reader that holds the outline: it reads `runStopRequested` from the rows by itself. */
+function questionBlocksSteering(
+  projection: Pick<Projection, "runtimeRequests" | "providerTurns">,
+): boolean {
+  return (
+    Boolean(projection.runtimeRequests?.length) && liveQuestionRequestIds(projection).length > 0
+  );
+}
+
+export function threadCanSteer(projection: Projection | null, input: ThreadSteerInput): boolean;
 export function threadCanSteer(
   projection: ThreadOutline | null,
   input: ThreadSteerInput & { readonly stopRequested: boolean },
@@ -197,6 +206,7 @@ export function threadCanSteer(
   ) {
     return false;
   }
+  if (projection && questionBlocksSteering(projection)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
@@ -299,7 +309,7 @@ export function deriveThreadQueueWorkflowState(
       promoteSkipsCompaction ||
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+      (hasSteerableProviderTurn && canSteer && !questionBlocksSteering(projection)),
     promoteSkipsCompaction,
   };
 }

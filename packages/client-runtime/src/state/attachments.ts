@@ -31,6 +31,7 @@ import {
   runAtomCommand,
   type AtomCommand,
 } from "./runtime.ts";
+import { squashCause } from "../errors/interrupts.ts";
 
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -70,7 +71,7 @@ const notConnected = () =>
   });
 
 const requestError = (cause: Cause.Cause<unknown>): unknown =>
-  isLostTransportCause(cause) ? notConnected() : Cause.squash(cause);
+  isLostTransportCause(cause) ? notConnected() : squashCause(cause);
 
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }

@@ -848,7 +848,7 @@ function DiagnosticsSettingsBody() {
         const error = squashAtomCommandFailure(result);
         setOpenLogsDirectoryError(
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`Unable to open logs folder.`,
         );
       }
@@ -900,7 +900,7 @@ function DiagnosticsSettingsBody() {
           title: gt`Could not confirm signal`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : gt`Failed to send ${{ signal }}.`,
         });
         return;
@@ -930,7 +930,7 @@ function DiagnosticsSettingsBody() {
           title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : gt`Failed to send ${{ signal }}.`,
         });
       }

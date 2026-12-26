@@ -565,7 +565,7 @@ const runObservedSetup = Effect.fnUntraced(function* (
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(
-        shell === "pwsh" ? "pwsh" : "/bin/bash",
+        shell,
         shell === "pwsh"
           ? [
               "-NoLogo",

@@ -75,11 +75,28 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+/** Icons an instance's logo badge can show in place of its initials; each client draws them from its own icon set. */
+export const PROVIDER_INSTANCE_BADGE_ICONS = [
+  "user",
+  "briefcase",
+  "shuffle",
+  "server",
+  "key",
+  "bot",
+] as const;
+export type ProviderInstanceBadgeIcon = (typeof PROVIDER_INSTANCE_BADGE_ICONS)[number];
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  // A plain string so a name a newer client adds survives an older server; clients fall back to initials.
+  badgeIcon: Schema.optional(TrimmedNonEmptyString),
+  /** A usage-limited thread moves only between instances of the same group; none means it never moves. */
+  seatGroup: Schema.optional(TrimmedNonEmptyString),
+  /** Model slugs this instance can serve when its driver's catalog includes extra models. */
+  modelAllowlist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),

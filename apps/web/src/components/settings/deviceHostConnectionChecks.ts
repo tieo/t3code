@@ -65,7 +65,7 @@ export async function checkDeviceHostConnections(
           status: "failed",
           error:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : String(error),
         });
       }

@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   appendTrackedFolders,
   suggestedTrackedFolders,
@@ -90,7 +91,7 @@ export function ProjectRepositoriesSection(props: {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt`Failed to update repositories`,
-          error instanceof Error ? error.message : gt`An error occurred.`,
+          thrownErrorMessage(error) ?? gt`An error occurred.`,
         );
       }
       return;

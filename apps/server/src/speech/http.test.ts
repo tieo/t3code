@@ -47,6 +47,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
+import * as RemoteSpeech from "./RemoteSpeech.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -116,6 +117,7 @@ const makeLocalSpeechSynthesis = (
       stream: () => Stream.empty,
       wordTiming: Effect.undefined,
       align: () => Effect.succeed([]),
+      workerPid: Effect.undefined,
       ...overrides,
     }),
   );
@@ -138,6 +140,8 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
     SpeechService.SpeechService,
     SpeechService.SpeechService.of({
       status: Effect.succeed({ supported: false as const, reason: "test" }),
+      installModel: Effect.succeed({ supported: false as const, reason: "test" }),
+      updateHost: () => Effect.succeed({ supported: false as const, reason: "test" }),
       prepareModel: Effect.void,
       unloadModel: () => Effect.void,
       models: () => Effect.succeed({ models: [] }),
@@ -661,11 +665,19 @@ effectIt.effect(
         }),
       });
       let nextFailure: "tls" | "defect" = "tls";
+      const noLinkedDestination = () =>
+        Effect.fail(
+          new RemoteSpeech.RemoteSpeechError({
+            reason: "unavailable",
+            message: "No linked speech destination",
+          }),
+        );
       const speechLayer = SpeechService.layer.pipe(
         Layer.provide(
           Layer.succeed(
             SpeechModelStore.SpeechModelStore,
             SpeechModelStore.SpeechModelStore.of({
+              availableBytes: Effect.undefined,
               isReady: () => Effect.succeed(false),
               installedPath: () => Effect.undefined,
               download: () =>
@@ -693,6 +705,14 @@ effectIt.effect(
               release: Effect.void,
             }),
           ),
+        ),
+        Layer.provide(
+          Layer.succeed(RemoteSpeech.RemoteSpeech, {
+            links: Effect.succeed([]),
+            status: noLinkedDestination,
+            openStream: noLinkedDestination,
+            transcribe: noLinkedDestination,
+          }),
         ),
         Layer.provide(serverSettingsLayer),
         Layer.provide(NodeServices.layer),

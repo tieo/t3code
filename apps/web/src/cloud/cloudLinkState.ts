@@ -4,7 +4,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { type CloudLinkTarget, createCloudLinkStateAtom } from "@t3tools/client-runtime/cloud-link";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import * as Cause from "effect/Cause";
 import { useGT, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -14,6 +13,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { hasCloudPublicConfig } from "./publicConfig";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 export const cloudLinkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
 
@@ -48,7 +48,7 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   };
   let error: string | null = null;
   if (result._tag === "Failure") {
-    const cause = Cause.squash(result.cause);
+    const cause = squashCause(result.cause);
     error =
       (cause instanceof Error ? thrownErrorMessage(cause, resolve) : null) ??
       gt`Could not read T3 Connect link state.`;

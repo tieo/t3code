@@ -12,6 +12,7 @@ import { RelayConnectionTarget } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
+import * as LinkedEnvironmentForwards from "./forwards.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
@@ -208,6 +209,9 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     layerRegistry,
     layerDiscovery,
     layerOnboarding,
+    LinkedEnvironmentForwards.layer.pipe(
+      Layer.provide(Layer.merge(layerRegistry, layerOnboarding)),
+    ),
     ConnectionResolver.layer,
   );
   const layerConnectionStartup = Layer.effectDiscard(
@@ -217,6 +221,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
+      const forwards = yield* LinkedEnvironmentForwards.LinkedEnvironmentForwards;
       // Platform environments are applied first, or this machine's own environment, which the
       // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.
@@ -233,6 +238,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
       yield* Deferred.await(platformApplied).pipe(
         Effect.timeoutOption("10 seconds"),
+        Effect.andThen(Deferred.succeed(forwards.platformReady, undefined)),
         Effect.andThen(adoptDiscoveredEnvironments()),
         Effect.forkScoped,
       );

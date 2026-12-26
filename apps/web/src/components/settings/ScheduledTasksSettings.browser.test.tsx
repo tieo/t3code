@@ -230,6 +230,7 @@ function setupEffortTask() {
                 type: "select",
                 options: [
                   { id: "low", label: "Low", isDefault: true },
+                  { id: "medium", label: "Medium" },
                   { id: "high", label: "High" },
                 ],
                 currentValue: "low",
@@ -312,8 +313,9 @@ describe("ScheduledTasksSettings", () => {
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
     await fillTitleAndPrompt();
     await page.getByRole("button", { name: "High", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: /^Low/ }).click();
-    await expect.element(page.getByRole("button", { name: "Low", exact: true })).toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: /^Low/ })).not.toBeInTheDocument();
+    await page.getByRole("menuitemradio", { name: /^Medium/ }).click();
+    await expect.element(page.getByRole("button", { name: "Medium", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Save task" }).click();
     await vi.waitFor(() =>
       expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
@@ -321,7 +323,7 @@ describe("ScheduledTasksSettings", () => {
         input: expect.objectContaining({
           modelSelection: {
             ...selection,
-            options: expect.arrayContaining([{ id: "reasoningEffort", value: "low" }]),
+            options: expect.arrayContaining([{ id: "reasoningEffort", value: "medium" }]),
           },
         }),
       }),

@@ -9,8 +9,10 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
@@ -119,6 +121,7 @@ const noSpawn = ChildProcessSpawner.make(() =>
 function stdoutSpawner(
   onSpawn: (command: string, args: ReadonlyArray<string>) => string,
   exitCodeOf: (args: ReadonlyArray<string>) => number = () => 0,
+  signal?: "SIGTERM",
 ) {
   return ChildProcessSpawner.make((command) => {
     const { command: executable, args } = command as unknown as {
@@ -128,11 +131,14 @@ function stdoutSpawner(
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCodeOf(args))),
-        exitStatus: Effect.succeed({
-          _tag: "Exited",
-          code: ChildProcessSpawner.ExitCode(exitCodeOf(args)),
-        }),
+        exitCode: signal
+          ? Effect.die("A signaled child has no exit code")
+          : Effect.succeed(ChildProcessSpawner.ExitCode(exitCodeOf(args))),
+        exitStatus: Effect.succeed(
+          signal
+            ? { _tag: "Signaled", signal }
+            : { _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCodeOf(args)) },
+        ),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -402,6 +408,33 @@ it.layer(
         );
       }),
     { skip: !symlinksSupported || windowsHost },
+  );
+
+  it.effect.skipIf(windowsHost || !symlinksSupported)(
+    "interrupts a configured version lookup if the probe receives SIGTERM",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-registry-cancel");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
+        writeExecutable(binaryPath);
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          nativePackageToolUpdate,
+          { binaryPath, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner(() => "", undefined, "SIGTERM"),
+          ),
+        );
+        const lookup = capabilities.lookupLatestVersion;
+        expect(lookup).toBeDefined();
+        if (lookup === undefined) return;
+        const result = yield* Effect.exit(lookup);
+        expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true);
+      }),
   );
 
   it("names the install to update when it is behind but unowned", () => {

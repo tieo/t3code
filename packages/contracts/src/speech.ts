@@ -140,6 +140,9 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
 export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 export type SpeechModelId = typeof SpeechModelId.Type;
 
+/** The model an environment dictates with until someone picks another: strong in English and German. */
+export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-ultra-gguf";
+
 const SpeechCustomWord = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50));
 export const SpeechCustomWords = Schema.Array(
   Schema.Struct({
@@ -278,7 +281,49 @@ export const EnvironmentSpeechModelLinkRequest = Schema.Struct({
 });
 
 export const EnvironmentSpeechState = Schema.Literals(["missing-model", "ready", "transcribing"]);
+
+/** Why an install the environment started on its own did not finish. */
+export const EnvironmentSpeechInstallFailure = Schema.Literals([
+  "offline",
+  "no-space",
+  "verification",
+  "rejected",
+  "failed",
+]);
+export type EnvironmentSpeechInstallFailure = typeof EnvironmentSpeechInstallFailure.Type;
+
+/** The environment's own install of the model it dictates with; absent while none runs or failed. */
+export const EnvironmentSpeechInstall = Schema.Struct({
+  modelId: SpeechModelId,
+  model: Schema.String,
+  size: Schema.Finite,
+  phase: Schema.Literals(["downloading", "verifying", "failed"]),
+  downloaded: Schema.optionalKey(Schema.Finite),
+  failure: Schema.optionalKey(EnvironmentSpeechInstallFailure),
+  /** The default model this one stands in for because the environment cannot hold the default. */
+  replaces: Schema.optionalKey(Schema.String),
+});
+export type EnvironmentSpeechInstall = typeof EnvironmentSpeechInstall.Type;
 export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
+
+/**
+ * A linked environment that can transcribe this one's recordings: `remote` while it answers,
+ * `fallback` when the last recording sent to it finished on this machine instead, `unreachable`
+ * when it does not answer now, `needs-access` when this environment holds no session there.
+ */
+export const EnvironmentSpeechHost = Schema.Struct({
+  environmentId: Schema.String,
+  /** The link's name. */
+  label: Schema.optionalKey(Schema.String),
+  state: Schema.Literals(["remote", "fallback", "unreachable", "needs-access"]),
+  /** Where its recent recordings finished, oldest first: on it, or on this machine. */
+  recent: Schema.optionalKey(Schema.Array(Schema.Literals(["remote", "local"]))),
+  /** The model the linked environment transcribes with, when it answered. */
+  model: Schema.optionalKey(Schema.String),
+  /** Whether the linked environment runs it on a GPU rather than its CPU. */
+  accelerated: Schema.optionalKey(Schema.Boolean),
+});
+export type EnvironmentSpeechHost = typeof EnvironmentSpeechHost.Type;
 
 const SupportedSpeechStatus = Schema.Struct({
   supported: Schema.Literal(true),
@@ -303,7 +348,12 @@ const SupportedSpeechStatus = Schema.Struct({
   benchmarkTier: SpeechBenchmarkTier,
   modelUnloadTimeout: SpeechModelUnloadTimeout,
   modelLoadState: Schema.optionalKey(Schema.Literals(["unloaded", "loaded", "busy"])),
+  install: Schema.optionalKey(EnvironmentSpeechInstall),
   gpuDevices: Schema.Array(SpeechGpuDevice),
+  /** The linked environment `speechHost` names. */
+  host: Schema.optionalKey(EnvironmentSpeechHost),
+  /** Every linked environment that could be chosen as `speechHost`. */
+  hosts: Schema.optionalKey(Schema.Array(EnvironmentSpeechHost)),
 });
 const SupportedSpeechStatusWire = SupportedSpeechStatus.mapFields((fields) => ({
   ...fields,
@@ -342,6 +392,9 @@ export const EnvironmentSpeechTranscriptionResult = Schema.Struct({ text: Schema
 
 export const EnvironmentSpeechAccelerationRequest = Schema.Struct({
   acceleration: SpeechAcceleration,
+});
+export const EnvironmentSpeechHostRequest = Schema.Struct({
+  environmentId: Schema.NullOr(Schema.String),
 });
 export const EnvironmentSpeechModelUnloadTimeoutRequest = Schema.Struct({
   timeout: SpeechModelUnloadTimeout,

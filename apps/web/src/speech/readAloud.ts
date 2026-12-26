@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
@@ -11,6 +12,31 @@ import {
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
+
+class SystemVoiceError extends Schema.TaggedError<
+  SystemVoiceError,
+  { readonly brand: unique symbol }
+>()("SystemVoiceError", { code: Schema.String, message: Schema.String }) {}
+
+const isSystemVoiceError = Schema.is(SystemVoiceError);
+
+function systemVoiceError(code: SpeechSynthesisErrorCode) {
+  return new SystemVoiceError({
+    code,
+    message: `The system voice could not read this response (${code}).`,
+  });
+}
+
+export function conversationReadAloudSettings(
+  settings: ReadAloudSettings,
+  environmentId: EnvironmentId | null,
+): ReadAloudSettings {
+  return settings.provider === "off" || settings.provider === "system"
+    ? { ...settings, provider: "system", environmentId }
+    : settings;
+}
 
 function systemPlayback(
   text: string,
@@ -18,8 +44,8 @@ function systemPlayback(
   speed: number,
   language: string,
 ): SpeechPlayback {
-  if (!("speechSynthesis" in window))
-    throw new Error("System voices are not available in this browser.");
+  if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window))
+    throw systemVoiceError("synthesis-unavailable");
   const systemVoice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
   // Chrome drops the events of an utterance nothing refers to.
   const utterances: SpeechSynthesisUtterance[] = [];
@@ -32,8 +58,7 @@ function systemPlayback(
       if (language !== "auto") utterance.lang = language;
       utterance.voice = systemVoice;
       utterance.onend = onDone;
-      utterance.onerror = () =>
-        onError(new Error("The system voice could not read this response."));
+      utterance.onerror = (event) => onError(systemVoiceError(event.error));
       // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
       utterance.onboundary = (event) => {
         if (event.name === "word") onWord(event.charIndex);
@@ -70,6 +95,8 @@ const environmentReadAloud = createEnvironmentReadAloud({
   connection: readPreparedConnection,
   run: (effect, signal) => runEnvironmentSpeech(effect, signal && { signal }),
 });
+
+export const CONVERSATION_PLAYBACK_PREFIX = "zen-conversation:";
 
 export const warmReadAloud = environmentReadAloud.warm;
 
@@ -164,6 +191,21 @@ export const readAloudController = createReadAloudController(
   getMessages,
   prepareReadAloudMath,
   { primeAudio },
+  (error, settings, id) => {
+    if (
+      id.startsWith(CONVERSATION_PLAYBACK_PREFIX) &&
+      settings.provider === "system" &&
+      settings.environmentId &&
+      isSystemVoiceError(error) &&
+      (error.code === "synthesis-unavailable" ||
+        error.code === "synthesis-failed" ||
+        error.code === "voice-unavailable" ||
+        error.code === "language-unavailable" ||
+        error.code === "network")
+    ) {
+      return { ...settings, provider: "local", model: "", voice: "" };
+    }
+  },
 );
 
 function seekable(audio: HTMLAudioElement, seconds: number) {

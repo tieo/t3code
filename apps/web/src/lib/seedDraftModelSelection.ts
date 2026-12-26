@@ -6,7 +6,7 @@ import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { readProject } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
-import { hasExplicitComposerModelSelection } from "./chatThreadActions";
+import { hasExplicitComposerModelSelection, rememberedModelSelection } from "./chatThreadActions";
 
 /** Gives a draft that moved project or machine the model a new thread there would start with. */
 export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProjectRef): void {
@@ -23,15 +23,16 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
   const resolution = resolveNewThreadModelSelection({
     defaultSelection:
       defaultSelection ??
-      (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
+      rememberedModelSelection(store) ??
+      (!settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelection: settings?.fallbackModelSelection ?? null,
+    modelChain: settings?.modelChain ?? [],
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,
     now: Date.now(),
   });
-  const selection = resolution.fallback ? resolution.selection : defaultSelection;
+  const selection = resolution.moved ? resolution.selection : defaultSelection;
   if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
 }

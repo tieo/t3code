@@ -11,6 +11,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import * as DateTime from "effect/DateTime";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
@@ -98,6 +99,21 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+/** A T3 job a thread started, as far as it decides whether the thread hears of it again. */
+export interface ThreadJobHold {
+  readonly jobId: string;
+  readonly label: string | null;
+  readonly running: boolean;
+  /** The wake its end owes the thread: still owed, sent, none asked for, or given up. */
+  readonly wake: "pending" | "sent" | "none" | "failed";
+  readonly endedAtMs: number | null;
+}
+
+/** A running job, or one whose wake is still owed, starts another turn of its thread. */
+export function jobHoldsCompletion(job: Pick<ThreadJobHold, "running" | "wake">): boolean {
+  return job.running || job.wake === "pending";
+}
+
 /** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */
 export function backgroundWorkNeedsUserAction(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,
@@ -105,8 +121,80 @@ export function backgroundWorkNeedsUserAction(
   return tasks.some((task) => task.needsUserAction === true);
 }
 
+/**
+ * How long work the last turn left running counts as a wait. Longer-lived work is a server or a
+ * watcher, which must neither hold a thread open nor wake it on every restart.
+ */
+export const LAST_TURN_WAIT_HOLD_MS = 4 * 60 * 60 * 1000;
+
+/** The turn whose work may count as a wait; endedAtMs is null while it still runs. */
+export interface LastTurn {
+  readonly runId: string;
+  readonly endedAtMs: number | null;
+}
+
+/** A thread shell's latest run as the turn whose leftover work may count as a wait. */
+export function shellLastTurn(
+  shell: Pick<OrchestrationV2ThreadShell, "latestRunId" | "latestRunCompletedAt">,
+): LastTurn | undefined {
+  return shell.latestRunId == null
+    ? undefined
+    : {
+        runId: shell.latestRunId,
+        endedAtMs:
+          shell.latestRunCompletedAt == null
+            ? null
+            : DateTime.toEpochMillis(shell.latestRunCompletedAt),
+      };
+}
+
+/**
+ * The agent expects to hear back from this work: it said it waits on it, or a command or
+ * monitor is still reported pending within LAST_TURN_WAIT_HOLD_MS of the last turn ending —
+ * its own turn's, or an earlier turn's reminder wakes moved past, where the pending report
+ * itself is the remaining evidence and its completion notice would answer it.
+ */
+export function backgroundTaskOwesWake(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
+  lastTurn: LastTurn | undefined,
+  nowMs: number,
+): boolean {
+  if (backgroundWorkHoldsCompletion([task])) return true;
+  if (
+    lastTurn === undefined ||
+    task.runId === undefined ||
+    isPullRequestWatchTask(task) ||
+    (lastTurn.endedAtMs !== null && nowMs - lastTurn.endedAtMs >= LAST_TURN_WAIT_HOLD_MS)
+  ) {
+    return false;
+  }
+  if (task.runId === lastTurn.runId) return true;
+  return task.kind === "command" || task.kind === "monitor";
+}
+
+/**
+ * Whether pending work makes its thread read as waiting: work the latest turn left running
+ * counts as a wait, while an earlier turn's leftover command is a server — it still owes a
+ * wake under {@linkcode backgroundTaskOwesWake}, but the thread itself is done.
+ */
+export function backgroundTaskIsLastTurnWait(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
+  lastTurn: LastTurn | undefined,
+  nowMs: number,
+): boolean {
+  if (backgroundWorkHoldsCompletion([task])) return true;
+  return (
+    lastTurn !== undefined &&
+    task.runId !== undefined &&
+    task.runId === lastTurn.runId &&
+    !isPullRequestWatchTask(task) &&
+    (lastTurn.endedAtMs === null || nowMs - lastTurn.endedAtMs < LAST_TURN_WAIT_HOLD_MS)
+  );
+}
+
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
-// only when the agent marks them awaited.
+// completion only when the agent marks them awaited; backgroundTaskOwesWake adds the bounded
+// last-turn case for settling and restart wakes.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
   switch (kind) {
     case "command":
@@ -160,10 +248,13 @@ type PendingBackgroundWorkTurnItem = {
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
+  readonly providerThreadId?: OrchestrationV2TurnItem["providerThreadId"] | null;
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
   } | null;
   readonly input?: unknown;
+  readonly output?: unknown;
+  readonly updatedAt?: unknown;
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
@@ -216,6 +307,7 @@ function pendingTaskFromTurnItem(
     taskId,
     ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
+    ...(item.runId == null ? {} : { runId: RunId.make(String(item.runId)) }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
       ? {}
@@ -248,6 +340,131 @@ function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
     return nativeId;
   }
   return String(item.id);
+}
+
+/**
+ * A harness-backgrounded command (Muse bash) completes its turn item at backgrounding, then
+ * reports `background_running` in each poll's output while the work itself keeps running.
+ * The latest poll per session is the live one; a terminal poll supersedes earlier ones.
+ */
+function backgroundRunningPoll<Item extends PendingBackgroundWorkTurnItem>(
+  item: Item,
+): {
+  readonly key: string;
+  readonly command: string | null;
+  readonly at: string;
+} | null {
+  if (item.type !== "command_execution") return null;
+  let parsed: unknown = item.output;
+  if (typeof parsed === "string") {
+    if (!parsed.includes("background_running")) return null;
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.execution_state !== "background_running") return null;
+  const key =
+    typeof record.work_id === "string" && record.work_id.length > 0
+      ? record.work_id
+      : record.session_id !== undefined && record.session_id !== null
+        ? `session:${String(record.session_id)}`
+        : null;
+  if (key === null) return null;
+  return {
+    key,
+    command:
+      typeof record.command === "string" && record.command.length > 0 ? record.command : null,
+    at: String(item.updatedAt ?? ""),
+  };
+}
+
+function latestBackgroundRunningPolls<Item extends PendingBackgroundWorkTurnItem>(
+  items: ReadonlyArray<Item>,
+): ReadonlyArray<{ readonly item: Item; readonly key: string; readonly command: string | null }> {
+  const latestByKey = new Map<
+    string,
+    {
+      readonly item: Item;
+      readonly key: string;
+      readonly command: string | null;
+      readonly at: string;
+    }
+  >();
+  for (const item of items) {
+    const poll = backgroundRunningPoll(item);
+    if (poll === null) continue;
+    const current = latestByKey.get(poll.key);
+    if (current === undefined || poll.at >= current.at) {
+      latestByKey.set(poll.key, { item, key: poll.key, command: poll.command, at: poll.at });
+    }
+  }
+  // A terminal poll output for the same session ends the work: when the latest poll overall
+  // for a session is no longer background_running, its earlier polls must not resurrect it.
+  // Detect that by re-scanning: sessions whose newest item (any output) is terminal drop out.
+  const newestByKey = new Map<string, { readonly at: string; readonly running: boolean }>();
+  for (const item of items) {
+    if (item.type !== "command_execution") continue;
+    let parsed: unknown = item.output;
+    if (typeof parsed === "string") {
+      if (
+        !parsed.includes("execution_state") &&
+        !parsed.includes("work_id") &&
+        !parsed.includes("session_id")
+      ) {
+        continue;
+      }
+      try {
+        parsed = JSON.parse(parsed) as unknown;
+      } catch {
+        continue;
+      }
+    }
+    if (parsed === null || typeof parsed !== "object") continue;
+    const record = parsed as Record<string, unknown>;
+    const key =
+      typeof record.work_id === "string" && record.work_id.length > 0
+        ? record.work_id
+        : record.session_id !== undefined && record.session_id !== null
+          ? `session:${String(record.session_id)}`
+          : null;
+    if (key === null || !latestByKey.has(key)) continue;
+    const at = String(item.updatedAt ?? "");
+    const current = newestByKey.get(key);
+    if (current === undefined || at >= current.at) {
+      newestByKey.set(key, { at, running: record.execution_state === "background_running" });
+    }
+  }
+  // The underlying command item carries no execution_state keys once it ends
+  // (plain output), so the rescan above never sees it. Link by the command
+  // string the poll itself reports: a terminal command item for the same
+  // command in the same run, at or after the poll, ends the derived task.
+  const terminalCommands = items.filter(
+    (item) =>
+      item.type === "command_execution" &&
+      typeof item.input === "string" &&
+      !isOrchestrationV2WorkActive(item.status),
+  );
+  return [...latestByKey.values()]
+    .filter((poll) => newestByKey.get(poll.key)?.running === true)
+    .filter(
+      (poll) =>
+        poll.command === null ||
+        !terminalCommands.some(
+          (item) =>
+            item.input === poll.command &&
+            String(item.updatedAt ?? "") >= poll.at &&
+            (item.runId === undefined ||
+              item.runId === null ||
+              poll.item.runId === undefined ||
+              poll.item.runId === null ||
+              String(item.runId) === String(poll.item.runId)),
+        ),
+    )
+    .map(({ item, key, command }) => ({ item, key, command }));
 }
 
 /** Items Stop ends, without the pending list's settled-run gate. */
@@ -316,6 +533,17 @@ export function derivePendingBackgroundWork(input: {
       ? input.providerThreads
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
+  // Work reported by a provider thread that is no longer active ended with
+  // that provider session (switch or replacement): its polls and open items
+  // are history, not waiting work. Subagents keep counting: a child started
+  // by the old provider is still owed its completion either way.
+  const fromInactiveProviderThread = (item: PendingBackgroundWorkTurnItem): boolean =>
+    input.activeProviderThreadId !== undefined &&
+    input.activeProviderThreadId !== null &&
+    item.providerThreadId !== undefined &&
+    item.providerThreadId !== null &&
+    String(item.providerThreadId) !== String(input.activeProviderThreadId);
+
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
       if (task.taskId.length === 0) {
@@ -347,6 +575,7 @@ export function derivePendingBackgroundWork(input: {
 
   const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
+    if (item.type !== "subagent" && fromInactiveProviderThread(item)) continue;
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     if (existing !== undefined) {
@@ -373,6 +602,44 @@ export function derivePendingBackgroundWork(input: {
     if (childKey !== null && item.childThreadId == null) {
       remoteChildKeyByTaskId.set(taskId, childKey);
     }
+  }
+
+  // Harness-backgrounded commands report completion on their items; only their polls'
+  // background_running output shows the work is still owed.
+  const rolledBackRunIds = new Set(
+    (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
+  );
+  for (const poll of latestBackgroundRunningPolls(input.turnItems)) {
+    if (fromInactiveProviderThread(poll.item)) continue;
+    if (
+      poll.item.runId !== undefined &&
+      poll.item.runId !== null &&
+      rolledBackRunIds.has(String(poll.item.runId))
+    ) {
+      continue;
+    }
+    const task = pendingTaskFromTurnItem(poll.key, poll.item);
+    const existing = byTaskId.get(poll.key);
+    if (existing !== undefined) {
+      // A provider-thread task for the same work may carry no runId; without
+      // the poll's, owesWake cannot tie it to the last turn and the wait is lost.
+      byTaskId.set(poll.key, {
+        ...existing,
+        ...(existing.runId === undefined && task.runId !== undefined ? { runId: task.runId } : {}),
+        ...(existing.description === undefined && poll.command !== null
+          ? { description: poll.command }
+          : {}),
+        awaited: true,
+      });
+      continue;
+    }
+    byTaskId.set(poll.key, {
+      ...task,
+      // A poll exists only because the agent came back to check on this work:
+      // it is waiting on it, across however many reminder runs intervened.
+      awaited: true,
+      ...(poll.command !== null ? { description: poll.command } : {}),
+    });
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);

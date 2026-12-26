@@ -288,6 +288,65 @@ describe("V2 storage cleanup eligibility", () => {
   }
 });
 
+describe("storage cleanup sweep summary", () => {
+  const entry = (outcome: "removed" | "kept" | "failed", reason: string) =>
+    ({
+      kind: "worktree",
+      outcome,
+      reason,
+      path: "/w",
+      projectPath: null,
+      threadId: null,
+      threadTitle: null,
+      bytes: null,
+      files: null,
+    }) as const;
+
+  it("carries counts and stable reason keys from a report", () => {
+    expect(
+      StorageCleanup.sweepSummaryFields(
+        "automatic",
+        [
+          entry("removed", "Settled for 3 days"),
+          entry("kept", "Has uncommitted changes (2 files)"),
+          entry("kept", "Has uncommitted changes (1 file)"),
+          entry("kept", "Open terminal"),
+          entry("kept", "Settled moments ago"),
+          entry("failed", "git: boom"),
+        ],
+        1024,
+        57,
+      ),
+    ).toEqual({
+      trigger: "automatic",
+      removed: 1,
+      freedBytes: 1024,
+      keptByReason: {
+        "uncommitted-changes": 2,
+        "open-terminal": 1,
+        "not-settled-yet": 1,
+        failed: 1,
+      },
+      durationMs: 57,
+    });
+  });
+
+  // 2026-12-26: event-triggered automatic sweeps chained back-to-back
+  // (140-335 s each) and held a core for 45 min, starving RPCs. Automatic
+  // starts are paced at least one interval apart; the first sweep and any
+  // request after the interval run at once.
+  it("paces automatic sweep starts one interval apart", () => {
+    const minute = 60_000;
+    const base = 1_700_000_000_000;
+    // First sweep after boot (no previous start) runs at once.
+    expect(StorageCleanup.automaticSweepDelayMs(null, base)).toBe(0);
+    expect(StorageCleanup.automaticSweepDelayMs(base + 10 * minute, base + 11 * minute)).toBe(
+      14 * minute,
+    );
+    expect(StorageCleanup.automaticSweepDelayMs(base + 10 * minute, base + 25 * minute)).toBe(0);
+  });
+});
+
 describe("merged pull request cleanup", () => {
   const HEAD_SHA = "a".repeat(40);
   const integrated = {
@@ -2658,6 +2717,10 @@ describe("deleted thread worktrees", () => {
       yield* fixture.service.drain;
       yield* beforeStop;
       const readsBefore = fixture.snapshotReads();
+      // Automatic sweeps are paced one interval apart (2026-12-26), so the
+      // event-triggered sweep under test waits out the startup sweep's
+      // interval before it may start.
+      yield* TestClock.setTime(NOW_MS + StorageCleanup.AUTOMATIC_SWEEP_MIN_INTERVAL_MS);
       yield* Deferred.succeed(startupSwept, undefined);
       yield* Deferred.await(delivered);
       yield* fixture.service.drain;

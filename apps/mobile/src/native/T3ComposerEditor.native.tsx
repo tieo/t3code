@@ -372,7 +372,10 @@ export function ComposerEditor({
         enterBehavior={props.enterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR}
         submitEnabled={onSubmit !== undefined}
         textPasteThresholdBytes={onPasteText ? PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES : 0}
-        maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+        maxInputChars={Math.min(
+          props.maxInputChars ?? PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+          PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+        )}
         style={{ flex: 1, minHeight: 0 }}
         onComposerChange={(event) => {
           applyNativeChange(event.nativeEvent);

@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { CodexSettings } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -52,7 +53,10 @@ import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  ignoreCauseUnlessInterrupted,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -202,6 +206,8 @@ export const CodexDriver: ProviderDriver<
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
@@ -417,7 +423,7 @@ export const CodexDriver: ProviderDriver<
       },
       onChanged: codexHelper.invalidateAll.pipe(
         Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
+        ignoreCauseUnlessInterrupted,
       ),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
@@ -541,7 +547,14 @@ export const CodexDriver: ProviderDriver<
       Stream.suspend(() => {
         const replaced = homeWatched;
         homeWatched = true;
-        return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
+        return authChanges(replaced).pipe(
+          Stream.as(undefined),
+          Stream.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Stream.empty
+              : Stream.fromEffect(Effect.logError(cause).pipe(Effect.asVoid)),
+          ),
+        );
       }),
     );
     if (effectiveConfig.enabled) {
@@ -558,10 +571,10 @@ export const CodexDriver: ProviderDriver<
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
             Effect.andThen(snapshot.refresh),
-            Effect.ignoreCause({ log: true }),
+            ignoreCauseUnlessInterrupted,
           ),
         ),
-        Effect.ignoreCause({ log: true }),
+        ignoreCauseUnlessInterrupted,
         Effect.forkScoped,
       );
     }
@@ -572,6 +585,8 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      // The home that holds the sign-in; a shadow home only overlays it.
+      homePath: homeLayout.sharedHomePath,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

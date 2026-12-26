@@ -66,6 +66,11 @@ const CI_RUNS_LIMIT = 30;
 const CI_RUN_PAGES = 3;
 /** Runs at one head whose jobs are read, re-runs included. */
 const MAX_CI_RUNS = 12;
+const autoMergeMethodOf = (
+  method: string | undefined,
+): Pick<ProviderChangeRequestDetail, "autoMergeMethod"> =>
+  method === "merge" || method === "squash" ? { autoMergeMethod: method } : {};
+
 /** Strips the terminal colour codes CI logs keep. */
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/gu;
 
@@ -343,9 +348,7 @@ export const make = Effect.gen(function* () {
           ? ("conflicting" as const)
           : ("unknown" as const),
     autoMergeEnabled: pull.autoMerge != null,
-    ...(pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash"
-      ? { autoMergeMethod: pull.autoMerge.method }
-      : {}),
+    ...autoMergeMethodOf(pull.autoMerge?.method),
   });
 
   const readStack = Effect.fn("TanStackSourcePullRequestProvider.readStack")(function* (

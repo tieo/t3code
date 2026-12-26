@@ -69,3 +69,60 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..3323d70 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -344,7 +344,10 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+           webView.progressChangedFilter.setWaitingForCommandLoadUrl(false)
+           webView.loadUrl(url)
+         }
+-        "requestFocus" -> webView.requestFocus()
++        "requestFocus" -> {
++          (webView.parent as? RNCWebViewWrapper)?.allowFocus()
++          webView.requestFocus()
++        }
+         "clearFormData" -> webView.clearFormData()
+         "clearCache" -> {
+           val includeDiskFiles = args != null && args.getBoolean(0)
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
+index 9f9d6f3..face65e 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewWrapper.kt
+@@ -2,7 +2,10 @@ package com.reactnativecommunity.webview
+ 
+ import android.content.Context
+ import android.graphics.Color
++import android.view.KeyEvent
++import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewGroup
+ import android.webkit.WebView
+ import android.widget.FrameLayout
+ 
+@@ -18,6 +21,25 @@ class RNCWebViewWrapper(context: Context, webView: RNCWebView) : FrameLayout(con
+     // and let React Native sets background color for the container.
+     webView.setBackgroundColor(Color.TRANSPARENT)
+     addView(webView)
++    // A WebView takes focus in touch mode, so Android's automatic focus would land on any page shown
++    // inside a screen instead of the screen's own first control. The page takes focus once the user
++    // touches it or types into it.
++    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
++  }
++
++  /** Lets the page take focus from now on, as after the user's first touch or key. */
++  fun allowFocus() {
++    descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
++  }
++
++  override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
++    if (event.actionMasked == MotionEvent.ACTION_DOWN) allowFocus()
++    return super.onInterceptTouchEvent(event)
++  }
++
++  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
++    allowFocus()
++    return super.dispatchKeyEvent(event)
+   }
+ 
+   val webView: RNCWebView = getChildAt(0) as RNCWebView

@@ -1,3 +1,4 @@
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   AlertDialog,
@@ -80,7 +81,17 @@ function getPresented() {
   return presented;
 }
 
-export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
+/** A failure to tell the user. Without a choice to make it is reported; news is `notice`. */
+export function alert(...args: Parameters<typeof Alert.alert>): void {
+  const [title, message, buttons] = args;
+  if ((buttons?.length ?? 0) <= 1) reportShownFailure("alert", title, message);
+  notice(...args);
+}
+
+/** An alert for something that went well. */
+export function notice(
+  ...[title, message, buttons, options]: Parameters<typeof Alert.alert>
+): void {
   submitRequest({ kind: "alert", request: { title, message, buttons, options } });
 }
 

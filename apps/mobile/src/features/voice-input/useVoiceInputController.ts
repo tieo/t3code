@@ -12,13 +12,20 @@ import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
-import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
+import {
+  adoptHostVoiceDestination,
+  prewarmVoiceDestination,
+  voicePrewarmConnectionAtom,
+} from "./voiceDestination";
 import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSession";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  /** The host this draft's thread runs on; dictation goes there until a destination is chosen. */
+  readonly environmentId?: EnvironmentId | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
@@ -68,6 +75,7 @@ export function useVoiceInputController(input: {
     )
       return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+    if (captured.environmentId) adoptHostVoiceDestination(captured.environmentId);
     void session.start({
       ...createVoiceInputTarget(
         ownerKey,
@@ -142,9 +150,11 @@ export function useVoiceInputController(input: {
       }
     }, [micVisible, prewarmConnection]),
   );
+  const busyElsewhere = global.isBusy && global.ownerKey !== input.ownerKey;
   return {
     dictationEdit: session.dictationEditFor(input.ownerKey),
     isAvailable,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? ("busy" as const) : null),
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,

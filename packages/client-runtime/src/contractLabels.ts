@@ -22,6 +22,24 @@ import {
 import type { IdleCompactionMode } from "@t3tools/contracts/settings";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import {
+  DEFAULT_REASONING_LEVEL_CHOICES,
+  type DefaultReasoningLevel,
+} from "@t3tools/contracts/model";
+
+// Contracts decides each stage's English label; this table only makes that text translatable.
+const reasoningLabels: Record<DefaultReasoningLevel, string | Msg> = {
+  medium: msg("Medium"),
+  high: msg("High"),
+  xhigh: msg("Extra High"),
+  max: msg("Max"),
+  ultra: msg("Ultra"),
+};
+
+export const DEFAULT_REASONING_CHOICES = DEFAULT_REASONING_LEVEL_CHOICES.map((value) => ({
+  value,
+  title: reasoningLabels[value],
+}));
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {

@@ -74,6 +74,8 @@ export const CursorDriver: ProviderDriver<
   metadata: {
     displayName: "Grok Build",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-instance",
   },
   configSchema: CursorSettings,
   defaultConfig: (): CursorSettings => decodeCursorSettings({}),
@@ -141,13 +143,12 @@ export const CursorDriver: ProviderDriver<
     const auth = yield* makeCursorAuth({
       instanceId,
       displayName: displayName ?? "Grok Build",
-      enabled,
       ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
       store: credentials.store,
       credentialBinding: credentials.binding,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
         invalidatePlugins.pipe(
-          Effect.andThen(snapshot.refresh),
+          Effect.andThen(signedIn && !enabled ? verifyDisabledSignIn : snapshot.refresh),
           Effect.flatMap((provider) =>
             !signedIn || provider.auth.status === "authenticated"
               ? Effect.void
@@ -253,6 +254,19 @@ export const CursorDriver: ProviderDriver<
         ),
       ),
     });
+
+    const verifyDisabledSignIn = auth.readApiKey.pipe(
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((apiKey) =>
+        checkCursorProviderStatus(
+          { ...effectiveConfig, enabled: true },
+          { ...processEnv, CURSOR_API_KEY: apiKey },
+          "browser",
+        ),
+      ),
+      Effect.provide(CursorSdkCatalog.layer),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
 
     const checkProvider = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),

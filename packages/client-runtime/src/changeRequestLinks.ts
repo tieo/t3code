@@ -192,11 +192,19 @@ export function pullRequestReferenceHostTarget(
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
   // Only a forge's public host can be foreign: a self-hosted host has no public definition, and
-  // stays the project's.
+  // stays the project's. When a project has no repository identity, a recognized self-hosted
+  // forge host still provides its provider and URL shape.
+  const recognized =
+    reference.host !== undefined && identity == null
+      ? sourceControlClients.recognizeRemote(`https://${reference.host}`)
+      : null;
   const definition =
     reference.host === undefined
       ? undefined
-      : sourceControlClients.findByPublicHost(reference.host);
+      : (sourceControlClients.findByPublicHost(reference.host) ??
+        (recognized && recognized.kind !== "unknown"
+          ? sourceControlClients.find(recognized.kind)
+          : undefined));
   if (
     reference.host === undefined ||
     !definition ||

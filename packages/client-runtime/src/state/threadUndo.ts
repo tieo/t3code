@@ -1,7 +1,8 @@
-import * as Cause from "effect/Cause";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
+import { squashCause } from "../errors/interrupts.ts";
+import { thrownErrorMessage } from "../errors/translatable.ts";
 
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
@@ -115,11 +116,10 @@ export function isExpiredSnoozeRestoreFailure(error: unknown, snoozedUntil: stri
   // oxlint-disable-next-line effecttsgo/global-date -- synchronous predicate comparing a wake time with the wall clock
   if (Date.parse(snoozedUntil) <= Date.now()) return true;
   const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "object" && error !== null && "cause" in error
-        ? String((error as { readonly cause?: unknown }).cause)
-        : String(error);
+    thrownErrorMessage(error) ??
+    (typeof error === "object" && error !== null && "cause" in error
+      ? String((error as { readonly cause?: unknown }).cause)
+      : String(error));
   return /is not in the future/i.test(message);
 }
 
@@ -158,7 +158,7 @@ export async function restoreSnooze<Result extends AsyncResult.AsyncResult<unkno
   if (Date.parse(step.snoozedUntil) <= Date.now()) return expired;
   const result = await send();
   return result._tag === "Failure" &&
-    isExpiredSnoozeRestoreFailure(Cause.squash(result.cause), step.snoozedUntil)
+    isExpiredSnoozeRestoreFailure(squashCause(result.cause), step.snoozedUntil)
     ? expired
     : result;
 }

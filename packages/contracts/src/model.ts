@@ -150,10 +150,31 @@ export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
 /** The model an Antigravity instance advertises as its default. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
-export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
+export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "medium";
+
+/** Levels the server-wide default reasoning level can name, lowest first. */
+const SelectableReasoningLevel = Schema.Literals(["medium", "high", "xhigh", "max", "ultra"]);
+export type DefaultReasoningLevel = typeof SelectableReasoningLevel.Type;
+export const DEFAULT_REASONING_LEVEL: DefaultReasoningLevel = "medium";
+export const DEFAULT_REASONING_LEVEL_CHOICES = SelectableReasoningLevel.literals;
+export const DefaultReasoningLevel = Schema.Literals([
+  "low",
+  ...DEFAULT_REASONING_LEVEL_CHOICES,
+]).pipe(
+  Schema.decodeTo(
+    SelectableReasoningLevel,
+    SchemaTransformation.transform({
+      decode: (level): DefaultReasoningLevel => (level === "low" ? DEFAULT_REASONING_LEVEL : level),
+      encode: (level) => level,
+    }),
+  ),
+);
 
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
 export const MUSE_DEFAULT_MODEL = "default";
+
+/** The cheapest Muse model; bulk/side text generation names it explicitly instead of the sentinel. */
+export const MUSE_CHEAPEST_MODEL = "muse-ember-1.1";
 
 export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
@@ -174,6 +195,7 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
 export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   Record<ProviderDriverKind, string>
 > = {
+  [MUSE_DRIVER_KIND]: MUSE_CHEAPEST_MODEL,
   [CODEX_DRIVER_KIND]: DEFAULT_TEXT_GENERATION_MODEL,
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",

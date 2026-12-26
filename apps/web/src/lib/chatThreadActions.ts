@@ -4,6 +4,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 type ComposerModelSelectionState = Pick<
   ComposerThreadDraftState,
@@ -39,6 +40,14 @@ export function resolveNewDraftStartFromOrigin(input: {
   newWorktreesStartFromOrigin: boolean;
 }): boolean {
   return input.envMode === "worktree" && input.newWorktreesStartFromOrigin;
+}
+
+export function rememberedModelSelection(store: {
+  readonly stickyActiveProvider: ProviderInstanceId | null;
+  readonly stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
+}): ModelSelection | null {
+  const provider = store.stickyActiveProvider;
+  return provider ? (store.stickyModelSelectionByProvider[provider] ?? null) : null;
 }
 
 export function resolveNewThreadModelSelectionOverride(input: {

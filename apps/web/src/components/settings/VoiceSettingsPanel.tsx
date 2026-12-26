@@ -1,5 +1,6 @@
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
+import { SpeechHostRow } from "./SpeechHostRow";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -14,6 +15,7 @@ import {
   speechModelDownloadErrorDetail,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
+  updateEnvironmentSpeechHost,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -105,7 +107,6 @@ import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -755,7 +756,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
           title: gt`Could not load transcription models`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : String(error),
         });
       }
@@ -802,7 +803,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
           title: label,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : String(error),
           ...(speechModelDownloadErrorDetail(error) !== undefined
             ? { data: { fullDescription: true } }
@@ -907,6 +908,8 @@ function SpeechEngineRows({
   const { run, controlsDisabled, status } = catalog;
   if (!status?.supported) return null;
   const supported = status;
+  // While a linked environment transcribes, this machine's hardware and memory rows do not apply.
+  const hosted = supported.host !== undefined;
   return (
     <>
       <SettingsRow
@@ -927,14 +930,24 @@ function SpeechEngineRows({
           />
         }
       />
+      <SpeechHostRow
+        status={supported}
+        disabled={controlsDisabled}
+        onSelect={(environmentId) =>
+          void run(gt`Could not change where transcription runs`, () =>
+            runEnvironmentSpeech(updateEnvironmentSpeechHost(prepared, environmentId)),
+          )
+        }
+      />
       <SettingsRow
         {...setting("speech-hardware")}
+        className={cn(hosted && "opacity-60")}
         title={gt`Hardware`}
         description={gt`Auto uses the environment’s GPU when it has one.`}
         control={
           <Select
             value={supported.acceleration}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || hosted}
             onValueChange={(value) => {
               if (value)
                 void run(gt`Could not change transcription hardware`, () =>
@@ -972,12 +985,13 @@ function SpeechEngineRows({
         }
       />
       <SettingsRow
+        className={cn(hosted && "opacity-60")}
         title={gt`Unload model`}
         description={gt`Release the model’s memory on the environment after it sits idle.`}
         control={
           <Select
             value={supported.modelUnloadTimeout}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || hosted}
             onValueChange={(value) => {
               if (value)
                 void run(gt`Could not change when the model unloads`, () =>
@@ -1031,6 +1045,18 @@ function SpeechModelSummaryRow({
       <SettingsRow
         title={title}
         description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
+      />
+    );
+  const host = status.host;
+  if (host?.model && host.state !== "unreachable" && host.state !== "needs-access")
+    return (
+      <SettingsRow
+        title={title}
+        description={
+          <span aria-live="polite">
+            {host.model} · {gt`on ${{ label: host.label ?? host.environmentId }}`}
+          </span>
+        }
       />
     );
   // With nothing installed, offer what first-use setup would: a model that hears their language.
@@ -1420,21 +1446,6 @@ function TranscriptionTest(props: {
           </div>
         ) : null}
       </ModelCard>
-      <VoiceInputSetup
-        environmentId={speech.transcriptionEnvironmentId}
-        open={speech.setup.open}
-        step={speech.setup.step}
-        status={speech.status}
-        model={speech.setup.model}
-        language={speech.setup.language}
-        downloading={speech.setup.downloading}
-        error={speech.setup.error}
-        onOpenChange={speech.setup.setOpen}
-        onRetryCatalog={speech.setup.retryCatalog}
-        onDownload={() => void speech.setup.download()}
-        onCancelDownload={() => void speech.setup.cancelDownload()}
-        onStartRecording={() => void speech.setup.startRecording()}
-      />
     </SettingsSearchTarget>
   );
 }
@@ -1556,6 +1567,7 @@ export function VoiceSettingsPanel() {
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
+    "speech-host",
     "speech-hardware",
     "speech-models",
     "transcription-test",
@@ -1577,6 +1589,7 @@ export function VoiceSettingsPanel() {
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
+        "speech-host": prepared && model ? undefined : "voice-transcription-destination",
         "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
         "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared

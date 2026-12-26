@@ -4,6 +4,8 @@ import {
   KeybindingShortcut,
   KeybindingWhenNode,
   MAX_KEYBINDINGS_COUNT,
+  MAX_SCRIPT_ID_LENGTH,
+  STATIC_KEYBINDING_COMMANDS,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts/keybindings";
@@ -25,7 +27,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -265,6 +266,72 @@ function invalidEntryIssue(index: number, detail: string): ServerConfigIssue {
   };
 }
 
+const SCRIPT_COMMAND_PATTERN = new RegExp(
+  `^script\\.[a-z0-9][a-z0-9-]{0,${MAX_SCRIPT_ID_LENGTH - 1}}\\.run$`,
+);
+
+// The issue message lands in a toast, so name the offending value instead of
+// pretty-printing the schema error, which expands every command literal.
+function describeInvalidKeybindingEntry(entry: unknown, fallbackDetail: string): string {
+  const collapsedFallback = fallbackDetail
+    .trim()
+    .replace(/Expected (?:"[^"]*"(?:\s*\|\s*"[^"]*")+)/, "Expected a known command");
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return 'expected an object with "key" and "command"';
+  }
+  const { key, command, when } = entry as Record<string, unknown>;
+  if (typeof key !== "string" || key.trim().length === 0) {
+    return '"key" must be a non-empty string';
+  }
+  if (command === undefined) {
+    return '"command" is required';
+  }
+  if (typeof command !== "string") {
+    return '"command" must be a string';
+  }
+  if (
+    !(STATIC_KEYBINDING_COMMANDS as readonly string[]).includes(command) &&
+    !SCRIPT_COMMAND_PATTERN.test(command)
+  ) {
+    return `unknown command "${command}"`;
+  }
+  if (when !== undefined && (typeof when !== "string" || when.trim().length === 0)) {
+    return '"when" must be a non-empty string';
+  }
+  return collapsedFallback.length > 0 ? collapsedFallback : "invalid keybinding entry";
+}
+
+// An entry naming a command this build does not have is version skew, not a user
+// error: keybindings.json is shared across builds, and undecodable entries are
+// preserved on write-back for the build that knows them. Such entries are logged
+// and kept, but emit no issue; genuinely malformed entries still report an issue.
+function unknownKeybindingCommand(entry: unknown): string | null {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    return null;
+  }
+  const { key, command, when } = entry as Record<string, unknown>;
+  if (typeof key !== "string" || key.trim().length === 0 || key.trim().length > 64) {
+    return null;
+  }
+  if (typeof command !== "string" || command.trim().length === 0) {
+    return null;
+  }
+  if (
+    when !== undefined &&
+    (typeof when !== "string" || when.trim().length === 0 || when.trim().length > 256)
+  ) {
+    return null;
+  }
+  const trimmedCommand = command.trim();
+  if (
+    (STATIC_KEYBINDING_COMMANDS as readonly string[]).includes(trimmedCommand) ||
+    SCRIPT_COMMAND_PATTERN.test(trimmedCommand)
+  ) {
+    return null;
+  }
+  return trimmedCommand;
+}
+
 export class Keybindings extends Context.Service<
   Keybindings,
   {
@@ -288,6 +355,11 @@ export class Keybindings extends Context.Service<
       never,
       Scope.Scope
     >;
+
+    readonly replaceSyncedRules: (
+      rules: ReadonlyArray<KeybindingRule>,
+      matches: (current: ReadonlyArray<KeybindingRule>) => boolean,
+    ) => Effect.Effect<boolean, KeybindingsConfigError>;
 
     /**
      * Writes config atomically and enforces the max rule count by truncating
@@ -407,7 +479,25 @@ const make = Effect.gen(function* () {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
         const detail = Cause.pretty(decodedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        const unknownCommand = unknownKeybindingCommand(entry);
+        if (unknownCommand !== null) {
+          yield* Effect.logWarning(
+            "keeping keybinding entry for a command this build does not know",
+            {
+              path: keybindingsConfigPath,
+              index,
+              entry,
+              command: unknownCommand,
+            },
+          );
+          continue;
+        }
+        issues.push(
+          invalidEntryIssue(
+            index,
+            `Entry ${index + 1}: ${describeInvalidKeybindingEntry(entry, detail)}`,
+          ),
+        );
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
@@ -420,7 +510,12 @@ const make = Effect.gen(function* () {
       const resolvedRule = decodeResolvedKeybindingFromConfigExit(decodedRule.value);
       if (resolvedRule._tag === "Failure") {
         const detail = Cause.pretty(resolvedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        issues.push(
+          invalidEntryIssue(
+            index,
+            `Entry ${index + 1}: ${describeInvalidKeybindingEntry(entry, detail)}`,
+          ),
+        );
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
@@ -611,19 +706,6 @@ const make = Effect.gen(function* () {
           when: conflict.when,
           reason: "shortcut context already used by existing rule",
         });
-      }
-      if (missingDefaults.length > 0) {
-        const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
-          customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
-            ? Result.succeed(defaultRule.command)
-            : Result.failVoid,
-        );
-        if (matchingDefaults.length > 0) {
-          yield* Effect.logWarning("default keybinding rule already defined in user config", {
-            path: keybindingsConfigPath,
-            commands: matchingDefaults,
-          });
-        }
       }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
@@ -816,6 +898,22 @@ const make = Effect.gen(function* () {
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
     },
+    replaceSyncedRules: (rules, matches) =>
+      upsertSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* loadWritableCustomKeybindingsConfig();
+          const valid = current.flatMap(({ rule }) => (rule ? [rule] : []));
+          if (
+            valid.length !== current.length ||
+            !matches(valid) ||
+            rules.some((rule) => decodeResolvedKeybindingFromConfigExit(rule)._tag === "Failure")
+          )
+            return false;
+          yield* writeConfigAtomically(rules);
+          yield* reloadAndEmit;
+          return true;
+        }),
+      ),
     upsertKeybindingRule: (input) =>
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {

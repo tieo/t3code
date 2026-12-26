@@ -135,6 +135,7 @@ const layerCapabilities = Layer.effectContext(
       Context.add(
         ClientCapabilities.ClientPresentation,
         ClientCapabilities.ClientPresentation.of({
+          allowDevelopmentLoopback: __DEV__,
           metadata: authClientMetadata(Constants.expoConfig?.version),
         }),
       ),

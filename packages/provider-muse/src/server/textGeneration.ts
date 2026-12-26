@@ -1,6 +1,7 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  MUSE_CHEAPEST_MODEL,
   MUSE_DEFAULT_MODEL,
 } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -28,6 +29,8 @@ import {
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
+  AgendaTextOutput,
+  AGENDA_TEXT_JSON_REPLY_INSTRUCTION,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -259,12 +262,19 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     }
     const selectedModel = input.modelSelection.model.trim();
     const models = yield* modelCatalog;
-    const catalogModel =
-      selectedModel && selectedModel !== MUSE_DEFAULT_MODEL
-        ? models.find((model) => model.slug === selectedModel)
-        : models.find((model) => model.isDefault && !model.isCustom);
-    const modelId =
-      selectedModel && selectedModel !== MUSE_DEFAULT_MODEL ? selectedModel : catalogModel?.slug;
+    // Bulk/side text never takes the catalog default: an empty or sentinel selection means
+    // "cheapest explicit model", so a seat or settings gap cannot silently spend on Wonder.
+    const explicit = selectedModel !== "" && selectedModel !== MUSE_DEFAULT_MODEL;
+    const catalogModel = explicit
+      ? models.find((model) => model.slug === selectedModel)
+      : models.find((model) => model.slug === MUSE_CHEAPEST_MODEL && !model.isCustom);
+    if (!explicit && catalogModel === undefined) {
+      return yield* new TextGenerationError({
+        operation,
+        detail: `No explicit Muse text model configured and cheapest model ${MUSE_CHEAPEST_MODEL} is not in the catalog; refusing the catalog default.`,
+      });
+    }
+    const modelId = explicit ? selectedModel : catalogModel?.slug;
     const reasoningEffort = resolveMuseReasoningEffort(
       catalogModel?.capabilities ?? museModelCapabilities(),
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
@@ -387,6 +397,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
+      ...(generated.needsRefinement ? { needsRefinement: true as const } : {}),
+      ...("verdict" in generated && generated.verdict ? { verdict: generated.verdict } : {}),
     };
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
@@ -398,6 +410,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateAgendaText: ProviderTextGeneration["generateAgendaText"] = Effect.fn(
+    "MuseTextGeneration.generateAgendaText",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "generateAgendaText",
+      prompt: `${input.system === undefined ? "" : `${input.system}\n`}${input.prompt}\n\n${AGENDA_TEXT_JSON_REPLY_INSTRUCTION}`,
+      outputSchema: AgendaTextOutput,
+      modelSelection: input.modelSelection,
+    });
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -407,5 +429,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateAgendaText,
   } satisfies ProviderTextGeneration;
 });

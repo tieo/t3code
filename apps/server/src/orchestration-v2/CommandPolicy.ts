@@ -2,6 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  liveQuestionRequestIds,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -13,6 +14,8 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+
+import { isAutomaticWakeMessage } from "./wakeBurstLimiter.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,8 +76,13 @@ type MessageDispatchMode = Extract<
 export function isProviderSignOutPrompt(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly linkedSender?: unknown;
 }): boolean {
-  return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
+  return (
+    message.attachments.length === 0 &&
+    message.linkedSender === undefined &&
+    message.text.trim().toLowerCase() === "/logout"
+  );
 }
 
 export function isNativeMaintenanceCommand(message: {
@@ -83,9 +91,11 @@ export function isNativeMaintenanceCommand(message: {
   readonly context?:
     | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
     | undefined;
+  readonly linkedSender?: unknown;
 }): boolean {
   return (
     message.attachments.length === 0 &&
+    message.linkedSender === undefined &&
     ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
   );
 }
@@ -114,7 +124,13 @@ export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+    | "dispatchMode"
+    | "deliveryIntent"
+    | "text"
+    | "attachments"
+    | "creationSource"
+    | "createdBy"
+    | "scheduledTaskId"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
@@ -122,6 +138,23 @@ export function resolveMessageDispatch(
     message.dispatchMode,
     message.deliveryIntent,
   );
+  // Only the queue path can stop an automatic wake before its provider turn exists.
+  if (
+    mode.type === "steer_active" &&
+    humanTakeoverOfPrestartAutomaticRun(projection, message) === mode.targetRunId
+  ) {
+    return { type: "queue_after_active" };
+  }
+  // A live question can arrive after the composer chose Steer. Its answer has a
+  // separate request id, so ordinary text must survive until the turn resumes.
+  if (
+    mode.type === "steer_active" &&
+    (message.creationSource === "mobile" || message.creationSource === "web") &&
+    projection.runtimeRequests.length > 0 &&
+    liveQuestionRequestIds(projection).length > 0
+  ) {
+    return { type: "queue_after_active" };
+  }
   // A provider runs a steered command in place of the turn's task, so commands wait.
   return mode.type === "steer_active" && isSlashCommand(message)
     ? { type: "queue_after_active" }
@@ -259,6 +292,9 @@ function resolveDeliveryIntent(
 
   const activeRun = projection.runs.findLast(isActiveRun);
   if (activeRun === undefined) return { type: "start_immediately" };
+  if (activeRun.status === "waiting" && deliveryIntent !== "restart") {
+    return { type: "queue_after_active" };
+  }
   if (deliveryIntent === "steer") {
     return { type: "steer_active", targetRunId: activeRun.id };
   }
@@ -288,6 +324,40 @@ function resolveDeliveryIntent(
     return { type: "restart_active", targetRunId: activeRun.id };
   }
   return { type: "queue_after_active" };
+}
+
+/**
+ * The pre-turn automatic wake a human message supersedes instead of queueing behind:
+ * nothing has run yet, so stopping it loses no output. A wake whose turn already
+ * exists is left alone; the message joins that turn normally.
+ */
+export function humanTakeoverOfPrestartAutomaticRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "providerTurns">,
+  message: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    "createdBy" | "scheduledTaskId"
+  >,
+): RunId | undefined {
+  if (message.createdBy !== "user" || message.scheduledTaskId !== undefined) return undefined;
+  const active = projection.runs.findLast(isActiveRun);
+  if (active?.status !== "starting") return undefined;
+  if (
+    active.activeAttemptId != null &&
+    projection.providerTurns.some((turn) => turn.runAttemptId === active.activeAttemptId)
+  ) {
+    return undefined;
+  }
+  const activeMessage = projection.messages.find(
+    (candidate) => candidate.id === active.userMessageId,
+  );
+  if (
+    activeMessage === undefined ||
+    !isAutomaticWakeMessage(activeMessage) ||
+    isNativeMaintenanceCommand(activeMessage)
+  ) {
+    return undefined;
+  }
+  return active.id;
 }
 
 interface CapabilityCheckInput {

@@ -15,7 +15,6 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
-import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef, useState } from "react";
@@ -46,6 +45,9 @@ import {
   supportsEnvironmentUpdate,
 } from "./environment-maintenance";
 import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { squashCause } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react-native";
 
 export function SettingsEnvironmentDetailRouteScreen({
   route,
@@ -143,7 +145,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : gt`The action could not be completed. Try again.`,
       );
     }
@@ -384,7 +386,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         void run("check", async () => {
                           const exit = await checkRelease(async () => fromVersion);
                           // `run` owns the error message, so a failed lookup rethrows to it.
-                          if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+                          if (Exit.isFailure(exit)) throw squashCause(exit.cause);
                         });
                       }}
                     />
@@ -478,7 +480,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                               {provider.compatibilityAdvisory.message}
                             </Text>
                           ) : null}
-                          {provider.unavailableReason || provider.message ? (
+                          {provider.unknownSince !== undefined ? (
+                            <Text className="text-sm text-foreground-muted">
+                              {gt`Status unknown since ${{
+                                time: formatMessageTimestamp(provider.unknownSince),
+                              }}`}
+                            </Text>
+                          ) : provider.unavailableReason || provider.message ? (
                             <Text selectable className="text-sm text-foreground-muted">
                               {provider.unavailableReason ?? provider.message}
                             </Text>

@@ -50,6 +50,7 @@ import {
   pullRequestComposerContext,
   type PullRequestAgentTask,
 } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { msg } from "gt-react-native";
 
 type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
 
@@ -195,7 +196,9 @@ export function usePullRequestThreads(
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Couldn't open a thread`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
     }
   };
