@@ -218,7 +218,7 @@ const layerOrchestration = (
   workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
-  serverSettingsOverrides: { readonly handoffAutoAccept?: boolean } = {},
+  serverSettingsOverrides: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -421,7 +421,7 @@ const makeLaptop = (
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
   descriptor = laptop,
-  serverSettingsOverrides?: { readonly handoffAutoAccept?: boolean },
+  serverSettingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0],
   probes?: FakeHostProbes,
 ) =>
   Effect.gen(function* () {
@@ -2352,7 +2352,15 @@ it.live.each([
           undefined,
           undefined,
           undefined,
-          { handoffAutoAccept: true },
+          {
+            handoffAutoAccept: true,
+            providerInstances: {
+              [modelSelection.instanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                seatGroup: "personal",
+              },
+            },
+          },
           overloadedProbes,
         );
         yield* createThread(a, laptopRepo);
