@@ -1321,19 +1321,15 @@ export const isPrivateServerHost = (origin: string): boolean => {
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!ipv4) return false;
   const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
 };
 
-/**
- * After installing on a physical phone, every server the app has saved must
- * still answer before success is reported. The 2026-12-26 incident
- * (my4cd9ar-61f76a0e): a session uninstalled the app, erasing all pairings,
- * then re-paired through an adb reverse to 127.0.0.1 addresses that died
- * with the forward, and reported success. Loopback origins fail outright
- * (a phone reaches them only through a reverse); other origins are probed
- * from this host, which shares the LAN/Tailscale reachability a phone has
- * for the addresses pairing now prints.
- */
+// A phone loses access to loopback servers when the USB reverse ends.
 const verifySavedServersConnect = Effect.fn("nativeClient.verifySavedServersConnect")(function* (
   device: string,
   bundleId: string,
@@ -1344,14 +1340,14 @@ const verifySavedServersConnect = Effect.fn("nativeClient.verifySavedServersConn
     "shell",
     `run-as ${bundleId} cat databases/t3code-client.db databases/t3code-client.db-wal 2>/dev/null`,
   ]).pipe(
-    Effect.catchAll(() =>
-      Effect.fail(
+    Effect.mapError(
+      (cause) =>
         new NativeClientError({
+          cause,
           message:
             "Installed, but could not verify the saved servers: the client database is unreadable " +
             `(run-as ${bundleId} failed; the dev client must be debuggable). Not reporting success unverified.`,
         }),
-      ),
     ),
   );
   const origins = extractSavedServerOrigins(dbText);
@@ -1359,26 +1355,24 @@ const verifySavedServersConnect = Effect.fn("nativeClient.verifySavedServersConn
     yield* Console.log("No saved servers in the client database; nothing to verify.");
     return;
   }
-  // Only origins answering as a T3 server count as saved servers; arbitrary
-  // https links cached in the database (pull requests, docs) are ignored.
-  // A loopback T3 origin is dead on the phone even when this host answers
-  // it, and an unreachable private-IP origin on the T3 port (16644) is a
-  // dead saved server, not noise.
+  // Raw database bytes also contain cached links unrelated to pairing.
+  const client = yield* HttpClient.HttpClient;
+  const isEnvironment = Schema.is(Schema.Struct({ environmentId: Schema.String }));
   const dead: Array<string> = [];
   let confirmed = 0;
   for (const origin of origins) {
     const url = new URL(origin);
-    const probe = yield* Effect.tryPromise({
-      try: async () => {
-        const response = await fetch(`${origin}/.well-known/t3/environment`, {
-          signal: AbortSignal.timeout(3_000),
-        });
-        if (!response.ok) return "not-a-server" as const;
-        const body = (await response.json()) as { readonly environmentId?: unknown };
-        return typeof body?.environmentId === "string" ? ("t3-server" as const) : ("not-a-server" as const);
-      },
-      catch: () => new Error("unreachable"),
-    }).pipe(Effect.catchAll(() => Effect.succeed("unreachable" as const)));
+    const probe = yield* client.get(`${origin}/.well-known/t3/environment`).pipe(
+      Effect.flatMap((response) =>
+        response.status >= 200 && response.status < 300
+          ? response.json.pipe(
+              Effect.map((body) => (isEnvironment(body) ? "t3-server" : "not-a-server")),
+            )
+          : Effect.succeed("not-a-server"),
+      ),
+      Effect.timeout("3 seconds"),
+      Effect.orElseSucceed(() => "unreachable"),
+    );
     if (probe === "t3-server") {
       confirmed++;
       if (isLoopbackServerOrigin(origin)) {
@@ -1395,7 +1389,7 @@ const verifySavedServersConnect = Effect.fn("nativeClient.verifySavedServersConn
     }
   }
   if (dead.length > 0) {
-    yield* new NativeClientError({
+    return yield* new NativeClientError({
       message:
         `Installed, but saved servers do not connect from the phone: ${dead.join(", ")}. ` +
         "Re-pair through the public pairing origin (t3 pair prints it when T3_PAIR_BASE_URL is set). " +
