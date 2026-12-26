@@ -373,10 +373,13 @@ export type HostNodeRole = typeof HostNodeRole.Type;
 export const HostNodeGpuCapability = Schema.Literals(["none", "nvidia-cuda-vulkan"]);
 export type HostNodeGpuCapability = typeof HostNodeGpuCapability.Type;
 
+// Per-field decoding defaults: files written before a field existed carry a partial
+// object, and the settings writer deep-strips defaults before encoding, so a whole-
+// object default alone lets partial values fail to decode and re-encode.
 export const HostNodeCapabilities = Schema.Struct({
-  gpu: HostNodeGpuCapability,
-  emulator: Schema.Boolean,
-  nixBuilder: Schema.Boolean,
+  gpu: HostNodeGpuCapability.pipe(Schema.withDecodingDefault(Effect.succeed("none" as const))),
+  emulator: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  nixBuilder: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type HostNodeCapabilities = typeof HostNodeCapabilities.Type;
 
