@@ -5,8 +5,8 @@ import { useHostFilterOptions } from "../state/environments";
 import { useUiStateStore } from "../uiStateStore";
 
 /**
- * The hosts the thread lists hide on this device. The sidebar, the command palette's thread search
- * and Agenda read the same choice. `shown` is null while no listed host is hidden, and empty when
+ * The hosts the thread lists hide on this device. The sidebar and the command palette's thread search
+ * read the same choice. `shown` is null while no listed host is hidden, and empty when
  * every one is; `hidden` is what the filter's actions start from.
  */
 export function useHostScope() {

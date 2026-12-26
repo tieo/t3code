@@ -29,7 +29,6 @@ const SCENARIO_BUCKET_MAP: ReadonlyArray<
   ["turn-streaming-chunks", "active-streaming-ws"],
   ["command-output-stream", "active-streaming-ws"],
   ["ws-control-and-activity-tx", "active-streaming-ws"],
-  ["zen-badge-idle", "active-streaming-ws"],
   ["shell-resume-check", "reconnect-resume"],
   ["config-reconnect-unchanged", "reconnect-resume"],
   ["resume-idle-thread", "reconnect-resume"],

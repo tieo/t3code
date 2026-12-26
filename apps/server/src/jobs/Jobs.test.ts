@@ -15,19 +15,16 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as Jobs from "./Jobs.ts";
 import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
-import { InfoItemId } from "@t3tools/contracts/infoItems";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -74,7 +71,6 @@ const jobsLayer = (input: {
   };
 }) =>
   Jobs.layer.pipe(
-    Layer.provideMerge(Notices.layerProvided),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ServerConfig.ServerConfig, { stateDir: input.stateDir } as never),
@@ -312,14 +308,12 @@ it.live("wakes once for a job that outlives the server that started it", () =>
 );
 
 it.effect(
-  "tracks labeled work across restart without writing a status card or waking for status",
+  "wakes once per completed job across restarts and retries",
   () =>
     Effect.gen(function* () {
       const stateDir = tempDir();
       const dispatched: Array<Dispatched> = [];
-      const sql = yield* SqlClient.SqlClient;
       const layer = jobsLayer({ stateDir, dispatched, launches: false });
-      const active = sql`SELECT text FROM info_items WHERE kind = 'status' AND ended_at IS NULL AND replaced_by IS NULL`;
       const [first, second] = yield* Effect.gen(function* () {
         const jobs = yield* Jobs.Jobs;
         const start = (label: string, receiptOnlyOnSuccess = false) =>
@@ -331,14 +325,8 @@ it.effect(
             receiptOnlyOnSuccess,
           });
         yield* start("Quiet check", true);
-        assert.isEmpty(yield* active);
         const one = yield* start("Build");
         const two = yield* start("Test");
-        assert.isEmpty(yield* active);
-        const infos = yield* Notices.Notices;
-        const initial = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
-        const running = Array.from(initial).flatMap((page) => page.items);
-        assert.isFalse(running.some((row) => row.id.startsWith("info:job:")));
         return [one, two] as const;
       }).pipe(Effect.provide(layer));
       const finish = (outputPath: string, exitCode: number, timedOut = false) =>
@@ -355,24 +343,10 @@ it.effect(
       yield* Effect.gen(function* () {
         const jobs = yield* Jobs.Jobs;
         yield* jobs.sweep;
-        assert.isEmpty(yield* active);
-        const infos = yield* Notices.Notices;
         yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
         finish(second.outputPath, 1);
         yield* jobs.sweep;
         yield* jobs.sweep;
-        assert.isEmpty(yield* active);
-        const delivered = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
-        const rows = Array.from(delivered).flatMap((page) => page.items);
-        assert.isFalse(rows.some((row) => row.id.startsWith("info:job:")));
-        assert.deepEqual(
-          yield* sql`SELECT label,state,exit_code FROM agenda_jobs WHERE item_id IN
-            (${"info:job:" + first.jobId},${"info:job:" + second.jobId}) ORDER BY label`,
-          [
-            { label: "Build", state: "exited", exit_code: 0 },
-            { label: "Test", state: "failed", exit_code: 1 },
-          ],
-        );
         assert.lengthOf(dispatched, 2);
         const retry = () =>
           jobs.start({ threadId, command: "true", cwd: stateDir, label: "Build" });
@@ -380,25 +354,8 @@ it.effect(
         finish(expired.outputPath, 124, true);
         yield* jobs.sweep;
         const fallback = yield* retry();
-        const attempts = () =>
-          sql<{
-            item_id: string;
-            state: string;
-          }>`SELECT item_id,state FROM agenda_jobs WHERE item_id IN
-            (${"info:job:" + expired.jobId},${"info:job:" + fallback.jobId})`.pipe(
-            Effect.map((rows) => rows.map((row) => [row.item_id, row.state])),
-          );
-        const timeout = ["info:job:" + expired.jobId, "timed_out"];
-        assert.sameDeepMembers(yield* attempts(), [
-          timeout,
-          ["info:job:" + fallback.jobId, "running"],
-        ]);
         finish(fallback.outputPath, 0);
         yield* jobs.sweep;
-        assert.sameDeepMembers(yield* attempts(), [
-          timeout,
-          ["info:job:" + fallback.jobId, "exited"],
-        ]);
         assert.lengthOf(dispatched, 4);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -609,24 +566,6 @@ it.live("removes ended jobs and their folders after seven days", () =>
       yield* sql`UPDATE t3_jobs SET ended_at = ${daysAgo(6)} WHERE job_id = ${recent.jobId}`;
       yield* jobs.sweep;
       assert.isFalse(NodeFS.existsSync(NodePath.dirname(old.outputPath)));
-      const infos = yield* Notices.Notices;
-      const id = InfoItemId.make("info:job:" + old.jobId);
-      const receipt = infos.subscribeAgenda().pipe(
-        Stream.take(1),
-        Stream.runCollect,
-        Effect.map((pages) =>
-          Array.from(pages)
-            .flatMap((page) => page.items)
-            .filter((item) => item.id === id),
-        ),
-      );
-      assert.isEmpty(yield* receipt);
-      assert.deepEqual(yield* sql`SELECT state,exit_code FROM agenda_jobs WHERE item_id=${id}`, [
-        { state: "exited", exit_code: 0 },
-      ]);
-      yield* sql`UPDATE agenda_jobs SET ended_at = ${daysAgo(31)} WHERE item_id = ${id}`;
-      yield* infos.prune();
-      assert.isEmpty(yield* sql`SELECT item_id FROM agenda_jobs WHERE item_id = ${id}`);
       assert.isTrue(NodeFS.existsSync(NodePath.dirname(recent.outputPath)));
       const rows = yield* sql<{ readonly job_id: string }>`SELECT job_id FROM t3_jobs`;
       assert.deepEqual(

@@ -50,8 +50,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing"
-  | "generateAgendaText";
+  | "generateTranscriptionPostProcessing";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -281,13 +280,6 @@ export const make = Effect.gen(function* () {
           service
             .generateTranscriptionPostProcessing({ ...input, modelSelection })
             .pipe(Effect.map((result) => ({ ...result, ranOn: modelSelection }))),
-      );
-    }),
-    generateAgendaText: Effect.fn("TextGeneration.generateAgendaText")(function (input) {
-      return generate("generateAgendaText", input.modelSelection, null, (service, modelSelection) =>
-        service
-          .generateAgendaText({ ...input, modelSelection })
-          .pipe(Effect.map((result) => ({ ...result, ranOn: modelSelection }))),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

@@ -567,40 +567,6 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
-import { OrchestratorMcpOpenItem } from "./orchestratorMcp.ts";
-import {
-  OpenItemsCloseInput,
-  OpenItemsError,
-  OpenItemsListResult,
-  OpenItemsReopenInput,
-  OpenItemsSubscribeInput,
-} from "./openItems.ts";
-import {
-  AgendaAssistantError,
-  AgendaAssistantReplayInput,
-  AgendaAssistantReplayResult,
-  AgendaAssistantScan,
-} from "./agendaAssistant.ts";
-import {
-  InfoItemsError,
-  AgendaPage,
-  AgendaSubscribeInput,
-  AgendaAnsweredInput,
-  AgendaAnsweredPage,
-  AgendaAnswerDismissInput,
-  AgendaCandidateScope,
-  AgendaCandidateRead,
-  AgendaCandidatePage,
-  AgendaCandidateDecision,
-  AgendaCandidateReceipt,
-  AgendaSourceInput,
-  AgendaStartRequestThreadInput,
-  AgendaStartRequestThreadResult,
-  AgendaRetryDecisionMockInput,
-  AgendaRetryDecisionMockResult,
-  AgendaAnswerTextInput,
-  AgendaAnswerTextResult,
-} from "./infoItems.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -834,21 +800,6 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
-  openItemsSubscribe: "openItems.subscribe",
-  openItemsClose: "openItems.close",
-  openItemsReopen: "openItems.reopen",
-  agendaCandidateWatch: "agenda.candidateWatch",
-  agendaCandidateRead: "agenda.candidateRead",
-  agendaCandidateDecide: "agenda.candidateDecide",
-  agendaSource: "agenda.source",
-  agendaStartRequestThread: "agenda.startRequestThread",
-  agendaRetryDecisionMock: "agenda.retryDecisionMock",
-  agendaAnswerText: "agenda.answerText",
-  agendaSubscribe: "agenda.subscribe",
-  agendaAssistantReplay: "agenda.assistant.replay",
-  agendaAssistantScan: "agenda.assistant.scan",
-  agendaAnswered: "agenda.answered",
-  agendaAnswerDismiss: "agenda.answerDismiss",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
@@ -2738,15 +2689,6 @@ const WsOrchestrationV2GetThreadFamilyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
 });
 
-const WsOrchestrationV2GetWorkspaceAssistantRpc = Rpc.make(
-  ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant,
-  {
-    payload: OrchestrationV2RpcSchemas.getWorkspaceAssistant.input,
-    success: OrchestrationV2RpcSchemas.getWorkspaceAssistant.output,
-    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
-  },
-);
-
 const WsOrchestrationV2GetThreadTitlesRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
   payload: OrchestrationV2RpcSchemas.getThreadTitles.input,
   success: OrchestrationV2RpcSchemas.getThreadTitles.output,
@@ -2991,98 +2933,6 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
-const WsOpenItemsSubscribeRpc = Rpc.make(WS_METHODS.openItemsSubscribe, {
-  payload: OpenItemsSubscribeInput,
-  success: OpenItemsListResult,
-  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
-  stream: true,
-});
-
-const WsOpenItemsCloseRpc = Rpc.make(WS_METHODS.openItemsClose, {
-  payload: OpenItemsCloseInput,
-  success: OrchestratorMcpOpenItem,
-  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
-});
-
-const WsOpenItemsReopenRpc = Rpc.make(WS_METHODS.openItemsReopen, {
-  payload: OpenItemsReopenInput,
-  success: OrchestratorMcpOpenItem,
-  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
-});
-
-const infoItemsError = Schema.Union([InfoItemsError, EnvironmentAuthorizationError]);
-
-const WsAgendaCandidateWatchRpc = Rpc.make(WS_METHODS.agendaCandidateWatch, {
-  payload: AgendaCandidateScope,
-  success: Schema.Int,
-  stream: true,
-  error: infoItemsError,
-});
-const WsAgendaCandidateReadRpc = Rpc.make(WS_METHODS.agendaCandidateRead, {
-  payload: AgendaCandidateRead,
-  success: AgendaCandidatePage,
-  error: infoItemsError,
-});
-const WsAgendaCandidateDecideRpc = Rpc.make(WS_METHODS.agendaCandidateDecide, {
-  payload: AgendaCandidateDecision,
-  success: AgendaCandidateReceipt,
-  error: infoItemsError,
-});
-const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
-  payload: AgendaSourceInput,
-  success: Schema.NullOr(Schema.String),
-  error: infoItemsError,
-});
-
-const WsAgendaStartRequestThreadRpc = Rpc.make(WS_METHODS.agendaStartRequestThread, {
-  payload: AgendaStartRequestThreadInput,
-  success: AgendaStartRequestThreadResult,
-  error: infoItemsError,
-});
-const WsAgendaRetryDecisionMockRpc = Rpc.make(WS_METHODS.agendaRetryDecisionMock, {
-  payload: AgendaRetryDecisionMockInput,
-  success: AgendaRetryDecisionMockResult,
-  error: infoItemsError,
-});
-const WsAgendaAnswerTextRpc = Rpc.make(WS_METHODS.agendaAnswerText, {
-  payload: AgendaAnswerTextInput,
-  success: AgendaAnswerTextResult,
-  error: infoItemsError,
-});
-
-const WsAgendaAssistantReplayRpc = Rpc.make(WS_METHODS.agendaAssistantReplay, {
-  payload: AgendaAssistantReplayInput,
-  success: AgendaAssistantReplayResult,
-  error: AgendaAssistantError,
-});
-
-/** Starts a scan, or joins the one running, and streams its state until it ends. */
-const WsAgendaAssistantScanRpc = Rpc.make(WS_METHODS.agendaAssistantScan, {
-  payload: Schema.Struct({}),
-  success: AgendaAssistantScan,
-  error: AgendaAssistantError,
-  stream: true,
-});
-
-const WsAgendaAnsweredRpc = Rpc.make(WS_METHODS.agendaAnswered, {
-  payload: AgendaAnsweredInput,
-  success: AgendaAnsweredPage,
-  error: infoItemsError,
-});
-
-const WsAgendaAnswerDismissRpc = Rpc.make(WS_METHODS.agendaAnswerDismiss, {
-  payload: AgendaAnswerDismissInput,
-  success: Schema.Struct({ updated: Schema.Boolean }),
-  error: infoItemsError,
-});
-
-const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
-  payload: AgendaSubscribeInput,
-  success: AgendaPage,
-  error: infoItemsError,
-  stream: true,
-});
-
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3315,21 +3165,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
-  WsOpenItemsSubscribeRpc,
-  WsOpenItemsCloseRpc,
-  WsOpenItemsReopenRpc,
-  WsAgendaCandidateWatchRpc,
-  WsAgendaCandidateReadRpc,
-  WsAgendaCandidateDecideRpc,
-  WsAgendaSourceRpc,
-  WsAgendaStartRequestThreadRpc,
-  WsAgendaRetryDecisionMockRpc,
-  WsAgendaAnswerTextRpc,
-  WsAgendaSubscribeRpc,
-  WsAgendaAssistantReplayRpc,
-  WsAgendaAssistantScanRpc,
-  WsAgendaAnsweredRpc,
-  WsAgendaAnswerDismissRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
@@ -3515,7 +3350,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadFamilyRpc,
-  WsOrchestrationV2GetWorkspaceAssistantRpc,
   WsOrchestrationV2GetThreadTitlesRpc,
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetWorktreeThreadIdsRpc,

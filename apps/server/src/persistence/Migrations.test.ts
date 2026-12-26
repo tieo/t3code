@@ -39,6 +39,24 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("retires Agenda writers on upgrade while preserving history and other triggers", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 193 });
+      yield* sql`CREATE TABLE agenda_history (id INTEGER)`;
+      yield* sql`CREATE TABLE incoming (id INTEGER)`;
+      yield* sql`CREATE TRIGGER agenda_job_started AFTER INSERT ON incoming
+        BEGIN INSERT INTO agenda_history VALUES (NEW.id); END`;
+      yield* sql`CREATE TRIGGER keep_writer AFTER INSERT ON incoming
+        BEGIN INSERT INTO agenda_history VALUES (-NEW.id); END`;
+      yield* sql`INSERT INTO incoming VALUES (1)`;
+      yield* runMigrations();
+      yield* sql`INSERT INTO incoming VALUES (2)`;
+      const rows = yield* sql<{ readonly id: number }>`SELECT id FROM agenda_history ORDER BY id`;
+      assert.deepStrictEqual(rows.map((row) => row.id), [-2, -1, 1]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

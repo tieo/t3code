@@ -7,9 +7,6 @@ import {
 } from "@t3tools/contracts/acpRegistry";
 import { AgentToolsListError } from "@t3tools/contracts/agentTools";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { AgendaAssistantError } from "@t3tools/contracts/agendaAssistant";
-import { InfoItemsError } from "@t3tools/contracts/infoItems";
-import { OpenItemsError } from "@t3tools/contracts/openItems";
 import { clientPersonalSettingsOf } from "@t3tools/contracts/personalSettings";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
@@ -202,12 +199,6 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import * as AgendaAssistant from "./agenda/Assistant.ts";
-import * as Notices from "./agenda/Notices.ts";
-import * as DecisionMocks from "./agenda/DecisionMocks.ts";
-import { readAnswerText } from "./agenda/AnswerText.ts";
-import { startRequestThread } from "./agenda/RequestThreads.ts";
-import * as Requests from "./agenda/Requests.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1352,13 +1343,6 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
-const OPEN_ITEMS_WS_RPC_TAGS = [
-  WS_METHODS.openItemsSubscribe,
-  WS_METHODS.openItemsClose,
-  WS_METHODS.openItemsReopen,
-] as const;
-export const OpenItemsWsRpcGroup = pickServerWsRpcGroup(OPEN_ITEMS_WS_RPC_TAGS);
-
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1367,7 +1351,6 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
-  ...OPEN_ITEMS_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1376,8 +1359,7 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number]
-  | (typeof OPEN_ITEMS_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -2562,7 +2544,6 @@ export const layerServerConfigWsRpc = (options: {
             : { managedPolicy: serverSettings.managedPolicy }),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
-          workspaceAssistant: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
@@ -3458,22 +3439,6 @@ export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.t
   }),
 );
 
-export const layerOpenItemsWsRpc = OpenItemsWsRpcGroup.toLayer(
-  Effect.gen(function* () {
-    const openItems = yield* Requests.Requests;
-    const toOpenItemsError = (error: { readonly message: string }) =>
-      new OpenItemsError({ message: error.message });
-    return OpenItemsWsRpcGroup.of({
-      [WS_METHODS.openItemsSubscribe]: (_input) =>
-        openItems.subscribeOpen().pipe(Stream.mapError(toOpenItemsError)),
-      [WS_METHODS.openItemsClose]: (input) =>
-        openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
-      [WS_METHODS.openItemsReopen]: (input) =>
-        openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
-    });
-  }),
-);
-
 export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   Effect.gen(function* () {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3551,7 +3516,6 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
-    layerOpenItemsWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
@@ -3582,19 +3546,6 @@ const layerWsRpc = (
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
-        const infoItems = yield* Notices.Notices;
-        const agendaAssistant = yield* AgendaAssistant.AgendaAssistant;
-        const toInfoItemsError = (error: { readonly message: string }) =>
-          new InfoItemsError({ message: error.message });
-        const decisionMocks = yield* DecisionMocks.DecisionMocks;
-        const requestThreadContext = yield* Effect.context<
-          | SqlClient.SqlClient
-          | ThreadLaunchService.ThreadLaunchService
-          | ThreadManagementService.ThreadManagementService
-          | ProjectService.ProjectService
-          | ServerSettings.ServerSettingsService
-        >();
-        const requestAnswerContext = yield* Effect.context<SqlClient.SqlClient>();
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3661,7 +3612,6 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const personalSettings = yield* PersonalSettings.PersonalSettings;
         const sync = yield* PersonalSettingsSync;
         const hostEnvironment = yield* HostProcess.Environment;
@@ -3991,16 +3941,6 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant]: () =>
-            threadManagement.getWorkspaceAssistant().pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationV2GetShellSnapshotError({
-                    message: "Failed to locate the workspace assistant",
-                    cause,
-                  }),
-              ),
-            ),
           [ORCHESTRATION_V2_WS_METHODS.getThreadTitles]: (input) =>
             threadManagement.getThreadTitles(input.threadIds).pipe(
               Effect.mapError(
@@ -4250,60 +4190,6 @@ const layerWsRpc = (
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
             workflowDefinitions.save(input.name, input.source),
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
-          [WS_METHODS.agendaCandidateWatch]: (scope) =>
-            Stream.unwrap(
-              serverEnvironment.getEnvironmentId.pipe(
-                Effect.map((id) => infoItems.watchCandidates(id, scope)),
-              ),
-            ),
-          [WS_METHODS.agendaCandidateRead]: (input) =>
-            serverEnvironment.getEnvironmentId.pipe(
-              Effect.flatMap((id) => infoItems.readCandidates(id, input)),
-            ),
-          [WS_METHODS.agendaCandidateDecide]: (input) =>
-            serverEnvironment.getEnvironmentId.pipe(
-              Effect.flatMap((id) => infoItems.decideCandidate(id, input)),
-            ),
-          [WS_METHODS.agendaSource]: (input) =>
-            infoItems.agendaSource(input).pipe(Effect.mapError(toInfoItemsError)),
-          [WS_METHODS.agendaStartRequestThread]: (input) =>
-            startRequestThread(input).pipe(
-              Effect.provide(requestThreadContext),
-              Effect.mapError(toInfoItemsError),
-            ),
-          [WS_METHODS.agendaRetryDecisionMock]: (input) =>
-            (input.questionId.startsWith(`${input.itemId}:`)
-              ? decisionMocks.retry({ entryId: input.questionId, optionId: input.optionId })
-              : Effect.fail(
-                  new DecisionMocks.DecisionMocksNotFoundError({
-                    entryId: input.questionId,
-                    optionId: input.optionId,
-                  }),
-                )
-            ).pipe(
-              Effect.map((mock) => ({ itemId: input.itemId, optionId: input.optionId, mock })),
-              Effect.mapError(toInfoItemsError),
-            ),
-          [WS_METHODS.agendaAnswerText]: (input) =>
-            readAnswerText(input).pipe(Effect.provide(requestAnswerContext)),
-          [WS_METHODS.agendaAssistantReplay]: (input) =>
-            agendaAssistant
-              .replay(input)
-              .pipe(
-                Effect.mapError((error) => new AgendaAssistantError({ message: error.message })),
-              ),
-          [WS_METHODS.agendaAssistantScan]: (_input) =>
-            agendaAssistant
-              .scan()
-              .pipe(
-                Stream.mapError((error) => new AgendaAssistantError({ message: error.message })),
-              ),
-          [WS_METHODS.agendaAnswered]: (input) =>
-            agendaAssistant.answered(input).pipe(Effect.mapError(toInfoItemsError)),
-          [WS_METHODS.agendaAnswerDismiss]: (input) =>
-            agendaAssistant.dismissAnswer(input).pipe(Effect.mapError(toInfoItemsError)),
-          [WS_METHODS.agendaSubscribe]: (input) =>
-            infoItems.subscribeAgenda(input).pipe(Stream.mapError(toInfoItemsError)),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
           [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

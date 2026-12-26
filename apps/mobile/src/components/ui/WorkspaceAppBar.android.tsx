@@ -37,7 +37,7 @@ export interface WorkspaceAppBarProps {
     readonly onOpen: () => void;
     readonly onClose: () => void;
   };
-  /** An extra action left of search, such as the Zen overview button; hidden while searching. */
+  /** An extra action left of search; hidden while searching. */
   readonly trailing?: ReactNode;
   /** Stays trailing while searching, so it never moves and still narrows the results. */
   readonly filter?: {

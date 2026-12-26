@@ -109,8 +109,6 @@ export {
 export * as EnvironmentServers from "./environmentServers.ts";
 import { squashCause } from "../errors/interrupts.ts";
 import { environmentConnectionAtom } from "./runtime.ts";
-import { createCommandPermissions } from "./commandPermissions.ts";
-import type { AgendaItem } from "@t3tools/contracts/infoItems";
 
 function mapLifecycleResult<A, E>(
   result: AsyncResult.AsyncResult<EnvironmentServerLifecycleState, E>,
@@ -1845,51 +1843,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
     }),
-    agendaCandidateLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:agenda:candidate-activity",
-      tag: WS_METHODS.agendaCandidateWatch,
-      idleTtlMs: 0,
-    }),
-    // Mounting starts a scan and unmounting ends it; it completes with its last state.
-    agendaAssistantScanLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:agenda:assistant-scan",
-      tag: WS_METHODS.agendaAssistantScan,
-      idleTtlMs: 0,
-      completeWhen: (scan) => scan.state !== "running",
-    }),
-    agendaAssistantScanPermission: createCommandPermissions(runtime, WS_METHODS.agendaAssistantScan)
-      .permissionAtom,
-    agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:agenda:live",
-      tag: WS_METHODS.agendaSubscribe,
-      transform: (events) =>
-        events.pipe(
-          Stream.mapAccum(
-            () => ({ items: new Map<string, AgendaItem>(), assistantBacklog: 0 }),
-            (state, page) => {
-              if (page.reset) state.items.clear();
-              for (const id of page.removed) state.items.delete(id);
-              for (const item of page.items) state.items.set(item.id, item);
-              state.assistantBacklog = page.assistantBacklog ?? 0;
-              return [
-                state,
-                page.complete
-                  ? [
-                      {
-                        items: Array.from(state.items.values()),
-                        assistantBacklog: state.assistantBacklog,
-                      },
-                    ]
-                  : [],
-              ] as const;
-            },
-          ),
-        ),
-    }),
-    openItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:open-items:live",
-      tag: WS_METHODS.openItemsSubscribe,
-    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2276,46 +2229,6 @@ export function createServerEnvironmentAtoms<R, E>(
     runScheduledTaskNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:run-now",
       tag: WS_METHODS.scheduledTasksRunNow,
-    }),
-    closeOpenItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:open-items:close",
-      tag: WS_METHODS.openItemsClose,
-    }),
-    reopenOpenItem: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:open-items:reopen",
-      tag: WS_METHODS.openItemsReopen,
-    }),
-    agendaCandidateRead: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:candidates",
-      tag: WS_METHODS.agendaCandidateRead,
-    }),
-    agendaCandidateDecide: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:confirm",
-      tag: WS_METHODS.agendaCandidateDecide,
-    }),
-    agendaAnswerDismiss: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:answer-dismiss",
-      tag: WS_METHODS.agendaAnswerDismiss,
-    }),
-    agendaSource: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:source",
-      tag: WS_METHODS.agendaSource,
-    }),
-    agendaStartRequestThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:start-request-thread",
-      tag: WS_METHODS.agendaStartRequestThread,
-    }),
-    agendaRetryDecisionMock: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:retry-decision-mock",
-      tag: WS_METHODS.agendaRetryDecisionMock,
-    }),
-    agendaAnswered: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:answered",
-      tag: WS_METHODS.agendaAnswered,
-    }),
-    agendaAnswerText: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agenda:answer-text",
-      tag: WS_METHODS.agendaAnswerText,
     }),
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",

@@ -1226,29 +1226,6 @@ export const SourceControlWritingStyleSettings = Schema.Struct({
 });
 export type SourceControlWritingStyleSettings = typeof SourceControlWritingStyleSettings.Type;
 
-/** The Agenda assistant: off while `packPath` is empty, so behaviour stays as without it. */
-export const AgendaAssistantSettings = Schema.Struct({
-  /** Null follows textGenerationModelSelection. */
-  modelSelection: Schema.NullOr(ModelSelection).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  packPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** The match step's pack; empty skips the step. */
-  matchPackPath: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  /** Reads the history since this ISO time once, through the queue; empty reads only new messages. */
-  backfillSince: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  budgetUsdPerDay: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(2)),
-  ),
-  /** Threads read at once; each thread's passes still run in order. */
-  concurrency: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })).pipe(
-    Schema.withDecodingDefault(Effect.succeed(3)),
-  ),
-  /** Asks the owning thread for an estimate when an item in progress has none or is overdue. */
-  askForEtas: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-});
-export type AgendaAssistantSettings = typeof AgendaAssistantSettings.Type;
-
 const LegacySourceControlWritingStyle = TrimmedString.pipe(
   Schema.decodeTo(
     Schema.toType(SourceControlWritingStyleSettings),
@@ -1942,7 +1919,6 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   reviewGuideInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
-  agendaAssistant: AgendaAssistantSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2680,19 +2656,6 @@ export const ServerSettingsPatch = Schema.Struct({
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
-  agendaAssistant: Schema.optionalKey(
-    Schema.Struct({
-      modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
-      packPath: Schema.optionalKey(TrimmedString),
-      matchPackPath: Schema.optionalKey(TrimmedString),
-      backfillSince: Schema.optionalKey(TrimmedString),
-      budgetUsdPerDay: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
-      concurrency: Schema.optionalKey(
-        Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 })),
-      ),
-      askForEtas: Schema.optionalKey(Schema.Boolean),
-    }),
-  ),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),

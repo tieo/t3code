@@ -49,7 +49,6 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as Requests from "../agenda/Requests.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -952,9 +951,6 @@ export class AgentSessionImporter extends Context.Service<
 
 export const layer = Layer.effect(AgentSessionImporter, make);
 
-const describeRun = (at: string | null) =>
-  at === null ? "never ran" : `last ran ${at.slice(0, 16).replace("T", " ")} UTC`;
-
 /**
  * Keeps one thread per native session: imports that never ran are archived and their open items
  * move over. A copy that ran is never archived; several such copies raise one question instead.
@@ -965,7 +961,6 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const openItems = yield* Requests.Requests;
     // A fork-only table, kept out of the numbered migrations so upstream's numbering never collides.
     yield* sql`
       CREATE TABLE IF NOT EXISTS session_thread_repairs (
@@ -1017,26 +1012,10 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
           thread.imported && !isDone(thread.threadId) && (thread.archived || thread.runCount === 0),
       );
       if (!asks && settle.length === 0) continue;
-      const counted = yield* Effect.forEach(threads, (thread) =>
-        openItems
-          .list({ state: "open", threadId: thread.threadId, earlierNotes: false })
-          .pipe(Effect.map((items) => ({ ...thread, openItemCount: items.length }))),
-      );
-      const [kept] = counted.toSorted(byCanonical);
+      const [kept] = threads.toSorted(byCanonical);
       if (kept === undefined) continue;
       if (asks) {
         yield* record(questionKey, kept.threadId, "asked");
-        const copies = ran
-          .toSorted(byCanonical)
-          .map(
-            (thread) =>
-              `"${thread.title}" on ${thread.providerInstanceId}, ${describeRun(thread.lastRunAt)}`,
-          );
-        yield* openItems.create({
-          text: `One conversation runs in ${copies.length} threads: ${copies.join("; ")}. Archive the ones no longer in use.`,
-          kind: "question",
-          askerThreadId: kept.threadId,
-        });
         yield* Effect.logWarning("A session runs in several threads that all ran", {
           sessionKey,
           threadIds: ran.map((thread) => thread.threadId),
@@ -1080,16 +1059,12 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
           if (!archived) continue;
           archivedCount += 1;
         }
-        const movedOpenItems = yield* openItems.moveThread({
-          from: extra.threadId,
-          to: kept.threadId,
-        });
         yield* record(extra.threadId, kept.threadId, "archived");
         yield* Effect.logInfo(
           extra.archived
             ? "Moved the open items of an archived second thread of one session"
             : "Archived a second thread of one session that never ran",
-          { ...details, movedOpenItems },
+          { ...details },
         );
       }
     }

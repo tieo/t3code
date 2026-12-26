@@ -1,11 +1,7 @@
-import { useComposerDraftStore } from "../composerDraftStore";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
-import { Agenda } from "../components/agenda/Agenda";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { ConversationPresentationContext } from "../components/chat/ConversationPresentationContext";
-import { useStableCallback } from "../hooks/useStableCallback";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -15,13 +11,9 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
-  const holdSession = useStableCallback(() => () => {});
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
-  const draft = useComposerDraftStore((s) =>
-    shownTarget?.kind === "draft" ? s.getDraftSession(shownTarget.draftId) : null,
-  );
   return (
-    <ConversationPresentationContext value={{ holdSession }}>
+    <>
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
@@ -33,12 +25,8 @@ function ChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
-      <Agenda
-        draft={draft}
-        current={shownTarget?.kind === "server" ? shownTarget.threadRef : null}
-      />
       <GlobalVoiceInputIndicator hidden={modalOpen} />
-    </ConversationPresentationContext>
+    </>
   );
 }
 

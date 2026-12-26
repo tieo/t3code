@@ -748,14 +748,6 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
-export const OpenItemId = TrimmedNonEmptyString.pipe(Schema.brand("OpenItemId"));
-export type OpenItemId = typeof OpenItemId.Type;
-export const OpenItemKind = Schema.Literals(["request", "question"]);
-export type OpenItemKind = typeof OpenItemKind.Type;
-export const OpenItemResolution = Schema.Literals(["done", "dropped", "superseded"]);
-export type OpenItemResolution = typeof OpenItemResolution.Type;
-export const OpenItemState = Schema.Literals(["open", "closed"]);
-export type OpenItemState = typeof OpenItemState.Type;
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
@@ -1431,49 +1423,6 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
-
-export const AgendaRemoteBlocker = Schema.Struct({
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-});
-
-export const OrchestratorMcpOpenItem = Schema.Struct({
-  remoteBlocker: Schema.optional(AgendaRemoteBlocker),
-  itemId: OpenItemId,
-  text: Schema.String,
-  kind: OpenItemKind,
-  askerThreadId: ThreadId,
-  sourceMessageId: Schema.optional(MessageId),
-  deliveryMessageId: Schema.optional(MessageId),
-  blockedOnThreadId: Schema.NullOr(ThreadId),
-  createdAt: IsoDateTime,
-  lastProgressAt: Schema.NullOr(IsoDateTime),
-  lastNote: Schema.NullOr(Schema.String),
-  /** Absent when the item waits on nothing; older servers never send it. */
-  waitUntil: Schema.optional(IsoDateTime),
-  waitingFor: Schema.optional(Schema.String),
-  /** Earlier waits a later progress replaced or cleared, newest first; the last few only. */
-  waitHistory: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        eta: IsoDateTime,
-        statedAt: IsoDateTime,
-        replacedAt: IsoDateTime,
-        note: Schema.String,
-      }),
-    ),
-  ),
-  /** Notes before `lastNote`, newest first; only agents read them. */
-  earlierNotes: Schema.optional(
-    Schema.Array(
-      Schema.Struct({ at: IsoDateTime, byThreadId: Schema.NullOr(ThreadId), note: Schema.String }),
-    ),
-  ),
-  state: OpenItemState,
-  resolution: Schema.optional(OpenItemResolution),
-  closedAt: Schema.optional(IsoDateTime),
-});
-export type OrchestratorMcpOpenItem = typeof OrchestratorMcpOpenItem.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",

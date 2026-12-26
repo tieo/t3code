@@ -5,7 +5,7 @@ import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "luc
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { CONVERSATION_PLAYBACK_PREFIX, readAloudController } from "../../speech/readAloud";
+import { readAloudController } from "../../speech/readAloud";
 import {
   readAloudAway,
   returnToReadAloud,
@@ -31,10 +31,9 @@ export function ReadAloudBar() {
   const settings = useClientSettings((value) => value.readAloud);
   const active =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
-  const shown = active && !state.id?.startsWith(CONVERSATION_PLAYBACK_PREFIX);
   const [level, setLevel] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
-  useEffect(() => (shown ? readAloudController.subscribeLevel(setLevel) : undefined), [shown]);
+  useEffect(() => (active ? readAloudController.subscribeLevel(setLevel) : undefined), [active]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
   useEffect(() => {
     if (!active) return;
@@ -44,7 +43,7 @@ export function ReadAloudBar() {
     view.document.addEventListener("play", pauseForMedia, true);
     return () => view.document.removeEventListener("play", pauseForMedia, true);
   }, [active, view]);
-  if (!shown) return null;
+  if (!active) return null;
   const paused = state.status === "paused";
   const toggle = paused ? gt`Resume reading` : gt`Pause reading`;
   return (

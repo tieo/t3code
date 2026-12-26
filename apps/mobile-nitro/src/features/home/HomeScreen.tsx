@@ -2055,20 +2055,6 @@ function ChatsContent() {
               },
             }
           : {})}
-        actions={{
-          items: [
-            {
-              id: "agenda",
-              title: m(msg("Agenda")),
-              systemImage: Platform.OS === "android" ? "checklist" : "square.grid.2x2",
-            },
-          ],
-          onSelect: (id) => {
-            if (id === "agenda") {
-              selectSplitDetail<DetailRoutes, "Agenda">(stackNavigation, splitRole, "Agenda");
-            }
-          },
-        }}
         railCompose
       />
       {hasAnyThreads ? (

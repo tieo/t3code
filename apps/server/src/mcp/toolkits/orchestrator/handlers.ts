@@ -13,11 +13,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
-import {
-  agendaConversationAnswer,
-  agendaConversationFocus,
-  agendaConversationRead,
-} from "./agendaConversationCalls.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
@@ -233,9 +228,6 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
-  agenda_read: McpToolAccess.reads(agendaConversationRead),
-  agenda_answer: McpToolAccess.actsAsCaller(agendaConversationAnswer),
-  agenda_focus: McpToolAccess.reads(agendaConversationFocus),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

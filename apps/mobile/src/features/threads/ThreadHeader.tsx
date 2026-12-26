@@ -39,10 +39,8 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
-import { Platform } from "react-native";
 import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import type { ReactNode } from "react";
-import { openAgenda } from "../agenda/openAgenda";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -143,14 +141,6 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
-  if (!props.draft)
-    actions.push({
-      accessibilityLabel: Platform.OS === "android" ? gt`Agenda` : gt`Opens the Zen overview`,
-      icon: Platform.OS === "android" ? "checklist" : "water.waves",
-      iconScale: 20 / 24,
-      separateBackground: false,
-      onPress: openAgenda,
-    });
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

@@ -564,7 +564,7 @@ const MEASURE_FRAGMENT = htmlRenderThemeFragment(
 );
 
 /** Reads a page from this host's disk under the folder and content rules every page source follows. */
-export const makePageReader = Effect.gen(function* () {
+const makePageReader = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isServerInternalPath = yield* makeIsServerInternalPath;
@@ -631,7 +631,7 @@ export const makePageReader = Effect.gen(function* () {
 });
 
 /** `localImages`: whether the caller may have local image files read for it. */
-export const preparePage = Effect.fn("HtmlRender.preparePage")(function* (
+const preparePage = Effect.fn("HtmlRender.preparePage")(function* (
   html: string,
   localImages: boolean,
 ) {
@@ -645,7 +645,7 @@ export const preparePage = Effect.fn("HtmlRender.preparePage")(function* (
 });
 
 /** Runs one headless Chrome job at a time per permit, naming the setup command when it cannot launch. */
-export const makeBrowserLauncher = Effect.gen(function* () {
+const makeBrowserLauncher = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner

@@ -17,7 +17,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
-import type { agendaCommand } from "./cli/agenda.ts";
 import type { redactCommand } from "./cli/redact.ts";
 import type { exportCommand } from "./cli/export.ts";
 import type { jobCommand } from "./cli/jobs.ts";
@@ -147,7 +146,6 @@ type LoadedCliSubcommand =
   | typeof providersCommand
   | typeof settingsCommand
   | typeof exportCommand
-  | typeof agendaCommand
   | typeof redactCommand
   | typeof probeCommand
   | typeof migratePathsCommand
@@ -285,11 +283,6 @@ function makeSubcommandEntries(
       name: "export",
       description: "Export this machine's T3 Code data for other tools.",
       load: () => import("./cli/export.ts").then((m) => m.exportCommand),
-    },
-    {
-      name: "agenda",
-      description: "The Agenda's assistant, run from the command line.",
-      load: () => import("./cli/agenda.ts").then((m) => m.agendaCommand),
     },
     {
       name: "redact",

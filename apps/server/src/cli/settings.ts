@@ -90,7 +90,7 @@ const printValue = (json: boolean, key: string, value: unknown) =>
 const settingsGetCommand = Command.make("get", {
   ...projectLocationFlags,
   key: Argument.String("key").pipe(
-    Argument.withDescription("A setting, or a field inside one: agendaAssistant.packPath."),
+    Argument.withDescription("A setting, or a field inside one."),
     Argument.optional,
   ),
   json: jsonFlag,
@@ -117,7 +117,7 @@ const settingsSetCommand = Command.make("set", {
   ...projectLocationFlags,
   key: Argument.String("key").pipe(
     Argument.withDescription(
-      "A setting, a field inside one (agendaAssistant.packPath), or a field of a provider instance (providerInstances.<id>.seatGroup).",
+      "A setting, a field inside one, or a field of a provider instance (providerInstances.<id>.seatGroup).",
     ),
   ),
   value: Argument.String("json-value").pipe(

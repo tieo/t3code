@@ -752,14 +752,6 @@ export function applyServerSettingsPatch(
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),
-    ...(patch.agendaAssistant?.modelSelection !== undefined
-      ? {
-          agendaAssistant: {
-            ...next.agendaAssistant,
-            modelSelection: patch.agendaAssistant.modelSelection,
-          },
-        }
-      : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
       : {}),

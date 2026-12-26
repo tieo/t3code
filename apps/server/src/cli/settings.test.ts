@@ -19,7 +19,7 @@ const patchOf = Effect.fn(function* (key: string, raw: string) {
 it.effect("settings set turns a key and a JSON value into a checked settings patch", () =>
   Effect.gen(function* () {
     assert.include(SETTABLE_KEYS, "delegateCompactWindowTokens");
-    assert.include(SETTABLE_KEYS, "agendaAssistant");
+    assert.notInclude(SETTABLE_KEYS, "agendaAssistant");
 
     const window = yield* patchOf("delegateCompactWindowTokens", "300000");
     assert.deepStrictEqual(window, { delegateCompactWindowTokens: 300_000 });
@@ -29,18 +29,11 @@ it.effect("settings set turns a key and a JSON value into a checked settings pat
     assert.deepStrictEqual(yield* patchOf("delegateCompactWindowTokens", "null"), {
       delegateCompactWindowTokens: null,
     });
-    assert.deepStrictEqual(yield* patchOf("agendaAssistant.packPath", '"/packs/agenda"'), {
-      agendaAssistant: { packPath: "/packs/agenda" },
-    });
-    assert.deepStrictEqual(yield* patchOf("agendaAssistant.modelSelection", "null"), {
-      agendaAssistant: { modelSelection: null },
-    });
 
     for (const [key, raw, message] of [
       ["noSuchSetting", "1", "Unknown setting noSuchSetting"],
       ["delegateCompactWindowTokens", "50000", "Invalid value for delegateCompactWindowTokens"],
       ["delegateCompactWindowTokens", "{", "is not JSON"],
-      ["agendaAssistant.noSuchField", "1", "Invalid value for agendaAssistant.noSuchField"],
       ["providerInstances.codex", "{}", "Name a field of the instance"],
     ] as const) {
       const refused = yield* Effect.flip(settingsChangeRequest(key, raw));

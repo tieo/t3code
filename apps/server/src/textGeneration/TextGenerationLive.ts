@@ -1,13 +1,9 @@
 // Text generation with the provider stack it runs on. Layers memoize by reference, so the server,
 // the orchestration runtime and command-line entry points that use these constants share one
 // instance of each service; a second build of any of them would be a second provider registry.
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -21,12 +17,10 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AntigravityInstallation from "../provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../provider/CodexInstallation.ts";
-import * as CodexManagedTokenBroker from "../provider/CodexManagedTokenBroker.ts";
 import * as EventNdjsonLogger from "../provider/EventNdjsonLogger.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistryHydration from "../provider/ProviderInstanceRegistryHydration.ts";
-import * as ResetCreditCoordinator from "../provider/resetCreditCoordinator.ts";
 import * as VendorCliInstallation from "../provider/VendorCliInstallation.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
@@ -37,7 +31,6 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -135,33 +128,3 @@ export const layerProviderInstances = ProviderInstanceRegistryHydration.layer.pi
 
 /** Over the provider and source control registries of the caller. */
 export const layer = TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer));
-
-/**
- * Text generation for an entry point without the server: over `ServerConfig` and a database, it
- * builds the provider registry and what its drivers need from the same constants the server uses.
- */
-export const layerStandalone = layer.pipe(
-  Layer.provideMerge(layerSourceControlProviderRegistry),
-  Layer.provideMerge(layerProviderInstances),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      layerProviderEventLoggers,
-      ResetCreditCoordinator.layer,
-      ProviderLatestVersions.layer,
-      McpProviderSessions.layer,
-    ),
-  ),
-  Layer.provideMerge(layerOpenCodeRuntime),
-  Layer.provideMerge(CodexManagedTokenBroker.layer),
-  Layer.provideMerge(layerServerEnvironment),
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ProviderInstallationGate.layer),
-  Layer.provideMerge(layerPortScanner),
-  Layer.provideMerge(layerInstallations),
-  Layer.provideMerge(layerBackground),
-  Layer.provideMerge(ResourceAttribution.layer),
-  Layer.provideMerge(layerModelCatalog),
-  Layer.provideMerge(layerServerSettings),
-  Layer.provideMerge(Layer.mergeAll(FeatureFlags.layer, VcsProcess.layer)),
-  Layer.provideMerge(Layer.mergeAll(FetchHttpClient.layer, NodeCrypto.layer)),
-);

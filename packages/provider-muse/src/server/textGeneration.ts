@@ -29,8 +29,6 @@ import {
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
-  AgendaTextOutput,
-  AGENDA_TEXT_JSON_REPLY_INSTRUCTION,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -409,16 +407,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
-  const generateAgendaText: ProviderTextGeneration["generateAgendaText"] = Effect.fn(
-    "MuseTextGeneration.generateAgendaText",
-  )(function* (input) {
-    return yield* runMuseJson({
-      operation: "generateAgendaText",
-      prompt: `${input.system === undefined ? "" : `${input.system}\n`}${input.prompt}\n\n${AGENDA_TEXT_JSON_REPLY_INSTRUCTION}`,
-      outputSchema: AgendaTextOutput,
-      modelSelection: input.modelSelection,
-    });
-  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -428,6 +416,5 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
-    generateAgendaText,
   } satisfies ProviderTextGeneration;
 });

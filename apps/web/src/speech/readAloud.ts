@@ -13,30 +13,17 @@ import { spokenWordAt } from "@t3tools/shared/read-aloud";
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 
 class SystemVoiceError extends Schema.TaggedError<
   SystemVoiceError,
   { readonly brand: unique symbol }
 >()("SystemVoiceError", { code: Schema.String, message: Schema.String }) {}
 
-const isSystemVoiceError = Schema.is(SystemVoiceError);
-
 function systemVoiceError(code: SpeechSynthesisErrorCode) {
   return new SystemVoiceError({
     code,
     message: `The system voice could not read this response (${code}).`,
   });
-}
-
-export function conversationReadAloudSettings(
-  settings: ReadAloudSettings,
-  environmentId: EnvironmentId | null,
-): ReadAloudSettings {
-  return settings.provider === "off" || settings.provider === "system"
-    ? { ...settings, provider: "system", environmentId }
-    : settings;
 }
 
 function systemPlayback(
@@ -99,8 +86,6 @@ const environmentReadAloud = createEnvironmentReadAloud({
   connection: readPreparedConnection,
   run: (effect, signal) => runEnvironmentSpeech(effect, signal && { signal }),
 });
-
-export const CONVERSATION_PLAYBACK_PREFIX = "zen-conversation:";
 
 export const warmReadAloud = environmentReadAloud.warm;
 
@@ -195,21 +180,6 @@ export const readAloudController = createReadAloudController(
   getMessages,
   prepareReadAloudMath,
   { primeAudio },
-  (error, settings, id) => {
-    if (
-      id.startsWith(CONVERSATION_PLAYBACK_PREFIX) &&
-      settings.provider === "system" &&
-      settings.environmentId &&
-      isSystemVoiceError(error) &&
-      (error.code === "synthesis-unavailable" ||
-        error.code === "synthesis-failed" ||
-        error.code === "voice-unavailable" ||
-        error.code === "language-unavailable" ||
-        error.code === "network")
-    ) {
-      return { ...settings, provider: "local", model: "", voice: "" };
-    }
-  },
 );
 
 function seekable(audio: HTMLAudioElement, seconds: number) {
