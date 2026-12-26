@@ -181,6 +181,7 @@ const layerCapabilities = Layer.succeedContext(
     Context.add(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({
+        allowDevelopmentLoopback: __DEV__,
         metadata: {
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
           label: "T3 Code Nitro",

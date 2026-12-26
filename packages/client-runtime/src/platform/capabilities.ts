@@ -66,6 +66,7 @@ export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {
     readonly metadata: AuthClientPresentationMetadata;
+    readonly allowDevelopmentLoopback?: boolean;
   }
 >()("@t3tools/client-runtime/platform/capabilities/ClientPresentation") {}
 

@@ -53,6 +53,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import {
+  canSavePairingAddress,
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
@@ -149,10 +150,21 @@ function differentMachineError(label: string) {
   });
 }
 
+const validatePairingAddress = Effect.fnUntraced(function* (httpBaseUrl: string) {
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  if (!canSavePairingAddress(presentation, httpBaseUrl)) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("The environment URL is invalid.")),
+    });
+  }
+});
+
 const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
+  yield* validatePairingAddress(target.httpBaseUrl);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
@@ -422,6 +434,7 @@ const updateBearerConnection = Effect.fn(
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
+  yield* validatePairingAddress(registration.profile.httpBaseUrl);
   yield* registry.register(registration);
 });
 
@@ -611,6 +624,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         return yield* updateBearerConnection(input);
       },
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
     ),

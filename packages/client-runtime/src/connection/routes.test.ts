@@ -12,6 +12,7 @@ import {
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import {
+  canSavePairingAddress,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -86,6 +87,19 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
+  });
+
+  it("keeps temporary loopback pairing off production phones", () => {
+    const phone = {
+      metadata: { surface: "mobile", label: "Phone", deviceType: "mobile" },
+    } as const;
+    for (const host of ["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "0.0.0.0"]) {
+      const url = `http://${host}:16644/peers/desktop/`;
+      expect(canSavePairingAddress(phone, url)).toBe(false);
+      expect(canSavePairingAddress({ ...phone, allowDevelopmentLoopback: true }, url)).toBe(true);
+    }
+    expect(canSavePairingAddress(phone, "https://hub.example/peers/desktop/")).toBe(true);
+    expect(canSavePairingAddress(phone, "http://desktop.local:3000/")).toBe(true);
   });
 
   it("takes large uploads on direct loopback, LAN and Tailscale routes", () => {

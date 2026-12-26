@@ -1,6 +1,7 @@
 import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import {
   isLocalLoopbackHost,
+  isWildcardHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/shared/hostClassification";
 import { peerForwardBasePath, type DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import type { ClientPresentation } from "../platform/capabilities.ts";
 
 import {
   BearerConnectionProfile,
@@ -23,6 +25,21 @@ import {
   SshConnectionTarget,
 } from "./model.ts";
 import { mSource, msg } from "gt-i18n";
+
+export function canSavePairingAddress(
+  presentation: ClientPresentation["Service"],
+  httpBaseUrl: string,
+): boolean {
+  if (presentation.metadata.surface !== "mobile" || presentation.allowDevelopmentLoopback)
+    return true;
+  const host = normalizeHostname(new URL(httpBaseUrl).hostname);
+  return (
+    !isLocalLoopbackHost(host) &&
+    !isWildcardHost(host) &&
+    !host.endsWith(".localhost") &&
+    !/^::ffff:7f[0-9a-f]{2}:/u.test(host)
+  );
+}
 import type { M } from "gt-i18n";
 
 export type ConnectionRouteKind =
