@@ -78,7 +78,7 @@ const LIGHT_ROLE_PENALTY: Record<HostNodeRole, number> = {
   desktop: 50,
 };
 
-export function isWorkSeatId(
+function isWorkSeatId(
   seatId: string | undefined,
   workSeatIds?: ReadonlyArray<string>,
 ): boolean {
