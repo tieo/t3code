@@ -410,6 +410,46 @@ test("a CLI-only successor cannot cancel an ancestor with Android delivery pendi
   NodeAssert.equal(decide({}), true);
 });
 
+test("priority variants of one rev are the same publication across hosts", () => {
+  const { publicationKey } = selection;
+  // The 62d2d2d/db43a7c repro: -p0 and normal units for one rev ran at once.
+  NodeAssert.equal(
+    publicationKey("fork-release-db43a7c.service"),
+    publicationKey("fork-release-db43a7c-p0.service"),
+  );
+  NodeAssert.equal(
+    publicationKey("fork-release-62d2d2d-p0.service"),
+    publicationKey("fork-release-62d2d2d.service"),
+  );
+  NodeAssert.equal(
+    publicationKey("fork-release-connector-abc1234-p0.service"),
+    publicationKey("fork-release-connector-abc1234.service"),
+  );
+  NodeAssert.equal(
+    publicationKey("fork-release-62d2d2d-safe-p0-trial.service"),
+    publicationKey("fork-release-62d2d2d-safe-trial.service"),
+  );
+  // Profile, rev, kind and trial-ness still distinguish publications.
+  NodeAssert.notEqual(
+    publicationKey("fork-release-62d2d2d.service"),
+    publicationKey("fork-release-62d2d2d-safe.service"),
+  );
+  NodeAssert.notEqual(
+    publicationKey("fork-release-62d2d2d.service"),
+    publicationKey("fork-release-db43a7c.service"),
+  );
+  NodeAssert.notEqual(
+    publicationKey("fork-release-62d2d2d.service"),
+    publicationKey("fork-release-connector-62d2d2d.service"),
+  );
+  NodeAssert.notEqual(
+    publicationKey("fork-release-62d2d2d-trial.service"),
+    publicationKey("fork-release-62d2d2d.service"),
+  );
+  NodeAssert.equal(publicationKey("session-watch.service"), undefined);
+  NodeAssert.equal(publicationKey(undefined), undefined);
+});
+
 test("a stale starter is blocked only by a newer descendant on main", () => {
   const { isStaleReleaseStarter } = selection;
   const decide = (over) =>

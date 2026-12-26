@@ -560,6 +560,26 @@ function releaseUnitCollision(ownUnit, targetUnit) {
   return own !== undefined && own === normalize(targetUnit);
 }
 
+/**
+ * Identity of a publication unit ignoring priority: same kind, rev, profile
+ * and trial-ness. A p0 unit and a normal unit for the same rev are the same
+ * publication (62d2d2d ran twice concurrently, once as -p0, because their
+ * unit names differed); a second caller joins the existing one instead of
+ * starting a duplicate. Undefined for units that are not release units.
+ */
+function publicationKey(unitName) {
+  const parsed = releaseUnitRev(unitName);
+  if (parsed === null) return undefined;
+  const base = String(unitName)
+    .replace(/^fork-release-/, "")
+    .replace(/\.service$/, "");
+  const rest = base
+    .slice(base.indexOf(parsed.short) + parsed.short.length)
+    .split("-")
+    .filter((token) => token && token !== "p0" && token !== "trial");
+  return [parsed.kind, parsed.short, rest.join("-"), parsed.trial ? "trial" : "live"].join(":");
+}
+
 const GATE_FAILURE_PREFIX = "FORK_GATE_FAILURE ";
 
 /** The last taxonomy line a release log published, or undefined when it published none. */
@@ -591,6 +611,7 @@ module.exports = {
   latestAndroidReleaseBase,
   matchingReleaseImage,
   pendingReleaseJobsToCancel,
+  publicationKey,
   publishedCliCheckBase,
   releasePriority,
   releaseUnitCollision,

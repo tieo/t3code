@@ -72,6 +72,7 @@ const {
   latestAndroidReleaseBase,
   matchingReleaseImage,
   pendingReleaseJobsToCancel,
+  publicationKey,
   publishedCliCheckBase,
   releasePriority,
   REQUIRED_RELEASER_REV,
@@ -1686,15 +1687,25 @@ function supersedeOlderReleaseUnits(
     runUnit(["list-units", "fork-release-*", "--all", "--no-legend", "--no-pager"]).stdout ?? "";
   const blockers: Array<string> = [];
   const cancelled = new Set<string>();
+  const ownKey = publicationKey(ownUnit);
   for (const line of listUnits().split(/\r?\n/)) {
     const [unitName, , activeState] = line.trim().split(/\s+/);
-    if (!unitName || unitName === ownUnit) continue;
+    // The own-name skip is local only: on a remote host the same name is a
+    // different unit publishing the same rev, which must not be ignored.
+    if (!unitName || (remoteHost === undefined && unitName === ownUnit)) continue;
     const parsed = releaseUnitRev(unitName);
     if (parsed === null || parsed.trial) continue;
     if (parsed.kind !== kind) continue;
     const resolved = git(["rev-parse", "--verify", `${parsed.short}^{commit}`]);
     if (resolved.status !== 0) continue;
     const otherSha = (resolved.stdout ?? "").trim();
+    if (ownKey !== undefined && publicationKey(unitName) === ownKey) {
+      log(
+        `Same publication already active as ${unitName} on ${remoteHost ?? "this host"}; not starting a duplicate for ${sha.slice(0, 7)}`,
+      );
+      blockers.push(unitName);
+      continue;
+    }
     if (
       activeState === "active" &&
       isStaleReleaseStarter({
@@ -1831,11 +1842,11 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   const buildHost = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
-  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${priority === "p0" ? "-p0" : ""}${values.has("dry-run") ? "-trial" : ""}`;
-  const unit = `fork-release-${runId}`;
+  let runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${priority === "p0" ? "-p0" : ""}${values.has("dry-run") ? "-trial" : ""}`;
+  let unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
-  const logFile = NodePath.join(stateDir, `${runId}.log`);
-  const exitFile = NodePath.join(stateDir, `${runId}.exit`);
+  let logFile = NodePath.join(stateDir, `${runId}.log`);
+  let exitFile = NodePath.join(stateDir, `${runId}.exit`);
   const active = () =>
     NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", "-q", unit]).status === 0;
   // Gone only when systemd says so; a call it does not answer (a busy user manager) is no reading.
@@ -1907,7 +1918,25 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
           isCliOnlySuccessor,
         )),
   ];
-  if (blockers.length > 0 && !active()) {
+  // Same publication already running on this host under a priority variant
+  // (fork-release-<rev> vs fork-release-<rev>-p0): join it by following its
+  // log and exit files instead of starting a duplicate publication.
+  const joinUnit = blockers.find(
+    (name) =>
+      NodeChildProcess.spawnSync("systemctl", [
+        "--user",
+        "is-active",
+        "-q",
+        name.replace(/\.service$/, ""),
+      ]).status === 0,
+  );
+  if (joinUnit !== undefined) {
+    runId = joinUnit.replace(/^fork-release-/, "").replace(/\.service$/, "");
+    unit = `fork-release-${runId}`;
+    logFile = NodePath.join(stateDir, `${runId}.log`);
+    exitFile = NodePath.join(stateDir, `${runId}.exit`);
+    log(`Joining existing publication ${joinUnit}`);
+  } else if (blockers.length > 0 && !active()) {
     throw new Error(
       `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blockers.join(", ")} (see log above)`,
     );
