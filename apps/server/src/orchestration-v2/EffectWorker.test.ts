@@ -1043,7 +1043,11 @@ it.effect(
                 targetThreadId === pinnedThreadId
                   ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
                   : targetThreadId === deletedThreadId
-                    ? ({ deletedAt: {}, pinnedAt: null, latestUserAuthoredMessageAt: null } as never)
+                    ? ({
+                        deletedAt: {},
+                        pinnedAt: null,
+                        latestUserAuthoredMessageAt: null,
+                      } as never)
                     : (null as never),
               ),
           });
@@ -1237,9 +1241,7 @@ it.effect(
         // A start whose run was requested over 30 minutes ago starts past both
         // pressure and the full local limit, even with no deferral streak: the
         // age is the run's, surviving effect requeues that reset the streak.
-        agedRequestedAt = DateTime.makeUnsafe(
-          (yield* Clock.currentTimeMillis) - 31 * 60_000,
-        );
+        agedRequestedAt = DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 31 * 60_000);
         yield* outbox.enqueue([
           {
             id: "effect:aged",
