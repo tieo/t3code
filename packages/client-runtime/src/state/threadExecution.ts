@@ -76,12 +76,24 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 export function pendingProviderStartup(
   projection: ThreadStructure | null,
   instanceId: ProviderInstanceId,
-): { readonly phase: string | undefined } | null {
+): { readonly phase: string | undefined; readonly waitingToStart?: boolean } | null {
   const session = projection?.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === instanceId,
   );
   const phase = projection === null ? undefined : startupPhaseFor(projection, session);
-  return phase !== undefined || sessionNeedsLaunch(session) ? { phase } : null;
+  if (phase === undefined && !sessionNeedsLaunch(session)) return null;
+  // No phase and no provider turn for the starting run: the server has not begun the
+  // launch yet (paced or held), so the send is waiting to start, not starting.
+  const waitingToStart =
+    phase === undefined &&
+    projection !== null &&
+    projection.runs.some(
+      (run) =>
+        run.providerInstanceId === instanceId &&
+        run.status === "starting" &&
+        !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
+    );
+  return { phase, ...(waitingToStart ? { waitingToStart: true as const } : {}) };
 }
 
 function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {

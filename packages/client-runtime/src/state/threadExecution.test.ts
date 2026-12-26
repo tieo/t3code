@@ -31,6 +31,7 @@ import {
   formatSelectedEffort,
   isBackgroundWorkStopPending,
   limitRecoveryTone,
+  pendingProviderStartup,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -498,6 +499,42 @@ describe("thread execution presentation", () => {
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
         ?.providerStartingLabel,
     ).toBe("Loading ACP Registry plugins");
+  });
+
+  it("marks a pending startup waiting only while its starting run has no provider turn", () => {
+    const attemptId = RunAttemptId.make("attempt-pending-startup");
+    const startingRun = {
+      ...run("run-pending-startup", 1, "starting"),
+      activeAttemptId: attemptId,
+    };
+    const instanceId = startingRun.providerInstanceId;
+    const base = { ...v2Projection, runs: [startingRun], updatedAt: now };
+
+    expect(pendingProviderStartup(base, instanceId)).toEqual({
+      phase: undefined,
+      waitingToStart: true,
+    });
+    expect(
+      pendingProviderStartup(
+        {
+          ...base,
+          providerTurns: [
+            {
+              id: ProviderTurnId.make("provider-turn-pending-startup"),
+              providerThreadId: ProviderThreadId.make("provider-thread-pending-startup"),
+              nodeId: NodeId.make("node-pending-startup"),
+              runAttemptId: attemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "pending" as const,
+              startedAt: now,
+              completedAt: null,
+            },
+          ],
+        },
+        instanceId,
+      ),
+    ).toEqual({ phase: undefined });
   });
 
   it("shows a pre-turn starting run as waiting to start, not as a provider launch", () => {

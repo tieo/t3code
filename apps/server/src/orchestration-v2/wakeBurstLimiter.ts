@@ -136,6 +136,19 @@ export function isAutomaticWakeMessage(
   return message.createdBy !== "user" || message.scheduledTaskId !== undefined;
 }
 
+/**
+ * Host-pressure deferral shares the burst caps' exemption: a direct human message or a
+ * priority (pinned / recently human-driven) thread's turn never waits out pressure.
+ */
+export function wakeBurstPressureExempt(input: {
+  readonly message:
+    | Pick<OrchestrationV2ConversationMessage, "createdBy" | "scheduledTaskId">
+    | undefined;
+  readonly priority: boolean;
+}): boolean {
+  return input.priority || (input.message !== undefined && !isAutomaticWakeMessage(input.message));
+}
+
 export function wakeBurstTargetForMessage(
   targetThreadId: ThreadId,
   message: Pick<

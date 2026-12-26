@@ -13,6 +13,7 @@ import {
   isAutomaticWakeMessage,
   isPriorityWakeTarget,
   releaseWakeBurstSlot,
+  wakeBurstPressureExempt,
   wakeBurstTargetForMessage,
 } from "./wakeBurstLimiter.ts";
 
@@ -289,6 +290,22 @@ describe("wakeBurstLimiter", () => {
     if (!behindConcurrency.allowed) {
       NodeAssert.equal(behindConcurrency.reason, "concurrency_cap");
     }
+  });
+
+  it("exempts direct human messages and priority targets from host-pressure deferral", () => {
+    const human = { createdBy: "user" as const, scheduledTaskId: undefined };
+    const automatic = { createdBy: "system" as const };
+    NodeAssert.equal(wakeBurstPressureExempt({ message: human, priority: false }), true);
+    NodeAssert.equal(wakeBurstPressureExempt({ message: automatic, priority: true }), true);
+    NodeAssert.equal(wakeBurstPressureExempt({ message: automatic, priority: false }), false);
+    NodeAssert.equal(wakeBurstPressureExempt({ message: undefined, priority: false }), false);
+    NodeAssert.equal(
+      wakeBurstPressureExempt({
+        message: { createdBy: "user", scheduledTaskId: ScheduledTaskId.make("sched:1") },
+        priority: false,
+      }),
+      false,
+    );
   });
 
   it("replays the 2026-12-25T19:41:17Z wake-burst incident (20 wakes in 80s on a 12-core host): caps at <=3/60s and queues all 20 without dropping", () => {

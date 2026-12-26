@@ -984,7 +984,8 @@ it.effect(
           assert.equal(deferredFourth.value.attemptCount, 0);
         }
 
-        // Host pressure also defers direct messages. A stopped monitor cannot hold them forever.
+        // Host pressure never defers a direct human message: the person must not wait
+        // behind a pacing signal meant for discretionary starts.
         heldSince = (yield* Clock.currentTimeMillis) - 13_000;
         yield* outbox.enqueue([
           {
@@ -994,12 +995,6 @@ it.effect(
             request: { type: "provider-turn.start", runId: humanRunId },
           },
         ]);
-        yield* worker.drain(5);
-        assert.deepEqual(yield* Ref.get(started), afterBurst);
-        const held = Option.getOrThrow(yield* outbox.get("effect:human-direct"));
-        assert.equal(held.attemptCount, 0);
-        assert.equal(held.status, "pending");
-        yield* TestClock.adjust(Duration.seconds(3));
         yield* worker.drain(5);
         const afterHuman = yield* Ref.get(started);
         assert.deepEqual(

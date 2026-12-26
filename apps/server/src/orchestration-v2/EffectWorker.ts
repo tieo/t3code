@@ -62,6 +62,7 @@ import {
   isAutomaticWakeMessage,
   isPriorityWakeTarget,
   releaseWakeBurstSlot,
+  wakeBurstPressureExempt,
   wakeBurstTargetForMessage,
   type WakeBurstLimiterConfig,
 } from "./wakeBurstLimiter.ts";
@@ -280,10 +281,28 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
+      // A pinned or recently human-driven thread's start is never paced, by burst caps
+      // or by host pressure: the person driving it must not wait behind either gate.
+      // The local capacity reservation below still bounds simultaneous starts for all.
+      let wakePriority = false;
+      if (runMessage !== undefined) {
+        const shell = yield* projectionStore
+          .getThreadShell(effect.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        wakePriority = isPriorityWakeTarget({
+          pinned: shell?.pinnedAt != null,
+          latestUserAuthoredAtMs:
+            shell?.latestUserAuthoredMessageAt == null
+              ? null
+              : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
+          nowMs: yield* Clock.currentTimeMillis,
+        });
+      }
       const hold =
         effect.request.type !== "provider-turn.start"
           ? undefined
-          : (yield* RunPlacement.underPressure(holdTime))
+          : !wakeBurstPressureExempt({ message: runMessage, priority: wakePriority }) &&
+              (yield* RunPlacement.underPressure(holdTime))
             ? { reason: "pressure_hold" }
             : yield* reserveLocal(runId).pipe(
                 Effect.catch((cause) =>
@@ -357,19 +376,6 @@ export const layerExecutorWithOptions = (
       if (automaticWake) {
         const health = readHealth();
         const nowMs = yield* Clock.currentTimeMillis;
-        // A pinned or recently human-driven thread's wake is never paced: the person
-        // driving it must not wait behind caps meant for discretionary wakes.
-        const shell = yield* projectionStore
-          .getThreadShell(effect.threadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        const priority = isPriorityWakeTarget({
-          pinned: shell?.pinnedAt != null,
-          latestUserAuthoredAtMs:
-            shell?.latestUserAuthoredMessageAt == null
-              ? null
-              : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
-          nowMs,
-        });
         // A run still waiting for its start long after it was requested is no longer a burst
         // wake: deferred retries spend no attempts, so without aging it starves behind the
         // caps for as long as the host stays elevated, holding its thread's queue with it.
@@ -383,7 +389,7 @@ export const layerExecutorWithOptions = (
             nowMs,
           });
         const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
-          ...(priority ? { priority: true as const } : {}),
+          ...(wakePriority ? { priority: true as const } : {}),
           ...(aged ? { aged: true as const } : {}),
         });
         const admission = yield* Ref.modify(wakeLimiter, (state) => {

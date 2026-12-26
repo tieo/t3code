@@ -1941,6 +1941,7 @@ export default function ChatView(props: ChatViewProps) {
             driver: dispatchedProviderEntry.driverKind,
             displayName: dispatchedProviderEntry.snapshot.displayName,
             phase: dispatchedProviderStartup.phase,
+            ...(dispatchedProviderStartup.waitingToStart ? { waitingToStart: true } : {}),
           })
         : null;
   const activeRunPreparing = activeActivityRun?.status === "preparing";
