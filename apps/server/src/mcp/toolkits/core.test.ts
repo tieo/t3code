@@ -1888,7 +1888,7 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
     expect(preparedWithOrigin.structuredContent).toEqual({
       attachmentId: "pending-remote-1",
       relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
-      uploadUrl: "http://direct.example/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/api/attachments/upload/tok.sig",
       expiresAt: 1797595200000,
     });
 
@@ -1904,7 +1904,7 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
     expect(preparedWithoutOrigin.structuredContent).toEqual({
       attachmentId: "pending-remote-1",
       relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
-      uploadUrl: "http://direct.example/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/api/attachments/upload/tok.sig",
       expiresAt: 1797595200000,
     });
 

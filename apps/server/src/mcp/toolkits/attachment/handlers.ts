@@ -123,7 +123,7 @@ export const layer = McpToolAccess.toLayer(
               if (Option.isNone(links)) return Option.none<string>();
               const resolved = yield* links.value.resolve(target).pipe(Effect.option);
               return Option.isSome(resolved)
-                ? Option.some(`${resolved.value.url}${relativeUrl}`)
+                ? Option.some(`${resolved.value.url}${result.relativeUrl}`)
                 : Option.none();
             });
             if (invocation.thread !== undefined) {
