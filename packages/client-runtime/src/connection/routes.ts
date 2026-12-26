@@ -6,7 +6,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import { peerForwardBasePath, type DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -288,6 +288,78 @@ function parseUrl(value: string | null): URL | null {
  * forward: `via` names the environment saved at that origin's root, or is null. The origin's host
  * (often localhost, a tunnel's end) says nothing about the machine the route reaches.
  */
+function withPeerForwardPrefix(
+  value: string,
+  environmentId: ConnectionTarget["environmentId"],
+): string {
+  const url = parseUrl(value);
+  if (url === null) return value;
+  const prefix = peerForwardBasePath(environmentId);
+  if (url.pathname.startsWith(prefix)) return value;
+  url.pathname = `${prefix}${url.pathname === "/" ? "" : url.pathname.replace(/^\//, "")}`;
+  return url.toString();
+}
+
+/**
+ * Restores the `/peers/<environmentId>/` prefix on a forwarded route whose saved base
+ * lost it: without it, asset URLs resolve against the forwarder's own server and 404.
+ * Relay and SSH routes never match.
+ */
+export function repairForwardedRouteUrls(
+  route: ConnectionRoute,
+  environments: ReadonlyArray<{ readonly entry: ConnectionCatalogEntry }>,
+): ConnectionRoute {
+  const url = parseUrl(routeHttpBaseUrl(route));
+  if (url === null || url.pathname.startsWith(peerForwardBasePath(route.target.environmentId))) {
+    return route;
+  }
+  const forwarded = environments.some(
+    ({ entry }) =>
+      entry.target.environmentId !== route.target.environmentId &&
+      connectionRoutes(entry).some((candidate) => {
+        const root = parseUrl(routeHttpBaseUrl(candidate));
+        return (
+          root !== null && root.origin === url.origin && environmentBasePath(root.pathname) === "/"
+        );
+      }),
+  );
+  if (!forwarded) return route;
+  const environmentId = route.target.environmentId;
+  switch (route.target._tag) {
+    case "PrimaryConnectionTarget":
+      return {
+        ...route,
+        target: new PrimaryConnectionTarget({
+          ...route.target,
+          httpBaseUrl: withPeerForwardPrefix(route.target.httpBaseUrl, environmentId),
+          wsBaseUrl: withPeerForwardPrefix(route.target.wsBaseUrl, environmentId),
+        }),
+      };
+    case "BearerConnectionTarget": {
+      const profile = Option.getOrNull(route.profile);
+      if (
+        profile === null ||
+        profile._tag !== "BearerConnectionProfile" ||
+        profile.authorization === "t3-connect"
+      ) {
+        return route;
+      }
+      return {
+        ...route,
+        profile: Option.some(
+          new BearerConnectionProfile({
+            ...profile,
+            httpBaseUrl: withPeerForwardPrefix(profile.httpBaseUrl, environmentId),
+            wsBaseUrl: withPeerForwardPrefix(profile.wsBaseUrl, environmentId),
+          }),
+        ),
+      };
+    }
+    default:
+      return route;
+  }
+}
+
 export function routeForwarder(
   route: ConnectionRoute,
   environments: ReadonlyArray<{ readonly label: string; readonly entry: ConnectionCatalogEntry }>,

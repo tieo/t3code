@@ -20,6 +20,7 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  repairForwardedRouteUrls,
   routeForwarder,
   routeKeepsItsHost,
   routesAfterRemoving,
@@ -151,6 +152,44 @@ describe("connection routes", () => {
     expect(routeForwarder(direct("hub", "http://localhost:3773/"), saved)).toBeNull();
     expect(routeForwarder(RELAY, saved)).toBeNull();
     expect(connectionRouteLabelText(LAN, mSource, "staging")).toBe("LAN");
+  });
+
+  it("restores the peer prefix on a forwarded route saved at the forwarder's root", () => {
+    const hubId = EnvironmentId.make("env-hub");
+    const desktopId = EnvironmentId.make("env-desktop");
+    const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      enabled: true,
+    });
+    const bearer = (environmentId: typeof hubId, id: string, httpBaseUrl: string) => ({
+      target: new BearerConnectionTarget({ environmentId, label: "Desk", connectionId: id }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: id,
+          environmentId,
+          label: "Desk",
+          httpBaseUrl,
+          wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+        }),
+      ),
+    });
+    const hub = { entry: entry(bearer(hubId, "hub", "http://localhost:3773/")) };
+    const lost = bearer(desktopId, "desktop", "http://localhost:3773/");
+    const repaired = repairForwardedRouteUrls(lost, [hub]);
+    const profile = Option.getOrThrow(repaired.profile);
+    expect(profile._tag).toBe("BearerConnectionProfile");
+    if (profile._tag === "BearerConnectionProfile") {
+      expect(profile.httpBaseUrl).toBe("http://localhost:3773/peers/env-desktop/");
+      expect(profile.wsBaseUrl).toBe("ws://localhost:3773/peers/env-desktop/");
+    }
+    // Already prefixed, own-root, and relay routes are untouched.
+    const prefixed = bearer(desktopId, "desktop", "http://localhost:3773/peers/env-desktop/");
+    expect(repairForwardedRouteUrls(prefixed, [hub])).toBe(prefixed);
+    expect(repairForwardedRouteUrls(bearer(hubId, "hub", "http://localhost:3773/"), [hub])).toEqual(
+      bearer(hubId, "hub", "http://localhost:3773/"),
+    );
+    expect(repairForwardedRouteUrls(lost, [])).toBe(lost);
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {

@@ -55,6 +55,7 @@ import {
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
+  repairForwardedRouteUrls,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -307,8 +308,27 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ),
   );
+  // A forwarded route saved at its forwarder's origin root loses asset routing (its
+  // URLs resolve against the forwarder's own server): restore the peer prefix on load.
+  const catalogEnvironments = [...initialEntries.values()].map((entry) => ({ entry }));
+  const repairedInitialEntries = new Map(
+    [...initialEntries].map(
+      ([environmentId, entry]) =>
+        [
+          environmentId,
+          entryWithRoutes(
+            entry,
+            connectionRoutes(entry).map((route) =>
+              repairForwardedRouteUrls(route, catalogEnvironments),
+            ),
+          ),
+        ] as const,
+    ),
+  );
   const entries =
-    yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
+    yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+      repairedInitialEntries,
+    );
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
