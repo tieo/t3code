@@ -737,9 +737,9 @@ describe("ProviderContinuationService", () => {
     }),
   );
 
-  it.effect(
-    "holds a waking agent's tools until a run starts, also one queued before its wake",
-    () =>
+  it.effect.each(["adapter_buffered", "message_text"] as const)(
+    "holds tools until the first eligible run starts for a %s wake",
+    (delivery) =>
       Effect.gen(function* () {
         yield* createThread(threadId);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -764,13 +764,12 @@ describe("ProviderContinuationService", () => {
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        // Buffered output belongs to an already running provider turn and takes priority.
         yield* requests.offer({
           threadId,
           providerThreadId,
           driver,
-          detail: "Background task completed.",
-          delivery: "message_text",
+          delivery,
+          detail: "Task finished",
         });
         yield* Fiber.join(wakeQueued);
 
@@ -792,11 +791,16 @@ describe("ProviderContinuationService", () => {
           .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
         while (true) {
           const nextRun = requests.settled!(threadId);
-          if ((yield* statuses)[1] !== "queued") break;
-          assert.isDefined(nextRun);
+          if ((yield* statuses).includes("starting")) break;
+          assert.isDefined(nextRun, "tools were released before a run started");
           yield* nextRun;
         }
-        assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
-      }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
+        assert.deepEqual(
+          yield* statuses,
+          delivery === "adapter_buffered"
+            ? ["completed", "queued", "starting"]
+            : ["completed", "starting", "queued"],
+        );
+      }).pipe(Effect.provide(harnessLayer(`continuation-queued-wake-${delivery}`)), Effect.scoped),
   );
 });
