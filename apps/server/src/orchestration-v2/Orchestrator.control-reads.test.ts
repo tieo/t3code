@@ -5142,6 +5142,8 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
       createdBy: "user",
       creationSource: "web",
     });
+    const [run] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+    assert.isDefined(run);
     // Older than the run above; reading either row fails.
     yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
@@ -5151,13 +5153,28 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
       (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
       VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
         '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
-    yield* orchestrator.dispatch({
+    const snooze = {
       type: "thread.snooze",
       commandId: CommandId.make("snooze-long-history"),
       threadId,
       snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
       snoozeReason: "test: snooze",
+    } as const;
+    const refused = yield* orchestrator
+      .dispatch({ ...snooze, commandId: CommandId.make("snooze-running") })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "OrchestratorDispatchError");
+    assert.equal(refused.cause, `Thread ${threadId} has a running turn and cannot be snoozed.`);
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("snooze-completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
     });
+    yield* orchestrator.dispatch(snooze);
     assert.isNotNull((yield* projections.getThread(threadId)).snoozedUntil);
   }).pipe(Effect.provide(layerTest)),
 );

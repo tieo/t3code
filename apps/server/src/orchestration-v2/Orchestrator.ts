@@ -17535,13 +17535,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-  /** The records `snoozeBlocker` reads: queued runs, the last executed run and open requests. */
   const loadSnoozeRecords = (command: OrchestrationV2ServerCommand) =>
-    loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
-      runStatuses: ["queued"],
-      includeLatestExecutedRun: true,
-      runtimeRequestStatuses: ["pending"],
-    });
+    loadProjectionForCommand(command, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER);
 
   const snoozeBlocker = (
     _command: OrchestrationV2ServerCommand,
