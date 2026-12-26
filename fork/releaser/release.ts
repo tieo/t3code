@@ -60,6 +60,7 @@ const {
 // Receipts of releases older than this are removed when a build starts.
 const RECEIPT_DAYS = 180;
 const {
+  androidDeliveryPending,
   androidInputsChanged,
   archiveFromReceipts,
   askCeiling,
@@ -1641,11 +1642,17 @@ function releaseConnector(
  * Cancels older same-kind units superseded by this rev (main revs only;
  * trial units untouched). Returns blocking units (newer descendant active).
  */
+/** Whether this launch will skip Android (flag, or unchanged mobile inputs). */
+function successorIsCliOnly(values: Map<string, string | true>, sha: string): boolean {
+  return values.has("skip-android") || findAndroidSkipReason(sha) !== undefined;
+}
+
 function supersedeOlderReleaseUnits(
   sha: string,
   ownUnit: string,
   connector: boolean,
-  remoteHost?: string,
+  remoteHost: string | undefined,
+  isCliOnlySuccessor: () => boolean = () => false,
 ): ReadonlyArray<string> {
   const git = (args: string[]) => NodeChildProcess.spawnSync("git", args, { encoding: "utf8" });
   // Ancestry needs the objects locally; a shallow or stale checkout just skips coalescing.
@@ -1699,14 +1706,48 @@ function supersedeOlderReleaseUnits(
       blockers.push(unitName);
       continue;
     }
+    // A CLI-only successor must not cancel an ancestor whose Android delivery
+    // is pending (CLI published, APKs not yet uploaded): the APKs would be
+    // lost. Hold this launch behind that unit instead; it retries cleanly
+    // once the ancestor finishes. The CLI-only check (a gh lookup) is lazy.
+    let otherAndroidPending = false;
+    if (!connector) {
+      const otherRunId = unitName.replace(/^fork-release-/, "").replace(/\.service$/, "");
+      const otherLog = NodePath.join(
+        NodeOS.homedir(),
+        ".cache",
+        "fork-release",
+        `${otherRunId}.log`,
+      );
+      try {
+        const text =
+          remoteHost === undefined
+            ? NodeFS.readFileSync(otherLog, "utf8")
+            : (NodeChildProcess.spawnSync("ssh", [remoteHost, `cat ${otherLog}`], {
+                encoding: "utf8",
+                timeout: 15_000,
+              }).stdout ?? "");
+        otherAndroidPending = androidDeliveryPending(text);
+      } catch {
+        otherAndroidPending = false;
+      }
+    }
     if (
       !shouldCancelSupersededRelease({
         sameRev: otherSha === sha,
         otherIsAncestorOfNew: isAncestor(otherSha, sha),
         otherIsAncestorOfMain: isAncestor(otherSha, mainSha),
         newIsAncestorOfMain: true,
+        otherAndroidPending,
+        newCliOnly: otherAndroidPending && isCliOnlySuccessor(),
       })
     ) {
+      if (otherAndroidPending && isCliOnlySuccessor()) {
+        log(
+          `Not cancelling ${unitName} (${parsed.short}): its Android delivery is pending and this release is CLI-only; rerun after it finishes`,
+        );
+        blockers.push(unitName);
+      }
       continue;
     }
     log(`Cancelling superseded ${unitName} (${parsed.short}) for newer release ${sha.slice(0, 7)}`);
@@ -1814,19 +1855,33 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   } catch {
     ownUnit = undefined;
   }
+  let cliOnlySuccessor: boolean | undefined;
+  const isCliOnlySuccessor = () => (cliOnlySuccessor ??= successorIsCliOnly(values, sha));
   if (releaseUnitCollision(ownUnit, unit)) {
     log(
       `Launcher unit ${ownUnit} collides with the release unit ${unit}; running in-process instead of following itself`,
     );
     const blocked = [
-      ...supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector")),
+      ...supersedeOlderReleaseUnits(
+        sha,
+        `${ownUnit}`,
+        values.has("connector"),
+        undefined,
+        isCliOnlySuccessor,
+      ),
       ...(buildHost === undefined || buildHost === NodeOS.hostname()
         ? []
-        : supersedeOlderReleaseUnits(sha, `${ownUnit}`, values.has("connector"), buildHost)),
+        : supersedeOlderReleaseUnits(
+            sha,
+            `${ownUnit}`,
+            values.has("connector"),
+            buildHost,
+            isCliOnlySuccessor,
+          )),
     ];
     if (blocked.length > 0) {
       throw new Error(
-        `Release ${sha.slice(0, 7)} is superseded by ${blocked.join(", ")}; not starting a competing build`,
+        `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blocked.join(", ")} (see log above)`,
       );
     }
     await release(values);
@@ -1835,14 +1890,26 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   // One tip build at a time on this host: supersede older same-kind units
   // (also when merely following our own), and never start beside a newer one.
   const blockers = [
-    ...supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector")),
+    ...supersedeOlderReleaseUnits(
+      sha,
+      `${unit}.service`,
+      values.has("connector"),
+      undefined,
+      isCliOnlySuccessor,
+    ),
     ...(buildHost === undefined || buildHost === NodeOS.hostname()
       ? []
-      : supersedeOlderReleaseUnits(sha, `${unit}.service`, values.has("connector"), buildHost)),
+      : supersedeOlderReleaseUnits(
+          sha,
+          `${unit}.service`,
+          values.has("connector"),
+          buildHost,
+          isCliOnlySuccessor,
+        )),
   ];
   if (blockers.length > 0 && !active()) {
     throw new Error(
-      `Release ${sha.slice(0, 7)} is superseded by ${blockers.join(", ")}; not starting a competing build`,
+      `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blockers.join(", ")} (see log above)`,
     );
   }
   if (active()) {

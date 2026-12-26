@@ -379,6 +379,37 @@ test("release coalescing cancels ancestors and diverged revs, never from off-mai
   NodeAssert.equal(releaseUnitRev("fork-release-notasha.service"), null);
 });
 
+test("a CLI-only successor cannot cancel an ancestor with Android delivery pending", () => {
+  const { androidDeliveryPending, shouldCancelSupersededRelease } = selection;
+  const published =
+    'FORK_RELEASE_RESULT {"tag":"fork-v1-ef8b34b","published":true}\n[fork-release] Attaching Android APKs…';
+  const delivered = `${published}\nFORK_RELEASE_ANDROID {"tag":"fork-v1-ef8b34b","skipped":false}`;
+  const deliberatelySkipped = `${published}\n[fork-release] Skipping Android APKs (no mobile inputs changed since fork-v0).`;
+  NodeAssert.equal(androidDeliveryPending(published), true);
+  NodeAssert.equal(androidDeliveryPending(delivered), false);
+  NodeAssert.equal(androidDeliveryPending(deliberatelySkipped), false);
+  NodeAssert.equal(androidDeliveryPending("gate still running"), false);
+  NodeAssert.equal(androidDeliveryPending(undefined), false);
+
+  // Regression (ef8b34b, 2026-12-24): ancestor published its CLI and was
+  // still building APKs when a --skip-android / unchanged-mobile-inputs
+  // successor cancelled it, losing the Android delivery entirely.
+  const decide = (over) =>
+    shouldCancelSupersededRelease({
+      sameRev: false,
+      otherIsAncestorOfNew: true,
+      otherIsAncestorOfMain: true,
+      newIsAncestorOfMain: true,
+      ...over,
+    });
+  NodeAssert.equal(decide({ otherAndroidPending: true, newCliOnly: true }), false);
+  // A successor that will build Android itself may supersede as before…
+  NodeAssert.equal(decide({ otherAndroidPending: true, newCliOnly: false }), true);
+  // …and so may a CLI-only successor when nothing Android-side is pending.
+  NodeAssert.equal(decide({ otherAndroidPending: false, newCliOnly: true }), true);
+  NodeAssert.equal(decide({}), true);
+});
+
 test("a stale starter is blocked only by a newer descendant on main", () => {
   const { isStaleReleaseStarter } = selection;
   const decide = (over) =>

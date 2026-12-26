@@ -365,9 +365,29 @@ function shouldCancelSupersededRelease({
   otherIsAncestorOfNew,
   otherIsAncestorOfMain,
   newIsAncestorOfMain,
+  otherAndroidPending = false,
+  newCliOnly = false,
 }) {
   if (sameRev || !newIsAncestorOfMain) return false;
+  // A CLI-only successor (Android skipped by flag or by unchanged mobile
+  // inputs) must not cancel an ancestor whose Android delivery is still
+  // pending: nobody would ever upload those APKs (ef8b34b lost its Android
+  // build to a --skip-android successor on 2026-12-24).
+  if (otherAndroidPending && newCliOnly) return false;
   return otherIsAncestorOfNew || !otherIsAncestorOfMain;
+}
+
+/**
+ * Whether a release log shows a published CLI whose Android delivery has not
+ * completed and was not deliberately skipped. Deliberate skips log
+ * "Skipping Android APKs", so they never hold a successor up.
+ */
+function androidDeliveryPending(logText) {
+  const text = String(logText ?? "");
+  if (!/"published"\s*:\s*true/.test(text)) return false;
+  if (text.includes("FORK_RELEASE_ANDROID ")) return false;
+  if (text.includes("Skipping Android APKs")) return false;
+  return true;
 }
 
 // A starter is stale when a newer same-kind unit for a descendant rev on main
@@ -559,6 +579,7 @@ function lastGateFailure(logText) {
 module.exports = {
   REQUIRED_RELEASER_REV,
   staleCheckoutReason,
+  androidDeliveryPending,
   androidInputsChanged,
   askCeiling,
   checksCpuAsk,

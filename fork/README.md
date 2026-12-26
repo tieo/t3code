@@ -112,6 +112,9 @@ One tip build runs at a time per host: starting a release for a rev on `main`
 cancels older same-kind units (ancestors of the new rev, diverged revs, queued
 systemd jobs, and loaded inactive units), and a starter superseded by an active
 newer descendant unit refuses to start. Trial units are never cancelled. A
+CLI-only successor (Android skipped by flag or unchanged mobile inputs) does
+not cancel an ancestor whose Android delivery is still pending; it is held
+behind that unit and retries cleanly after it finishes. A
 launch from a checkout predating the serializer commit (`cd16d3e`) refuses with
 that evidence instead of silently bypassing supersede; launch from a worktree
 of `origin/main`. Pass
