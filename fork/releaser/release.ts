@@ -2220,7 +2220,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       });
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   };
-  const browserTests = async (imageId: () => Promise<string>) => {
+  const browserTests = async (checks: Promise<string>) => {
     if (!browserElsewhere) return;
     const output = await worker("browser");
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
@@ -2229,29 +2229,38 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     if (receipt.sha !== sha) {
       throw new Error("Web browser tests ran on another commit or release image");
     }
-    // The release-image cross-check needs the checks gate receipt. When the
-    // checks phase failed without one, the browser result still stands on its
-    // own sha receipt; only an actual image mismatch fails here. The main
+    // Gate receipt cross-check: required and sha/image-matched when checks
+    // succeeded; when checks failed, a parsed receipt is still matched but
+    // its absence is tolerated so both deferred phases can report. The main
     // release flow still stops on the checks failure itself.
-    let expectedImage: string | undefined;
+    let checksFailed = false;
+    let checksOutput: string | undefined;
     try {
-      expectedImage = await imageId();
+      checksOutput = await checks;
     } catch (error) {
+      checksFailed = true;
       const failedOutput = (error as { output?: unknown })?.output;
-      if (typeof failedOutput === "string") {
-        try {
-          expectedImage = gateImage(failedOutput).imageId;
-        } catch {
-          expectedImage = undefined;
-        }
-      }
+      if (typeof failedOutput === "string") checksOutput = failedOutput;
     }
-    if (expectedImage !== undefined && receipt.imageId !== expectedImage) {
+    let gate: { sha: string; imageId: string } | undefined;
+    if (checksOutput !== undefined) {
+      try {
+        gate = gateImage(checksOutput);
+      } catch (error) {
+        if (!checksFailed) throw error;
+      }
+    } else if (!checksFailed) {
+      throw new Error(`Release on ${host} did not return a gate receipt`);
+    }
+    if (gate !== undefined && gate.sha !== sha) {
       throw new Error("Web browser tests ran on another commit or release image");
     }
-    if (expectedImage === undefined) {
+    if (gate !== undefined && receipt.imageId !== gate.imageId) {
+      throw new Error("Web browser tests ran on another commit or release image");
+    }
+    if (gate === undefined) {
       log(
-        `Web browser receipt for ${sha} verified by commit; release-image cross-check unavailable (no gate receipt from the checks phase)`,
+        `Web browser receipt for ${sha} verified by commit; release-image cross-check unavailable (no gate receipt from the failed checks phase)`,
       );
     }
   };
@@ -2316,7 +2325,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   if (values.has("validate-only")) {
     const checks = worker("checks");
-    const browser = browserTests(async () => gateImage(await checks).imageId);
+    const browser = browserTests(checks);
     // Deferred phases are independent: both run to completion and both
     // report, even when one fails. Nothing is published from here, so
     // stopping the other phase would only lose its result.
@@ -2382,11 +2391,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   // Suppress unhandled rejection if Android fails while the CLI gate is still running.
   androidPromise?.catch(() => undefined);
   const pendingAndroid = androidPromise ? [androidPromise] : [];
-  const gateSteps = [
-    checks,
-    buildArchive(),
-    browserTests(async () => gateImage(await checks).imageId),
-  ] as const;
+  const gateSteps = [checks, buildArchive(), browserTests(checks)] as const;
   const [checked, archived] = await Promise.all(gateSteps).catch((error) =>
     stopRunning(error, [...gateSteps, ...pendingAndroid]),
   );
