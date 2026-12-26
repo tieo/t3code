@@ -288,10 +288,11 @@ it.effect("an ask whose projection timestamp is after the row cutoff is still re
     yield* Effect.gen(function* () {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
-      // upto_at is the intake timestamp, 12 s before the projection message's
-      // created_at for m1 (00:01:00): the ask must still find its own message.
+      // upto_at is the intake timestamp, 61 min before the projection message's
+      // created_at for m1 (00:01:00), as a backlog writing it late leaves it: the
+      // ask must anchor on its own message and still find it.
       yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
-        VALUES (${thread},'ask','m1',10,'2026-12-16T00:00:48.000Z','waiting','2026-12-16T00:00:48.000Z','2026-12-16T00:00:48.000Z')`;
+        VALUES (${thread},'ask','m1',10,'2026-12-15T23:00:00.000Z','waiting','2026-12-15T23:00:00.000Z','2026-12-15T23:00:00.000Z')`;
       yield* drain;
       assert.strictEqual((yield* rowOf)?.state, "done");
       const [row] = yield* sql<{ error: string | null }>`
@@ -300,6 +301,27 @@ it.effect("an ask whose projection timestamp is after the row cutoff is still re
       assert.isNull(row.error);
       const all = yield* Ref.get(prompts);
       assert.isTrue(all.some((prompt) => prompt.includes("please fix the sidebar")));
+    }).pipe(Effect.provide(layer));
+  }),
+);
+it.effect("a turn with nothing past the offset completes without a read error", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup(["{}"], yield* packOn());
+    yield* Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      // Everything seeded was already read: the offset sits at the last message.
+      yield* sql`INSERT INTO agenda_extraction_progress(thread_id,last_sequence,processed,scanned_units,assistant_sequence,assistant_at,assistant_message_id)
+        VALUES (${thread},11,2,0,11,'2026-12-16T00:02:00.000Z','m2')`;
+      yield* sql`INSERT INTO agenda_assistant_queue(thread_id,pass,key,upto_sequence,upto_at,state,created_at,updated_at)
+        VALUES (${thread},'turn','run-empty',12,'2026-12-16T00:03:00.000Z','waiting','2026-12-16T00:03:00.000Z','2026-12-16T00:03:00.000Z')`;
+      yield* drain;
+      const [row] = yield* sql<{ state: string; error: string | null }>`
+        SELECT state, error FROM agenda_assistant_queue WHERE thread_id=${thread} AND pass='turn'`;
+      assert.ok(row);
+      assert.strictEqual(row.state, "done");
+      assert.isNull(row.error);
+      assert.deepStrictEqual(yield* callsOf, []);
     }).pipe(Effect.provide(layer));
   }),
 );

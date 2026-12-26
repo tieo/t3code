@@ -1002,18 +1002,21 @@ const make = Effect.gen(function* () {
     },
   ) {
     if (row.pass === "ask") {
+      // The intake uptoAt can precede the projection created_at by far more than
+      // any widening (observed 15 min); anchor on the message's own created_at.
+      const ownRow = yield* sql<{ readonly at: string }>`
+        SELECT created_at AS at FROM orchestration_v2_projection_messages
+        WHERE thread_id=${row.threadId} AND message_id=${row.key}`;
+      const ownAt = ownRow[0]?.at;
+      if (ownAt === undefined) return null;
       const since = yield* sql<{ readonly at: string }>`
         SELECT created_at AS at FROM orchestration_v2_projection_messages
-        WHERE thread_id=${row.threadId} AND streaming=0 AND created_at<=${row.uptoAt}
+        WHERE thread_id=${row.threadId} AND streaming=0
+          AND (created_at<${ownAt} OR (created_at=${ownAt} AND message_id<=${row.key}))
         ORDER BY created_at DESC, message_id DESC LIMIT 1 OFFSET ${2}`;
-      // The row's uptoAt is the intake timestamp; the projection message can
-      // carry a later created_at (observed 12 s later), which a hard cutoff
-      // here would exclude own message and lose the ask as "nothing to read".
-      // Widen the window; the own-index filter below keeps only +-2 around it.
-      const until = isoPlus(row.uptoAt, 5 * 60e3);
       const messages = (yield* threadMessages(row.threadId, {
         since: since[0]?.at ?? "",
-        until,
+        until: ownAt,
       })).filter((message, index, all) => {
         const own = all.findIndex((entry) => entry.id === row.key);
         return own >= 0 && index <= own && index >= own - 2;
@@ -1138,7 +1141,10 @@ const make = Effect.gen(function* () {
     const offset = offsetRows[0] ?? { sequence: null, at: null, messageId: null };
     const planned = yield* passOf(row, offset);
     if (planned === null) {
-      yield* setRow(row.queueId, "done", { error: "nothing to read" });
+      // A turn with nothing past the offset already had everything its run produced
+      // read (the offset only moves by applied reads), or the run produced nothing;
+      // only an ask losing its own message is a failed read.
+      yield* setRow(row.queueId, "done", row.pass === "turn" ? {} : { error: "nothing to read" });
       return "done" as const;
     }
     const built = yield* buildInput(ThreadId.make(row.threadId), planned);
