@@ -28,7 +28,11 @@ import { ServerActivation } from "../serverActivation.ts";
 import * as Jobs from "./Jobs.ts";
 import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
 import { InfoItemId } from "@t3tools/contracts/infoItems";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
 const threadId = ThreadId.make("thread:jobs");
 const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
@@ -62,12 +66,75 @@ const jobsLayer = (input: {
   /** Scopes a stopping server handed over, and those the service has settled. */
   readonly handedOver?: Array<HandedOverScope>;
   readonly settled?: Array<{ readonly unit: string; readonly stop: boolean }>;
+  /** Capacity placement whose first choice lacks the cwd; forwarded attempts land here. */
+  readonly placement?: {
+    readonly hereId: EnvironmentId;
+    readonly remoteId: EnvironmentId;
+    readonly forwarded: Array<EnvironmentId>;
+  };
 }) =>
   Jobs.layer.pipe(
     Layer.provideMerge(Notices.layerProvided),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ServerConfig.ServerConfig, { stateDir: input.stateDir } as never),
+        ...(input.placement === undefined
+          ? []
+          : [
+              Layer.succeed(ServerEnvironment.ServerEnvironment, {
+                getEnvironmentId: Effect.succeed(input.placement.hereId),
+              } as never),
+              Layer.succeed(ClusterScheduler.ClusterScheduler, {
+                chooseHost: (
+                  _scope: unknown,
+                  workload: { excludedHostIds?: ReadonlyArray<EnvironmentId> },
+                ) =>
+                  Effect.succeed(
+                    workload.excludedHostIds?.includes(input.placement!.remoteId)
+                      ? {
+                          kind: "place",
+                          environmentId: input.placement!.hereId,
+                          reason: "test-local",
+                        }
+                      : {
+                          kind: "place",
+                          environmentId: input.placement!.remoteId,
+                          reason: "test-remote",
+                        },
+                  ),
+                chooseHostFromCache: (workload: {
+                  excludedHostIds?: ReadonlyArray<EnvironmentId>;
+                }) =>
+                  Effect.succeed(
+                    workload.excludedHostIds?.includes(input.placement!.remoteId)
+                      ? {
+                          kind: "place",
+                          environmentId: input.placement!.hereId,
+                          reason: "test-local",
+                        }
+                      : {
+                          kind: "place",
+                          environmentId: input.placement!.remoteId,
+                          reason: "test-remote",
+                        },
+                  ),
+              } as never),
+              Layer.succeed(PeerForwarding.PeerForwarding, {
+                call: (
+                  _scope: unknown,
+                  _tool: unknown,
+                  environmentId: EnvironmentId,
+                  params: { cwd: string },
+                ) =>
+                  Effect.sync(() => input.placement!.forwarded.push(environmentId)).pipe(
+                    Effect.andThen(
+                      Effect.fail({
+                        message: `cwd must be an existing absolute directory; ${params.cwd} is not.`,
+                      } as never),
+                    ),
+                  ),
+              } as never),
+            ]),
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -678,5 +745,33 @@ it.live("stops background work kept through a restart once its thread is archive
     );
     assert.lengthOf(dispatched, 0);
     assert.deepEqual(settled, [{ unit: "t3code-claude-bbbbbbbb.scope", stop: true }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.live("capacity placement falls back past a host missing the cwd instead of failing", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const forwarded: Array<EnvironmentId> = [];
+    const hereId = EnvironmentId.make("env-here");
+    const remoteId = EnvironmentId.make("env-remote");
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({
+        threadId,
+        command: "echo placed-locally",
+        cwd: stateDir,
+        placement: "capacity",
+      });
+      assert.isUndefined(started.environmentId);
+      yield* sweepWhenEnded(jobs, NodePath.dirname(started.outputPath));
+      yield* jobs.sweep;
+      assert.include(NodeFS.readFileSync(started.outputPath, "utf8"), "placed-locally");
+    }).pipe(
+      Effect.provide(
+        jobsLayer({ stateDir, dispatched, placement: { hereId, remoteId, forwarded } }),
+      ),
+    );
+    assert.deepEqual(forwarded, [remoteId]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
